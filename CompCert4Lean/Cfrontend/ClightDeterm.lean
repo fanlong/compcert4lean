@@ -345,7 +345,7 @@ theorem step2_determ (xi : ExternalCalls) (ge : genv) {s t1 s1 t2 s2}
 
 /-- Clight with temporaries as parameters is determinate: two steps from the
 same state emit matching traces and, when the traces coincide, reach the same
-state; every step emits at most one event; the initial state is unique; and a
+state; every step emits at most one event; there is at most one initial state; and a
 final state has no step and a unique result. -/
 theorem semantics2_determinate (xi : ExternalCalls) (p : program) :
     determinate (semantics2 xi p) where
