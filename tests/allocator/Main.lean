@@ -283,6 +283,53 @@ def testBuiltins : Except String Unit := do
         (params_of_builtin_args arguments).any (fun | .S .. => true | _ => false)
     | _ => false) "large annotation did not use permitted stack locations"
 
+/-- Inline assembly over registers `1..count` (or `float` registers), optionally
+with result register `count + 1`, all operands live again afterwards. `extra`
+argument registers repeat earlier ones. -/
+def inlineAsm (count : Nat) (float : Bool := false) (result : Bool := false)
+    (clobbers : List String := []) (extra : List Nat := []) : RTL.function :=
+  let type : xtype := if float then .Xfloat else .Xint
+  let registers := (List.range count).map (· + 1) ++ extra
+  let define := fun index => if float then floating index else integer index index
+  let asm : RTL.node → RTL.instruction :=
+    .Ibuiltin (.EF_inline_asm (text "nop") (sign (registers.map fun _ => type)
+        (if result then type else .Xvoid)) (clobbers.map text))
+      (registers.map fun index => .BA (positiveOf index))
+      (if result then .BR (positiveOf (count + 1)) else .BR_none)
+  let after := (List.range count).map fun index =>
+    operation (if float then .Oaddf else .Osub) [1, index + 1] 1
+  linear (sign [] type) [] ((List.range count).map (fun index => define (index + 1)) ++
+    [asm] ++ after ++ [ret 1])
+
+def testInlineAsmFits : Except String Unit := do
+  let reserved : AllocationContext := { reserved := integerRemaining }
+  let accepted : List (String × RTL.function × AllocationContext) := [
+    ("15 integer arguments", inlineAsm 15, {}),
+    ("9 integer arguments, 6 reserved", inlineAsm 9, reserved),
+    ("16 float arguments", inlineAsm 16 (float := true), {}),
+    ("15 integer arguments and a result", inlineAsm 15 (result := true), {}),
+    ("16 float arguments and a result", inlineAsm 16 (float := true) (result := true), {}),
+    ("13 integer arguments, 2 clobbers", inlineAsm 13 (clobbers := ["RAX", "R11"]), {}),
+    ("8 arguments, reserved and pool clobber", inlineAsm 8 (clobbers := ["RBX", "RAX"]), reserved),
+    ("15 distinct of 17 arguments", inlineAsm 15 (extra := [1, 7]), {}),
+    ("15 integer arguments, float clobbers", inlineAsm 15 (clobbers := ["XMM0", "XMM1"]), {})]
+  for (name, source, context) in accepted do
+    let _ ← validate ("inline asm " ++ name) source context
+  let rejected : List (String × RTL.function × AllocationContext × String) := [
+    ("16 integer arguments", inlineAsm 16, {}, "needs 16 integer registers but only 15"),
+    ("10 integer arguments, 6 reserved", inlineAsm 10, reserved, "needs 10 integer registers but only 9"),
+    ("17 float arguments", inlineAsm 17 (float := true), {}, "needs 17 floating-point registers but only 16"),
+    ("14 integer arguments, 2 clobbers", inlineAsm 14 (clobbers := ["RAX", "R11"]), {},
+      "needs 16 integer registers but only 15"),
+    ("9 arguments, reserved and pool clobber", inlineAsm 9 (clobbers := ["RBX", "RAX"]), reserved,
+      "needs 10 integer registers but only 9")]
+  for (name, source, context, expected) in rejected do
+    match allocate Prototype.cfg context source with
+    | .ok _ => throw s!"inline asm {name}: accepted beyond the register file"
+    | .error message =>
+        require ((message.splitOn expected).length > 1)
+          s!"inline asm {name}: unexpected error: {message}"
+
 def testReloadReuse : Except String Unit := do
   let variables := #[{ type := typ.Tint }, { type := typ.Tint }, { type := typ.Tint }]
   let function : XFunction := {
@@ -626,6 +673,7 @@ def tests : Except String (List (String × AllocationStats)) := do
   let results ← testPressure
   testCallsAndConstraints
   testBuiltins
+  testInlineAsmFits
   testReloadReuse
   testMoveActivation
   testDegreeCache
