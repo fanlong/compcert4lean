@@ -1,4 +1,5 @@
 import CompCert4Lean.Prototype.Services
+import CompCert4Lean.Backend.AllocationComplete
 
 namespace AllocatorTests
 
@@ -120,7 +121,10 @@ def validate (name : String) (source : RTL.function) (context : AllocationContex
     | .OK types => pure types
     | .Error errors => throw (name ++ ": typing: " ++ Prototype.errorText errors)
   match Allocation.check_function Prototype.cfg source target types with
-  | .OK () => return (target, stats)
+  | .OK () =>
+      match AllocationComplete.monotonicityProbe Prototype.cfg source target types with
+      | [] => return (target, stats)
+      | problem :: _ => throw (name ++ ": monotonicity probe: " ++ problem)
   | .Error errors => throw (name ++ ": validator: " ++ Prototype.errorText errors)
 
 def pressureBody (count : Nat) (float : Bool) : List (RTL.node → RTL.instruction) :=

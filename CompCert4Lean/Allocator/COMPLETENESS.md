@@ -241,3 +241,71 @@ workstream. Checked on the combined tree:
 
 Test drivers locate the pinned CompCert checkout through
 `COMPCERT4LEAN_COMPCERT_ROOT`, defaulting to `../CompCert`.
+
+## §5.1 validator-acceptance specification
+
+`Backend/AllocationComplete.lean` states what the allocator's output must
+satisfy, in terms of the checker's own definitions.
+
+**Budget.** An `AllocationBudget cfg f tf env` gives each node reachable from
+the entry (`live`) two equation sets, `after n` and `before n`.
+- `shape`: the paired block's `transfer_aux` maps every set below `after n`
+  to one below `before n`.
+- `edge`: `before s ⊆ after n` for every successor `s`.
+- `entry`: `check_entrypoints_aux` accepts everything below `before entry`.
+
+**Reduction.** `check_function_of_budget : AllocationBudget cfg f tf env →
+check_function cfg f tf env = OK ()`. It uses the node-indexed solver
+invariant `KildallWF.Indexed.backward_invariant`, with no monotonicity
+assumption.
+
+**Converse.** `budget_of_check_function` holds under `TransferMonotone` and
+`EntryAntitone`, so the specification is no stronger than the checker. Those
+two properties are true by inspection but not yet proved; the proof needs set
+semantics for `subst_reg`/`subst_loc` folds. `monotonicityProbe` tests them on
+real output. It runs inside every `validate` in `allocatorTests` and in
+`--allocator-report` (`monotonicityProblems`). Small-test corpus, O0 and O2:
+7,849 functions, 0 violations.
+
+**Phase obligations.** `ShapeObligation` and `EntryObligation` split each
+block into the checker's phases, with intermediate bounds. Soundness:
+`shapeObligation_sound`, `entryObligation_sound`,
+`AllocationBudget.ofObligations`. The intended budget is: `after n` holds an
+equation `r = loc(r)` for each RTL register live out of `n`, using the
+allocator's location for `r`'s range at that point; `before n` is the same at
+block entry.
+
+| Phase predicate | Shapes | Allocator component (plan §) |
+| --- | --- | --- |
+| `MovesWithin` (`track_moves`) | all; entry moves | LTL emission and parallel moves §5.7, spill/reload §5.6, ABI moves §5.8 |
+| `Within transfer_use_def` | op, load | interference §5.2, coloring §5.4 |
+| `GuardWithin reg_unconstrained` | opdead, loaddead | liveness/DCE §5.3 |
+| `GuardWithin can_undef …` | store, cond, jumptable, builtin | interference (validator kill sets, §1.4) §5.2 |
+| `Within add_equations*` | store, cond, call, tailcall, builtin, return | operand pairing §5.5, coloring §5.4 |
+| `callResultGuard` (`no_caller_saves`) | call | interference across calls §5.2 (§1.4 case b) |
+| `builtinArgsStep` | builtin | debug-operand DCE §5.3 (§1.3 fix), argument shapes §5.5 |
+| `EntryObligation` (`compat_entry`, `destroyed_at_function_entry`) | entry | entry ABI §5.8 |
+| `AllocationBudget.shape` existence and `live_succ` | every reachable node | shape-matching totality §5.5 |
+
+Split-long shapes (`BSmakelong`, `BSlowlong`, `BShighlong`, `BSload2*`,
+`BSstore2`) keep the raw `transfer_aux` condition; they do not occur on x86-64.
+A later Asmgen-acceptance predicate is meant to be conjoined with
+`AllocationBudget`, not folded into it.
+
+**Strictness hazards** (places where the checker demands more than semantic
+correctness):
+- Typed slot overlap in moves. `subst_loc` fails if an equation partially
+  overlaps the destination slot, and `well_typed_move` requires
+  `loc_type_compat` at stack destinations. Slot reuse must keep
+  type/offset-exact slots for anything live.
+- `can_undef_except` in moves. Getstack from Incoming destroys AX, and float
+  or single setstack destroys FP0 (§1.4 cases a and c).
+- `extract_moves` recognizability. Only `Lgetstack`, `Lsetstack` and
+  `Lop Omove` count as moves, so anything else between an instruction's moves
+  breaks pairing. `pair_instr_block` also requires the exact operand shape
+  per RTL instruction (§5.5).
+- Debug-operand matching is greedy by shape; fixed on the allocator side (§1.3).
+- `add_equations_builtin_args` requires exact shape equality, including
+  constants, between RTL and LTL builtin arguments.
+- Tail calls require a target outside the callee-save registers
+  (`ros_compatible_tailcall`) and matching result signature.

@@ -540,4 +540,41 @@ theorem budget_of_check_function {cfg : CompilerConfig} {f : RTL.function}
       cases ht
       exact hentry e _ he haux
 
+/-! ## Executable spot check of the monotonicity hypotheses
+
+`budget_of_check_function` assumes `TransferMonotone` and `EntryAntitone`.
+`monotonicityProbe` tests them on an accepted allocation: at every paired node
+whose analysis value is `OK e` with a successful transfer, it drops each
+equation of `e` in turn and checks that the transfer still succeeds with a
+result included in the original; it does the same for the entry checks. It
+returns a description of each violation found. -/
+
+def monotonicityProbe (cfg : CompilerConfig) (f : RTL.function) (tf : LTL.function)
+    (env : regenv) : List String := Id.run do
+  let bsh := pair_codes f tf
+  let some an := analyze cfg f env bsh | return ["analysis returned none"]
+  let mut problems : List String := []
+  for (pc, sh) in PTree.elements bsh do
+    match PMap.get pc an with
+    | OK e =>
+        match transfer_aux cfg f env sh e with
+        | some r =>
+            for q in EqSet.elements e.eqs1 do
+              match transfer_aux cfg f env sh (remove_equation q e) with
+              | none =>
+                  problems := s!"node {posToNat pc}: transfer fails after dropping an equation" :: problems
+              | some r' =>
+                  unless EqSet.subset r'.eqs1 r.eqs1 do
+                    problems := s!"node {posToNat pc}: transfer grows after dropping an equation" :: problems
+        | none => pure ()
+    | Error _ => pure ()
+  match transfer cfg f env bsh f.fn_entrypoint (PMap.get f.fn_entrypoint an) with
+  | OK e1 =>
+      if (check_entrypoints_aux cfg f tf env e1).isSome then
+        for q in EqSet.elements e1.eqs1 do
+          if (check_entrypoints_aux cfg f tf env (remove_equation q e1)).isNone then
+            problems := "entry: checks fail after dropping an equation" :: problems
+  | Error _ => pure ()
+  return problems.reverse
+
 end CompCert4Lean.Backend.AllocationComplete
