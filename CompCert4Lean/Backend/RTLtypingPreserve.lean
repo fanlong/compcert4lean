@@ -1,6 +1,7 @@
 import CompCert4Lean.Backend.RTLtyping
 import CompCert4Lean.Backend.Tailcall
 import CompCert4Lean.Backend.Renumberproof
+import CompCert4Lean.Backend.Unusedglob
 
 /-!
 # Preservation of RTL well-typedness by RTL passes
@@ -246,5 +247,150 @@ theorem renumber_transf_function_wt (cfg : Cfg) (f : function) (env : regenv)
         exact hnew _ e' i hi hps
 
 end Renumber
+
+/-! ## Program-level lifting -/
+
+section Programs
+
+open CompCert4Lean.Common.Errors
+
+/-- Function-level preservation, up to a change of type environment. -/
+def PreservesWT (cfg : Cfg) (tf : function → function) : Prop :=
+  ∀ f env, wt_function cfg f env → ∃ env', wt_function cfg (tf f) env'
+
+def PreservesWTPartial (cfg : Cfg) (tf : function → res function) : Prop :=
+  ∀ f f' env, tf f = OK f' → wt_function cfg f env → ∃ env', wt_function cfg f' env'
+
+theorem wt_fundef_transf (cfg : Cfg) (tf : function → function) (h : PreservesWT cfg tf)
+    (fd : fundef) (hfd : wt_fundef cfg fd) :
+    wt_fundef cfg (CompCert4Lean.Common.AST.transf_fundef tf fd) := by
+  cases hfd with
+  | wt_fundef_external ef => exact wt_fundef_external ef
+  | wt_function_internal f env hwt =>
+      obtain ⟨env', h'⟩ := h f env hwt
+      exact wt_function_internal _ env' h'
+
+theorem wt_program_transform (cfg : Cfg) (tf : function → function) (h : PreservesWT cfg tf)
+    (p : program) (hp : wt_program cfg p) :
+    wt_program cfg (transform_program (CompCert4Lean.Common.AST.transf_fundef tf) p) := by
+  intro i fd hmem
+  obtain ⟨⟨j, gd⟩, hin, heq⟩ := List.mem_map.mp hmem
+  cases gd with
+  | Gfun f0 =>
+      simp only [transform_program_globdef] at heq
+      cases heq
+      exact wt_fundef_transf cfg tf h f0 (hp _ _ hin)
+  | Gvar v => simp [transform_program_globdef] at heq
+
+theorem transf_globdefs_mem {A B V W : Type} (tfun : ident → A → res B)
+    (tvar : ident → V → res W) :
+    ∀ (defs : List (ident × globdef A V)) (defs' : List (ident × globdef B W)),
+      transf_globdefs tfun tvar defs = OK defs' →
+      ∀ i fd', (i, Gfun fd') ∈ defs' → ∃ fd, (i, Gfun fd) ∈ defs ∧ tfun i fd = OK fd'
+  | [], defs', h, i, fd', hm => by
+      simp [transf_globdefs] at h
+      subst h
+      cases hm
+  | (j, .Gfun f) :: rest, defs', h, i, fd', hm => by
+      simp only [transf_globdefs] at h
+      cases hf : tfun j f with
+      | Error _ => simp [hf] at h
+      | OK g =>
+          cases hr : transf_globdefs tfun tvar rest with
+          | Error _ => simp [hf, hr] at h
+          | OK tail =>
+              simp [hf, hr] at h
+              subst h
+              rcases List.mem_cons.mp hm with he | hm
+              · simp only [Prod.mk.injEq, globdef.Gfun.injEq] at he
+                obtain ⟨rfl, rfl⟩ := he
+                exact ⟨f, List.mem_cons_self .., hf⟩
+              · obtain ⟨fd, hin, hfd⟩ := transf_globdefs_mem tfun tvar rest tail hr i fd' hm
+                exact ⟨fd, List.mem_cons_of_mem _ hin, hfd⟩
+  | (j, .Gvar v) :: rest, defs', h, i, fd', hm => by
+      simp only [transf_globdefs] at h
+      cases hv : transf_globvar tvar j v with
+      | Error _ => simp [hv] at h
+      | OK g =>
+          cases hr : transf_globdefs tfun tvar rest with
+          | Error _ => simp [hv, hr] at h
+          | OK tail =>
+              simp [hv, hr] at h
+              subst h
+              rcases List.mem_cons.mp hm with he | hm
+              · simp at he
+              · obtain ⟨fd, hin, hfd⟩ := transf_globdefs_mem tfun tvar rest tail hr i fd' hm
+                exact ⟨fd, List.mem_cons_of_mem _ hin, hfd⟩
+
+theorem wt_program_transform_partial (cfg : Cfg) (tf : function → res function)
+    (h : PreservesWTPartial cfg tf) (p p' : program) (hp : wt_program cfg p)
+    (ht : transform_partial_program (transf_partial_fundef tf) p = OK p') :
+    wt_program cfg p' := by
+  unfold transform_partial_program transform_partial_program2 at ht
+  cases hd : transf_globdefs (fun _ f => transf_partial_fundef tf f)
+      (fun _ v => (OK v : res Unit)) p.prog_defs with
+  | Error _ => simp [hd] at ht
+  | OK defs =>
+      simp [hd] at ht
+      cases ht
+      intro i fd' hm
+      obtain ⟨fd, hin, hfd⟩ := transf_globdefs_mem _ _ _ _ hd i fd' hm
+      have hwt := hp _ _ hin
+      cases hwt with
+      | wt_fundef_external ef =>
+          simp [transf_partial_fundef] at hfd
+          cases hfd
+          exact wt_fundef_external ef
+      | wt_function_internal f env hwt =>
+          simp only [transf_partial_fundef] at hfd
+          cases hf : tf f with
+          | Error _ => simp [hf] at hfd
+          | OK f' =>
+              simp [hf] at hfd
+              cases hfd
+              obtain ⟨env', h'⟩ := h f f' env hf hwt
+              exact wt_function_internal _ env' h'
+
+theorem tailcall_transf_program_wt (cfg : Cfg) (p : program) (hp : wt_program cfg p) :
+    wt_program cfg (Tailcall.transf_program cfg p) :=
+  wt_program_transform cfg _ (fun f env h => ⟨env, tailcall_transf_function_wt cfg f env h⟩) p hp
+
+theorem renumber_transf_program_wt (cfg : Cfg) (p : program) (hp : wt_program cfg p) :
+    wt_program cfg (Renumber.transf_program p) :=
+  wt_program_transform cfg _ (fun f env h => ⟨env, renumber_transf_function_wt cfg f env h⟩) p hp
+
+/-! ## Unusedglob -/
+
+theorem filter_globdefs_mem (used : Unusedglob.IS.t) :
+    ∀ (accu defs : List (ident × globdef fundef Unit)) x,
+      x ∈ Unusedglob.filter_globdefs used accu defs → x ∈ accu ∨ x ∈ defs
+  | accu, [], x, h => Or.inl (by simpa [Unusedglob.filter_globdefs] using h)
+  | accu, (id, gd) :: rest, x, h => by
+      unfold Unusedglob.filter_globdefs at h
+      split at h
+      · rcases filter_globdefs_mem _ _ rest x h with h | h
+        · rcases List.mem_cons.mp h with h | h
+          · exact Or.inr (h ▸ List.mem_cons_self ..)
+          · exact Or.inl h
+        · exact Or.inr (List.mem_cons_of_mem _ h)
+      · rcases filter_globdefs_mem _ _ rest x h with h | h
+        · exact Or.inl h
+        · exact Or.inr (List.mem_cons_of_mem _ h)
+
+theorem unusedglob_transf_program_wt (cfg : Cfg) (p p' : program) (hp : wt_program cfg p)
+    (ht : Unusedglob.transform_program p = OK p') : wt_program cfg p' := by
+  unfold Unusedglob.transform_program at ht
+  dsimp only at ht
+  split at ht
+  · cases ht
+  · split at ht
+    · cases ht
+      intro i fd hm
+      rcases filter_globdefs_mem _ [] _ _ hm with h | h
+      · cases h
+      · exact hp i fd (List.mem_reverse.mp h)
+    · cases ht
+
+end Programs
 
 end CompCert4Lean.Backend.RTLtyping

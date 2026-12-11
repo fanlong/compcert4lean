@@ -47,3 +47,7 @@ import CompCert4Lean.Backend.RTLtypingPreserve
 #print axioms CompCert4Lean.Backend.RTLtyping.type_function_complete
 #print axioms CompCert4Lean.Backend.RTLtyping.tailcall_transf_function_wt
 #print axioms CompCert4Lean.Backend.RTLtyping.renumber_transf_function_wt
+#print axioms CompCert4Lean.Backend.RTLtyping.tailcall_transf_program_wt
+#print axioms CompCert4Lean.Backend.RTLtyping.renumber_transf_program_wt
+#print axioms CompCert4Lean.Backend.RTLtyping.unusedglob_transf_program_wt
+#print axioms CompCert4Lean.Backend.RTLtyping.wt_program_transform_partial
