@@ -1,9 +1,10 @@
 # Allocator completeness: failure-site census
 
 Goal: for every function reaching allocation, `regalloc` succeeds and the
-unchanged `Backend.Allocation` validator accepts its output. No fallback
-allocator. This file tracks every way `allocate` can fail today, and how each
-is to be discharged.
+`Backend.Allocation` validator accepts its output. No fallback allocator. The
+plan, whose section numbers (§) are cited below, is in `COMPLETENESS-PLAN.md`.
+This file tracks every way `allocate` can fail today, and how each is to be
+discharged.
 
 Status values: **open**, **hypothesis** (becomes a theorem premise),
 **proved unreachable**, **removed** (code deleted or made total).
