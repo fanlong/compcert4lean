@@ -83,4 +83,15 @@ theorem getD_setIfInBounds {α : Type} (array : Array α) (position index : Nat)
   · subst h; simp [hposition]
   · simp [h]
 
+theorem flatMap_set_of_eq {α β : Type} (f : α → List β) (l : List α) (i : Nat) (v : α)
+    (hi : i < l.length) (hv : f v = f l[i]) : (l.set i v).flatMap f = l.flatMap f := by
+  induction l generalizing i with
+  | nil => simp at hi
+  | cons x rest ih =>
+      cases i with
+      | zero => simp_all
+      | succ i =>
+          simp only [List.set_cons_succ, List.flatMap_cons]
+          rw [ih i (by simpa using hi) (by simpa using hv)]
+
 end CompCert4Lean.Allocator.Measures
