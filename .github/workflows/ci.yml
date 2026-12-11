@@ -43,6 +43,18 @@ jobs:
           lake env lean tests/prototype/TargetHeader.lean
           lake env lean tests/prototype/CodecDecoding.lean
 
+      - name: Reject admitted declarations in CompCert4Lean
+        shell: bash
+        run: |
+          git ls-files -z -- CompCert4Lean.lean 'CompCert4Lean/*.lean' > "$RUNNER_TEMP/compcert-lean-sources"
+          mapfile -d '' -t sources < "$RUNNER_TEMP/compcert-lean-sources"
+          modules=()
+          for source in "${sources[@]}"; do
+            module="${source%.lean}"
+            modules+=("${module//\//.}")
+          done
+          lake env lean --run tests/prototype/NoSorry.lean "${modules[@]}"
+
       - name: Trust check (only propext, Classical.choice, Quot.sound)
         run: |
           lake env lean tests/prototype/Trust.lean | tee trust.log
