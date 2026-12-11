@@ -568,11 +568,61 @@ def testIndexSetCache : Except String Unit := do
             active := state.active.erase removed
             activeCache := IndexSetCache.erase state.active state.activeCache removed }
 
+def debugInfo (arguments : List (builtin_arg positive)) : RTL.node → RTL.instruction :=
+  .Ibuiltin (.EF_debug (positiveOf 1) (positiveOf 100) (arguments.map fun _ => typ.Tint)) arguments .BR_none
+
+def debugRegister (index : Nat) : builtin_arg positive := .BA (positiveOf index)
+
+/-- Debug annotations whose dead operands are dropped by allocator DCE. The validator matches the
+retained operands greedily against the source operands (`add_equations_debug_args`), so the
+retained list must not let an earlier dead operand capture a later live operand's location. -/
+def debugArgumentCases : List (String × RTL.function) :=
+  let body (arguments : List (builtin_arg positive)) (result : Nat := 2) :=
+    linear (sign []) [] [integer 5 1, integer 7 2, integer 9 3, floating 4, debugInfo arguments,
+      operation .Osub [2, 3] 2, ret result]
+  [ ("debug dead before live", body [debugRegister 1, debugRegister 2]),
+    ("debug live before dead", body [debugRegister 2, debugRegister 1]),
+    ("debug dead between live", body [debugRegister 2, debugRegister 1, debugRegister 3]),
+    ("debug duplicate live", body [debugRegister 2, debugRegister 2]),
+    ("debug dead duplicate before live", body [debugRegister 1, debugRegister 1, debugRegister 2]),
+    ("debug dead float before live", body [debugRegister 4, debugRegister 2]),
+    ("debug constant between", body [debugRegister 1, .BA_int (Lib.Integers.Int.repr (number 3)), debugRegister 2]),
+    ("debug dead addptr before live addptr",
+      body [.BA_addptr (debugRegister 1) (debugRegister 4), .BA_addptr (debugRegister 2) (debugRegister 3)]),
+    ("debug dead before live addptr",
+      body [debugRegister 1, .BA_addptr (debugRegister 2) (debugRegister 3)]),
+    ("debug all dead", body [debugRegister 1, debugRegister 4]),
+    ("debug dead parameter before live",
+      linear (sign [.Xint, .Xint]) [1, 2] [debugInfo [debugRegister 1, debugRegister 2], ret 2]),
+    ("debug dead stack slot before live",
+      linear (sign []) [] ([integer 5 1] ++ pressureBody 20 false ++
+        [debugInfo [debugRegister 1, debugRegister 2, debugRegister 3], operation .Osub [2, 3] 1, ret 1])) ]
+
+def debugArgumentCounts (target : LTL.function) : List Nat :=
+  (PTree.elements target.fn_code).flatMap fun (_, block) =>
+    block.filterMap fun | .Lbuiltin (.EF_debug ..) arguments _ => some arguments.length | _ => none
+
+def testDebugArguments : Except String Unit := do
+  let failures := debugArgumentCases.filterMap fun (name, source) =>
+    match validate name source with
+    | .ok _ => none
+    | .error message => some message
+  unless failures.isEmpty do throw (String.intercalate "; " failures)
+  -- Retained operands: live prefixes and shape-separated operands survive.
+  for (name, expected) in [("debug live before dead", [1]), ("debug dead before live", [0]),
+      ("debug dead between live", [1]), ("debug duplicate live", [2]),
+      ("debug constant between", [2]), ("debug dead before live addptr", [1]), ("debug all dead", [0])] do
+    let some (_, source) := debugArgumentCases.find? (·.1 == name) | throw s!"missing case {name}"
+    let (target, _) ← validate name source
+    require (debugArgumentCounts target == expected)
+      s!"{name}: retained debug operands {debugArgumentCounts target}, expected {expected}"
+
 def tests : Except String (List (String × AllocationStats)) := do
   testIndexSetCache
   testClassification
   testFixedLocationLookup
   testBasic
+  testDebugArguments
   let results ← testPressure
   testCallsAndConstraints
   testBuiltins
