@@ -3,6 +3,7 @@ import CompCert4Lean.Backend.Allocproof
 import CompCert4Lean.Backend.Inliningproof
 import CompCert4Lean.Backend.RTLtypingComplete
 import CompCert4Lean.Backend.RTLtypingPreserve
+import CompCert4Lean.Driver.CompilerTyping
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -51,3 +52,5 @@ import CompCert4Lean.Backend.RTLtypingPreserve
 #print axioms CompCert4Lean.Backend.RTLtyping.renumber_transf_program_wt
 #print axioms CompCert4Lean.Backend.RTLtyping.unusedglob_transf_program_wt
 #print axioms CompCert4Lean.Backend.RTLtyping.wt_program_transform_partial
+#print axioms CompCert4Lean.Driver.CompilerTyping.rtlPrefix_wt
+#print axioms CompCert4Lean.Driver.CompilerTyping.transf_rtl_program_prefix

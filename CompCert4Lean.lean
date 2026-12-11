@@ -112,6 +112,7 @@ import CompCert4Lean.Common.Unityping
 import CompCert4Lean.Common.Values
 import CompCert4Lean.Config
 import CompCert4Lean.Driver.Compiler
+import CompCert4Lean.Driver.CompilerTyping
 import CompCert4Lean.Driver.Compopts
 import CompCert4Lean.Driver.Diagnostics
 import CompCert4Lean.Flocq.Calc.Bracket
