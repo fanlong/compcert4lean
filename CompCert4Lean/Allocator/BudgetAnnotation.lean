@@ -1,5 +1,6 @@
 import CompCert4Lean.Allocator.Allocator
 import CompCert4Lean.Backend.AllocationMonotone
+import CompCert4Lean.Allocator.LivenessSound
 
 /-!
 # Equation budgets read off the allocator
@@ -34,6 +35,8 @@ open CompCert4Lean.Backend.RTLtyping (regenv)
 open CompCert4Lean.Config (CompilerConfig)
 
 structure Trace where
+  initial : XFunction
+  initialLiveness : Liveness
   ranges : RangeState
   parameters : IndexMap
   function : XFunction
@@ -67,9 +70,10 @@ def allocateTrace (cfg : CompilerConfig) (context : AllocationContext) (source :
   let (ranges, parameters, _) ← splitLiveRanges source types
   let initial ← buildXTL cfg source types
   let liveness ← analyzeLiveness initial
+  let initialLiveness := liveness
   let (original, _) := eliminateDeadCode initial liveness
   let (function, liveness, coloring, target) ← roundsTrace cfg context original 40 0 {}
-  return { ranges, parameters, function, liveness, coloring, target }
+  return { initial, initialLiveness, ranges, parameters, function, liveness, coloring, target }
 
 /-- The RTL register key of each live-range root (`SplitRanges`). -/
 def rangeOrigins (t : Trace) : Except String (Array (List Nat)) := do
@@ -294,6 +298,7 @@ def checkAllocation (cfg : CompilerConfig) (context : AllocationContext) (source
   let problems := annotationProblems cfg source t.target types (get before) (get after)
   if problems.isEmpty != annotationOk cfg source t.target types (get before) (get after) then
     throw "annotationProblems and annotationOk disagree"
-  return problems
+  return LivenessSound.livenessProblems t.initial t.initialLiveness ++
+    LivenessSound.livenessProblems t.function t.liveness ++ problems
 
 end CompCert4Lean.Allocator.BudgetAnnotation

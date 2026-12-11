@@ -85,3 +85,7 @@ import CompCert4Lean.Allocator.BudgetAnnotation
 #print axioms CompCert4Lean.Backend.AllocationComplete.budget_of_check_function'
 #print axioms CompCert4Lean.Backend.AllocationComplete.check_function_iff_budget
 #print axioms CompCert4Lean.Allocator.BudgetAnnotation.budget_of_annotation
+#print axioms CompCert4Lean.Allocator.LivenessSound.liveBefore_mono
+#print axioms CompCert4Lean.Allocator.LivenessSound.eliminate_sub
+#print axioms CompCert4Lean.Allocator.LivenessSound.eliminate_nil
+#print axioms CompCert4Lean.Allocator.LivenessSound.postFixpoint_eliminate

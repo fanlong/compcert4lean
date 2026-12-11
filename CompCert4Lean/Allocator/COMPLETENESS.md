@@ -310,6 +310,17 @@ Split-long shapes (`BSmakelong`, `BSlowlong`, `BShighlong`, `BSload2*`,
 A later Asmgen-acceptance predicate is meant to be conjoined with
 `AllocationBudget`, not folded into it.
 
+**§5.3 progress** (`Allocator/LivenessSound.lean`). `liveBefore` is monotone.
+Dead-code elimination never enlarges an instruction's or a block's liveness
+(`eliminate_sub`, `eliminateBlock_sub`; parallel moves need matching arities),
+so a liveness post-fixpoint stays one after elimination
+(`postFixpoint_eliminate`). Only moves, operations, loads and parallel moves
+are ever deleted (`eliminate_nil`). Still open: the worklist in
+`analyzeLiveness` returns a post-fixpoint, `eliminateDeadCode`'s loop is
+`eliminateBlock` on every block, and spilling keeps liveness sound. In the
+meantime `livenessProblems` checks the post-fixpoint property on the initial
+and final rounds in `allocatorTests` and in `--allocator-report`.
+
 **Strictness hazards** (places where the checker demands more than semantic
 correctness):
 - Typed slot overlap in moves. `subst_loc` fails if an equation partially
