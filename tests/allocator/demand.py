@@ -61,6 +61,7 @@ def main():
 def summarize(results):
     worst = {0: {}, 1: {}}
     failures, frontend = [], 0
+    bound_failures, fresh_failures, rounds_checked = [], [], 0
     for result in results:
         if "functions" not in result:
             frontend += 1
@@ -73,6 +74,13 @@ def summarize(results):
             for round_ in rounds:
                 if round_["outcome"].startswith("error") or round_["outcome"] == "fuel":
                     failures.append((result["source"], result["level"], function["identifier"], round_["outcome"]))
+                if round_["classes"]:
+                    rounds_checked += 1
+                    where = (Path(result["source"]).name, result["level"], function["identifier"], round_["round"])
+                    if not round_["classes"][0].get("selectBound", True):
+                        bound_failures.append(where)
+                    if not round_["classes"][0].get("freshUnspillable", True):
+                        fresh_failures.append(where)
                 for class_id, stat in enumerate(round_["classes"]):
                     where = (Path(result["source"]).name, result["level"], function["identifier"])
                     for key in ["pointwise", "maxMergedUnspillable", "unspillableWithSpillableMember", "core"]:
@@ -87,6 +95,8 @@ def summarize(results):
                     if round_["round"] + 1 > rounds_seen:
                         worst[class_id]["rounds"] = (round_["round"] + 1, where, "", stat["capacity"])
     print(json.dumps({"skipped_frontend": frontend, "failures": failures,
+                      "rounds_checked": rounds_checked, "selectBound_failures": bound_failures,
+                      "freshUnspillable_failures": fresh_failures,
                       "integer": worst[0], "float": worst[1]}, indent=1, default=str))
 
 

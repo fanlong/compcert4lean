@@ -52,6 +52,12 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   AsmgenProgram.lean, AsmgenDebugvar.lean and BridgeCompat.lean, the
   specification of what code generation and the bridge need from allocated
   code and its proofs, are independently written and MIT.
+  IndexSetCache.lean, Demand.lean, ColorabilityProof.lean, the allocator
+  README, COMPLETENESS.md and COMPLETENESS-PLAN.md are MIT; the short round
+  loop in Demand.lean that replays the allocator's spill rounds follows the
+  allocator's terms. Backend/KildallWF.lean, a fuel-free iteration of the
+  solver step with its termination proofs, is independently written and MIT;
+  the solver it iterates keeps the INRIA terms.
 
 * CompCert 3.17, choice of LGPL-2.1-or-later or the INRIA agreement. This
   covers translations of upstream common/ and lib/, Backend/Cminor.lean,

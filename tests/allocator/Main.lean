@@ -3,6 +3,7 @@ import CompCert4Lean.Backend.AllocationComplete
 import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.AsmgenReady
 import CompCert4Lean.Allocator.BridgeCompat
+import CompCert4Lean.Allocator.Demand
 
 namespace AllocatorTests
 
@@ -149,6 +150,13 @@ def validate (name : String) (source : RTL.function) (context : AllocationContex
           | .error message => throw (name ++ ": budget annotation: " ++ message)
           | .ok [] => pure ()
           | .ok (problem :: _) => throw (name ++ ": budget annotation: " ++ problem)
+      -- The colorability bounds (`Colorability.selectBound`, fresh temporaries unspillable) hold
+      -- on every allocation round.
+      let rounds ← (Demand.measure Prototype.cfg context source).mapError (name ++ ": demand: " ++ ·)
+      for round in rounds do
+        for stat in round.classes do
+          require stat.selectBound s!"{name}: select bound fails in round {round.round}"
+          require stat.freshUnspillable s!"{name}: spill temporary not unspillable in round {round.round}"
   | .Error errors => throw (name ++ ": validator: " ++ Prototype.errorText errors)
   checkAsmgenReady name target
   return (target, stats)

@@ -1,4 +1,5 @@
 import CompCert4Lean.Allocator.Allocator
+import CompCert4Lean.Allocator.ColorabilityProof
 
 /-! Diagnostic only: measures unspillable register demand per allocation round.
 It replays `allocationRounds` without changing allocation decisions. -/
@@ -24,6 +25,10 @@ structure ClassStat where
   unspillableWithSpillableMember : Nat := 0
   /-- size of the `capacity`-core of the unspillable/precolored subgraph -/
   core : Nat := 0
+  /-- `Colorability.selectBound` holds for the state handed to `assignColors` (all classes) -/
+  selectBound : Bool := true
+  /-- every spill/reload temporary in the graph has an unspillable range representative -/
+  freshUnspillable : Bool := true
   deriving Inhabited
 
 structure RoundStat where
@@ -184,9 +189,14 @@ def roundStats (configuration : Config.CompilerConfig) (context : AllocationCont
   let mut stats := capacities.map fun capacity => ({ capacity } : ClassStat)
   stats := pointwise function liveness graph stats round
   stats := selectSlack context function state original stats round
+  let selectOk := Colorability.selectBound context function state
+  let fresh := (List.range' original (function.variables.size - original)).all fun index =>
+    !state.graph.present.contains index ||
+      (state.graph.costs[rangeRoot state.parents index]?.getD {}).unspillable
   for classId in [0, 1] do
     let size := core function state classId (capacities[classId]?.getD 0)
-    stats := bump stats classId fun stat => { stat with core := size }
+    stats := bump stats classId fun stat =>
+      { stat with core := size, selectBound := selectOk, freshUnspillable := fresh }
   return stats
 
 def rounds (configuration : Config.CompilerConfig) (context : AllocationContext)
@@ -232,7 +242,8 @@ def classJson (stat : ClassStat) : Lean.Json :=
     ("minSlackAt", .str stat.minSlackAt),
     ("maxMergedUnspillable", Lean.toJson stat.maxMergedUnspillable),
     ("unspillableWithSpillableMember", Lean.toJson stat.unspillableWithSpillableMember),
-    ("core", Lean.toJson stat.core)]
+    ("core", Lean.toJson stat.core), ("selectBound", Lean.toJson stat.selectBound),
+    ("freshUnspillable", Lean.toJson stat.freshUnspillable)]
 
 def roundJson (stat : RoundStat) : Lean.Json :=
   .mkObj [("round", Lean.toJson stat.round), ("outcome", .str stat.outcome),
