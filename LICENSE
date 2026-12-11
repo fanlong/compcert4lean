@@ -30,7 +30,8 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   terms.
   Backend/RTLtypingPreserve.lean, proofs that RTL passes preserve
   well-typedness (no upstream counterpart), is independently written and MIT,
-  as is Backend/RTLtypingDeadcode.lean, the same proof for Deadcode.
+  as are Backend/RTLtypingDeadcode.lean (the same proof for Deadcode) and
+  Backend/RTLtypingConstprop.lean (call-site facts about Constprop).
 
 * CompCert 3.17, choice of LGPL-2.1-or-later or the INRIA agreement. This
   covers translations of upstream common/ and lib/, Backend/Cminor.lean,
