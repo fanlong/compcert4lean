@@ -22,10 +22,11 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   allocator's terms. Backend/KildallWF.lean, a
   fuel-free iteration of the solver step with its termination proofs, is
   independently written and MIT; the solver it iterates keeps the INRIA terms.
-  Backend/RTLtypingPreserve.lean and Backend/CSEtyping.lean, proofs that RTL
-  passes preserve well-typedness (no upstream counterpart), and Driver/CompilerTyping.lean,
-  which composes those proofs along the RTL pipeline, are independently
-  written and MIT; the pipeline prefix restated there follows Compiler.lean's
+  Backend/RTLtypingPreserve.lean, Backend/CSEtyping.lean and
+  Backend/RTLruntimeCalls.lean, proofs that RTL passes preserve
+  well-typedness and runtime-call agreement (no upstream counterpart), and
+  Driver/CompilerTyping.lean, which composes those proofs along the RTL
+  pipeline, are independently written and MIT; the pipeline prefix restated there follows Compiler.lean's
   terms.
 
 * CompCert 3.17, choice of LGPL-2.1-or-later or the INRIA agreement. This

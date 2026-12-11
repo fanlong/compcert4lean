@@ -1,5 +1,6 @@
 import CompCert4Lean.Driver.Compiler
 import CompCert4Lean.Backend.RTLtypingPreserve
+import CompCert4Lean.Backend.RTLruntimeCalls
 
 /-!
 # Well-typedness of the RTL program reaching register allocation
@@ -35,49 +36,49 @@ private def ofString (s : String) : RocqString :=
 
 /-! ## Driver combinators preserve well-typedness -/
 
-private theorem total_wt {cfg : CompilerConfig} {g : RTL.program → RTL.program}
-    (hg : ∀ p, wt_program cfg p → wt_program cfg (g p)) :
+private theorem total_wt {P Q : RTL.program → Prop} {g : RTL.program → RTL.program}
+    (hg : ∀ p, P p → Q (g p)) :
     ∀ (x : Res RTL.program),
-      (∀ p, x = .OK p → wt_program cfg p) →
-      ∀ q, apply_total _ _ x g = .OK q → wt_program cfg q
+      (∀ p, x = .OK p → P p) →
+      ∀ q, apply_total _ _ x g = .OK q → Q q
   | .Error _, _, _, h => by cases h
   | .OK p, hx, q, h => by
       simp only [apply_total] at h
       cases h
       exact hg p (hx p rfl)
 
-private theorem partial_wt {cfg : CompilerConfig} {g : RTL.program → Res RTL.program}
-    (hg : ∀ p p', g p = .OK p' → wt_program cfg p → wt_program cfg p') :
+private theorem partial_wt {P Q : RTL.program → Prop} {g : RTL.program → Res RTL.program}
+    (hg : ∀ p p', g p = .OK p' → P p → Q p') :
     ∀ (x : Res RTL.program),
-      (∀ p, x = .OK p → wt_program cfg p) →
-      ∀ q, apply_partial _ _ x g = .OK q → wt_program cfg q
+      (∀ p, x = .OK p → P p) →
+      ∀ q, apply_partial _ _ x g = .OK q → Q q
   | .Error _, _, _, h => by cases h
   | .OK p, hx, q, h => by
       simp only [apply_partial] at h
       exact hg p q h (hx p rfl)
 
-private theorem total_if_wt {cfg : CompilerConfig} (flag : Unit → Bool)
-    {g : RTL.program → RTL.program} (hg : ∀ p, wt_program cfg p → wt_program cfg (g p)) :
-    ∀ p, wt_program cfg p → wt_program cfg (total_if flag g p) := by
+private theorem total_if_wt {P : RTL.program → Prop} (flag : Unit → Bool)
+    {g : RTL.program → RTL.program} (hg : ∀ p, P p → P (g p)) :
+    ∀ p, P p → P (total_if flag g p) := by
   intro p hp
   unfold total_if
   split
   · exact hg p hp
   · exact hp
 
-private theorem partial_if_wt {cfg : CompilerConfig} (flag : Unit → Bool)
+private theorem partial_if_wt {P Q : RTL.program → Prop} (flag : Unit → Bool)
     {g : RTL.program → Res RTL.program}
-    (hg : ∀ p p', g p = .OK p' → wt_program cfg p → wt_program cfg p') :
-    ∀ p p', partial_if flag g p = .OK p' → wt_program cfg p → wt_program cfg p' := by
+    (hg : ∀ p p', g p = .OK p' → P p → Q p') (hPQ : ∀ p, P p → Q p) :
+    ∀ p p', partial_if flag g p = .OK p' → P p → Q p' := by
   intro p p' h hp
   unfold partial_if at h
   split at h
   · exact hg p p' h hp
   · cases h
-    exact hp
+    exact hPQ p hp
 
-private theorem print_wt {cfg : CompilerConfig} (printer : RTL.program → Unit) :
-    ∀ p, wt_program cfg p → wt_program cfg (print printer p) := fun _ h => h
+private theorem print_wt {P : RTL.program → Prop} (printer : RTL.program → Unit) :
+    ∀ p, P p → P (print printer p) := fun _ h => h
 
 section
 
@@ -189,9 +190,9 @@ theorem rtlPrefix_wt (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig
   refine total_wt (print_wt _) _ ?_ q h
   refine partial_wt (fun p p' h hp => unusedglob_transf_program_wt cfg p p' hp h) _ ?_
   refine total_wt (print_wt _) _ ?_
-  refine partial_wt (partial_if_wt _ hdc) _ ?_
+  refine partial_wt (partial_if_wt _ hdc (fun _ h => h)) _ ?_
   refine total_wt (print_wt _) _ ?_
-  refine partial_wt (partial_if_wt _ hcse) _ ?_
+  refine partial_wt (partial_if_wt _ hcse (fun _ h => h)) _ ?_
   refine total_wt (print_wt _) _ ?_
   refine total_wt (total_if_wt _ (renumber_transf_program_wt cfg)) _ ?_
   refine total_wt (print_wt _) _ ?_
@@ -206,6 +207,63 @@ theorem rtlPrefix_wt (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig
   intro p hp
   cases hp
   exact hf
+
+/-! ## Discharging CSE with runtime-call agreement -/
+
+open CompCert4Lean.Backend.RuntimeCalls (RuntimeCallsAgree)
+
+def InliningPreservesAgree (inlineCfg : Inlining.InliningConfig) : Prop :=
+  ∀ p p', Inlining.transf_program inlineCfg p = .OK p' →
+    RuntimeCallsAgree p → RuntimeCallsAgree p'
+
+def ConstpropPreservesAgree (cfg : CompilerConfig) : Prop :=
+  ∀ p, RuntimeCallsAgree p →
+    RuntimeCallsAgree (Constprop.transf_program
+      (binary64_certificate := binary64_certificate)
+      (binary32_certificate := binary32_certificate) cfg p)
+
+/-- As `rtlPrefix_wt`, with CSE discharged: the input's runtime calls agree
+with their declarations, and Inlining and Constprop preserve that. -/
+theorem rtlPrefix_wt_of_agree (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig)
+    (hinl : InliningPreservesWT cfg inlineCfg)
+    (hcp : ConstpropPreservesWT (binary64_certificate := binary64_certificate)
+      (binary32_certificate := binary32_certificate) cfg)
+    (hdc : DeadcodePreservesWT (binary64_certificate := binary64_certificate)
+      (binary32_certificate := binary32_certificate) cfg)
+    (hinlA : InliningPreservesAgree inlineCfg)
+    (hcpA : ConstpropPreservesAgree (binary64_certificate := binary64_certificate)
+      (binary32_certificate := binary32_certificate) cfg)
+    (f q : RTL.program) (hf : wt_program cfg f) (hfa : RuntimeCallsAgree f)
+    (h : rtlPrefix cfg inlineCfg f = .OK q) : wt_program cfg q := by
+  let P : RTL.program → Prop := fun p => wt_program cfg p ∧ RuntimeCallsAgree p
+  unfold rtlPrefix at h
+  refine total_wt (print_wt _) _ ?_ q h
+  refine partial_wt (fun p p' h hp => unusedglob_transf_program_wt cfg p p' hp h) _ ?_
+  refine total_wt (print_wt _) _ ?_
+  refine partial_wt (partial_if_wt _ hdc (fun _ h => h)) _ ?_
+  refine total_wt (print_wt _) _ ?_
+  refine partial_wt (Q := wt_program cfg) (P := P)
+    (partial_if_wt _
+      (fun p p' h hp => CSEtyping.transf_program_wt cfg p p'
+        (RuntimeCalls.cse_premise p hp.2) h hp.1)
+      (fun _ h => h.1)) _ ?_
+  refine total_wt (print_wt _) _ ?_
+  refine total_wt (total_if_wt _ (P := P) (fun p hp =>
+    ⟨renumber_transf_program_wt cfg p hp.1, RuntimeCalls.renumber_agree p hp.2⟩)) _ ?_
+  refine total_wt (print_wt _) _ ?_
+  refine total_wt (total_if_wt _ (P := P) (fun p hp => ⟨hcp p hp.1, hcpA p hp.2⟩)) _ ?_
+  refine total_wt (print_wt _) _ ?_
+  refine total_wt (P := P) (fun p hp =>
+    ⟨renumber_transf_program_wt cfg p hp.1, RuntimeCalls.renumber_agree p hp.2⟩) _ ?_
+  refine total_wt (print_wt _) _ ?_
+  refine partial_wt (P := P) (fun p p' h hp => ⟨hinl p p' h hp.1, hinlA p p' h hp.2⟩) _ ?_
+  refine total_wt (print_wt _) _ ?_
+  refine total_wt (total_if_wt _ (P := P) (fun p hp =>
+    ⟨tailcall_transf_program_wt cfg p hp.1, RuntimeCalls.tailcall_agree cfg p hp.2⟩)) _ ?_
+  refine total_wt (print_wt _) _ ?_
+  intro p hp
+  cases hp
+  exact ⟨hf, hfa⟩
 
 end
 
