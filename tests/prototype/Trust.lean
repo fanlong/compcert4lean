@@ -8,6 +8,7 @@ import CompCert4Lean.Backend.RTLruntimeCalls
 import CompCert4Lean.Driver.CompilerTyping
 import CompCert4Lean.Backend.RTLtypingDeadcode
 import CompCert4Lean.Backend.RTLtypingConstprop
+import CompCert4Lean.Backend.AllocationComplete
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -71,3 +72,9 @@ import CompCert4Lean.Backend.RTLtypingConstprop
 #print axioms CompCert4Lean.Backend.RTLtyping.constprop_transf_ros_inr
 #print axioms CompCert4Lean.Backend.RTLtyping.constprop_call_origin
 #print axioms CompCert4Lean.Backend.RTLtyping.constprop_transf_instr_tailcall
+#print axioms CompCert4Lean.Backend.KildallWF.Indexed.backward_invariant
+#print axioms CompCert4Lean.Backend.AllocationComplete.check_function_of_budget
+#print axioms CompCert4Lean.Backend.AllocationComplete.budget_of_check_function
+#print axioms CompCert4Lean.Backend.AllocationComplete.shapeObligation_sound
+#print axioms CompCert4Lean.Backend.AllocationComplete.AllocationBudget.ofObligations
+#print axioms CompCert4Lean.Backend.AllocationComplete.monotonicityProbe
