@@ -39,6 +39,7 @@ import CompCert4Lean.Backend.Inlining
 import CompCert4Lean.Backend.Inliningproof
 import CompCert4Lean.Backend.Inliningspec
 import CompCert4Lean.Backend.Kildall
+import CompCert4Lean.Backend.KildallWF
 import CompCert4Lean.Backend.LTL
 import CompCert4Lean.Backend.Linear
 import CompCert4Lean.Backend.Linearize

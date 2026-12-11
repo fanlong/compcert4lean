@@ -1,4 +1,5 @@
 import CompCert4Lean.Prototype.Main
+import CompCert4Lean.Backend.Allocproof
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -17,3 +18,6 @@ import CompCert4Lean.Prototype.Main
 #print axioms CompCert4Lean.Flocq.IEEE754.Binary.binary32_normalize_certificate_proof
 #print axioms CompCert4Lean.Lib.IEEE754_extra.binary64_exact_inverse_certificate_proof
 #print axioms CompCert4Lean.Lib.IEEE754_extra.binary32_exact_inverse_certificate_proof
+#print axioms CompCert4Lean.Backend.Allocation.analyze_isSome
+#print axioms CompCert4Lean.Backend.KildallWF.Backward.fixpoint_allnodes_solution
+#print axioms CompCert4Lean.Backend.Allocproof.analyze_successors
