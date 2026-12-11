@@ -56,6 +56,7 @@ import CompCert4Lean.Backend.RTLgenspec
 import CompCert4Lean.Backend.RTLtyping
 import CompCert4Lean.Backend.RTLtypingComplete
 import CompCert4Lean.Backend.RTLtypingPreserve
+import CompCert4Lean.Backend.CSEtyping
 import CompCert4Lean.Backend.Registers
 import CompCert4Lean.Backend.Renumber
 import CompCert4Lean.Backend.Renumberproof

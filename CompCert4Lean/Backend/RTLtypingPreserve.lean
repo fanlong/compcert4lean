@@ -351,6 +351,40 @@ theorem wt_program_transform_partial (cfg : Cfg) (tf : function → res function
               obtain ⟨env', h'⟩ := h f f' env hf hwt
               exact wt_function_internal _ env' h'
 
+/-- As `wt_program_transform_partial`, for function transformations whose
+preservation proof needs the function to come from the program. -/
+theorem wt_program_transform_partial_mem (cfg : Cfg) (tf : function → res function)
+    (p p' : program)
+    (h : ∀ i f f' env, (i, Gfun (Internal f)) ∈ p.prog_defs → tf f = OK f' →
+      wt_function cfg f env → ∃ env', wt_function cfg f' env')
+    (hp : wt_program cfg p)
+    (ht : transform_partial_program (transf_partial_fundef tf) p = OK p') :
+    wt_program cfg p' := by
+  unfold transform_partial_program transform_partial_program2 at ht
+  cases hd : transf_globdefs (fun _ f => transf_partial_fundef tf f)
+      (fun _ v => (OK v : res Unit)) p.prog_defs with
+  | Error _ => simp [hd] at ht
+  | OK defs =>
+      simp [hd] at ht
+      cases ht
+      intro i fd' hm
+      obtain ⟨fd, hin, hfd⟩ := transf_globdefs_mem _ _ _ _ hd i fd' hm
+      have hwt := hp _ _ hin
+      cases hwt with
+      | wt_fundef_external ef =>
+          simp [transf_partial_fundef] at hfd
+          cases hfd
+          exact wt_fundef_external ef
+      | wt_function_internal f env hwt =>
+          simp only [transf_partial_fundef] at hfd
+          cases hf : tf f with
+          | Error _ => simp [hf] at hfd
+          | OK f' =>
+              simp [hf] at hfd
+              cases hfd
+              obtain ⟨env', h'⟩ := h i f f' env hin hf hwt
+              exact wt_function_internal _ env' h'
+
 theorem tailcall_transf_program_wt (cfg : Cfg) (p : program) (hp : wt_program cfg p) :
     wt_program cfg (Tailcall.transf_program cfg p) :=
   wt_program_transform cfg _ (fun f env h => ⟨env, tailcall_transf_function_wt cfg f env h⟩) p hp
