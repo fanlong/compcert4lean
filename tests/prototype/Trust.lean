@@ -1,4 +1,5 @@
 import CompCert4Lean.Prototype.Main
+import CompCert4Lean.Allocator.AsmgenReady
 import CompCert4Lean.Backend.Allocproof
 import CompCert4Lean.Backend.Inliningproof
 import CompCert4Lean.Backend.RTLtypingComplete
@@ -89,3 +90,6 @@ import CompCert4Lean.Allocator.BudgetAnnotation
 #print axioms CompCert4Lean.Allocator.LivenessSound.eliminate_sub
 #print axioms CompCert4Lean.Allocator.LivenessSound.eliminate_nil
 #print axioms CompCert4Lean.Allocator.LivenessSound.postFixpoint_eliminate
+#print axioms CompCert4Lean.Allocator.AsmgenReady.transl_op_ok
+#print axioms CompCert4Lean.Allocator.AsmgenReady.transf_function_ok
+#print axioms CompCert4Lean.Allocator.AsmgenReady.stacking_ok
