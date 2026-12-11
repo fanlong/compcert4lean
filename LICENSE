@@ -43,6 +43,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   Allocator/AsmgenReady.lean, the specification of what Asmgen needs from
   allocated code and its proofs, is independently written and MIT.
   Allocator/AsmgenReady.lean and Allocator/AsmgenPipeline.lean, the
+  Allocator/AsmgenReady.lean, AsmgenPipeline.lean and AsmgenSupport.lean, the
   specification of what Asmgen needs from allocated code and its proofs, are
   independently written and MIT.
 

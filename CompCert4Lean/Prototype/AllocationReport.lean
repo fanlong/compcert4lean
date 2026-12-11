@@ -3,6 +3,7 @@ import CompCert4Lean.Allocator.Demand
 import CompCert4Lean.Backend.AllocationComplete
 import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.AsmgenReady
+import CompCert4Lean.Allocator.AsmgenSupport
 
 namespace CompCert4Lean.Prototype
 
@@ -60,6 +61,7 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
         | .ok problems => problems
         | .error message => [message]
       let ready := Allocator.AsmgenReady.AsmgenReady configuration target
+      let supported := Allocator.AsmgenReady.RTLSupported function
       let unready := match Allocator.AsmgenReady.firstUnready configuration target with
         | some (pc, _) => toJson (Allocator.regKey pc)
         | none => Json.null
@@ -84,7 +86,7 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
         ("rounds", toJson stats.rounds), ("reloadsReused", toJson stats.reloadsReused),
         ("coalesced", toJson stats.coalesced), ("movesRemoved", toJson stats.movesRemoved),
         ("monotonicityProblems", toJson probe), ("budgetProblems", toJson budget),
-        ("asmgenReady", toJson ready), ("firstUnready", unready), ("downstream", downstream)])
+        ("asmgenReady", toJson ready), ("rtlSupported", toJson supported), ("firstUnready", unready), ("downstream", downstream)])
   return .arr reports
 
 end CompCert4Lean.Prototype
