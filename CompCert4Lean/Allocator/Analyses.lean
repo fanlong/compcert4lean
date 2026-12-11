@@ -71,6 +71,32 @@ def analyzeLiveness (function : XFunction) : Except String Liveness :=
     indices (setOfList indices)
     { before := Array.replicate function.blocks.size {}, after := Array.replicate function.blocks.size {} }
 
+/-- Over-approximates when the validator's `add_equations_builtin_arg` can match a source
+operand of the first shape against an emitted operand of the second shape. -/
+def debugShapesMayMatch : builtin_arg Nat → builtin_arg Nat → Bool
+  | .BA _, .BA _ | .BA _, .BA_splitlong .. => true
+  | .BA_int _, .BA_int _ | .BA_long _, .BA_long _ => true
+  | .BA_float _, .BA_float _ | .BA_single _, .BA_single _ => true
+  | .BA_loadstack .., .BA_loadstack .. | .BA_addrstack _, .BA_addrstack _ => true
+  | .BA_loadglobal .., .BA_loadglobal .. | .BA_addrglobal .., .BA_addrglobal .. => true
+  | .BA_splitlong .., .BA_splitlong .. | .BA_addptr .., .BA_addptr .. => true
+  | _, _ => false
+
+/-- Selects the debug operands to retain. The validator (`add_equations_debug_args`) matches
+each retained operand against the earliest not-yet-passed source operand whose shape fits, so a
+dropped operand must not fit the next retained one; otherwise the retained location would be
+attributed to the dropped register. Live operands that would be misattributed are dropped too,
+which only loses debug precision. -/
+def keepDebugArguments (keep : builtin_arg Nat → Bool) (arguments : List (builtin_arg Nat)) :
+    List (builtin_arg Nat) :=
+  let rec go (dropped : List (builtin_arg Nat)) : List (builtin_arg Nat) → List (builtin_arg Nat)
+    | [] => []
+    | argument :: rest =>
+        if keep argument && dropped.all (fun previous => !debugShapesMayMatch previous argument) then
+          argument :: go [] rest
+        else go (argument :: dropped) rest
+  go [] arguments
+
 def eliminateInstruction (function : XFunction) (instruction : XInstruction)
     (after : IndexSet) : List XInstruction :=
   match instruction with
@@ -88,7 +114,8 @@ def eliminateInstruction (function : XFunction) (instruction : XInstruction)
   | .builtin (.EF_debug kind text types) arguments result =>
       let across := setRemove (params_of_builtin_res result) after
       [.builtin (.EF_debug kind text types)
-        (arguments.filter fun argument => (params_of_builtin_arg argument).all across.contains) result]
+        (keepDebugArguments (fun argument => (params_of_builtin_arg argument).all across.contains)
+          arguments) result]
   | _ => [instruction]
 
 def eliminateDeadCode (function : XFunction) (liveness : Liveness) : XFunction × Nat := Id.run do

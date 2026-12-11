@@ -5,7 +5,7 @@ import argparse
 from pathlib import Path
 import sys
 
-from prototype import CompileError, REPO, compile_source
+from prototype import COMPCERT_ROOT, CompileError, REPO, compile_source
 
 
 class PreprocessorOption(argparse.Action):
@@ -51,7 +51,7 @@ def parse_args(argv=None):
     for option in ["all", "none", *LANGUAGE_OPTIONS,
                    *("no-" + name for name in LANGUAGE_OPTIONS)]:
         parser.add_argument("-f" + option, dest="language", action="append_const", const="-f" + option)
-    parser.add_argument("--compcert-root", type=Path, default=REPO.parent / "CompCert")
+    parser.add_argument("--compcert-root", type=Path, default=COMPCERT_ROOT)
     parser.add_argument("--keep-temps", action="store_true")
     parser.add_argument("--compile-timeout", type=float, default=300)
     parser.add_argument("--link-timeout", type=float, default=300)

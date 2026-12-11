@@ -201,6 +201,9 @@ def spillInstruction (spilled : IndexSet) (maxAge : Nat) (instruction : XInstruc
       let (result, after) ← saveBuiltin spilled result
       emitSpill (.builtin external arguments result)
       after.forM emitSpill
+      -- No reload temporary stays live across inline assembly; `inlineAsmDemand` relies on this.
+      if let .EF_inline_asm .. := external then
+        modify fun state => { state with equations := [] }
   | .cond condition arguments ifTrue ifFalse =>
       let arguments ← arguments.mapM (reloadValue spilled)
       emitSpill (.cond condition arguments ifTrue ifFalse)

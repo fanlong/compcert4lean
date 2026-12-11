@@ -10,13 +10,13 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from compile_c import parse_args
-from prototype import BUILD, LEAN, REPO, Bridge, CompileError, compile_source, execute, prepare, reference_flags
+from prototype import BUILD, COMPCERT_ROOT, LEAN, REPO, Bridge, CompileError, compile_source, execute, prepare, reference_flags
 
 
 class OptimizationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = REPO.parent / "CompCert"
+        cls.root = COMPCERT_ROOT
         prepare(cls.root)
         cls.folder = Path(tempfile.mkdtemp(prefix="optimization-", dir=BUILD))
         print(f"Artifacts: {cls.folder}", flush=True)

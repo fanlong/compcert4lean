@@ -1,4 +1,5 @@
 import CompCert4Lean.Prototype.Services
+import CompCert4Lean.Allocator.Demand
 
 namespace CompCert4Lean.Prototype
 
@@ -8,9 +9,8 @@ def reportResult {α : Type} : Common.Errors.res α → Except String α
   | .OK value => .ok value
   | .Error errors => .error (errorText errors)
 
-def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlining.InliningConfig)
-    (context : Allocator.AllocationContext)
-    (source : Csyntax.program) (fresh : SimplExpr.FreshIdentContext) : Except String Json := do
+def reportRTL (configuration : Config.CompilerConfig) (inlining : Inlining.InliningConfig)
+    (source : Csyntax.program) (fresh : SimplExpr.FreshIdentContext) : Except String RTL.program := do
   let options := configuration.options
   let clight ← reportResult (SimplExpr.transl_program fresh source)
   let clight ← reportResult (SimplLocals.transf_program configuration clight)
@@ -25,7 +25,27 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
     Renumber.transf_program (Constprop.transf_program configuration rtl) else rtl
   let rtl ← reportResult (if options.optimCSE then CSE.transf_program configuration rtl else .OK rtl)
   let rtl ← reportResult (if options.optimRedundancy then Deadcode.transf_program configuration rtl else .OK rtl)
-  let rtl ← reportResult (Unusedglob.transform_program rtl)
+  reportResult (Unusedglob.transform_program rtl)
+
+/-- Diagnostic: per-function, per-round unspillable register demand (no allocation change). -/
+def demandReport (configuration : Config.CompilerConfig) (inlining : Inlining.InliningConfig)
+    (context : Allocator.AllocationContext)
+    (source : Csyntax.program) (fresh : SimplExpr.FreshIdentContext) : Except String Json := do
+  let rtl ← reportRTL configuration inlining source fresh
+  let mut reports := #[]
+  for (identifier, definition) in rtl.prog_defs do
+    if let .Gfun (.Internal function) := definition then
+      let rounds := match Allocator.Demand.measure configuration context function with
+        | .ok rounds => .arr (rounds.map Allocator.Demand.roundJson)
+        | .error message => .str message
+      reports := reports.push (.mkObj [
+        ("identifier", toJson (Allocator.regKey identifier)), ("rounds", rounds)])
+  return .arr reports
+
+def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlining.InliningConfig)
+    (context : Allocator.AllocationContext)
+    (source : Csyntax.program) (fresh : SimplExpr.FreshIdentContext) : Except String Json := do
+  let rtl ← reportRTL configuration inlining source fresh
   let mut reports := #[]
   for (identifier, definition) in rtl.prog_defs do
     if let .Gfun (.Internal function) := definition then
