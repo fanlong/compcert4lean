@@ -474,4 +474,210 @@ def nodeSetBackwardSize : NodeSetSize NodeSetBackward where
         cases hpick
         exact HeapSize.nodes_deleteMin s.1 _ hmin
 
+/-! ## Node-indexed invariants
+
+`fixpoint_allnodes_invariant` uses one predicate for every node. To compare
+the result with a per-node annotation (for example an upper bound on the
+equations a backward analysis may require at each node) the predicate must
+depend on the node. -/
+
+namespace Indexed
+
+/-- Every stored value at node `n` satisfies `Q n`. -/
+def ValuesSat {LAT : SemiLattice} {NS : NodeSetOps} (Q : positive → LAT.t → Prop)
+    (s : state LAT NS) : Prop :=
+  ∀ n v, PTree.get n s.aval = some v → Q n v
+
+theorem abstr_value_sat {LAT : SemiLattice} {NS : NodeSetOps}
+    (Q : positive → LAT.t → Prop) (hbot : ∀ n, Q n LAT.bot)
+    (s : state LAT NS) (hs : ValuesSat Q s) (n : positive) :
+    Q n (abstr_value n s) := by
+  unfold abstr_value
+  cases h : PTree.get n s.aval with
+  | none => exact hbot n
+  | some v => exact hs n v h
+
+theorem propagate_succ_sat {LAT : SemiLattice} {NS : NodeSetOps}
+    (Q : positive → LAT.t → Prop)
+    (hlub : ∀ n x y, Q n x → Q n y → Q n (LAT.lub x y))
+    (s : state LAT NS) (out : LAT.t) (n : positive) (hout : Q n out)
+    (hs : ValuesSat Q s) : ValuesSat Q (propagate_succ s out n) := by
+  unfold propagate_succ
+  cases hget : PTree.get n s.aval with
+  | none =>
+      intro k v hk
+      simp only [getSet] at hk
+      by_cases hkn : k = n
+      · simp [hkn] at hk; subst hk; subst hkn; exact hout
+      · simp [hkn] at hk; exact hs k v hk
+  | some old =>
+      simp only
+      split
+      · exact hs
+      · intro k v hk
+        simp only [getSet] at hk
+        by_cases hkn : k = n
+        · simp [hkn] at hk; subst hk; subst hkn
+          exact hlub _ _ _ (hs _ old hget) hout
+        · simp [hkn] at hk; exact hs k v hk
+
+theorem propagate_succ_list_sat {LAT : SemiLattice} {NS : NodeSetOps}
+    (Q : positive → LAT.t → Prop)
+    (hlub : ∀ n x y, Q n x → Q n y → Q n (LAT.lub x y)) (out : LAT.t) :
+    ∀ (l : List positive), (∀ n ∈ l, Q n out) → ∀ (s : state LAT NS),
+      ValuesSat Q s → ValuesSat Q (propagate_succ_list s out l) := by
+  intro l
+  induction l with
+  | nil => intro _ s hs; exact hs
+  | cons n rem ih =>
+      intro hout s hs
+      exact ih (fun m hm => hout m (List.mem_cons_of_mem _ hm)) _
+        (propagate_succ_sat Q hlub s out n (hout n (List.mem_cons_self ..)) hs)
+
+theorem step_sat {A : Type} {LAT : SemiLattice} {NS : NodeSetOps}
+    (code : PTreeT A) (successors : A → List positive)
+    (transf : positive → LAT.t → LAT.t) (Q : positive → LAT.t → Prop)
+    (hbot : ∀ n, Q n LAT.bot) (hlub : ∀ n x y, Q n x → Q n y → Q n (LAT.lub x y))
+    (htransf : ∀ pc instr n x, PTree.get pc code = some instr →
+      n ∈ successors instr → Q pc x → Q n (transf pc x))
+    (s s' : state LAT NS) (hstep : step code successors transf s = Sum.inr s')
+    (hs : ValuesSat Q s) : ValuesSat Q s' := by
+  unfold step at hstep
+  cases hpick : NS.pick s.worklist with
+  | none => simp [hpick] at hstep
+  | some pair =>
+      obtain ⟨pc, rem⟩ := pair
+      cases hcode : PTree.get pc code with
+      | none =>
+          simp only [hpick, hcode, Sum.inr.injEq] at hstep
+          subst hstep
+          exact hs
+      | some instr =>
+          simp only [hpick, hcode, Sum.inr.injEq] at hstep
+          subst hstep
+          exact propagate_succ_list_sat Q hlub _ _
+            (fun n hn => htransf pc instr n _ hcode hn (abstr_value_sat Q hbot s hs pc))
+            { aval := s.aval, worklist := rem, visited := s.visited } hs
+
+theorem steps_sat {A : Type} {LAT : SemiLattice} {NS : NodeSetOps}
+    (code : PTreeT A) (successors : A → List positive)
+    (transf : positive → LAT.t → LAT.t) (Q : positive → LAT.t → Prop)
+    (hbot : ∀ n, Q n LAT.bot) (hlub : ∀ n x y, Q n x → Q n y → Q n (LAT.lub x y))
+    (htransf : ∀ pc instr n x, PTree.get pc code = some instr →
+      n ∈ successors instr → Q pc x → Q n (transf pc x))
+    (s1 s2 : state LAT NS) (hsteps : steps code successors transf s1 s2)
+    (h1 : ValuesSat Q s1) : ValuesSat Q s2 := by
+  induction hsteps with
+  | steps_base => exact h1
+  | steps_right s2 s3 _ hstep ih =>
+      exact step_sat code successors transf Q hbot hlub htransf s2 s3 hstep ih
+
+/-- Node-indexed invariant of the fuel-free solver: if `Q n` holds of `bot`,
+is closed under `lub`, and propagation from `pc` to a successor `n` maps
+`Q pc` into `Q n`, then the result at every node `n` satisfies `Q n`. -/
+theorem fixpoint_allnodes_invariant {A : Type} (LAT : SemiLattice) (NS : NodeSetOps)
+    (code : PTreeT A) (successors : A → List positive)
+    (transf : positive → LAT.t → LAT.t) (P : Potential LAT transf)
+    (Z : NodeSetSize NS) (Q : positive → LAT.t → Prop) (hbot : ∀ n, Q n LAT.bot)
+    (hlub : ∀ n x y, Q n x → Q n y → Q n (LAT.lub x y))
+    (htransf : ∀ pc instr n x, PTree.get pc code = some instr →
+      n ∈ successors instr → Q pc x → Q n (transf pc x)) (n : positive) :
+    Q n (PMap.get n (KildallWF.fixpoint_allnodes LAT NS code successors transf P Z)) := by
+  rcases iterate_charact code successors transf P Z
+      (start_state_allnodes NS code) (start_state_allnodes NS code) _
+      (steps_base _) with ⟨st, hsteps, _, hres⟩
+  unfold KildallWF.fixpoint_allnodes
+  rw [hres]
+  have hsat := steps_sat code successors transf Q hbot hlub htransf _ st hsteps
+    (by
+      intro k v hk
+      simp only [start_state_allnodes] at hk
+      rw [PTree.gempty] at hk
+      cases hk)
+  unfold PMap.get
+  dsimp
+  cases hN : PTree.get n st.aval with
+  | none => exact hbot n
+  | some v => exact hsat n v hN
+
+/-- Converse of `add_successors_correct`. -/
+theorem add_successors_complete :
+    ∀ (tolist : List positive) (src : positive) (pred : PTreeT (List positive))
+      (n s : positive), n ∈ successors_list (add_successors pred src tolist) s →
+      n ∈ successors_list pred s ∨ (n = src ∧ s ∈ tolist) := by
+  intro tolist src
+  induction tolist with
+  | nil => intro pred n s h; exact Or.inl (by simpa [add_successors] using h)
+  | cons to rem ih =>
+      intro pred n s h
+      simp only [add_successors] at h
+      rcases ih _ n s h with h | ⟨hn, hs⟩
+      · unfold successors_list at h
+        rw [PTree.gsspec_proof] at h
+        cases hpeq : CompCert4Lean.Lib.Coqlib.peq s to with
+        | left heq =>
+            rw [hpeq] at h
+            subst s
+            simp only [List.mem_cons] at h
+            rcases h with h | h
+            · exact Or.inr ⟨h, List.mem_cons_self ..⟩
+            · exact Or.inl (by unfold successors_list; exact h)
+        | right hne =>
+            rw [hpeq] at h
+            exact Or.inl (by unfold successors_list; exact h)
+      · exact Or.inr ⟨hn, List.mem_cons_of_mem _ hs⟩
+
+/-- Converse of `make_predecessors_correct_1`: every recorded predecessor is
+a real predecessor. -/
+theorem make_predecessors_complete {A : Type} (code : PTreeT A)
+    (successors : A → List positive) (s : positive) (l : List positive) (n : positive)
+    (hl : PTree.get s (make_predecessors code successors) = some l) (hn : n ∈ l) :
+    ∃ instr, PTree.get n code = some instr ∧ s ∈ successors instr := by
+  let P : PTreeT A → PTreeT (List positive) → Prop := fun m pred =>
+    ∀ n s, n ∈ successors_list pred s →
+      ∃ instr, PTree.get n m = some instr ∧ s ∈ successors instr
+  have hfold : P code
+      (PTree.fold (fun pred pc instr => add_successors pred pc (successors instr))
+        code (PTree.empty (List positive))) := by
+    apply PTree_Properties.fold_rec_proof
+    · intro m m' pred hext hP n s hmem
+      rcases hP n s hmem with ⟨i, hi, hs⟩
+      exact ⟨i, (hext n) ▸ hi, hs⟩
+    · intro n s hmem
+      simp [successors_list, PTree.empty, PTree.get] at hmem
+    · intro m pred k v hnone _ hP n s hmem
+      rcases add_successors_complete _ _ _ n s hmem with hmem | ⟨hnk, hs⟩
+      · rcases hP n s hmem with ⟨i, hi, hs⟩
+        refine ⟨i, ?_, hs⟩
+        rw [PTree.getSet_equation]
+        split
+        · next h => subst h; rw [hnone] at hi; cases hi
+        · exact hi
+      · subst hnk
+        refine ⟨v, ?_, hs⟩
+        rw [PTree.getSet_equation]
+        simp
+  have := hfold n s
+  unfold make_predecessors at hl
+  exact this (by unfold successors_list; rw [hl]; exact hn)
+
+/-- Node-indexed invariant for the backward solver, stated on the original
+control-flow graph: propagation along an edge `n → s` (that is, from `s` to its
+predecessor `n`) maps `Q s` into `Q n`. -/
+theorem backward_invariant {A : Type} (LAT : SemiLattice) (NS : NodeSetOps)
+    (code : PTreeT A) (successors : A → List positive)
+    (transf : positive → LAT.t → LAT.t) (P : Potential LAT transf)
+    (Z : NodeSetSize NS) (Q : positive → LAT.t → Prop) (hbot : ∀ n, Q n LAT.bot)
+    (hlub : ∀ n x y, Q n x → Q n y → Q n (LAT.lub x y))
+    (htransf : ∀ n instr s x, PTree.get n code = some instr →
+      s ∈ successors instr → Q s x → Q n (transf s x)) (n : positive) :
+    Q n (PMap.get n (Backward.fixpoint_allnodes LAT NS code successors transf P Z)) := by
+  unfold Backward.fixpoint_allnodes
+  apply fixpoint_allnodes_invariant LAT NS _ _ transf P Z Q hbot hlub _ n
+  intro pc l m x hl hm hx
+  rcases make_predecessors_complete code successors pc l m hl hm with ⟨instr, hi, hs⟩
+  exact htransf m instr pc x hi hs hx
+
+end Indexed
+
 end CompCert4Lean.Backend.KildallWF
