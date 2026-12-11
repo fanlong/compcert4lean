@@ -252,12 +252,39 @@ theorem cycle_saved_lt (integerTemp floatTemp : mreg) (moves : List (loc × loc)
     · rw [blocksMoves_replace]; exact hblocks
   · exact blockingCount_replace_le _ _ _ (fresh_not_blocking _ _ _ hfresh)
 
+/-- With no ready move, every destination overlaps some source, which is then blocking. -/
+theorem blocking_of_not_ready (moves : List (loc × loc)) (hempty : moves.isEmpty = false)
+    (hready : moves.findIdx? (fun (_, destination) =>
+      moves.all fun (source, _) => locDisjoint destination source) = none)
+    (hpick : moves.find? (fun (source, _) => blocksMoves moves source) = none) : False := by
+  obtain ⟨first, hfirst⟩ : ∃ move, move ∈ moves := by
+    cases moves with
+    | nil => simp at hempty
+    | cons move _ => exact ⟨move, by simp⟩
+  have hnotready := List.findIdx?_eq_none_iff.mp hready first hfirst
+  obtain ⟨other, hother, hoverlap⟩ : ∃ other ∈ moves, locDisjoint first.2 other.1 = false := by
+    simpa [List.all_eq_false] using hnotready
+  apply List.find?_eq_none.mp hpick other hother
+  unfold blocksMoves
+  exact List.any_eq_true.mpr ⟨first, hfirst, by simpa using hoverlap⟩
+
+theorem moves_safe_of_disjoint (sources destinations : List loc) (integerTemp floatTemp : mreg)
+    (hdisjoint : (sources ++ destinations).all (fun location =>
+      locDisjoint location (.R integerTemp) && locDisjoint location (.R floatTemp)) = true) :
+    MovesSafe integerTemp floatTemp
+      ((sources.zip destinations).filter fun (source, destination) => !locEqual source destination) := by
+  intro move hmove
+  have hzip := (List.mem_filter.mp hmove).1
+  have hdest : move.2 ∈ destinations := (List.of_mem_zip hzip).2
+  have := List.all_eq_true.mp hdisjoint move.2 (List.mem_append_right _ hdest)
+  simpa using this
+
 end ParallelMoveTermination
 
 def parallelMoves (integerTemp floatTemp : mreg) (moves : List (loc × loc)) (nextSlot : Nat)
     (code : List instruction) (hsafe : MovesSafe integerTemp floatTemp moves) :
     Except String (List instruction × Nat) :=
-  if moves.isEmpty then .ok (code, nextSlot) else
+  if hempty : moves.isEmpty then .ok (code, nextSlot) else
       match hready : moves.findIdx? (fun (_, destination) =>
           moves.all fun (source, _) => locDisjoint destination source) with
       | some index =>
@@ -291,7 +318,7 @@ def parallelMoves (integerTemp floatTemp : mreg) (moves : List (loc × loc)) (ne
             | .ok copy => parallelMoves integerTemp floatTemp erased nextSlot (code ++ copy) herased
       | none =>
           match hpick : moves.find? (fun (source, _) => blocksMoves moves source) with
-          | none => throw "empty unresolved parallel move"
+          | none => (blocking_of_not_ready moves (by simpa using hempty) hready hpick).elim
           | some (source, sourceDestination) =>
               let temporary := if locationClass source == 0 then integerTemp else floatTemp
               if hused : moves.any (fun (source, _) => locEqual source (.R temporary)) then
@@ -341,17 +368,12 @@ def resolveParallelMoves (sources destinations : List loc) (integerTemp floatTem
   unless sources.length == destinations.length do throw "parallel move arity mismatch"
   unless machineClass integerTemp == 0 && machineClass floatTemp == 1 do
     throw "parallel move temporary has the wrong register class"
-  unless (sources ++ destinations).all (fun location =>
-    locDisjoint location (.R integerTemp) && locDisjoint location (.R floatTemp)) do
-    throw "parallel move temporary aliases an operand"
-  let moves := (sources.zip destinations).filter fun (source, destination) => !locEqual source destination
-  -- Implied by the check above; restated so that it is available as a proof.
-  if hsafe : moves.all (fun (_, destination) =>
-      locDisjoint destination (.R integerTemp) && locDisjoint destination (.R floatTemp)) then
-    parallelMoves integerTemp floatTemp moves nextSlot [] (by
-      intro move hmove
-      have := List.all_eq_true.mp hsafe move hmove
-      simpa using this)
+  if hdisjoint : (sources ++ destinations).all (fun location =>
+      locDisjoint location (.R integerTemp) && locDisjoint location (.R floatTemp)) then
+    let moves := (sources.zip destinations).filter fun (source, destination) =>
+      !locEqual source destination
+    parallelMoves integerTemp floatTemp moves nextSlot []
+      (moves_safe_of_disjoint sources destinations integerTemp floatTemp hdisjoint)
   else throw "parallel move temporary aliases an operand"
 
 def allocatedBuiltinResult (coloring : Coloring) : builtin_res Nat → Except String (builtin_res mreg)

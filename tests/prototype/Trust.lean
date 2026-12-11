@@ -36,3 +36,5 @@ import CompCert4Lean.Backend.Inliningproof
 #print axioms CompCert4Lean.Allocator.coalesce_step
 #print axioms CompCert4Lean.Allocator.freeze_step
 #print axioms CompCert4Lean.Allocator.initialColoring_work
+#print axioms CompCert4Lean.Allocator.blocking_of_not_ready
+#print axioms CompCert4Lean.Allocator.resolveParallelMoves
