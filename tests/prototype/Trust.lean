@@ -25,3 +25,10 @@ import CompCert4Lean.Backend.Inliningproof
 #print axioms CompCert4Lean.Backend.Inliningproof.transf_program_correct
 #print axioms CompCert4Lean.Backend.Inliningspec.tr_instr_inlined_call_sig
 #print axioms CompCert4Lean.Backend.Inliningspec.tr_instr_inlined_tailcall_sig
+#print axioms CompCert4Lean.Allocator.livenessWorklist
+#print axioms CompCert4Lean.Allocator.livePotential_update_lt
+#print axioms CompCert4Lean.Allocator.spillTraversal
+#print axioms CompCert4Lean.Allocator.splitFixpoint
+#print axioms CompCert4Lean.Allocator.splitStep_spec
+#print axioms CompCert4Lean.Allocator.parallelMoves
+#print axioms CompCert4Lean.Allocator.cycle_saved_lt
