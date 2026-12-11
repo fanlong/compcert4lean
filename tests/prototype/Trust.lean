@@ -1,5 +1,6 @@
 import CompCert4Lean.Prototype.Main
 import CompCert4Lean.Backend.Allocproof
+import CompCert4Lean.Backend.Inliningproof
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -21,3 +22,6 @@ import CompCert4Lean.Backend.Allocproof
 #print axioms CompCert4Lean.Backend.Allocation.analyze_isSome
 #print axioms CompCert4Lean.Backend.KildallWF.Backward.fixpoint_allnodes_solution
 #print axioms CompCert4Lean.Backend.Allocproof.analyze_successors
+#print axioms CompCert4Lean.Backend.Inliningproof.transf_program_correct
+#print axioms CompCert4Lean.Backend.Inliningspec.tr_instr_inlined_call_sig
+#print axioms CompCert4Lean.Backend.Inliningspec.tr_instr_inlined_tailcall_sig

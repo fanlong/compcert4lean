@@ -4417,7 +4417,7 @@ private theorem il_step_regular
           mapped privateRange sizeBounds permissions resultBound valid) linked translated
         (il_step_arguments injection context registers targetRegisters args agreed) injected
     | tr_call_inlined _ _ _ identifier _ _ _ _ callee intermediate nextContext resultBound foundInline
-        targetCode moves calleeBody returnInfo below stackSpace =>
+        _ targetCode moves calleeBody returnInfo below stackSpace =>
       have definitionEq := find_inlined_function source environment identifier registers definition callee
         compatible found foundInline
       subst definition
@@ -4470,7 +4470,7 @@ private theorem il_step_regular
           permissions returnInfo valid) linked translated
         (il_step_arguments injection context registers targetRegisters args agreed) memoryAfter
     | tr_tailcall_inlined _ _ _ identifier _ _ callee intermediate nextContext foundInline
-        targetCode moves calleeBody returnInfo below stackSpace =>
+        _ targetCode moves calleeBody returnInfo below stackSpace =>
       have definitionEq := find_inlined_function source environment identifier registers definition callee
         compatible found foundInline
       subst definition
