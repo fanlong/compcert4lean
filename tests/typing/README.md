@@ -7,6 +7,10 @@ Counterexamples to "every RTL pass before Allocation preserves
 - `CSESignature.lean`: CSE merges two calls to one `EF_runtime` helper made
   at different call-site signatures, producing an ill-typed move. Checked in
   CI as an expected failure. Not reachable from C source.
+- `ConstpropLea32.lean`: Constprop folds a 32-bit `Olea (Aglobal ..)` (RTL
+  type `Tint`) to a pointer constant of type `Tlong`. Checked in CI as an
+  expected failure. Not reachable from C source: x86-64 Selection never emits
+  32-bit `Olea` with `Aglobal` or `Ainstack`.
 - `inline_signature_mismatch.c`: at `-O2`, Inlining expands a direct call
   through a cast to a different signature. Pinned upstream `ccomp -O2` and the
   Lean compiler both reject it with "bad definition/use of variable". Not run

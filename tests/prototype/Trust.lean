@@ -6,6 +6,7 @@ import CompCert4Lean.Backend.RTLtypingPreserve
 import CompCert4Lean.Backend.CSEtyping
 import CompCert4Lean.Backend.RTLruntimeCalls
 import CompCert4Lean.Driver.CompilerTyping
+import CompCert4Lean.Backend.RTLtypingDeadcode
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -64,3 +65,5 @@ import CompCert4Lean.Driver.CompilerTyping
 #print axioms CompCert4Lean.Driver.CompilerTyping.rtlPrefix_wt
 #print axioms CompCert4Lean.Driver.CompilerTyping.rtlPrefix_wt_of_agree
 #print axioms CompCert4Lean.Driver.CompilerTyping.transf_rtl_program_prefix
+#print axioms CompCert4Lean.Backend.RTLtyping.deadcode_transf_function_wt
+#print axioms CompCert4Lean.Backend.RTLtyping.deadcode_transf_program_wt

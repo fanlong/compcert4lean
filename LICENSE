@@ -28,6 +28,9 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   Driver/CompilerTyping.lean, which composes those proofs along the RTL
   pipeline, are independently written and MIT; the pipeline prefix restated there follows Compiler.lean's
   terms.
+  Backend/RTLtypingPreserve.lean, proofs that RTL passes preserve
+  well-typedness (no upstream counterpart), is independently written and MIT,
+  as is Backend/RTLtypingDeadcode.lean, the same proof for Deadcode.
 
 * CompCert 3.17, choice of LGPL-2.1-or-later or the INRIA agreement. This
   covers translations of upstream common/ and lib/, Backend/Cminor.lean,

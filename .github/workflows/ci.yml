@@ -43,6 +43,7 @@ jobs:
           lake env lean tests/prototype/TargetHeader.lean
           lake env lean tests/prototype/CodecDecoding.lean
           lake env lean tests/typing/CSESignature.lean
+          lake env lean tests/typing/ConstpropLea32.lean
 
       - name: Reject admitted declarations in CompCert4Lean
         shell: bash
