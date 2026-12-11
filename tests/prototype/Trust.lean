@@ -1,6 +1,7 @@
 import CompCert4Lean.Prototype.Main
 import CompCert4Lean.Backend.Allocproof
 import CompCert4Lean.Backend.Inliningproof
+import CompCert4Lean.Backend.RTLtypingComplete
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -42,3 +43,4 @@ import CompCert4Lean.Backend.Inliningproof
 #print axioms CompCert4Lean.Allocator.splitLiveRanges_ok
 #print axioms CompCert4Lean.Allocator.entry_findIdx_isSome
 #print axioms CompCert4Lean.Allocator.buildXTL
+#print axioms CompCert4Lean.Backend.RTLtyping.type_function_complete

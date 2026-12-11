@@ -8,7 +8,7 @@ helper's declared signature. CSE turns the second call into a move from the
 first call's long-typed result into an int-typed register. The C frontend
 cannot produce this (helpers are not user-callable; Selection always calls
 them at their declared signature), so pipeline well-typedness needs that
-invariant. Run with `lake env lean tests/typing/CSESignature.lean`. -/
+invariant. Run with `lake env lean tests/typing/CSESignature.lean` (also run in CI). -/
 
 namespace CSESignature
 
@@ -56,5 +56,9 @@ def result : String :=
       | _ => "missing function"
 
 #eval result
+
+/- Expected-failure regression: if CSE stops breaking typing here (for
+example after a guard is added), update this check and the plan. -/
+#guard result == "before: well-typed; after CSE: ill-typed: At PC  position:3 :  bad definition/use of variable  position:3"
 
 end CSESignature
