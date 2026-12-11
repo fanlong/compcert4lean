@@ -23,7 +23,8 @@ compares the fuel-free solver's result with the budget node by node
 (`KildallWF.Indexed.backward_invariant`); no monotonicity of `transfer` is
 needed, because every obligation quantifies over all equation sets below the
 bound. `budget_of_check_function` is the converse under
-`TransferMonotone`, so the specification is not stronger than the checker.
+`TransferMonotone`, so the specification is not stronger than the checker;
+AllocationMonotone.lean discharges that hypothesis (`check_function_iff_budget`).
 
 The per-shape obligations decompose each block into the checker's phases
 (moves, use/def, argument equations, guards). They are the proof targets for

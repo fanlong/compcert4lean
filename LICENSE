@@ -33,7 +33,8 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   as are Backend/RTLtypingDeadcode.lean (the same proof for Deadcode) and
   Backend/RTLtypingConstprop.lean (call-site facts about Constprop).
   Backend/AllocationComplete.lean, the acceptance specification for the
-  allocation checker, is likewise independently written and MIT.
+  allocation checker, and Backend/AllocationMonotone.lean, its monotonicity
+  proofs, are likewise independently written and MIT.
 
 * CompCert 3.17, choice of LGPL-2.1-or-later or the INRIA agreement. This
   covers translations of upstream common/ and lib/, Backend/Cminor.lean,

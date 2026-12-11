@@ -260,10 +260,13 @@ invariant `KildallWF.Indexed.backward_invariant`, with no monotonicity
 assumption.
 
 **Converse.** `budget_of_check_function` holds under `TransferMonotone` and
-`EntryAntitone`, so the specification is no stronger than the checker. Those
-two properties are true by inspection but not yet proved; the proof needs set
-semantics for `subst_reg`/`subst_loc` folds. `monotonicityProbe` tests them on
-real output. It runs inside every `validate` in `allocatorTests` and in
+`EntryAntitone`, so the specification is no stronger than the checker.
+Backend/AllocationMonotone.lean proves both for every shape
+(`transferMonotone_all`, `entryAntitone`), from an exact characterisation of
+the `subst_reg`/`subst_reg_kind`/`subst_loc` folds and antitonicity of every
+Boolean check. Hence `check_function_iff_budget`: the checker accepts exactly
+the functions that admit a budget. `monotonicityProbe`, kept as a regression
+check, tests the same properties on real output. It runs inside every `validate` in `allocatorTests` and in
 `--allocator-report` (`monotonicityProblems`). Small-test corpus, O0 and O2:
 7,849 functions, 0 violations.
 
