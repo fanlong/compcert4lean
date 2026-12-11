@@ -14,12 +14,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # A cold build of the whole development is long on a hosted runner, so
       # the build directory is cached per toolchain and manifest, falling back
       # to the most recent build for the same toolchain.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .lake
           key: lake-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json') }}-${{ github.sha }}
