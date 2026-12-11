@@ -179,8 +179,7 @@ def roundStats (configuration : Config.CompilerConfig) (context : AllocationCont
     Except String (Array ClassStat) := do
   let graph := buildInterference configuration function liveness
   let initial := initialColoring context function graph
-  let bound := function.variables.size + initial.moves.size + 1
-  let state ← colorWorklists context function (bound * bound * bound) initial
+  let state := colorWorklists context function initial (initialColoring_work context function graph)
   let capacities := [0, 1].toArray.map fun classId => (registerPool context classId).length
   let mut stats := capacities.map fun capacity => ({ capacity } : ClassStat)
   stats := pointwise function liveness graph stats round

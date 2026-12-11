@@ -32,3 +32,7 @@ import CompCert4Lean.Backend.Inliningproof
 #print axioms CompCert4Lean.Allocator.splitStep_spec
 #print axioms CompCert4Lean.Allocator.parallelMoves
 #print axioms CompCert4Lean.Allocator.cycle_saved_lt
+#print axioms CompCert4Lean.Allocator.colorWorklists
+#print axioms CompCert4Lean.Allocator.coalesce_step
+#print axioms CompCert4Lean.Allocator.freeze_step
+#print axioms CompCert4Lean.Allocator.initialColoring_work
