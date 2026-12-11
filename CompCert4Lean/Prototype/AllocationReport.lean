@@ -1,6 +1,7 @@
 import CompCert4Lean.Prototype.Services
 import CompCert4Lean.Allocator.Demand
 import CompCert4Lean.Backend.AllocationComplete
+import CompCert4Lean.Allocator.BudgetAnnotation
 
 namespace CompCert4Lean.Prototype
 
@@ -54,6 +55,9 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
       let types ← reportResult (RTLtyping.type_function configuration function)
       let _ ← reportResult (Allocation.check_function configuration function target types)
       let probe := AllocationComplete.monotonicityProbe configuration function target types
+      let budget := match Allocator.BudgetAnnotation.checkAllocation configuration context function with
+        | .ok problems => problems
+        | .error message => [message]
       let moves := (Lib.Maps.PTree.elements target.fn_code).foldl (fun count (_, block) =>
         block.foldl (fun count instruction => match instruction with
           | .Lop .Omove _ _ => count + 1
@@ -64,7 +68,7 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
         ("moves", toJson moves), ("stackWords", toJson stats.stackWords),
         ("rounds", toJson stats.rounds), ("reloadsReused", toJson stats.reloadsReused),
         ("coalesced", toJson stats.coalesced), ("movesRemoved", toJson stats.movesRemoved),
-        ("monotonicityProblems", toJson probe)])
+        ("monotonicityProblems", toJson probe), ("budgetProblems", toJson budget)])
   return .arr reports
 
 end CompCert4Lean.Prototype

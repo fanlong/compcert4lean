@@ -1,5 +1,6 @@
 import CompCert4Lean.Prototype.Services
 import CompCert4Lean.Backend.AllocationComplete
+import CompCert4Lean.Allocator.BudgetAnnotation
 
 namespace AllocatorTests
 
@@ -123,8 +124,12 @@ def validate (name : String) (source : RTL.function) (context : AllocationContex
   match Allocation.check_function Prototype.cfg source target types with
   | .OK () =>
       match AllocationComplete.monotonicityProbe Prototype.cfg source target types with
-      | [] => return (target, stats)
       | problem :: _ => throw (name ++ ": monotonicity probe: " ++ problem)
+      | [] =>
+          match BudgetAnnotation.checkAllocation Prototype.cfg context source with
+          | .error message => throw (name ++ ": budget annotation: " ++ message)
+          | .ok [] => return (target, stats)
+          | .ok (problem :: _) => throw (name ++ ": budget annotation: " ++ problem)
   | .Error errors => throw (name ++ ": validator: " ++ Prototype.errorText errors)
 
 def pressureBody (count : Nat) (float : Bool) : List (RTL.node → RTL.instruction) :=

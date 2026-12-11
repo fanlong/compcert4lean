@@ -10,6 +10,7 @@ import CompCert4Lean.Backend.RTLtypingDeadcode
 import CompCert4Lean.Backend.RTLtypingConstprop
 import CompCert4Lean.Backend.AllocationComplete
 import CompCert4Lean.Backend.AllocationMonotone
+import CompCert4Lean.Allocator.BudgetAnnotation
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -83,3 +84,4 @@ import CompCert4Lean.Backend.AllocationMonotone
 #print axioms CompCert4Lean.Backend.AllocationComplete.entryAntitone
 #print axioms CompCert4Lean.Backend.AllocationComplete.budget_of_check_function'
 #print axioms CompCert4Lean.Backend.AllocationComplete.check_function_iff_budget
+#print axioms CompCert4Lean.Allocator.BudgetAnnotation.budget_of_annotation

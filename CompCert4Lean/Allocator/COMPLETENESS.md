@@ -273,10 +273,25 @@ check, tests the same properties on real output. It runs inside every `validate`
 **Phase obligations.** `ShapeObligation` and `EntryObligation` split each
 block into the checker's phases, with intermediate bounds. Soundness:
 `shapeObligation_sound`, `entryObligation_sound`,
-`AllocationBudget.ofObligations`. The intended budget is: `after n` holds an
-equation `r = loc(r)` for each RTL register live out of `n`, using the
-allocator's location for `r`'s range at that point; `before n` is the same at
-block entry.
+`AllocationBudget.ofObligations`.
+
+**The allocator's budget** (`Allocator/BudgetAnnotation.lean`). At each block
+boundary, every XTL variable `x` live in the final round contributes
+`r = coloring(x)` for each RTL register `r` whose value `x` holds there.
+`before n` uses the block's live-in set and `after n` its live-out set. A
+live-range root holds its RTL register. A reload or spill temporary holds the
+registers of what it copied, propagated forward along edges into
+single-predecessor blocks as the EBB reload equations are. Redefining a
+register removes it from every temporary, as `killValue` does. Holding is
+flow-sensitive: a two-address spill temporary holds its first operand
+before the operation and the result after it, so a static
+temporary-to-register map gives false equations. `annotationOk` checks
+the budget fields with one transfer per block, which is enough by
+monotonicity. `budget_of_annotation` turns a pass into an `AllocationBudget`.
+`allocatorTests` and `--allocator-report` (`budgetProblems`) run the check. On
+the small-test corpus at O0 and O2 (7,849 functions) it finds no
+mismatches between the spec and the algorithm. Proving §5.2–§5.8 means
+proving that `annotationOk` always holds.
 
 | Phase predicate | Shapes | Allocator component (plan §) |
 | --- | --- | --- |

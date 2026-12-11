@@ -42,6 +42,7 @@ import CompCert4Lean.Backend.Kildall
 import CompCert4Lean.Backend.KildallWF
 import CompCert4Lean.Backend.AllocationComplete
 import CompCert4Lean.Backend.AllocationMonotone
+import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Backend.LTL
 import CompCert4Lean.Backend.Linear
 import CompCert4Lean.Backend.Linearize

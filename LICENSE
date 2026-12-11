@@ -20,6 +20,10 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   COMPLETENESS.md and COMPLETENESS-PLAN.md are MIT; the short round loop in
   Demand.lean that replays the allocator's spill rounds follows the
   allocator's terms. Backend/KildallWF.lean, a
+  IndexSetCache.lean, Demand.lean, the allocator README, COMPLETENESS.md and
+  COMPLETENESS-PLAN.md are MIT; the short round loop in Demand.lean that
+  replays the allocator's spill rounds follows the allocator's terms, as does
+  the replayed round loop `roundsTrace` in the otherwise MIT BudgetAnnotation.lean. Backend/KildallWF.lean, a
   fuel-free iteration of the solver step with its termination proofs, is
   independently written and MIT; the solver it iterates keeps the INRIA terms.
   Backend/RTLtypingPreserve.lean, Backend/CSEtyping.lean and
