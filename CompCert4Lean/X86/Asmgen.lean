@@ -694,3 +694,21 @@ def transf_program (p : MachProgram) : res CompCert4Lean.X86.Asm.program :=
   CompCert4Lean.Common.AST.transform_partial_program transf_fundef p
 
 end CompCert4Lean.X86.Asmgen
+
+/-! Unfolding facts for the private helpers above, used by success proofs
+    elsewhere (e.g. `Allocator/AsmgenReady.lean`). -/
+
+namespace CompCert4Lean.X86.Asmgen
+
+theorem bindRes_eq {A B : Type} (x : res A) (f : A → res B) :
+    bindRes x f = CompCert4Lean.Common.Errors.bind x f := rfl
+
+theorem assertMregEq_self {A : Type} (x : mreg) (k : res A) : assertMregEq x x k = k := by
+  unfold assertMregEq
+  cases h : CompCert4Lean.Backend.Mach.RegEq.eq x x with
+  | left _ => rfl
+  | right hne => exact absurd rfl hne
+
+theorem pure_eq {A : Type} (a : A) : (pure a : res A) = .OK a := rfl
+
+end CompCert4Lean.X86.Asmgen

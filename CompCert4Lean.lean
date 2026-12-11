@@ -16,6 +16,7 @@ import CompCert4Lean.Allocator.Coloring
 import CompCert4Lean.Allocator.Spilling
 import CompCert4Lean.Allocator.LTL
 import CompCert4Lean.Allocator.Allocator
+import CompCert4Lean.Allocator.AsmgenReady
 import CompCert4Lean.Prototype.AllocationReport
 import CompCert4Lean.Backend.Allocproof
 import CompCert4Lean.Backend.Asmgenproof0
