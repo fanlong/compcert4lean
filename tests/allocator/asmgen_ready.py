@@ -1,0 +1,89 @@
+"""Diagnostic: check that allocated LTL satisfies AsmgenReady and that the
+downstream passes (Tunneling, Linearize, CleanupLabels, Stacking, Asmgen)
+accept it, over C sources. Agreement between the two is also reported.
+
+usage: python3 tests/allocator/asmgen_ready.py [--compcert-root DIR] [--jobs N] [-O 0|2 ...] SOURCES_OR_DIRS...
+"""
+
+import argparse
+import json
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from compile_c import parse_args
+from prototype import BUILD, COMPCERT_ROOT, LEAN, REPO, compile_source, execute, prepare
+
+
+def measure(source, level, root, folder):
+    case = folder / f"O{level}" / (source.parent.name + "__" + source.stem)
+    case.mkdir(parents=True, exist_ok=True)
+    error = None
+    try:
+        compile_source(parse_args([str(source), "-S", f"-O{level}", "-fall", "-I", str(source.parent),
+                                   "--compcert-root", str(root), "-o", str(case / "out.s")]),
+                       prepared=True, artifact_dir=case / "lean", timeout=600)
+    except Exception as exception:  # allocation failures are data here
+        error = str(exception).splitlines()[-1][:300] if str(exception) else repr(exception)
+    csyntax = case / "lean" / "csyntax.json"
+    if not csyntax.exists():
+        return {"source": str(source), "level": level, "frontend": error}
+    try:
+        execute([LEAN, "--allocator-report", csyntax, case / "report.json"], timeout=600)
+        functions = json.loads((case / "report.json").read_text())
+    except Exception as exception:
+        return {"source": str(source), "level": level, "compile": error, "report": str(exception)[-300:]}
+    return {"source": str(source), "level": level, "compile": error, "functions": functions}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("paths", nargs="+", type=Path)
+    parser.add_argument("--compcert-root", type=Path, default=COMPCERT_ROOT)
+    parser.add_argument("--jobs", type=int, default=16)
+    parser.add_argument("-O", dest="levels", action="append", choices=["0", "2"])
+    parser.add_argument("--output", type=Path)
+    options = parser.parse_args()
+    prepare(options.compcert_root)
+    sources = []
+    for path in options.paths:
+        sources += sorted(path.rglob("*.c")) if path.is_dir() else [path]
+    folder = Path(tempfile.mkdtemp(prefix="asmgen-ready-", dir=BUILD))
+    jobs = [(source.resolve(), int(level)) for level in (options.levels or ["0", "2"]) for source in sources]
+    with ThreadPoolExecutor(max_workers=options.jobs) as executor:
+        results = list(executor.map(lambda job: measure(job[0], job[1], options.compcert_root, folder), jobs))
+    output = options.output or folder / "results.json"
+    output.write_text(json.dumps(results) + "\n")
+    print(f"results: {output}")
+    summarize(results)
+
+
+def summarize(results):
+    counts = {"functions": 0, "ready": 0, "downstream_ok": 0}
+    unready, rejected, disagreements, missing = [], [], [], []
+    for result in results:
+        if "functions" not in result:
+            missing.append((result["source"], result["level"], result.get("frontend") or result.get("report")))
+            continue
+        for function in result["functions"]:
+            counts["functions"] += 1
+            where = (Path(result["source"]).name, result["level"], function["identifier"])
+            ready = function["asmgenReady"]
+            ok = function["downstream"] == "ok"
+            counts["ready"] += ready
+            counts["downstream_ok"] += ok
+            if not ready:
+                unready.append(where + (function["firstUnready"],))
+            if not ok:
+                rejected.append(where + (function["downstream"],))
+            if ready and not ok:
+                disagreements.append(where + (function["downstream"],))
+    print(json.dumps({"counts": counts, "unready": unready[:50], "downstream_rejected": rejected[:50],
+                      "ready_but_rejected": disagreements, "not_measured": len(missing),
+                      "not_measured_examples": missing[:10]}, indent=1, default=str))
+
+
+if __name__ == "__main__":
+    main()

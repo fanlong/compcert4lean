@@ -1,6 +1,7 @@
 import CompCert4Lean.Prototype.Services
 import CompCert4Lean.Backend.AllocationComplete
 import CompCert4Lean.Allocator.BudgetAnnotation
+import CompCert4Lean.Allocator.AsmgenReady
 
 namespace AllocatorTests
 
@@ -115,6 +116,23 @@ def annotation (registers : List Nat) (type : typ := .Tint) : RTL.node → RTL.i
 def require (condition : Bool) (message : String) : Except String Unit :=
   if condition then .ok () else .error message
 
+/-- §5.11: every validated allocation satisfies `AsmgenReady`, and the passes
+after allocation (Tunneling, Linearize, CleanupLabels, Stacking, Asmgen) accept
+it. -/
+def checkAsmgenReady (name : String) (target : LTL.function) : Except String Unit := do
+  unless AsmgenReady.AsmgenReady Prototype.cfg target do
+    throw s!"{name}: allocated code is not AsmgenReady"
+  let linear ← match Linearize.transf_function Prototype.enumeration
+      (Tunneling.tunnel_function target) with
+    | .OK linear => pure (CleanupLabels.transf_function linear)
+    | .Error errors => throw (name ++ ": linearize: " ++ Prototype.errorText errors)
+  let mach ← match Stacking.transf_function Prototype.cfg linear with
+    | .OK mach => pure mach
+    | .Error errors => throw (name ++ ": stacking: " ++ Prototype.errorText errors)
+  match X86.Asmgen.transf_function mach with
+  | .OK _ => pure ()
+  | .Error errors => throw (name ++ ": asmgen: " ++ Prototype.errorText errors)
+
 def validate (name : String) (source : RTL.function) (context : AllocationContext := {})
     : Except String (LTL.function × AllocationStats) := do
   let (target, stats) ← (allocate Prototype.cfg context source).mapError (name ++ ": " ++ ·)
@@ -128,9 +146,11 @@ def validate (name : String) (source : RTL.function) (context : AllocationContex
       | [] =>
           match BudgetAnnotation.checkAllocation Prototype.cfg context source with
           | .error message => throw (name ++ ": budget annotation: " ++ message)
-          | .ok [] => return (target, stats)
+          | .ok [] => pure ()
           | .ok (problem :: _) => throw (name ++ ": budget annotation: " ++ problem)
   | .Error errors => throw (name ++ ": validator: " ++ Prototype.errorText errors)
+  checkAsmgenReady name target
+  return (target, stats)
 
 def pressureBody (count : Nat) (float : Bool) : List (RTL.node → RTL.instruction) :=
   let constants := (List.range count).map fun index =>
@@ -762,7 +782,32 @@ def testClobberModel : Except String Unit := do
         !(instructionRegisters instruction).any fun register => destroyed.any (regEqual register)
     | _ => true) "inline assembly operand placed in a clobbered register"
 
+/-- Hand-written LTL that the allocation validator's type checks cannot see
+(on x86-64 every register has type `Tany64`) but Asmgen rejects: each case
+must fail `AsmgenReady` and be rejected downstream. -/
+def testAsmgenReadyRejects : Except String Unit := do
+  let sig : signature := sign []
+  let single (instruction : LTL.instruction) : LTL.function :=
+    { fn_sig := sig, fn_stacksize := .Z0, fn_entrypoint := positiveOf 1
+      fn_code := PTree.set (positiveOf 1) [instruction, .Lreturn] (PTree.empty LTL.bblock) }
+  let cases : List (String × LTL.instruction) := [
+    ("two-address result differs from first operand", .Lop .Osub [.AX, .BX] .CX),
+    ("integer operation into an SSE register", .Lop .Oneg [.X0] .X0),
+    ("division operand outside AX", .Lop .Odiv [.BX, .CX] .AX),
+    ("shift count outside CX", .Lop .Oshl [.AX, .DX] .AX),
+    ("move across register classes", .Lop .Omove [.AX] .X1),
+    ("integer reload into an SSE register", .Lgetstack .Local (.Zpos (positiveOf 1)) .Tint .X2),
+    ("float load into an integer register",
+      .Lload .Mfloat64 (.Aindexed .Z0) [.AX] .BX)]
+  for (name, instruction) in cases do
+    let target := single instruction
+    if AsmgenReady.AsmgenReady Prototype.cfg target then
+      throw s!"AsmgenReady accepted: {name}"
+    if (checkAsmgenReady name target |>.toOption).isSome then
+      throw s!"downstream accepted: {name}"
+
 def tests : Except String (List (String × AllocationStats)) := do
+  testAsmgenReadyRejects
   testIndexSetCache
   testClassification
   testFixedLocationLookup

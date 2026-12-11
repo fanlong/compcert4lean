@@ -2,6 +2,7 @@ import CompCert4Lean.Prototype.Services
 import CompCert4Lean.Allocator.Demand
 import CompCert4Lean.Backend.AllocationComplete
 import CompCert4Lean.Allocator.BudgetAnnotation
+import CompCert4Lean.Allocator.AsmgenReady
 
 namespace CompCert4Lean.Prototype
 
@@ -58,6 +59,20 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
       let budget := match Allocator.BudgetAnnotation.checkAllocation configuration context function with
         | .ok problems => problems
         | .error message => [message]
+      let ready := Allocator.AsmgenReady.AsmgenReady configuration target
+      let unready := match Allocator.AsmgenReady.firstUnready configuration target with
+        | some (pc, _) => toJson (Allocator.regKey pc)
+        | none => Json.null
+      let downstream : Except String Unit := do
+        let linear ← reportResult (Linearize.transf_function enumeration
+          (Tunneling.tunnel_function target))
+        let linear := CleanupLabels.transf_function linear
+        let mach ← reportResult (Stacking.transf_function configuration linear)
+        let _ ← reportResult (X86.Asmgen.transf_function mach)
+        pure ()
+      let downstream := match downstream with
+        | .ok () => Json.str "ok"
+        | .error message => Json.str message
       let moves := (Lib.Maps.PTree.elements target.fn_code).foldl (fun count (_, block) =>
         block.foldl (fun count instruction => match instruction with
           | .Lop .Omove _ _ => count + 1
@@ -68,7 +83,8 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
         ("moves", toJson moves), ("stackWords", toJson stats.stackWords),
         ("rounds", toJson stats.rounds), ("reloadsReused", toJson stats.reloadsReused),
         ("coalesced", toJson stats.coalesced), ("movesRemoved", toJson stats.movesRemoved),
-        ("monotonicityProblems", toJson probe), ("budgetProblems", toJson budget)])
+        ("monotonicityProblems", toJson probe), ("budgetProblems", toJson budget),
+        ("asmgenReady", toJson ready), ("firstUnready", unready), ("downstream", downstream)])
   return .arr reports
 
 end CompCert4Lean.Prototype

@@ -1,5 +1,7 @@
 import CompCert4Lean.Allocator.TargetConstraints
 import CompCert4Lean.X86.Asmgen
+import CompCert4Lean.Backend.Stacking
+import CompCert4Lean.Backend.LTL
 
 /-!
 # What code generation needs from the register allocator
@@ -409,5 +411,218 @@ theorem transf_function_ok (f : CompCert4Lean.Backend.Mach.function)
   · rename_i hlt _
     exact absurd hlt (hsize tf htf)
   · exact ⟨_, rfl⟩
+
+/-! ## Linear instructions and Stacking -/
+
+/-- Conditions on a Linear instruction under which Stacking emits ready Mach
+instructions. Slot validity and the other `Lineartyping` checks are separate:
+Stacking rejects the function unless `Lineartyping.wt_function` holds. -/
+def linearInstrReady : CompCert4Lean.Backend.Linear.instruction → Bool
+  | .Lgetstack _ _ ty dst => stackReady ty dst
+  | .Lsetstack src _ _ ty => stackReady ty src
+  | .Lop op args dst => opReady op args dst
+  | .Lload chunk addr args dst =>
+      addrReady addr args &&
+        (loadClass (CompCert4Lean.Backend.Stacking.simplify_load chunk)).isSome &&
+        loadClass (CompCert4Lean.Backend.Stacking.simplify_load chunk) == regClass dst
+  | .Lstore chunk addr args src =>
+      addrReady addr args &&
+        (storeClass (CompCert4Lean.Backend.Stacking.simplify_store chunk)).isSome &&
+        storeClass (CompCert4Lean.Backend.Stacking.simplify_store chunk) == regClass src
+  | .Lcall _ ros | .Ltailcall _ ros => rosReady ros
+  | .Lcond cond args _ => condReady cond args
+  | .Ljumptable arg _ => isInt arg
+  | .Lbuiltin .. | .Llabel _ | .Lgoto _ | .Lreturn => true
+
+theorem type_of_addressing_gen_shift (t : typ) (d) (a : addressing) :
+    type_of_addressing_gen t (shift_stack_addressing d a) = type_of_addressing_gen t a := by
+  cases a <;> rfl
+
+theorem addrReady_shift (d) (a : addressing) (args : List mreg) :
+    addrReady (shift_stack_addressing d a) args = addrReady a args := by
+  simp [addrReady, type_of_addressing, type_of_addressing_gen_shift]
+
+theorem opReady_shift (d) (op : operation) (args : List mreg) (dst : mreg) :
+    opReady (shift_stack_operation d op) args dst = opReady op args dst := by
+  cases op <;> try rfl
+  all_goals simp [shift_stack_operation, opReady, genericOpReady, type_of_operation,
+    type_of_addressing32, type_of_addressing64, type_of_addressing_gen_shift, twoAddress,
+    operationConstraints]
+
+theorem stackReady_callee_save (cfg : CompCert4Lean.Config.CompilerConfig) (r : mreg)
+    (h : CompCert4Lean.X86.Conventions1.is_callee_save cfg r = true) :
+    stackReady (mreg_type r) r = true := by
+  cases r <;> simp_all [stackReady, mreg_type, CompCert4Lean.X86_64.Archi.ptr64,
+    CompCert4Lean.X86.Asm.preg_of, CompCert4Lean.X86.Conventions1.is_callee_save]
+
+/-- Every instruction of the list is ready. -/
+def AllReady (k : List CompCert4Lean.Backend.Mach.instruction) : Prop :=
+  ∀ m, List.Mem m k → machInstrReady m = true
+
+theorem allReady_cons {m} {k} (hm : machInstrReady m = true) (hk : AllReady k) :
+    AllReady (m :: k) := by
+  intro x hx
+  cases hx with
+  | head => exact hm
+  | tail _ hx => exact hk x hx
+
+theorem save_callee_save_rec_ready (cfg : CompCert4Lean.Config.CompilerConfig) :
+    ∀ (rl : List mreg) (ofs) (k : List CompCert4Lean.Backend.Mach.instruction),
+      (∀ r ∈ rl, CompCert4Lean.X86.Conventions1.is_callee_save cfg r = true) →
+      AllReady k → AllReady (CompCert4Lean.Backend.Stacking.save_callee_save_rec rl ofs k)
+  | [], _, _, _, hk => hk
+  | r :: rl, ofs, k, hrl, hk => by
+      simp only [CompCert4Lean.Backend.Stacking.save_callee_save_rec]
+      apply allReady_cons
+      · exact stackReady_callee_save cfg r (hrl r List.mem_cons_self)
+      · exact save_callee_save_rec_ready cfg rl _ k
+          (fun r' hr' => hrl r' (List.mem_cons_of_mem _ hr')) hk
+
+theorem restore_callee_save_rec_ready (cfg : CompCert4Lean.Config.CompilerConfig) :
+    ∀ (rl : List mreg) (ofs) (k : List CompCert4Lean.Backend.Mach.instruction),
+      (∀ r ∈ rl, CompCert4Lean.X86.Conventions1.is_callee_save cfg r = true) →
+      AllReady k → AllReady (CompCert4Lean.Backend.Stacking.restore_callee_save_rec rl ofs k)
+  | [], _, _, _, hk => hk
+  | r :: rl, ofs, k, hrl, hk => by
+      simp only [CompCert4Lean.Backend.Stacking.restore_callee_save_rec]
+      apply allReady_cons
+      · exact stackReady_callee_save cfg r (hrl r List.mem_cons_self)
+      · exact restore_callee_save_rec_ready cfg rl _ k
+          (fun r' hr' => hrl r' (List.mem_cons_of_mem _ hr')) hk
+
+theorem stacking_transl_instr_ready (cfg : CompCert4Lean.Config.CompilerConfig)
+    (fe : CompCert4Lean.Backend.Bounds.frame_env)
+    (hfe : ∀ r ∈ fe.fe_used_callee_save,
+      CompCert4Lean.X86.Conventions1.is_callee_save cfg r = true)
+    (i : CompCert4Lean.Backend.Linear.instruction) (k : List CompCert4Lean.Backend.Mach.instruction)
+    (hi : linearInstrReady i = true) (hk : AllReady k) :
+    AllReady (CompCert4Lean.Backend.Stacking.transl_instr cfg fe i k) := by
+  cases i with
+  | Lgetstack sl ofs ty dst =>
+      cases sl <;> exact allReady_cons hi hk
+  | Lsetstack src sl ofs ty =>
+      cases sl
+      · exact allReady_cons hi hk
+      · exact hk
+      · exact allReady_cons hi hk
+  | Lop op args dst =>
+      apply allReady_cons _ hk
+      simp only [machInstrReady, CompCert4Lean.Backend.Stacking.transl_op, opReady_shift]
+      exact hi
+  | Lload chunk addr args dst =>
+      apply allReady_cons _ hk
+      simp only [machInstrReady, CompCert4Lean.Backend.Stacking.transl_addr, addrReady_shift]
+      exact hi
+  | Lstore chunk addr args src =>
+      apply allReady_cons _ hk
+      simp only [machInstrReady, CompCert4Lean.Backend.Stacking.transl_addr, addrReady_shift]
+      exact hi
+  | Lcall sig ros => exact allReady_cons hi hk
+  | Ltailcall sig ros =>
+      exact restore_callee_save_rec_ready cfg _ _ _ hfe (allReady_cons hi hk)
+  | Lbuiltin ef args res => exact allReady_cons rfl hk
+  | Llabel lbl => exact allReady_cons rfl hk
+  | Lgoto lbl => exact allReady_cons rfl hk
+  | Lcond cond args lbl => exact allReady_cons hi hk
+  | Ljumptable arg tbl => exact allReady_cons hi hk
+  | Lreturn => exact restore_callee_save_rec_ready cfg _ _ _ hfe (allReady_cons rfl hk)
+
+theorem fold_left_ready (cfg : CompCert4Lean.Config.CompilerConfig)
+    (fe : CompCert4Lean.Backend.Bounds.frame_env)
+    (hfe : ∀ r ∈ fe.fe_used_callee_save,
+      CompCert4Lean.X86.Conventions1.is_callee_save cfg r = true) :
+    ∀ (il : List CompCert4Lean.Backend.Linear.instruction)
+      (acc : List CompCert4Lean.Backend.Mach.instruction),
+      (∀ i ∈ il, linearInstrReady i = true) → AllReady acc →
+      AllReady (CompCert4Lean.Lib.Coqlib.list_fold_left
+        (CompCert4Lean.Backend.Stacking.transl_instr cfg fe) acc il)
+  | [], _, _, hacc => hacc
+  | i :: il, acc, hil, hacc => by
+      simp only [CompCert4Lean.Lib.Coqlib.list_fold_left]
+      exact fold_left_ready cfg fe hfe il _ (fun j hj => hil j (List.mem_cons_of_mem _ hj))
+        (stacking_transl_instr_ready cfg fe hfe i acc (hil i List.mem_cons_self) hacc)
+
+/-- Stacking accepts a well-typed Linear function whose frame fits, and every
+Mach instruction it produces is ready for Asmgen. -/
+theorem stacking_ok (cfg : CompCert4Lean.Config.CompilerConfig)
+    (f : CompCert4Lean.Backend.Linear.function)
+    (hwt : CompCert4Lean.Backend.Lineartyping.wt_function cfg f = true)
+    (hready : ∀ i, List.Mem i f.fn_code → linearInstrReady i = true)
+    (hframe : ¬ CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.lt
+      CompCert4Lean.Lib.Integers.Ptrofs.max_unsigned
+      (CompCert4Lean.X86.Stacklayout.make_env cfg
+        (CompCert4Lean.Backend.Bounds.function_bounds cfg f)).fe_size) :
+    ∃ tf, CompCert4Lean.Backend.Stacking.transf_function cfg f = .OK tf ∧
+      ∀ m, List.Mem m tf.fn_code → machInstrReady m = true := by
+  have hfe : ∀ r ∈ (CompCert4Lean.X86.Stacklayout.make_env cfg
+      (CompCert4Lean.Backend.Bounds.function_bounds cfg f)).fe_used_callee_save,
+      CompCert4Lean.X86.Conventions1.is_callee_save cfg r = true :=
+    fun r hr => CompCert4Lean.Backend.Bounds.function_bounds_used_callee_save_prop_proof cfg f r hr
+  unfold CompCert4Lean.Backend.Stacking.transf_function
+  rw [if_neg (by simp [hwt])]
+  split
+  · rename_i hlt _
+    exact absurd hlt hframe
+  · refine ⟨_, rfl, ?_⟩
+    simp only [CompCert4Lean.Backend.Stacking.transl_body,
+      CompCert4Lean.Backend.Stacking.save_callee_save,
+      CompCert4Lean.Backend.Stacking.transl_code, CompCert4Lean.Lib.Coqlib.list_fold_right]
+    apply save_callee_save_rec_ready cfg _ _ _ hfe
+    apply fold_left_ready cfg _ hfe _ [] _ (fun m hm => nomatch hm)
+    intro i hi
+    exact hready i (List.mem_reverse.mp hi)
+
+/-! ## The allocator's obligation on LTL
+
+Tunneling, Linearize, CleanupLabels and Debugvar copy every non-branch LTL
+instruction to Linear unchanged; Linearize may negate a condition, which keeps
+its operand shape. `ltlInstrReady` is therefore the Linear-level condition
+(Asmgen readiness plus the `Lineartyping.wt_instr` check Stacking performs)
+read on LTL instructions. `Lineartyping.wt_instr` only consults the
+function's signature. -/
+
+/-- A Linear function shell with the given signature, for `wt_instr`. -/
+def sigShell (sig : signature) : CompCert4Lean.Backend.Linear.function :=
+  { fn_sig := sig, fn_stacksize := .Z0, fn_code := [] }
+
+/-- The Linear instruction Linearize emits for a non-branch LTL instruction. -/
+def ltlToLinear : CompCert4Lean.Backend.LTL.instruction →
+    Option CompCert4Lean.Backend.Linear.instruction
+  | .Lop op args res => some (.Lop op args res)
+  | .Lload chunk addr args dst => some (.Lload chunk addr args dst)
+  | .Lgetstack sl ofs ty dst => some (.Lgetstack sl ofs ty dst)
+  | .Lsetstack src sl ofs ty => some (.Lsetstack src sl ofs ty)
+  | .Lstore chunk addr args src => some (.Lstore chunk addr args src)
+  | .Lcall sig ros => some (.Lcall sig ros)
+  | .Ltailcall sig ros => some (.Ltailcall sig ros)
+  | .Lbuiltin ef args res => some (.Lbuiltin ef args res)
+  | .Ljumptable arg _ => some (.Ljumptable arg [])
+  | .Lreturn => some .Lreturn
+  | .Lbranch _ | .Lcond .. => none
+
+/-- What the allocator must guarantee for each emitted LTL instruction so that
+every pass up to and including Asmgen accepts it. -/
+def ltlInstrReady (cfg : CompCert4Lean.Config.CompilerConfig) (sig : signature) :
+    CompCert4Lean.Backend.LTL.instruction → Bool
+  | .Lcond cond args _ _ => condReady cond args
+  | .Lbranch _ => true
+  | i => match ltlToLinear i with
+    | some li => linearInstrReady li &&
+        CompCert4Lean.Backend.Lineartyping.wt_instr cfg (sigShell sig) li
+    | none => true
+
+/-- `AsmgenReady`: every instruction the allocator emitted is ready. -/
+def AsmgenReady (cfg : CompCert4Lean.Config.CompilerConfig)
+    (f : CompCert4Lean.Backend.LTL.function) : Bool :=
+  (CompCert4Lean.Lib.Maps.PTree.elements f.fn_code).all fun (_, block) =>
+    block.all (ltlInstrReady cfg f.fn_sig)
+
+/-- The first unready instruction, for diagnostics. -/
+def firstUnready (cfg : CompCert4Lean.Config.CompilerConfig)
+    (f : CompCert4Lean.Backend.LTL.function) :
+    Option (CompCert4Lean.Foundation.Numbers.Rocq.Coq.positive ×
+      CompCert4Lean.Backend.LTL.instruction) :=
+  (CompCert4Lean.Lib.Maps.PTree.elements f.fn_code).findSome? fun (pc, block) =>
+    (block.find? (fun i => !ltlInstrReady cfg f.fn_sig i)).map (pc, ·)
 
 end CompCert4Lean.Allocator.AsmgenReady
