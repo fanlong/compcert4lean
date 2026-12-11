@@ -101,3 +101,4 @@ import CompCert4Lean.Allocator.BudgetAnnotation
 #print axioms CompCert4Lean.Allocator.AsmgenReady.asmgen_accepts_program
 #print axioms CompCert4Lean.Allocator.AsmgenReady.compiler_tail
 #print axioms CompCert4Lean.Allocator.AsmgenReady.debugvar_preserves
+#print axioms CompCert4Lean.Allocator.AsmgenReady.pipeline_accepts_program

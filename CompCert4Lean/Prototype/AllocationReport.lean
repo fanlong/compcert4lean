@@ -4,6 +4,7 @@ import CompCert4Lean.Backend.AllocationComplete
 import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.AsmgenReady
 import CompCert4Lean.Allocator.AsmgenSupport
+import CompCert4Lean.Allocator.BridgeCompat
 
 namespace CompCert4Lean.Prototype
 
@@ -65,16 +66,16 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
       let unready := match Allocator.AsmgenReady.firstUnready configuration target with
         | some (pc, _) => toJson (Allocator.regKey pc)
         | none => Json.null
-      let downstream : Except String Unit := do
+      let downstream : Except String Bool := do
         let linear ← reportResult (Linearize.transf_function enumeration
           (Tunneling.tunnel_function target))
         let linear := CleanupLabels.transf_function linear
         let mach ← reportResult (Stacking.transf_function configuration linear)
-        let _ ← reportResult (X86.Asmgen.transf_function mach)
-        pure ()
-      let downstream := match downstream with
-        | .ok () => Json.str "ok"
-        | .error message => Json.str message
+        let asm ← reportResult (X86.Asmgen.transf_function mach)
+        pure (Allocator.BridgeCompat.asmFunctionCompatible asm)
+      let (downstream, bridge) := match downstream with
+        | .ok compatible => (Json.str "ok", toJson compatible)
+        | .error message => (Json.str message, Json.null)
       let moves := (Lib.Maps.PTree.elements target.fn_code).foldl (fun count (_, block) =>
         block.foldl (fun count instruction => match instruction with
           | .Lop .Omove _ _ => count + 1
@@ -86,7 +87,8 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
         ("rounds", toJson stats.rounds), ("reloadsReused", toJson stats.reloadsReused),
         ("coalesced", toJson stats.coalesced), ("movesRemoved", toJson stats.movesRemoved),
         ("monotonicityProblems", toJson probe), ("budgetProblems", toJson budget),
-        ("asmgenReady", toJson ready), ("rtlSupported", toJson supported), ("firstUnready", unready), ("downstream", downstream)])
+        ("asmgenReady", toJson ready), ("rtlSupported", toJson supported), ("firstUnready", unready), ("downstream", downstream),
+        ("bridgeCompatible", bridge)])
   return .arr reports
 
 end CompCert4Lean.Prototype

@@ -2,6 +2,7 @@ import CompCert4Lean.Prototype.Services
 import CompCert4Lean.Backend.AllocationComplete
 import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.AsmgenReady
+import CompCert4Lean.Allocator.BridgeCompat
 
 namespace AllocatorTests
 
@@ -806,8 +807,47 @@ def testAsmgenReadyRejects : Except String Unit := do
     if (checkAsmgenReady name target |>.toOption).isSome then
       throw s!"downstream accepted: {name}"
 
+/-- The Lean restatement of the bridge's `check_builtin` agrees with the
+bridge's own placement fixtures (`bridge.ml`, `test_builtin_placement`). -/
+def testBridgeCompat : Except String Unit := do
+  let rs (text : String) : Foundation.RocqString.Rocq.Coq.Strings.String.string :=
+    text.toUTF8.toList.foldr .String .EmptyString
+  let sig : signature := sign []
+  let reg (r : X86.Asm.ireg) : builtin_arg X86.Asm.preg := .BA (.IR r)
+  let stack : builtin_arg X86.Asm.preg := .BA_addrstack Ptrofs.zero
+  let offset (r : X86.Asm.ireg) : builtin_arg X86.Asm.preg :=
+    .BA_addptr (reg r) (.BA_long (Int64.repr (.Zpos (positiveOf 8))))
+  let memcpy (size : Nat) : external_function := .EF_memcpy (.Zpos (positiveOf size)) (.Zpos (positiveOf 8))
+  let vaStart : external_function := .EF_builtin (rs "__builtin_va_start") sig
+  let cases : List (Bool × Bool × external_function × List (builtin_arg X86.Asm.preg) ×
+      builtin_res X86.Asm.preg) := [
+    (true, true, memcpy 16, [reg .RAX, reg .RDX], .BR_none),
+    (true, true, memcpy 16, [stack, reg .RAX], .BR_none),
+    (true, true, memcpy 16, [reg .RAX, stack], .BR_none),
+    (true, true, memcpy 16, [stack, stack], .BR_none),
+    (false, true, memcpy 16, [reg .RCX, reg .RDX], .BR_none),
+    (true, true, memcpy 128, [reg .RDI, reg .RSI], .BR_none),
+    (true, true, memcpy 128, [stack, reg .RDI], .BR_none),
+    (true, true, memcpy 128, [reg .RDI, stack], .BR_none),
+    (true, true, memcpy 128, [offset .RDI, offset .RSI], .BR_none),
+    (false, true, memcpy 128, [reg .RSI, stack], .BR_none),
+    (false, true, memcpy 128, [reg .RDI, reg .RDI], .BR_none),
+    (true, true, vaStart, [reg .RDX], .BR_none),
+    (false, true, vaStart, [reg .RAX], .BR_none),
+    (false, false, vaStart, [reg .RDX], .BR_none),
+    (false, true, .EF_vstore .Many64, [reg .RAX, reg .RDX], .BR_none),
+    (false, true, .EF_vload .Mint32, [.BA_int Int.zero], .BR (.IR .RAX)),
+    (false, true, .EF_builtin (rs "__builtin_sqrt") sig, [reg .RAX], .BR (.IR .RAX)),
+    (true, true, .EF_builtin (rs "__builtin_sqrt") sig, [.BA (.FR .XMM0)], .BR (.FR .XMM1)),
+    (true, true, .EF_annot (positiveOf 1) (rs "test") (List.replicate 8 .Tint),
+      List.replicate 8 (.BA_loadstack .Mint32 Ptrofs.zero), .BR_none)]
+  for (index, (expected, variadic, ef, args, res)) in cases.zipIdx.map (fun (c, i) => (i, c)) do
+    unless BridgeCompat.builtinCompatible variadic ef args res == expected do
+      throw s!"bridge compatibility case {index} disagrees with bridge.ml"
+
 def tests : Except String (List (String × AllocationStats)) := do
   testAsmgenReadyRejects
+  testBridgeCompat
   testIndexSetCache
   testClassification
   testFixedLocationLookup

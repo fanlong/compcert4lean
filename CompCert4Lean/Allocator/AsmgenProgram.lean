@@ -1,5 +1,6 @@
 import CompCert4Lean.Allocator.AsmgenPipeline
 import CompCert4Lean.Driver.Compiler
+import CompCert4Lean.Allocator.BridgeCompat
 
 /-!
 # Asmgen acceptance for whole programs
@@ -285,3 +286,22 @@ theorem compiler_tail (cfg : CompCert4Lean.Config.CompilerConfig) (service : Lin
 
 end CompCert4Lean.Allocator.AsmgenReady
 
+namespace CompCert4Lean.Allocator.AsmgenReady
+
+/-- Hypothesis for the bridge: its pre-expansion builtin check accepts the
+Asm program the downstream passes produce. -/
+def BridgeAccepts (cfg : Cfg) (service : CompCert4Lean.Backend.Linearize.EnumerationService)
+    (p : CompCert4Lean.Backend.LTL.program) : Prop :=
+  ∀ asm, downstreamProgram cfg service p = .OK asm →
+    BridgeCompat.asmProgramCompatible asm = true
+
+/-- Everything from Tunneling to the bridge's builtin check accepts the
+allocator's program. -/
+theorem pipeline_accepts_program (cfg : Cfg) (service) (p : CompCert4Lean.Backend.LTL.program)
+    (hp : ∀ f, InternalIn p f → FunctionHyps cfg service f) (hbridge : BridgeAccepts cfg service p) :
+    ∃ asm, downstreamProgram cfg service p = .OK asm ∧
+      BridgeCompat.asmProgramCompatible asm = true := by
+  obtain ⟨asm, h⟩ := asmgen_accepts_program cfg service p hp
+  exact ⟨asm, h, hbridge asm h⟩
+
+end CompCert4Lean.Allocator.AsmgenReady
