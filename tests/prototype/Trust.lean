@@ -38,3 +38,7 @@ import CompCert4Lean.Backend.Inliningproof
 #print axioms CompCert4Lean.Allocator.initialColoring_work
 #print axioms CompCert4Lean.Allocator.blocking_of_not_ready
 #print axioms CompCert4Lean.Allocator.resolveParallelMoves
+#print axioms CompCert4Lean.Allocator.cfgClosed_of_wt
+#print axioms CompCert4Lean.Allocator.splitLiveRanges_ok
+#print axioms CompCert4Lean.Allocator.entry_findIdx_isSome
+#print axioms CompCert4Lean.Allocator.buildXTL

@@ -526,7 +526,7 @@ def splitFixpoint (pending : List Nat) (queued : IndexSet) (state : RangeState)
       let queued := queued.erase index
       let result := splitStep index state
       have hnext : SplitInv result.1 := (splitStep_spec state hinv index).2.2.1
-      if hchanged : result.2 = true then
+      if _hchanged : result.2 = true then
         let (pending, queued) :=
           (entryOf result.1 index).predecessors.foldl
             (fun (pending, queued) predecessor =>
@@ -536,16 +536,94 @@ def splitFixpoint (pending : List Nat) (queued : IndexSet) (state : RangeState)
       else splitFixpoint pending queued result.1 hnext
 termination_by (splitPotential state, pending.length)
 decreasing_by
-  · exact Prod.Lex.left _ _ (splitPotential_step_lt state hinv index hchanged)
+  · exact Prod.Lex.left _ _ (splitPotential_step_lt state hinv index _hchanged)
   · apply Prod.Lex.right'
-    · exact Nat.le_of_eq (splitPotential_step state hinv index (by simpa using hchanged))
+    · exact Nat.le_of_eq (splitPotential_step state hinv index (by simpa using _hchanged))
     · simp
 
-def splitLiveRanges (source : RTL.function) (types : RTLtyping.regenv)
-    : Except String (RangeState × IndexMap × Array (RTL.node × RTL.instruction)) := do
-  let instructions := (PTree.elements source.fn_code).toArray
-  let indices : Std.HashMap Nat Nat :=
-    instructions.foldl (fun result pair => result.insert (regKey pair.1) result.size) {}
+/-- The CFG facts the allocator relies on: the entry point and every successor of every
+instruction name an instruction. These are the successor and entry conditions of
+`RTLtyping.wt_function` (see `cfgClosed_of_wt`). -/
+def CfgClosed (source : RTL.function) : Prop :=
+  RTLtyping.valid_successor source source.fn_entrypoint ∧
+    ∀ pc instruction, PTree.get pc source.fn_code = some instruction →
+      ∀ successor ∈ RTL.successors_instr instruction, RTLtyping.valid_successor source successor
+
+theorem cfgClosed_of_wt (configuration : Config.CompilerConfig) (source : RTL.function)
+    (types : RTLtyping.regenv) (h : RTLtyping.wt_function configuration source types) :
+    CfgClosed source := by
+  refine ⟨h.wt_entrypoint, fun pc instruction hget successor hmem => ?_⟩
+  cases h.wt_instrs pc instruction hget <;> simp [RTL.successors_instr] at hmem <;>
+    first
+      | (subst hmem; assumption)
+      | (rcases hmem with rfl | rfl <;> assumption)
+      | (rename_i hall _; exact hall _ hmem)
+
+
+/-- Whether every successor of every instruction has a compact index. -/
+def successorsResolved (indices : Std.HashMap Nat Nat)
+    (instructions : Array (RTL.node × RTL.instruction)) : Bool :=
+  instructions.toList.all fun pair =>
+    (RTL.successors_instr pair.2).all fun successor => indices.contains (regKey successor)
+
+def compactIndices (instructions : Array (RTL.node × RTL.instruction)) : Std.HashMap Nat Nat :=
+  instructions.foldl (fun result pair => result.insert (regKey pair.1) result.size) {}
+
+theorem compactIndices_contains (instructions : Array (RTL.node × RTL.instruction))
+    (pair : RTL.node × RTL.instruction) (h : pair ∈ instructions.toList) :
+    (compactIndices instructions).contains (regKey pair.1) = true := by
+  unfold compactIndices
+  rw [← Array.foldl_toList]
+  generalize instructions.toList = values at h
+  suffices ∀ (start : Std.HashMap Nat Nat), (pair ∈ values ∨ start.contains (regKey pair.1) = true) →
+      (values.foldl (fun result pair => result.insert (regKey pair.1) result.size) start).contains
+        (regKey pair.1) = true from this {} (Or.inl h)
+  clear h
+  induction values with
+  | nil => intro start h; simpa using h
+  | cons head tail ih =>
+      intro start h
+      apply ih
+      rcases h with h | h
+      · rcases List.mem_cons.mp h with rfl | h
+        · right; simp [Std.HashMap.contains_insert]
+        · left; exact h
+      · right; simp [Std.HashMap.contains_insert, h]
+
+theorem compactIndices_valid (source : RTL.function) (node : RTL.node)
+    (h : RTLtyping.valid_successor source node) :
+    (compactIndices (PTree.elements source.fn_code).toArray).contains (regKey node) = true := by
+  obtain ⟨instruction, hget⟩ := h
+  exact compactIndices_contains _ (node, instruction)
+    (by rw [List.toList_toArray]; exact PTree.elements_correct_proof source.fn_code node hget)
+
+theorem successorsResolved_of_closed (source : RTL.function) (h : CfgClosed source) :
+    successorsResolved (compactIndices (PTree.elements source.fn_code).toArray)
+      (PTree.elements source.fn_code).toArray = true := by
+  unfold successorsResolved
+  rw [List.toList_toArray]
+  refine List.all_eq_true.mpr fun pair hpair => List.all_eq_true.mpr fun successor hsuccessor => ?_
+  have hget := PTree.elements_complete_proof source.fn_code pair.1 pair.2 hpair
+  exact compactIndices_valid source successor (h.2 pair.1 pair.2 hget successor hsuccessor)
+
+theorem entry_resolved (source : RTL.function) (h : CfgClosed source) :
+    ((compactIndices (PTree.elements source.fn_code).toArray)[regKey source.fn_entrypoint]?).isSome := by
+  rw [Std.HashMap.isSome_getElem?_eq_contains]
+  exact compactIndices_valid source _ h.1
+
+
+theorem entry_findIdx_isSome (source : RTL.function) (hclosed : CfgClosed source) :
+    ((PTree.elements source.fn_code).toArray.toList.findIdx?
+      (fun pair => regKey pair.1 == regKey source.fn_entrypoint)).isSome := by
+  obtain ⟨instruction, hget⟩ := hclosed.1
+  rw [List.findIdx?_isSome, List.toList_toArray]
+  exact List.any_eq_true.mpr ⟨(source.fn_entrypoint, instruction),
+    PTree.elements_correct_proof source.fn_code _ hget, by simp⟩
+
+/-- Live-range splitting proper, once every successor and the entry have compact indices. -/
+def splitRanges (source : RTL.function) (types : RTLtyping.regenv)
+    (instructions : Array (RTL.node × RTL.instruction)) (indices : Std.HashMap Nat Nat)
+    (entry : Nat) : RangeState × IndexMap := Id.run do
   let initialVariables := X86.Machregs.all_mregs.toArray.map fun register =>
     { type := X86.Machregs.mreg_type register
       fixed := some (.R register) : Variable }
@@ -556,10 +634,8 @@ def splitLiveRanges (source : RTL.function) (types : RTLtyping.regenv)
     let (uses, nextState) := addRanges types (RTL.instr_uses instruction) state
     let (definitions, nextState) :=
       addRanges types (RTL.instr_defs instruction).toList nextState
-    let successors ← (RTL.successors_instr instruction).mapM fun successor =>
-      match indices[regKey successor]? with
-      | some index => pure index
-      | none => throw "RTL successor has no instruction"
+    let successors := (RTL.successors_instr instruction).map fun successor =>
+      indices[regKey successor]?.getD 0
     state := { nextState with entries := nextState.entries.push {
       before := uses, uses, definitions, successors } }
   for index in [:state.entries.size] do
@@ -572,10 +648,28 @@ def splitLiveRanges (source : RTL.function) (types : RTLtyping.regenv)
   -- built above, restated so that the fixpoint invariant holds by construction).
   let initial := splitInitial state
   state := splitFixpoint worklist (setOfList worklist) initial (splitInitial_inv state)
-  let some entry := indices[regKey source.fn_entrypoint]? |
-    throw "RTL entry point has no instruction"
   let (parameters, nextState) := addRanges types source.fn_params state
   let (_, nextState) := mergeRanges parameters (state.entries[entry]?.getD {}).before nextState
-  return (nextState, parameters, instructions)
+  return (nextState, parameters)
+
+def splitLiveRanges (source : RTL.function) (types : RTLtyping.regenv)
+    : Except String (RangeState × IndexMap × Array (RTL.node × RTL.instruction)) := do
+  let instructions := (PTree.elements source.fn_code).toArray
+  let indices := compactIndices instructions
+  unless successorsResolved indices instructions do throw "RTL successor has no instruction"
+  let some entry := indices[regKey source.fn_entrypoint]? |
+    throw "RTL entry point has no instruction"
+  let (state, parameters) := splitRanges source types instructions indices entry
+  return (state, parameters, instructions)
+
+/-- Splitting fails only on a CFG with a dangling successor or entry point. -/
+theorem splitLiveRanges_ok (source : RTL.function) (types : RTLtyping.regenv)
+    (hclosed : CfgClosed source) :
+    ∃ result, splitLiveRanges source types = .ok result := by
+  unfold splitLiveRanges
+  have hresolved := successorsResolved_of_closed source hclosed
+  obtain ⟨entry, hentry⟩ := Option.isSome_iff_exists.mp (entry_resolved source hclosed)
+  simp only [hresolved, hentry]
+  exact ⟨_, rfl⟩
 
 end CompCert4Lean.Allocator
