@@ -2,6 +2,7 @@ import CompCert4Lean.Prototype.Main
 import CompCert4Lean.Allocator.AsmgenPipeline
 import CompCert4Lean.Allocator.AsmgenSupport
 import CompCert4Lean.Allocator.AsmgenProgram
+import CompCert4Lean.Allocator.AsmgenDebugvar
 import CompCert4Lean.Backend.Allocproof
 import CompCert4Lean.Backend.Inliningproof
 import CompCert4Lean.Backend.RTLtypingComplete
@@ -99,3 +100,4 @@ import CompCert4Lean.Allocator.BudgetAnnotation
 #print axioms CompCert4Lean.Allocator.AsmgenReady.ltlInstrReady_supported
 #print axioms CompCert4Lean.Allocator.AsmgenReady.asmgen_accepts_program
 #print axioms CompCert4Lean.Allocator.AsmgenReady.compiler_tail
+#print axioms CompCert4Lean.Allocator.AsmgenReady.debugvar_preserves

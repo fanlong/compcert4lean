@@ -48,6 +48,8 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   independently written and MIT.
   Allocator/AsmgenReady.lean, AsmgenPipeline.lean, AsmgenSupport.lean and
   AsmgenProgram.lean, the specification of what Asmgen needs from allocated
+  Allocator/AsmgenReady.lean, AsmgenPipeline.lean, AsmgenSupport.lean,
+  AsmgenProgram.lean and AsmgenDebugvar.lean, the specification of what Asmgen needs from allocated
   code and its proofs, are independently written and MIT.
 
 * CompCert 3.17, choice of LGPL-2.1-or-later or the INRIA agreement. This

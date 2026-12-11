@@ -20,6 +20,7 @@ import CompCert4Lean.Allocator.AsmgenReady
 import CompCert4Lean.Allocator.AsmgenPipeline
 import CompCert4Lean.Allocator.AsmgenSupport
 import CompCert4Lean.Allocator.AsmgenProgram
+import CompCert4Lean.Allocator.AsmgenDebugvar
 import CompCert4Lean.Prototype.AllocationReport
 import CompCert4Lean.Backend.Allocproof
 import CompCert4Lean.Backend.Asmgenproof0
