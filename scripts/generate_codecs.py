@@ -6,6 +6,7 @@ reviewable; both compilers type-check every constructor and field.
 """
 
 import argparse
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -85,7 +86,7 @@ def transform(block):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--compcert-root", type=Path, default=REPO.parent / "CompCert")
+    parser.add_argument("--compcert-root", type=Path, default=Path(os.environ.get("COMPCERT4LEAN_COMPCERT_ROOT") or REPO.parent / "CompCert"))
     parser.add_argument("--patch", action="store_true")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
