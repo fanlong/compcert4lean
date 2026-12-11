@@ -16,9 +16,10 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   dual-licensed modules listed below. It also covers the allocator adaptations
   of Regalloc.ml, IRC.ml, Splitting.ml and the x86 target rules in Allocator/
   (the source mapping is in Allocator/README.md). The independently written
-  IndexSetCache.lean, Demand.lean, the allocator README, COMPLETENESS.md and
-  COMPLETENESS-PLAN.md are MIT; the short round loop in Demand.lean that
-  replays the allocator's spill rounds follows the allocator's terms. Backend/KildallWF.lean, a
+  IndexSetCache.lean, Measures.lean, Demand.lean, the allocator README,
+  COMPLETENESS.md and COMPLETENESS-PLAN.md are MIT; the short round loop in
+  Demand.lean that replays the allocator's spill rounds follows the
+  allocator's terms. Backend/KildallWF.lean, a
   fuel-free iteration of the solver step with its termination proofs, is
   independently written and MIT; the solver it iterates keeps the INRIA terms.
 
