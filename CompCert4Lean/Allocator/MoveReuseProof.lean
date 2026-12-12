@@ -84,10 +84,10 @@ theorem elim_moves_sub (f : XFunction) : ∀ (l : List XInstruction) (A : IndexS
 
 /-- The code a spill round makes of moves from `u` and branches is a lone spill of `T` only if
 the first instruction is a move from `u` whose reload is `u` itself or a reused equation. -/
-theorem spill_first {spilled : IndexSet} {maxAge : Nat} {u T d : Nat} {m : RTL.node} :
+theorem spill_first {spilled : IndexSet} {maxAge : Nat} {b : Bool} {u T d : Nat} {m : RTL.node} :
     ∀ (l : List XInstruction) (s0 s1 : SpillState),
       (∀ z ∈ l, (∃ n, z = .branch n) ∨ ∃ d', z = .move u d') →
-      (l.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) → s0.code = #[] →
+      (l.forM (spillStep spilled maxAge b)).run s0 = .ok ((), s1) → s0.code = #[] →
       s1.code.toList = [.spill T d, .branch m] →
       ∃ d' rest, l = .move u d' :: rest ∧
         (T = u ∨ ∃ e ∈ s0.equations, e.value = u ∧ e.temporary = T)
@@ -96,10 +96,20 @@ theorem spill_first {spilled : IndexSet} {maxAge : Nat} {u T d : Nat} {m : RTL.n
       rw [hc] at hcode; cases hcode
   | y :: rest, s0, s1, hl, h, hc, hcode => by
       obtain ⟨_, s, h1, h2⟩ := OperandChainsProof.run_bind (show
-        (spillInstruction spilled maxAge y >>= fun _ =>
-          rest.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) from h)
-      obtain ⟨o, ho⟩ := ext_forM (ext_spillInstruction spilled maxAge) rest s () s1 h2
+        (spillStep spilled maxAge b y >>= fun _ =>
+          rest.forM (spillStep spilled maxAge b)).run s0 = .ok ((), s1) from h)
+      obtain ⟨o, ho⟩ := ext_forM (ext_spillStep spilled maxAge b) rest s () s1 h2
       rw [hcode] at ho
+      obtain ⟨s', h1', rfl⟩ := SpillStep.spillStep_run h1
+      clear h1 h2
+      simp only [SpillStep.clearIf_code] at ho
+      have hc' : (SpillStep.clearIf b s0).code = #[] := by simpa using hc
+      have hmem : ∀ e, e ∈ (SpillStep.clearIf b s0).equations → e ∈ s0.equations :=
+        fun e he => SpillStep.mem_clearIf he
+      generalize SpillStep.clearIf b s0 = t0 at h1' hc' hmem
+      clear hc
+      have h1 := h1'
+      clear h1'
       unfold spillInstruction at h1
       obtain ⟨_, st, ht, h1⟩ := OperandChainsProof.run_bind h1
       have hst := OperandChainsProof.run_modify ht
@@ -107,7 +117,7 @@ theorem spill_first {spilled : IndexSet} {maxAge : Nat} {u T d : Nat} {m : RTL.n
       rcases hl y List.mem_cons_self with ⟨n, rfl⟩ | ⟨d', rfl⟩
       · have := OperandChainsProof.run_emit h1
         subst this
-        simp [hc] at ho
+        simp [hc'] at ho
       · dsimp only at h1
         split at h1
         · -- a move into a machine register outside AX, CX and DX is emitted as a move
@@ -116,7 +126,7 @@ theorem spill_first {spilled : IndexSet} {maxAge : Nat} {u T d : Nat} {m : RTL.n
           obtain ⟨_, s3, h4, h1⟩ := OperandChainsProof.run_bind h1
           have := OperandChainsProof.run_emit h4; subst this
           have := OperandChainsProof.run_modify h1; subst this
-          simp [hc] at ho
+          simp [hc'] at ho
         split at h1
         · obtain ⟨r, s2, h3, h1⟩ := OperandChainsProof.run_bind h1
           obtain ⟨_, s3, h4, h1⟩ := OperandChainsProof.run_bind h1
@@ -127,18 +137,18 @@ theorem spill_first {spilled : IndexSet} {maxAge : Nat} {u T d : Nat} {m : RTL.n
           refine ⟨d', rest, rfl, ?_⟩
           rcases OperandChainsProof.run_reload h3 with ⟨rfl, rfl⟩ | ⟨e, he, hev, hr, hc2, -⟩ |
               ⟨info, -, -, hc2, -⟩
-          · simp [hc] at ho
+          · simp [hc'] at ho
             exact .inl ho.1.1
           · rw [hc2] at ho
-            simp [hc] at ho
+            simp [hc'] at ho
             obtain ⟨e', he', h1', h2'⟩ := ShapeWebsProof.mem_trim _ _ _ he
-            exact .inr ⟨e', he', h1'.trans hev, h2'.trans (hr.symm.trans ho.1.1.symm)⟩
+            exact .inr ⟨e', hmem e' he', h1'.trans hev, h2'.trans (hr.symm.trans ho.1.1.symm)⟩
           · rw [hc2] at ho
-            simp [hc] at ho
+            simp [hc'] at ho
         · obtain ⟨_, s2, h3, h1⟩ := OperandChainsProof.run_bind h1
           have := OperandChainsProof.run_emit h3; subst this
           have := OperandChainsProof.run_kill h1; subst this
-          simp [hc] at ho
+          simp [hc'] at ho
 
 open ElimOperandsProof LivenessSound in
 /-- The dead-code-eliminated block of an RTL move moves only from the source's root. -/

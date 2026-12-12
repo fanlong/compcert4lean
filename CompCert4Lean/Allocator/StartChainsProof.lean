@@ -34,7 +34,7 @@ theorem edge_reuse (t : Trace) (origin : Array (List Nat)) {N : Nat} {B : Nat �
     (hdefs : ∀ ins ∈ b0.instructions, ∀ x ∈ xtlDefs ins, x < N) (s0 s1 : SpillState) (H : Holds)
     (hS : N ≤ s0.variables.size) (hc : s0.code = #[])
     (hI : ReuseF origin N B s0.equations H s0.variables)
-    (hr : (b0.instructions.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1))
+    (hr : (b0.instructions.forM (spillStep spilled maxAge (touchesOutside b0))).run s0 = .ok ((), s1))
     (hA : ∀ x ∈ b0.instructions, ∀ v ∈ xtlDefs x, ∃ y ∈ s1.code.toList, v ∈ xtlDefs y)
     (C : Nat → Prop)
     (hB : ∀ v, C v → B v ∨ ∃ y ∈ b0.instructions, v ∈ xtlDefs y)
@@ -47,7 +47,7 @@ theorem edge_reuse (t : Trace) (origin : Array (List Nat)) {N : Nat} {B : Nat �
       (holdsClose t origin { b0 with instructions := s1.code.toList }
         (s1.code.toList.foldl (holdsStep origin) H)) s1.variables := by
   obtain ⟨hN1, hsz, heqs, hhits⟩ :=
-    block_reuseF hroot spilled maxAge b0.instructions hdefs s0 s1 H hS hc hI hr
+    block_reuseF hroot spilled maxAge _ b0.instructions hdefs s0 s1 H hS hc hI hr
   refine ⟨hN1, hsz, fun e he => ?_⟩
   obtain ⟨h1, h2, h3⟩ := heqs e he
   refine ⟨h1, h2, fun hcur => ?_⟩
@@ -78,8 +78,8 @@ theorem insertSpills_reuseF (t : Trace) (origin : Array (List Nat)) {original g 
     (hdefs : ∀ (j : Nat) (b : XBlock), original.blocks[j]? = some b →
       ∀ ins ∈ b.instructions, ∀ x ∈ xtlDefs ins, x < original.variables.size)
     (hroot : ∀ x, original.variables.size ≤ x → NonRoot origin x)
-    (hA : ∀ (s0 s1 : SpillState) (xs : List XInstruction),
-      (xs.forM (spillInstruction spilled (SpillTraversal.roundAge round))).run s0 = .ok ((), s1) →
+    (hA : ∀ (b : Bool) (s0 s1 : SpillState) (xs : List XInstruction),
+      (xs.forM (spillStep spilled (SpillTraversal.roundAge round) b)).run s0 = .ok ((), s1) →
       ∀ x ∈ xs, ∀ v ∈ xtlDefs x, ∃ y ∈ s1.code.toList, v ∈ xtlDefs y)
     (C : Nat → Nat → Prop)
     (hedge : ∀ (p : Nat) (b0 : XBlock), original.blocks[p]? = some b0 → ∀ j ∈ b0.successors,
@@ -93,7 +93,8 @@ theorem insertSpills_reuseF (t : Trace) (origin : Array (List Nat)) {original g 
     ∀ (j : Nat) (b : XBlock), g.blocks[j]? = some b →
       ∃ (b0 : XBlock) (s0 s1 : SpillState), original.blocks[j]? = some b0 ∧ s0.code = #[] ∧
         original.variables.size ≤ s0.variables.size ∧
-        (b0.instructions.forM (spillInstruction spilled (SpillTraversal.roundAge round))).run s0 = .ok ((), s1) ∧
+        (b0.instructions.forM (spillStep spilled (SpillTraversal.roundAge round)
+          (touchesOutside b0))).run s0 = .ok ((), s1) ∧
         b.instructions = s1.code.toList ∧
         ReuseF origin original.variables.size (C j) s0.equations
           ((holdsTraversal g.blocks (holdsStep origin) (holdsClose t origin)
@@ -118,7 +119,7 @@ theorem insertSpills_reuseF (t : Trace) (origin : Array (List Nat)) {original g 
           s0.equations H s0.variables := fun e he => by
         obtain ⟨a, b, c⟩ := hI.1 e he
         exact ⟨a, b, fun hB => c (hB (hI.2 fun h => by rw [h] at he; cases he))⟩
-      have hA' := hA s0 s1 block.instructions hr
+      have hA' := hA _ s0 s1 block.instructions hr
       refine ⟨?_, ?_, fun j hj hsj => ⟨?_, fun _ => hsj⟩⟩
       · exact (edge_reuse t origin hroot spilled _ block (hdefs index block hblock) s0 s1 H hS hc
           hI' hr hA' (fun _ => False) (fun _ h => h.elim) (fun _ h => h.elim)
@@ -382,8 +383,8 @@ open OperandChains OperandChainsProof TraceConflicts SpillLiveness LivenessSound
 /-- **Definitions survive spilling (statement).** Every variable an original instruction defines
 is defined by the code its rewriting emits. -/
 def DefsAppear : Prop :=
-  ∀ (spilled : IndexSet) (maxAge : Nat) (s0 s1 : SpillState) (xs : List XInstruction),
-    (xs.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) →
+  ∀ (spilled : IndexSet) (maxAge : Nat) (b : Bool) (s0 s1 : SpillState) (xs : List XInstruction),
+    (xs.forM (spillStep spilled maxAge b)).run s0 = .ok ((), s1) →
     ∀ x ∈ xs, ∀ v ∈ xtlDefs x, ∃ y ∈ s1.code.toList, v ∈ xtlDefs y
 
 
@@ -533,18 +534,24 @@ theorem spillInstruction_defs (spilled : IndexSet) (maxAge : Nat) (x : XInstruct
       exact ShapeWebsProof.Run.throw (R := fun _ _ s' => ∃ y ∈ s'.code.toList, v ∈ xtlDefs y) _ s1 () s' h
   | _ => intro v hv; simp [xtlDefs] at hv
 
+theorem ext_spillStep (spilled : IndexSet) (maxAge : Nat) (b : Bool) (x : XInstruction) :
+    Ext (spillStep spilled maxAge b x) :=
+  ShapeWebsProof.Run.spillStep (ext_spillInstruction spilled maxAge x) fun _ _ h => by
+    cases b <;> exact h
+
 theorem defsAppear : DefsAppear := by
-  intro spilled maxAge s0 s1 xs
+  intro spilled maxAge b s0 s1 xs
   induction xs generalizing s0 with
   | nil => intro _ x hx; cases hx
   | cons x xs ih =>
       intro hr y hy v hv
       obtain ⟨u, s2, h1, h2⟩ := OperandChainsProof.run_bind (show
-        (spillInstruction spilled maxAge x >>= fun _ => xs.forM (spillInstruction spilled maxAge)).run s0
+        (spillStep spilled maxAge b x >>= fun _ => xs.forM (spillStep spilled maxAge b)).run s0
           = .ok ((), s1) from hr)
       rcases List.mem_cons.1 hy with rfl | hy
-      · obtain ⟨z, hz, hvz⟩ := spillInstruction_defs spilled maxAge y h1 v hv
-        exact ⟨z, ext_mem (ext_forM (ext_spillInstruction spilled maxAge) xs) h2 hz, hvz⟩
+      · obtain ⟨t1, h1', rfl⟩ := SpillStep.spillStep_run h1
+        obtain ⟨z, hz, hvz⟩ := spillInstruction_defs spilled maxAge y h1' v hv
+        exact ⟨z, ext_mem (ext_forM (ext_spillStep spilled maxAge b) xs) h2 (by simpa using hz), hvz⟩
       · exact ih s2 h2 y hy v hv
 
 /-- **Operand roots are current (statement).** In a covered or call-like non-entry block of the
@@ -712,8 +719,8 @@ theorem trace_reuseF {cfg : Config.CompilerConfig} {context : AllocationContext}
             (eliminateDeadCode t.initial t.initialLiveness).1.blocks[i]? = some b0 ∧
             s0.code = #[] ∧
             (eliminateDeadCode t.initial t.initialLiveness).1.variables.size ≤ s0.variables.size ∧
-            (b0.instructions.forM (spillInstruction sp (SpillTraversal.roundAge rd))).run s0 =
-              .ok ((), s1) ∧
+            (b0.instructions.forM (spillStep sp (SpillTraversal.roundAge rd)
+              (touchesOutside b0))).run s0 = .ok ((), s1) ∧
             b.instructions = s1.code.toList ∧
             ReuseF origin (eliminateDeadCode t.initial t.initialLiveness).1.variables.size
               (Current t origin i) s0.equations ((holdsAtBlocks t origin).1[i]?.getD {})
@@ -759,7 +766,7 @@ theorem trace_reuseF {cfg : Config.CompilerConfig} {context : AllocationContext}
   · exact .inl he
   refine .inr ⟨sp, rd, n, hs, ?_⟩
   exact insertSpills_reuseF t origin hpred1 hdefs hroot
-    (fun s0 s1 xs hr => hDA _ _ s0 s1 xs hr) (Current t origin)
+    (fun b s0 s1 xs hr => hDA _ _ b s0 s1 xs hr) (Current t origin)
     (fun q b0 hb0 j hj v hv => by
       obtain ⟨h1, h2, h3⟩ := hEC t origin ht ho q b0 hb0 j hj v hv
       exact ⟨(Classical.em (SpillTraversal.Single X1 q)).elim

@@ -779,13 +779,21 @@ theorem spill_dok {sp : IndexSet} {age : Nat} {s s' : SpillState} {x : XInstruct
 
 /-- **A spill-round block** defines only the definitions of its original code or fresh
 variables. -/
-theorem spillBlock_dok {sp : IndexSet} {age : Nat} :
+theorem step_dok {sp : IndexSet} {age : Nat} {b : Bool} {s s' : SpillState} {x : XInstruction}
+    (hI : DOk N D s) (hx : ∀ z ∈ instrDefs x, D z)
+    (h : (spillStep sp age b x).run s = .ok ((), s')) : DOk N D s' := by
+  obtain ⟨s1, h1, rfl⟩ := SpillStep.spillStep_run h
+  have hI' : DOk N D (SpillStep.clearIf b s) := by cases b <;> exact hI
+  have := spill_dok hI' hx h1
+  cases b <;> exact this
+
+theorem spillBlock_dok {sp : IndexSet} {age : Nat} {b : Bool} :
     ∀ (l : List XInstruction) {s s' : SpillState}, DOk N D s → (∀ x ∈ l, ∀ z ∈ instrDefs x, D z) →
-      (l.forM (spillInstruction sp age)).run s = .ok ((), s') → DOk N D s'
+      (l.forM (spillStep sp age b)).run s = .ok ((), s') → DOk N D s'
   | [], s, s', hI, _, h => by obtain ⟨-, rfl⟩ := run_pure h; exact hI
   | x :: l, s, s', hI, hl, h => by
       obtain ⟨s1, h1, h⟩ := forM_run_cons h
-      exact spillBlock_dok l (spill_dok hI (hl x (List.mem_cons_self ..)) h1)
+      exact spillBlock_dok l (step_dok hI (hl x (List.mem_cons_self ..)) h1)
         (fun y hy => hl y (List.mem_cons_of_mem _ hy)) h
 
 end Spill
@@ -814,10 +822,10 @@ theorem final_block {cfg : Config.CompilerConfig} {context : AllocationContext}
       t.initial.blocks[i]?.map XBlock.instructions = some code ∧
       t.ranges.parents.size ≤ t.initial.variables.size ∧
       (b.instructions = eliminateBlock t.initial code (t.initialLiveness.after[i]?.getD {}) ∨
-        ∃ (s0 s1 : SpillState) (sp : IndexSet) (maxAge : Nat),
+        ∃ (s0 s1 : SpillState) (sp : IndexSet) (maxAge : Nat) (iso : Bool),
           t.ranges.parents.size ≤ s0.variables.size ∧ s0.code = #[] ∧
           ((eliminateBlock t.initial code (t.initialLiveness.after[i]?.getD {})).forM
-            (spillInstruction sp maxAge)).run s0 = .ok ((), s1) ∧
+            (spillStep sp maxAge iso)).run s0 = .ok ((), s1) ∧
           b.instructions = s1.code.toList) := by
   obtain ⟨types, I, htypes, hsplit, hX, hL0, -⟩ := trace_parts ht
   obtain ⟨R, P, I', hs', hsize, hblk⟩ := buildXTL_blocks hX
@@ -836,9 +844,9 @@ theorem final_block {cfg : Config.CompilerConfig} {context : AllocationContext}
   have hDentry : D.entry = t.initial.entry := eliminateDeadCode_entry _ _
   obtain ⟨⟨round, spilled, reused, hround⟩, -⟩ := EntryLayoutProof.trace_round ht
   obtain ⟨bD, hbD, hsrc, hrel, hent⟩ : ∃ bD, D.blocks[i]? = some bD ∧ b.source = bD.source ∧
-      (b.instructions = bD.instructions ∨ ∃ (s0 s1 : SpillState) (sp : IndexSet) (maxAge : Nat),
-        t.ranges.parents.size ≤ s0.variables.size ∧ s0.code = #[] ∧
-        (bD.instructions.forM (spillInstruction sp maxAge)).run s0 = .ok ((), s1) ∧
+      (b.instructions = bD.instructions ∨ ∃ (s0 s1 : SpillState) (sp : IndexSet) (maxAge : Nat)
+        (iso : Bool), t.ranges.parents.size ≤ s0.variables.size ∧ s0.code = #[] ∧
+        (bD.instructions.forM (spillStep sp maxAge iso)).run s0 = .ok ((), s1) ∧
         b.instructions = s1.code.toList) ∧ t.function.entry = t.initial.entry := by
     by_cases h0 : round = 0
     · subst h0
@@ -866,7 +874,7 @@ theorem final_block {cfg : Config.CompilerConfig} {context : AllocationContext}
             (fun _ => trivial) (fun _ _ _ _ _ => trivial) (fun _ _ => trivial)
             (fun _ _ _ _ _ _ => trivial)
             (fun _ _ _ s0 s1 _ hS0 _ _ hrun =>
-              ⟨Nat.le_trans hS0 (grows_forM_spill _ _ _ s0 () s1 hrun), trivial, trivial⟩)
+              ⟨Nat.le_trans hS0 (grows_forM_step _ _ _ _ s0 () s1 hrun), trivial, trivial⟩)
             (by simp only [D, eliminateDeadCode_variables]; exact hN0) hround
           obtain ⟨visited, hd⟩ := hall i b hb
           unfold SpillTraversal.Done at hd
@@ -876,7 +884,7 @@ theorem final_block {cfg : Config.CompilerConfig} {context : AllocationContext}
           have hlastD : D.blocks[D.entry]? ≠ none := by
             rw [hDb, hDentry, hentry, hlast]; simp
           obtain ⟨blk, hblk'⟩ := Option.ne_none_iff_exists'.1 hlastD
-          refine ⟨bD, rfl, hcfg.1, .inr ⟨s0, s1, _, _, hS0, hc0, hrun, hins⟩, ?_⟩
+          refine ⟨bD, rfl, hcfg.1, .inr ⟨s0, s1, _, _, _, hS0, hc0, hrun, hins⟩, ?_⟩
           rw [(insertSpills_entry hblk' hround).1, hDentry]
   obtain ⟨bX, hbX, rfl⟩ : ∃ bX, t.initial.blocks[i]? = some bX ∧
       bD = eliminatedBlock t.initial t.initialLiveness i bX := by
@@ -948,11 +956,11 @@ theorem owner_defV {owner : Nat → Option Nat} {R : RangeState} (ho : RangeOrig
 
 /-- The definitions of a final block: of its built code after dead-code elimination, or fresh. -/
 theorem final_defs {N : Nat} {E : List XInstruction} {b : XBlock}
-    (hrel : b.instructions = E ∨ ∃ (s0 s1 : SpillState) (sp : IndexSet) (maxAge : Nat),
+    (hrel : b.instructions = E ∨ ∃ (s0 s1 : SpillState) (sp : IndexSet) (maxAge : Nat) (iso : Bool),
       N ≤ s0.variables.size ∧ s0.code = #[] ∧
-      (E.forM (spillInstruction sp maxAge)).run s0 = .ok ((), s1) ∧ b.instructions = s1.code.toList) :
+      (E.forM (spillStep sp maxAge iso)).run s0 = .ok ((), s1) ∧ b.instructions = s1.code.toList) :
     ∀ x ∈ b.instructions, ∀ z ∈ instrDefs x, (∃ y ∈ E, z ∈ instrDefs y) ∨ N ≤ z := by
-  rcases hrel with hrel | ⟨s0, s1, sp, maxAge, hS0, hc0, hrun, hins⟩
+  rcases hrel with hrel | ⟨s0, s1, sp, maxAge, iso, hS0, hc0, hrun, hins⟩
   · intro x hx z hz; rw [hrel] at hx; exact .inl ⟨x, hx, hz⟩
   · have h0 : DOk N (fun z => ∃ y ∈ E, z ∈ instrDefs y) s0 :=
       ⟨hS0, fun y hy => by rw [hc0] at hy; simp at hy⟩
@@ -1636,6 +1644,17 @@ theorem spill_core {sp : IndexSet} {age : Nat} {s s' : SpillState} {x0 : XInstru
              | exact tail hA2 h3 (.inr (.inr h)))
   | _ => simp [coreDest] at hc
 
+
+theorem step_core {sp : IndexSet} {age : Nat} {b : Bool} {s s' : SpillState} {x0 : XInstruction}
+    {a0 : Nat} (hc : coreDest x0 = some a0) (h : (spillStep sp age b x0).run s = .ok ((), s')) :
+    CoreR a0 s s' := by
+  obtain ⟨s1, h1, rfl⟩ := SpillStep.spillStep_run h
+  have := spill_core hc h1
+  cases b
+  · exact this
+  · obtain ⟨hv, R, x', d', S1, hc', hR, hx', hS, -⟩ := this
+    exact ⟨hv, R, x', d', S1, hc', hR, hx', hS, fun e he => by simp at he⟩
+
 end TailSpill
 
 /-! ### The final tail -/
@@ -1660,12 +1679,12 @@ variable {NR}
 theorem tail_final {N v : Nat} (hN : ∀ w, N ≤ w → NR w) (hv : ¬ NR v)
     {A' T' o : List XInstruction}
     (hA' : ∀ y ∈ A', ∀ w ∈ instrDefs y, NR w) (hT : TF0 NR v T')
-    (hrel : o = A' ++ T' ∨ ∃ (s0 s1 : SpillState) (sp : IndexSet) (age : Nat),
+    (hrel : o = A' ++ T' ∨ ∃ (s0 s1 : SpillState) (sp : IndexSet) (age : Nat) (iso : Bool),
       N ≤ s0.variables.size ∧ s0.code = #[] ∧
-      ((A' ++ T').forM (spillInstruction sp age)).run s0 = .ok ((), s1) ∧ o = s1.code.toList) :
+      ((A' ++ T').forM (spillStep sp age iso)).run s0 = .ok ((), s1) ∧ o = s1.code.toList) :
     FinalTail NR v T' o := by
   obtain ⟨n, hT⟩ := hT
-  rcases hrel with rfl | ⟨s0, s1, sp, age, hs0, hc0, hrun, rfl⟩
+  rcases hrel with rfl | ⟨s0, s1, sp, age, iso, hs0, hc0, hrun, rfl⟩
   · rcases hT with rfl | ⟨x0, a0, hc, ⟨rfl, ha⟩ | ⟨rfl, ha, hav⟩⟩
     · refine .inl ⟨fun y hy w hw => ?_, by simp [instrDefs]⟩
       rcases List.mem_append.1 hy with hy | hy
@@ -1690,7 +1709,7 @@ theorem tail_final {N v : Nat} (hN : ∀ w, N ≤ w → NR w) (hv : ¬ NR v)
     rcases hT with rfl | ⟨x0, a0, hc, ⟨rfl, ha⟩ | ⟨rfl, ha, hav⟩⟩
     · obtain ⟨sB, hB, hnil⟩ := forM_run_cons hT'
       obtain ⟨-, rfl⟩ := run_pure hnil
-      obtain ⟨-, hcB⟩ := ShapeWebsProof.run_spill_branch sp age n sA () _ hB
+      obtain ⟨-, hcB⟩ := ShapeWebsProof.run_step_branch sp age iso n sA () _ hB
       refine .inl ⟨fun y hy w hw => ?_, by simp [instrDefs]⟩
       rw [hcB] at hy
       rcases List.mem_append.1 hy with hy | hy
@@ -1698,7 +1717,7 @@ theorem tail_final {N v : Nat} (hN : ∀ w, N ≤ w → NR w) (hv : ¬ NR v)
       · simp at hy; subst hy; simp [instrDefs] at hw
     all_goals
       obtain ⟨sB, hB, hT''⟩ := forM_run_cons hT'
-      obtain ⟨hvB, R, x', d', S1, hcB, hRd, hx', hS, hep⟩ := spill_core hc hB
+      obtain ⟨hvB, R, x', d', S1, hcB, hRd, hx', hS, hep⟩ := step_core hc hB
       have nrPre : ∀ y ∈ sA.code.toList ++ R, ∀ w ∈ instrDefs y, NR w ∨ w = a0 := by
         intro y hy w hw
         rcases List.mem_append.1 hy with hy | hy
@@ -1712,7 +1731,7 @@ theorem tail_final {N v : Nat} (hN : ∀ w, N ≤ w → NR w) (hv : ¬ NR v)
         · exact .inr ⟨h1, h2.imp id fun h => hN _ (by omega)⟩
     · obtain ⟨sC, hC, hnil⟩ := forM_run_cons hT''
       obtain ⟨-, rfl⟩ := run_pure hnil
-      obtain ⟨-, hcC⟩ := ShapeWebsProof.run_spill_branch sp age n sB () _ hC
+      obtain ⟨-, hcC⟩ := ShapeWebsProof.run_step_branch sp age iso n sB () _ hC
       refine .inr ⟨sA.code.toList ++ R, x', S1 ++ [.branch n], a0, d', by rw [hcC, hcB]; simp, hx',
         ⟨S1, [], n, by simp, hS', .inl rfl⟩, ha, nrPre, ?_⟩
       rintro ⟨y, hy, hvy⟩
@@ -1726,8 +1745,8 @@ theorem tail_final {N v : Nat} (hN : ∀ w, N ≤ w → NR w) (hv : ¬ NR v)
     · obtain ⟨sC, hC, hT3⟩ := forM_run_cons hT''
       obtain ⟨sD, hD, hnil⟩ := forM_run_cons hT3
       obtain ⟨-, rfl⟩ := run_pure hnil
-      obtain ⟨hvC, M, hcC, hM⟩ := ShapeWebsProof.run_spill_move sp age a0 v sB () sC hC
-      obtain ⟨-, hcD⟩ := ShapeWebsProof.run_spill_branch sp age n sC () _ hD
+      obtain ⟨hvC, M, hcC, hM⟩ := ShapeWebsProof.run_step_move sp age iso a0 v sB () sC hC
+      obtain ⟨-, hcD⟩ := ShapeWebsProof.run_step_branch sp age iso n sC () _ hD
       have hM' : M = [] ∨ M = [.move a0 v] ∨ M = [.spill a0 v] ∨ M = [.spill d' v] ∨
           ∃ r, NR r ∧ M = [.reload a0 r, .spill r v] := by
         rcases hM with rfl | ⟨r, rfl, rfl | ⟨e, he, h1, h2⟩⟩ | ⟨r, rfl, rfl⟩

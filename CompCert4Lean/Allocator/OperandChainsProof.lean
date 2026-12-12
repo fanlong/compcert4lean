@@ -1262,54 +1262,90 @@ theorem tail_step {sp : IndexSet} {age : Nat} {s s' : SpillState} {y : XInstruct
       simp [throw, throwThe, MonadExceptOf.throw, StateT.run, StateT.lift, Except.bind, bind] at h
   | _ => rcases hy with hy | ⟨_, hy⟩ <;> cases hy
 
-theorem forM_run_cons {sp : IndexSet} {age : Nat} {y : XInstruction} {l : List XInstruction}
+theorem tail_step' {sp : IndexSet} {age : Nat} {b : Bool} {s s' : SpillState} {y : XInstruction}
+    (hy : MvB y) (h : (spillStep sp age b y).run s = .ok ((), s')) : ExtB s s' := by
+  obtain ⟨s1, h1, rfl⟩ := SpillStep.spillStep_run h
+  have := tail_step hy h1
+  cases b <;> exact this
+
+theorem mv_step' {N V0 : Nat} {E0 : List Equation} {O : List XInstruction} {sp : IndexSet}
+    {age : Nat} {b : Bool} (hNV : N ≤ V0) {s s' : SpillState} {y : XInstruction}
+    (hI : Inv N V0 E0 (fun _ => False) O s) (hy : xtok y = .mv)
+    (hvars : ∀ v ∈ instrVars y, v < N)
+    (h : (spillStep sp age b y).run s = .ok ((), s')) :
+    Inv N V0 E0 (fun _ => False) (O ++ [y]) s' ∧ Ext s s' := by
+  obtain ⟨s1, h1, rfl⟩ := SpillStep.spillStep_run h
+  have hI' : Inv N V0 E0 (fun _ => False) O (SpillStep.clearIf b s) := by
+    cases b
+    · exact hI
+    · exact hI.clear
+  obtain ⟨i1, e1⟩ := mv_step hNV hI' hy hvars h1
+  cases b
+  · exact ⟨i1, e1⟩
+  · exact ⟨i1.clear, e1⟩
+
+theorem core_step' {N V0 : Nat} {E0 : List Equation} {O : List XInstruction} {sp : IndexSet}
+    {age : Nat} {b : Bool} (hNV : N ≤ V0) {s s' : SpillState}
+    {vs : Array Variable} {y : XInstruction}
+    (hI : Inv N V0 E0 (fun _ => False) O s) (hy : xtok y ≠ .mv)
+    (hvars : ∀ v ∈ instrVars y, v < N) (hsh : LTLReady.InsShapeIn vs y)
+    (h : (spillStep sp age b y).run s = .ok ((), s')) : CoreOut N V0 E0 O s y s' := by
+  obtain ⟨s1, h1, rfl⟩ := SpillStep.spillStep_run h
+  have hI' : Inv N V0 E0 (fun _ => False) O (SpillStep.clearIf b s) := by
+    cases b
+    · exact hI
+    · exact hI.clear
+  have := core_step hNV hI' hy hvars hsh h1
+  cases b <;> exact this
+
+theorem forM_run_cons {sp : IndexSet} {age : Nat} {b : Bool} {y : XInstruction} {l : List XInstruction}
     {s s' : SpillState} {u : PUnit}
-    (h : ((y :: l).forM (spillInstruction sp age)).run s = .ok (u, s')) :
-    ∃ s1, (spillInstruction sp age y).run s = .ok ((), s1) ∧
-      (l.forM (spillInstruction sp age)).run s1 = .ok (u, s') := by
-  change ((spillInstruction sp age y) >>= fun _ => l.forM (spillInstruction sp age)).run s = _ at h
+    (h : ((y :: l).forM (spillStep sp age b)).run s = .ok (u, s')) :
+    ∃ s1, (spillStep sp age b y).run s = .ok ((), s1) ∧
+      (l.forM (spillStep sp age b)).run s1 = .ok (u, s') := by
+  change ((spillStep sp age b y) >>= fun _ => l.forM (spillStep sp age b)).run s = _ at h
   obtain ⟨_, s1, h1, h⟩ := run_bind h
   exact ⟨s1, h1, h⟩
 
-theorem forM_run_append {sp : IndexSet} {age : Nat} :
+theorem forM_run_append {sp : IndexSet} {age : Nat} {b : Bool} :
     ∀ (l1 : List XInstruction) {l2 : List XInstruction} {s s' : SpillState} {u : PUnit},
-      ((l1 ++ l2).forM (spillInstruction sp age)).run s = .ok (u, s') →
-      ∃ s1, (l1.forM (spillInstruction sp age)).run s = .ok ((), s1) ∧
-        (l2.forM (spillInstruction sp age)).run s1 = .ok (u, s')
+      ((l1 ++ l2).forM (spillStep sp age b)).run s = .ok (u, s') →
+      ∃ s1, (l1.forM (spillStep sp age b)).run s = .ok ((), s1) ∧
+        (l2.forM (spillStep sp age b)).run s1 = .ok (u, s')
   | [], l2, s, s', u, h => ⟨s, rfl, h⟩
   | a :: l1, l2, s, s', u, h => by
       obtain ⟨t, h1, h⟩ := forM_run_cons (l := l1 ++ l2) h
       obtain ⟨t1, h2, h3⟩ := forM_run_append l1 h
       refine ⟨t1, ?_, h3⟩
-      change ((spillInstruction sp age a) >>= fun _ => l1.forM (spillInstruction sp age)).run s = _
+      change ((spillStep sp age b a) >>= fun _ => l1.forM (spillStep sp age b)).run s = _
       rw [StateT.run_bind, h1]
       exact h2
 
-theorem tail_run {sp : IndexSet} {age : Nat} :
+theorem tail_run {sp : IndexSet} {age : Nat} {b : Bool} :
     ∀ (l : List XInstruction) {s s' : SpillState} {u : PUnit}, (∀ y ∈ l, MvB y) →
-      (l.forM (spillInstruction sp age)).run s = .ok (u, s') → ExtB s s'
+      (l.forM (spillStep sp age b)).run s = .ok (u, s') → ExtB s s'
   | [], s, s', u, _, h => by
       obtain ⟨-, rfl⟩ := run_pure h
       exact (Ext.refl _).extB
   | y :: l, s, s', u, hl, h => by
       obtain ⟨s1, h1, h⟩ := forM_run_cons h
-      exact (tail_step (hl y (by simp)) h1).trans (tail_run l (fun z hz => hl z (by simp [hz])) h)
+      exact (tail_step' (hl y (by simp)) h1).trans (tail_run l (fun z hz => hl z (by simp [hz])) h)
 
 section
 variable {N V0 : Nat} {E0 : List Equation}
 
-theorem mv_run {sp : IndexSet} {age : Nat} (hNV : N ≤ V0) :
+theorem mv_run {sp : IndexSet} {age : Nat} {b : Bool} (hNV : N ≤ V0) :
     ∀ (l : List XInstruction) {O : List XInstruction} {s s' : SpillState} {u : PUnit},
       Inv N V0 E0 (fun _ => False) O s → (∀ y ∈ l, xtok y = .mv) →
       (∀ y ∈ l, ∀ v ∈ instrVars y, v < N) →
-      (l.forM (spillInstruction sp age)).run s = .ok (u, s') →
+      (l.forM (spillStep sp age b)).run s = .ok (u, s') →
       Inv N V0 E0 (fun _ => False) (O ++ l) s' ∧ Ext s s'
   | [], O, s, s', u, hI, _, _, h => by
       obtain ⟨-, rfl⟩ := run_pure h
       exact ⟨by simpa using hI, Ext.refl _⟩
   | y :: l, O, s, s', u, hI, hm, hv, h => by
       obtain ⟨s1, h1, h⟩ := forM_run_cons h
-      obtain ⟨i1, e1⟩ := mv_step hNV hI (hm y (by simp)) (hv y (by simp)) h1
+      obtain ⟨i1, e1⟩ := mv_step' hNV hI (hm y (by simp)) (hv y (by simp)) h1
       obtain ⟨i2, e2⟩ := mv_run hNV l i1 (fun z hz => hm z (by simp [hz]))
         (fun z hz => hv z (by simp [hz])) h
       exact ⟨by simpa using i2, e1.trans e2⟩
@@ -1448,7 +1484,7 @@ theorem block_chains {X1 : XFunction} (hwf : XWellFormed X1) (hshape : LTLReady.
       (∀ y ∈ pre, xtok y = .mv) ∧ ∀ p ∈ operandPairs ins x, chain pre p.2 = root p.1 ∧ G p.1)
     {s0 s1 : SpillState} (hc : s0.code = #[]) (hN : X1.variables.size ≤ s0.variables.size)
     (hE : ∀ e ∈ s0.equations, X1.variables.size ≤ e.temporary ∧ e.temporary < s0.variables.size)
-    (hrun : (b0.instructions.forM (spillInstruction sp age)).run s0 = .ok ((), s1)) :
+    {iso : Bool} (hrun : (b0.instructions.forM (spillStep sp age iso)).run s0 = .ok ((), s1)) :
     ∀ pre x post, s1.code.toList = pre ++ x :: post → xtok x ≠ .mv →
     ∀ p ∈ operandPairs ins x, G p.1 ∧ (chain pre p.2 = root p.1 ∨
       ((∃ e ∈ s0.equations, e.temporary = chain pre p.2 ∧ e.value = root p.1) ∧
@@ -1490,7 +1526,7 @@ theorem block_chains {X1 : XFunction} (hwf : XWellFormed X1) (hshape : LTLReady.
       (fun z hz => hvars z (hAm z hz)) hA1
     simp only [List.nil_append] at iA
     obtain ⟨R, xC, S, hcY, hR, hS, hdefs, hrel⟩ :=
-      core_step hN iA hy (hvars y hym) (hsh y hym) hY
+      core_step' hN iA hy (hvars y hym) (hsh y hym) hY
     obtain ⟨D, hD, hDm⟩ := tail_run B (after_core hT hAB hy) hB
     rw [hD, hcY, hDA, hc0, List.nil_append, List.append_assoc, List.cons_append] at hsplit
     obtain ⟨hpre, rfl⟩ := locate (P := MvB) (fun z hz => .inl ((List.mem_append.1 hz).elim
@@ -1553,14 +1589,15 @@ theorem writtenOperands {cfg : CompilerConfig} {context : AllocationContext} {f 
         have hshape : SOutcome SpillShape.spillErrors
             (SpillShape.ShapeAt s0.variables N SpillShape.NoAllow)
             (fun _ s => SpillShape.ShapeAt s0.variables N SpillShape.NoAllow s)
-            (block.instructions.forM (spillInstruction sp (roundAge rd))) :=
+            (block.instructions.forM (spillStep sp (roundAge rd) (touchesOutside block))) :=
           SOutcome.forM _ _ fun y hy =>
+            SpillStep.soutcome_spillStep (fun _ h => ⟨h.1, by simp, h.2.2⟩) <|
             SpillShape.spillInstruction_shape hS0.1 sp _ y ((hwf1.2 block hmem).2 y hy)
               (InsShapeIn.mono (hsh1 block hmem y hy) hS0)
         have hwfs : SOutcome [] (SpillAt N) (fun _ s => SpillAt N s)
-            (block.instructions.forM (spillInstruction sp (roundAge rd))) :=
+            (block.instructions.forM (spillStep sp (roundAge rd) (touchesOutside block))) :=
           SOutcome.forM _ _ fun y hy =>
-            spillInstruction_spec sp _ _ y ((hwf1.2 block hmem).2 y hy) (hno1 block hmem y hy)
+            spillStep_spec sp _ _ _ y ((hwf1.2 block hmem).2 y hy) (hno1 block hmem y hy)
         have h1 := Outcome.of_ok (hshape s0 ⟨Extends.refl _, fun e he => .inl (hI0 e he).1,
           by simp [hc0]⟩) hrun
         have h2 := Outcome.of_ok (hwfs s0 ⟨⟨fun e he => ⟨(hI0 e he).2.2, (hI0 e he).2.1⟩,

@@ -438,6 +438,11 @@ theorem forM_spillInstruction_clean (maxAge : Nat) (l : List XInstruction) :
       simp only [List.forM]
       exact Hoare.bind (spillInstruction_clean spilled hsp maxAge ins) fun _ => ih
 
+theorem forM_spillStep_clean (maxAge : Nat) (b : Bool) (l : List XInstruction) :
+    Hoare (CInv spilled n) (l.forM (spillStep spilled maxAge b)) (fun _ => CInv spilled n) :=
+  Hoare.forM_spillStep (fun _ h => ⟨h.grow, h.code, by simp⟩) l fun x _ =>
+    spillInstruction_clean spilled hsp maxAge x
+
 end Clean
 
 
@@ -497,7 +502,7 @@ theorem spillTraversal_clean :
         rw [hblock] at heq; cases heq
         dsimp only at hr
         obtain ⟨⟨u, st1⟩, h1, h2⟩ := Colorability.except_bind_ok hr
-        have hinv := forM_spillInstruction_clean spilled hsp maxAge block.instructions
+        have hinv := forM_spillStep_clean spilled hsp maxAge _ block.instructions
           { st with equations := eqs, code := #[] }
           ⟨hgrow, by simp, fun e he => hp (index, eqs) (by simp) e he⟩ () st1 h1
         have hilt : index < blocks.size := by

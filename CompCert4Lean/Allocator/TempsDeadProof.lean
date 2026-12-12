@@ -863,11 +863,12 @@ theorem insertSpills_tq {original : XFunction} {spilled : IndexSet} {round : Nat
     fun E _ _ => ∀ e ∈ E, G e.temporary
   have hblock : ∀ (k : Nat) (b : XBlock), original.blocks[k]? = some b → ∀ (s0 s1 : SpillState), S s0 →
       s0.code = #[] → (∀ e ∈ s0.equations, G e.temporary) →
-      (b.instructions.forM (spillInstruction spilled (roundAge round))).run s0 = .ok ((), s1) →
+      (b.instructions.forM (spillStep spilled (roundAge round) (touchesOutside b))).run s0 =
+        .ok ((), s1) →
       S s1 ∧ (∀ e ∈ s1.equations, G e.temporary) ∧ ∀ y ∈ s1.code.toList, TQ G Tm y := by
     intro k b hb s0 s1 hS0 hc0 hE0 hrun
     have := pr_forM_mem (G := G) (N := N) (Q := TQ G Tm) b.instructions
-      (fun x hx => pr_spill_tq hG spilled _ x (hgood k b hb x hx))
+      (fun x hx => pr_spillStep _ (pr_spill_tq hG spilled _ x (hgood k b hb x hx)))
       s0 ⟨hS0, hE0, fun y hy => by simp [hc0] at hy⟩ () s1 hrun
     exact ⟨this.1.1, this.1.2.1, this.1.2.2⟩
   obtain ⟨_, -, -, hruns⟩ := insertSpills_runs (step := fun H _ => H) (close := fun _ H => H) (I := I)

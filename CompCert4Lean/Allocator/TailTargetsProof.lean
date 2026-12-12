@@ -392,10 +392,11 @@ theorem tailTargets (cfg : CompilerConfig) (context : AllocationContext) (f : RT
   have hJ : ∀ (index : Nat) (block : XBlock),
       (eliminateDeadCode t.initial t.initialLiveness).1.blocks[index]? = some block →
       ∀ s0 s1 : SpillState, J (32 ≤ ·) s0 →
-      (block.instructions.forM (spillInstruction sp (SpillTraversal.roundAge rd))).run s0 =
+      (block.instructions.forM (spillStep sp (SpillTraversal.roundAge rd) (touchesOutside block))).run s0 =
         .ok ((), s1) → J (32 ≤ ·) s1 := fun index block hblock s0 s1 h0 hrun =>
     (pres_unfold.1 (pres_forM_mem _ block.instructions fun x hx =>
-      j_spillInstruction sp _ x (hd index block hblock x hx))) s0 h0 _ s1 hrun
+      XTLFixed.pres_spillStep (fun _ h => ⟨h.1, by simp, h.2.2⟩)
+        (j_spillInstruction sp _ x (hd index block hblock x hx)))) s0 h0 _ s1 hrun
   have hinit : 32 ≤ (eliminateDeadCode t.initial t.initialLiveness).1.variables.size := by
     rw [XTLFixed.eliminateDeadCode_vars]; exact size_ge hbx
   obtain ⟨fin, -, -, hdone⟩ := SpillTraversal.insertSpills_runs

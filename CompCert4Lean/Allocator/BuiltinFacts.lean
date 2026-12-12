@@ -1914,16 +1914,20 @@ theorem rs_spillInstruction (maxAge : Nat) (x : XInstruction)
       exact RJ.bind (rs_reloadValue a).toTrue fun _ _ => nb _ (by intro _ _ _ h; cases h)
   | ret _ => exact RJ.seq (nb _ (by intro _ _ _ h; cases h)) rj_clear
 
-theorem rj_forM_spill (maxAge : Nat) (hsp : ∀ m, sp.contains (machineIndex m) = false) :
+theorem rj_forM_spill (maxAge : Nat) (b : Bool) (hsp : ∀ m, sp.contains (machineIndex m) = false) :
     ∀ l : List XInstruction, (∀ x ∈ l, XB f G0 (TK T V0) x ∧
       ∀ o args r, x = .op o args r → twoAddress o = true → G0 r ∧ r < V0.size) →
-      RJ f T G0 V0 sp (l.forM (spillInstruction sp maxAge)) (fun _ => True)
+      RJ f T G0 V0 sp (l.forM (spillStep sp maxAge b)) (fun _ => True)
   | [], _ => by unfold List.forM; exact rj_pure trivial
   | x :: l, h => by
       unfold List.forM
-      exact RJ.seq (rs_spillInstruction maxAge x (h x List.mem_cons_self).1
-          (h x List.mem_cons_self).2 hsp)
-        (rj_forM_spill maxAge hsp l (fun y hy => h y (List.mem_cons_of_mem _ hy)))
+      have hx := rs_spillInstruction maxAge x (h x List.mem_cons_self).1
+          (h x List.mem_cons_self).2 hsp
+      refine RJ.seq ?_ (rj_forM_spill maxAge b hsp l (fun y hy => h y (List.mem_cons_of_mem _ hy)))
+      unfold spillStep
+      split
+      · exact RJ.seq rj_clear (RJ.seq hx rj_clear)
+      · exact hx
 
 end
 
@@ -1968,7 +1972,7 @@ theorem spillTraversal_xb (f : RTL.function) (T : RTLtyping.regenv) (G0 : Nat �
     obtain ⟨_, st'⟩ := q
     have hsj : SJ f T G0 original.variables sp st :=
       ⟨hs.ext0, hs.size, hs.temps, hs.nofix, hp (index, eqs) List.mem_cons_self, by simp [st]⟩
-    have h' := rj_forM_spill maxAge hsp block.instructions
+    have h' := rj_forM_spill maxAge _ hsp block.instructions
       (ho block (Array.mem_of_getElem? hblock)) st () st' hsj trivial hq
     obtain ⟨hj, hV, -⟩ := h'
     refine ih st' r ?_ ?_ ⟨hj.ext0, hj.size, hj.temps, hj.nofix⟩ (by simpa using h)

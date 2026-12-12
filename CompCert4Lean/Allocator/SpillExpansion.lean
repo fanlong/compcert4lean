@@ -822,7 +822,35 @@ theorem spillInstruction_ft (spilled : IndexSet) (maxAge : Nat) (J : XInstructio
           exact builtin_tail _ as' r1 after (fun x hx _ => List.mem_append_left _ hx)
             (Provenance.Hoare.pure _ fun s h => h)
 
+/-- **The run of one step.** `spillInstruction_ft` for `spillStep`, whose instruction starts from
+the equations `clearIf` leaves. -/
+theorem spillStep_ft (spilled : IndexSet) (maxAge : Nat) (b : Bool) (J : XInstruction)
+    (hJ : ∀ x ∈ instrVars J, x < V0) (s0 : SpillState) (hC : C = s0.code.toList)
+    (hW : W = s0.variables.size)
+    (hE0 : E0 = trimEquations 3 maxAge (SpillStep.clearIf b s0).equations)
+    (hvis : ∀ x, vis x ↔
+      x ∈ (SpillExpansion.vis maxAge J (SpillStep.clearIf b s0).equations).map (·.temporary)) :
+    Provenance.Hoare (· = s0) (spillStep spilled maxAge b J)
+      (fun _ => FT V0 W E0 vis C [] []) := by
+  rintro s rfl u s' hr
+  obtain ⟨s1, h1, rfl⟩ := SpillStep.spillStep_run hr
+  have := spillInstruction_ft spilled maxAge J hJ (SpillStep.clearIf b s) (by simpa using hC)
+    (by simpa using hW) hE0 hvis _ rfl () s1 h1
+  cases b
+  · exact this
+  · exact this.clear
+
 end Run
+
+/-- Clearing the equations leaves no temporary visible. -/
+theorem temps_vis_clearIf (maxAge : Nat) (J : XInstruction) (b : Bool) (s : SpillState) {x : Nat}
+    (h : x ∈ (vis maxAge J (SpillStep.clearIf b s).equations).map (·.temporary)) :
+    x ∈ (vis maxAge J s.equations).map (·.temporary) := by
+  cases b
+  · exact h
+  · obtain ⟨e, he, -⟩ := List.mem_map.1 h
+    obtain ⟨o, ho, -⟩ := vis_sub maxAge J _ e he
+    simp at ho
 
 /-! ## Whole blocks and liveness -/
 
@@ -852,9 +880,9 @@ theorem drop_prefix_append {a b c : List XInstruction} (hab : a <+: b) (hbc : b 
 /-- **Backward through a block's rewriting.** If the fresh variables live at the end are
 equation temporaries of the final state, those live at the start are visible to the first
 expansion. The rewritten code only grows. -/
-theorem block_fresh (f : XFunction) (spilled : IndexSet) (maxAge V0 : Nat) :
+theorem block_fresh (f : XFunction) (spilled : IndexSet) (maxAge V0 : Nat) (b : Bool) :
     ∀ (L : List XInstruction) (t0 t1 : SpillState), (∀ J ∈ L, ∀ x ∈ instrVars J, x < V0) →
-      (L.forM (spillInstruction spilled maxAge)).run t0 = .ok ((), t1) →
+      (L.forM (spillStep spilled maxAge b)).run t0 = .ok ((), t1) →
       t0.code.toList <+: t1.code.toList ∧
       ∀ S : IndexSet, (∀ x ∈ S, V0 ≤ x → x ∈ temps t1.equations) →
         ∀ x ∈ (t1.code.toList.drop t0.code.toList.length).foldr (liveBefore f) S, V0 ≤ x →
@@ -868,11 +896,12 @@ theorem block_fresh (f : XFunction) (spilled : IndexSet) (maxAge V0 : Nat) :
       exact hS x hx hV
   | J :: rest, t0, t1, hJ, h => by
       obtain ⟨s', hJr, hrest⟩ := SpillWindows.run_forM_cons h
-      have hF := spillInstruction_ft (V0 := V0) (W := t0.variables.size)
-        (E0 := trimEquations 3 maxAge t0.equations)
-        (vis := fun x => x ∈ temps (vis maxAge J t0.equations)) (C := t0.code.toList) spilled maxAge J
+      have hF := spillStep_ft (V0 := V0) (W := t0.variables.size)
+        (E0 := trimEquations 3 maxAge (SpillStep.clearIf b t0).equations)
+        (vis := fun x => x ∈ temps (vis maxAge J (SpillStep.clearIf b t0).equations))
+        (C := t0.code.toList) spilled maxAge b J
         (hJ J (List.mem_cons_self ..)) t0 rfl rfl rfl (fun _ => Iff.rfl) t0 rfl () s' hJr
-      obtain ⟨hp, ih⟩ := block_fresh f spilled maxAge V0 rest s' t1
+      obtain ⟨hp, ih⟩ := block_fresh f spilled maxAge V0 b rest s' t1
         (fun J' hJ' => hJ J' (List.mem_cons_of_mem _ hJ')) hrest
       refine ⟨hF.code.trans hp, fun S hS x hx hV => ?_⟩
       rw [drop_prefix_append hF.code hp, List.foldr_append] at hx
@@ -883,7 +912,7 @@ theorem block_fresh (f : XFunction) (spilled : IndexSet) (maxAge V0 : Nat) :
         · exact .inr (by simpa using h)
         · simp at h) x hx hV
       rcases this with h | h
-      · exact h
+      · exact temps_vis_clearIf maxAge J b t0 h
       · simp at h
 
 /-- A spill round's record of block runs, as `SpillWindows.insertSpills_expansion` gives it. -/
@@ -926,9 +955,9 @@ theorem temps_vis_trim (maxAge : Nat) (J : XInstruction) (E : List Equation) {x 
   · exact h
 
 /-- `block_fresh`, bounded by the trimmed equations at both ends. -/
-theorem block_fresh_trim (f : XFunction) (spilled : IndexSet) (maxAge V0 : Nat)
+theorem block_fresh_trim (f : XFunction) (spilled : IndexSet) (maxAge V0 : Nat) (b : Bool)
     (L : List XInstruction) (t0 t1 : SpillState) (hL : ∀ J ∈ L, ∀ x ∈ instrVars J, x < V0)
-    (h : (L.forM (spillInstruction spilled maxAge)).run t0 = .ok ((), t1)) (S : IndexSet)
+    (h : (L.forM (spillStep spilled maxAge b)).run t0 = .ok ((), t1)) (S : IndexSet)
     (hS : ∀ x ∈ S, V0 ≤ x → x ∈ temps (trimEquations 3 maxAge t1.equations)) :
     ∀ x ∈ (t1.code.toList.drop t0.code.toList.length).foldr (liveBefore f) S, V0 ≤ x →
       x ∈ temps (trimEquations 3 maxAge t0.equations) := by
@@ -942,7 +971,7 @@ theorem block_fresh_trim (f : XFunction) (spilled : IndexSet) (maxAge V0 : Nat)
       exact hS x hx hV
   | cons J rest =>
       intro x hx hV
-      exact temps_vis_trim maxAge J _ ((block_fresh f spilled maxAge V0 (J :: rest) t0 t1 hL h).2 S
+      exact temps_vis_trim maxAge J _ ((block_fresh f spilled maxAge V0 b (J :: rest) t0 t1 hL h).2 S
         (fun y hy hVy => temps_trim 3 maxAge _ (hS y hy hVy)) x hx hV)
 
 /-- The equations entering a successor of block `i` are none or those `i` ends with. -/
@@ -981,7 +1010,7 @@ theorem live_fresh {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
         rcases succ_eqs hrec hpred hcfg hb hb0 (hsucc w hw) hc with h0 | h0
         · rw [h0] at hmem; simp [temps, trimEquations] at hmem
         · rw [← h0]; exact hmem
-      have := block_fresh_trim F spilled maxAge O.variables.size b0.instructions (rec i).1 (rec i).2
+      have := block_fresh_trim F spilled maxAge O.variables.size _ b0.instructions (rec i).1 (rec i).2
         (hO i b0 hb0) hrun S hS' v
       simp only [hc, Array.toList_empty, List.length_nil, List.drop_zero, ← hcode] at this
       exact this hv hV
@@ -1010,16 +1039,17 @@ theorem expansion_rest {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
     {rec : Nat → SpillState × SpillState} (hrec : Rec O F spilled maxAge rec) {j : Nat}
     {pre : List XInstruction} {J : XInstruction} {rest Fpre seg Fpost : List XInstruction}
     {s s' : SpillState} (hx : SpillWindows.Expansion O F spilled maxAge j pre J rest Fpre seg Fpost s s')
-    (hpre : (pre.forM (spillInstruction spilled maxAge)).run (rec j).1 = .ok ((), s)) :
-    ((J :: rest).forM (spillInstruction spilled maxAge)).run s = .ok ((), (rec j).2) ∧
-    (rest.forM (spillInstruction spilled maxAge)).run s' = .ok ((), (rec j).2) ∧
+    (hpre : (pre.forM (spillStep spilled maxAge (SpillStep.blockTouches O j))).run (rec j).1 = .ok ((), s)) :
+    ((J :: rest).forM (spillStep spilled maxAge (SpillStep.blockTouches O j))).run s =
+      .ok ((), (rec j).2) ∧
+    (rest.forM (spillStep spilled maxAge (SpillStep.blockTouches O j))).run s' = .ok ((), (rec j).2) ∧
     (rec j).2.code.toList = Fpre ++ seg ++ Fpost := by
   obtain ⟨b0, hb0, hsplit⟩ := hx.orig
   obtain ⟨b, hb, hbi⟩ := hx.block
   obtain ⟨⟨b0', b', hb0', hb', -, hrun, hcode, -⟩, -⟩ := hrec j b hb
   rw [hb0] at hb0'; cases hb0'
   rw [hb] at hb'; cases hb'
-  rw [hsplit] at hrun
+  rw [hsplit, ← SpillStep.blockTouches_eq hb0] at hrun
   obtain ⟨sm, h1, h2⟩ := SpillWindows.run_forM_append pre (J :: rest) hrun
   rw [hpre] at h1; cases h1
   obtain ⟨s'', h3, h4⟩ := SpillWindows.run_forM_cons h2
@@ -1034,7 +1064,7 @@ theorem d3_before {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
     (hcfg : SameCFG F.blocks O.blocks) (hO : OrigVars O) {j : Nat}
     {pre : List XInstruction} {J : XInstruction} {rest Fpre seg Fpost : List XInstruction}
     {s s' : SpillState} (hx : SpillWindows.Expansion O F spilled maxAge j pre J rest Fpre seg Fpost s s')
-    (hpre : (pre.forM (spillInstruction spilled maxAge)).run (rec j).1 = .ok ((), s))
+    (hpre : (pre.forM (spillStep spilled maxAge (SpillStep.blockTouches O j))).run (rec j).1 = .ok ((), s))
     (S : IndexSet) (hS : ∀ x ∈ S, O.variables.size ≤ x → LiveLeast.LiveA F j x) :
     ∀ x ∈ (seg ++ Fpost).foldr (liveBefore F) S, O.variables.size ≤ x →
       x ∈ temps (vis maxAge J s.equations) := by
@@ -1043,7 +1073,7 @@ theorem d3_before {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
   have hL : ∀ J' ∈ J :: rest, ∀ x ∈ instrVars J', x < O.variables.size := fun J' hJ' =>
     hO j b0 hb0 J' (by rw [hsplit]; exact List.mem_append_right _ hJ')
   intro x hx' hV
-  have := (block_fresh F spilled maxAge O.variables.size (J :: rest) s (rec j).2 hL h1).2 S
+  have := (block_fresh F spilled maxAge O.variables.size _ (J :: rest) s (rec j).2 hL h1).2 S
     (fun y hy hVy => temps_trim 3 maxAge _ (live_after hrec hpred hcfg hO (hS y hy hVy) hVy)) x
   rw [hcode, hx.code.1, List.append_assoc, List.drop_left] at this
   exact this hx' hV
@@ -1055,7 +1085,7 @@ theorem d3_after {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
     (hcfg : SameCFG F.blocks O.blocks) (hO : OrigVars O) {j : Nat}
     {pre : List XInstruction} {J : XInstruction} {rest Fpre seg Fpost : List XInstruction}
     {s s' : SpillState} (hx : SpillWindows.Expansion O F spilled maxAge j pre J rest Fpre seg Fpost s s')
-    (hpre : (pre.forM (spillInstruction spilled maxAge)).run (rec j).1 = .ok ((), s))
+    (hpre : (pre.forM (spillStep spilled maxAge (SpillStep.blockTouches O j))).run (rec j).1 = .ok ((), s))
     (S : IndexSet) (hS : ∀ x ∈ S, O.variables.size ≤ x → LiveLeast.LiveA F j x) :
     ∀ x ∈ Fpost.foldr (liveBefore F) S, O.variables.size ≤ x →
       x ∈ temps (trimEquations 3 maxAge s'.equations) := by
@@ -1064,7 +1094,7 @@ theorem d3_after {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
   have hL : ∀ J' ∈ rest, ∀ x ∈ instrVars J', x < O.variables.size := fun J' hJ' =>
     hO j b0 hb0 J' (by rw [hsplit]; exact List.mem_append_right _ (List.mem_cons_of_mem _ hJ'))
   intro x hx' hV
-  have := block_fresh_trim F spilled maxAge O.variables.size rest s' (rec j).2 hL h2 S
+  have := block_fresh_trim F spilled maxAge O.variables.size _ rest s' (rec j).2 hL h2 S
     (fun y hy hVy => live_after hrec hpred hcfg hO (hS y hy hVy) hVy) x
   rw [hcode, hx.code.2, List.drop_left] at this
   exact this hx' hV
@@ -1109,7 +1139,7 @@ theorem d3_end {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
     (hcfg : SameCFG F.blocks O.blocks) (hO : OrigVars O) {j : Nat}
     {pre : List XInstruction} {J : XInstruction} {rest Fpre seg Fpost : List XInstruction}
     {s s' : SpillState} (hx : SpillWindows.Expansion O F spilled maxAge j pre J rest Fpre seg Fpost s s')
-    (hpre : (pre.forM (spillInstruction spilled maxAge)).run (rec j).1 = .ok ((), s))
+    (hpre : (pre.forM (spillStep spilled maxAge (SpillStep.blockTouches O j))).run (rec j).1 = .ok ((), s))
     (S : IndexSet) (hS : ∀ x ∈ S, O.variables.size ≤ x → LiveLeast.LiveA F j x) :
     ∀ x ∈ Fpost.foldr (liveBefore F) S, O.variables.size ≤ x → x < s.variables.size →
       x ∉ varsL seg →
@@ -1117,9 +1147,11 @@ theorem d3_end {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
   intro x hx' hV hW hseg
   have hmem := d3_after hrec hpred hcfg hO hx hpre S hS x hx' hV
   obtain ⟨b0, hb0, hsplit⟩ := hx.orig
-  have hF := spillInstruction_ft (V0 := O.variables.size) (W := s.variables.size)
-    (E0 := trimEquations 3 maxAge s.equations)
-    (vis := fun x => x ∈ temps (vis maxAge J s.equations)) (C := s.code.toList) spilled maxAge J
+  have hF := spillStep_ft (V0 := O.variables.size) (W := s.variables.size)
+    (E0 := trimEquations 3 maxAge (SpillStep.clearIf (SpillStep.blockTouches O j) s).equations)
+    (vis := fun x => x ∈ temps (vis maxAge J
+      (SpillStep.clearIf (SpillStep.blockTouches O j) s).equations))
+    (C := s.code.toList) spilled maxAge _ J
     (hO j b0 hb0 J (by rw [hsplit]; exact List.mem_append_right _ (List.mem_cons_self ..)))
     s rfl rfl rfl (fun _ => Iff.rfl) s rfl () s' hx.run
   obtain ⟨N, K, hE, hK, hN⟩ := hF.split

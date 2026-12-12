@@ -447,18 +447,22 @@ def testInlineAsmFits : Except String Unit := do
           s!"inline asm {name}: unexpected error: {message}"
 
 def testReloadReuse : Except String Unit := do
-  let variables := #[{ type := typ.Tint }, { type := typ.Tint }, { type := typ.Tint }]
+  -- Variables sit above the machine registers, as in real allocator input; an index that names
+  -- a machine register outside AX, CX and DX would make the block clear its reload equations.
+  let base := X86.Machregs.all_mregs.length
+  let variables := Array.replicate (base + 3) { type := typ.Tint }
+  let (a, b, c) := (base, base + 1, base + 2)
   let function : XFunction := {
     signature := sign [], stacksize := number 0, variables, entry := 0
     blocks := #[{
       source := positiveOf 1
-      instructions := [.op .Osub [0, 1] 2, .branch (positiveOf 2)]
+      instructions := [.op .Osub [a, b] c, .branch (positiveOf 2)]
       successors := [1] }, {
       source := positiveOf 2
-      instructions := [.op .Osub [0, 1] 2, .op .Osub [0, 1] 2, .ret [2]]
+      instructions := [.op .Osub [a, b] c, .op .Osub [a, b] c, .ret [c]]
       predecessors := [0] }] }
-  let (_, reused) ← insertSpills function (setOfList [1]) 1
-  let (_, reduced) ← insertSpills function (setOfList [1]) 21
+  let (_, reused) ← insertSpills function (setOfList [b]) 1
+  let (_, reduced) ← insertSpills function (setOfList [b]) 21
   require (reused >= 2 && reduced < reused) "reload reuse or progressive reduction failed"
 
 def testDegreeCache : Except String Unit := do
