@@ -1,5 +1,6 @@
 import CompCert4Lean.Allocator.RoundDegenerate
 import CompCert4Lean.Allocator.AsmgenComplete
+import CompCert4Lean.Allocator.D1All
 
 set_option autoImplicit false
 
@@ -9,13 +10,8 @@ set_option autoImplicit false
 `regalloc_complete_final`, `regalloc_complete_driver_final`, `pipeline_complete_final` and
 `pipeline_complete_csyntax_final` are `RegallocComplete.regalloc_complete`,
 `regalloc_complete_driver`, `pipeline_complete` and `AsmgenComplete.pipeline_complete_csyntax`
-with `Obligations` discharged by `RoundDegenerate.obligations`. Their premises are those of the
-originals, without `Obligations`.
-
-The D1 kinds `hall : D1Kinds.D1For (fun _ => True)` are, for now, the section variable below.
-Once `D1Kinds.d1_all` lands, replace the two lines `variable (hall …)` and `include hall` by
-`theorem hall : D1Kinds.D1For fun _ => True := D1Kinds.d1_all`, and every theorem of this file
-drops the hypothesis.
+with `Obligations` discharged by `RoundDegenerate.obligations` and the D1 kinds
+`D1Kinds.d1_all`. Their premises are those of the originals, without `Obligations`.
 -/
 
 namespace CompCert4Lean.Allocator.FinalComplete
@@ -28,8 +24,8 @@ open CompCert4Lean.Config (CompilerConfig)
 open CompCert4Lean.Driver.Compiler CompCert4Lean.Driver.CompilerTyping
 open CompCert4Lean.Allocator.AsmgenReady (InternalIn)
 
-variable (hall : D1Kinds.D1For fun _ => True)
-include hall
+/-- The D1 kinds (`D1Kinds.d1_all`). -/
+theorem hall : D1Kinds.D1For fun _ => True := D1Kinds.d1_all
 
 /-- **Register allocation is complete**: `regalloc_complete` without `Obligations`. -/
 theorem regalloc_complete_final (cfg : CompilerConfig) (context : AllocationContext)
