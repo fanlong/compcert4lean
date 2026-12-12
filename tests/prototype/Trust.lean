@@ -73,6 +73,7 @@ import CompCert4Lean.Allocator.MoveSideProof
 import CompCert4Lean.Allocator.SpillPreserve
 import CompCert4Lean.Allocator.IncomingProof
 import CompCert4Lean.Allocator.XTLEdgeProof
+import CompCert4Lean.Allocator.TempsDeadProof
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -376,3 +377,6 @@ import CompCert4Lean.Allocator.XTLEdgeProof
 #print axioms CompCert4Lean.Allocator.EntryLiveRoots.live_roots
 #print axioms CompCert4Lean.Allocator.EntryLiveRoots.entryLiveRootsFacts
 #print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs
+#print axioms CompCert4Lean.Allocator.TempsDead.buildXTL_fresh
+#print axioms CompCert4Lean.Allocator.TempsDead.insertSpills_tq
+#print axioms CompCert4Lean.Allocator.TempsDead.tempsDeadFacts

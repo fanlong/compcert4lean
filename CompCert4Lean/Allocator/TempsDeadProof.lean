@@ -843,4 +843,126 @@ theorem tq_eliminate {G Tm : Nat → Prop} (F : XFunction) (x : XInstruction) (A
 
 end
 
+open IncomingProof SpillTraversal LivenessSound in
+/-- **Spill rounds keep `TQ`**, for `G` closed under new variables. -/
+theorem insertSpills_tq {original : XFunction} {spilled : IndexSet} {round : Nat}
+    {g : XFunction} {n : Nat} (G Tm : Nat → Prop) (hG : ∀ v, original.variables.size ≤ v → G v)
+    (hpred : PredWF original)
+    (hgood : ∀ (k : Nat) (b : XBlock), original.blocks[k]? = some b → ∀ x ∈ b.instructions, TQ G Tm x)
+    (h : insertSpills original spilled round = .ok (g, n)) :
+    ∀ (k : Nat) (b : XBlock), g.blocks[k]? = some b → ∀ y ∈ b.instructions, TQ G Tm y := by
+  let N := original.variables.size
+  let S : SpillState → Prop := fun s => N ≤ s.variables.size
+  let I : List Equation → BudgetAnnotation.Holds → Array Variable → Prop :=
+    fun E _ _ => ∀ e ∈ E, G e.temporary
+  have hblock : ∀ (k : Nat) (b : XBlock), original.blocks[k]? = some b → ∀ (s0 s1 : SpillState), S s0 →
+      s0.code = #[] → (∀ e ∈ s0.equations, G e.temporary) →
+      (b.instructions.forM (spillInstruction spilled (roundAge round))).run s0 = .ok ((), s1) →
+      S s1 ∧ (∀ e ∈ s1.equations, G e.temporary) ∧ ∀ y ∈ s1.code.toList, TQ G Tm y := by
+    intro k b hb s0 s1 hS0 hc0 hE0 hrun
+    have := pr_forM_mem (G := G) (N := N) (Q := TQ G Tm) b.instructions
+      (fun x hx => pr_spill_tq hG spilled _ x (hgood k b hb x hx))
+      s0 ⟨hS0, hE0, fun y hy => by simp [hc0] at hy⟩ () s1 hrun
+    exact ⟨this.1.1, this.1.2.1, this.1.2.2⟩
+  obtain ⟨_, -, hruns⟩ := insertSpills_runs (step := fun H _ => H) (close := fun _ H => H) (I := I)
+    (S := S) (R := fun _ _ => True) round hpred
+    (fun H _ => by simp [I]) (fun s E hs => hs) (fun _ => trivial) (fun _ _ _ _ _ => trivial)
+    (fun _ _ => trivial) (fun _ _ _ _ _ h => h)
+    (fun index block hb s0 s1 H hS0 hc0 hI0 hrun => by
+      obtain ⟨h1, h2, -⟩ := hblock index block hb s0 s1 hS0 hc0 hI0 hrun
+      exact ⟨h1, trivial, h2⟩)
+    (Nat.le_refl _) h
+  intro k b hk y hy
+  obtain ⟨visited, b0, b', E, s0, s1, hb0, hb', hS0, hc0, hE, hrun, hins, hinc, -⟩ := hruns k b hk
+  rw [hk] at hb'; cases hb'
+  have hE0 : ∀ e ∈ s0.equations, G e.temporary := by
+    rw [hE]
+    rcases hinc with rfl | ⟨hI, -⟩
+    · intro e he; cases he
+    · exact hI
+  exact (hblock k b0 hb0 s0 s1 hS0 hc0 hE0 hrun).2.2 y (hins ▸ hy)
+
+/-! ## The trace -/
+
+theorem foldr_uses (f : XFunction) : ∀ (is : List XInstruction) (T0 : IndexSet) (v : Nat),
+    v ∈ is.foldr (liveBefore f) T0 → (∃ y ∈ is, v ∈ instructionUses y) ∨ v ∈ T0
+  | [], _, _, h => .inr h
+  | x :: is, T0, v, h => by
+      simp only [List.foldr_cons] at h
+      rcases SlotSeparation.live_split f x _ v h with ⟨h1, -, -⟩ | h
+      · rcases foldr_uses f is T0 v h1 with ⟨y, hy, hu⟩ | h
+        · exact .inl ⟨y, List.mem_cons_of_mem _ hy, hu⟩
+        · exact .inr h
+      · exact .inl ⟨x, List.mem_cons_self, h⟩
+
+theorem liveB_used {f : XFunction} {i v : Nat} (h : LiveLeast.LiveB f i v) :
+    ∃ (k : Nat) (b : XBlock), f.blocks[k]? = some b ∧ ∃ y ∈ b.instructions, v ∈ instructionUses y := by
+  induction h with
+  | step i b hb T0 succ _ _ v hv ih =>
+      rcases foldr_uses f _ T0 v hv with ⟨y, hy, hu⟩ | hvS
+      · exact ⟨i, b, hb, y, hy, hu⟩
+      · exact ih v hvS
+
+/-- **I-c: a parallel move's temporaries are dead after it.** -/
+theorem tempsDeadFacts {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : RTL.function} : MoveSideProof.TempsDeadFacts cfg context f := by
+  intro t ht i pre ss ds it ft post hat
+  obtain ⟨b, hb, -, hsplit, -⟩ := hat
+  obtain ⟨types, htypes, hinit, -, -⟩ := SpillLiveness.trace_initial ht
+  have hwt := RTLtyping.type_function_correct cfg f _ htypes
+  have hpred0 := (Outcome.of_ok (buildXTL_spec cfg f types hwt) hinit).2.2.1
+  obtain ⟨N, lo, hi, hblk, hord⟩ := buildXTL_fresh hinit
+  let X0 := t.initial
+  let X1 := (eliminateDeadCode X0 t.initialLiveness).1
+  let Tm : Nat → Prop := fun v =>
+    ∃ (k : Nat) (b : XBlock), X0.blocks[k]? = some b ∧ ∃ y ∈ b.instructions, v ∈ temps y
+  let G : Nat → Prop := fun v => ¬ Tm v
+  have h0 : ∀ (k : Nat) (b : XBlock), X0.blocks[k]? = some b → ∀ x ∈ b.instructions, TQ G Tm x := by
+    intro k b hb x hx
+    refine tq_iff.mpr ⟨fun w hw ⟨k', b', hb', y', hy', hv'⟩ => ?_, fun v hv => ⟨k, b, hb, x, hx, hv⟩⟩
+    obtain ⟨hN, -, hbf⟩ := hblk k b hb
+    obtain ⟨hN', -, hbf'⟩ := hblk k' b' hb'
+    obtain ⟨t1, t2, t3⟩ := (hbf' y' hy').1 w hv'
+    have hk : k < X0.blocks.size := (Array.getElem?_eq_some_iff.mp hb).1
+    have hk' : k' < X0.blocks.size := (Array.getElem?_eq_some_iff.mp hb').1
+    rcases (hbf x hx).2 w hw with (hw | ⟨l, hl⟩) | ⟨w1, w2, hnp⟩
+    · omega
+    · rw [t3] at hl; cases hl
+    · rcases Nat.lt_trichotomy k k' with hlt | rfl | hlt
+      · have := hord k k' hlt hk'; omega
+      · rw [hb] at hb'; cases hb'
+        rw [hnp y' hy'] at hv'; cases hv'
+      · have := hord k' k hlt hk; omega
+  have hG : ∀ w, X1.variables.size ≤ w → G w := by
+    intro w hw ⟨k, b, hb, y, hy, hv⟩
+    obtain ⟨-, hhi, hbf⟩ := hblk k b hb
+    have := ((hbf y hy).1 w hv).2.1
+    change t.initial.variables.size ≤ w at hw
+    omega
+  have h1 : ∀ (k : Nat) (b : XBlock), X1.blocks[k]? = some b → ∀ x ∈ b.instructions, TQ G Tm x :=
+    SpillPreserve.eliminateDeadCode_preserves X0 t.initialLiveness (fun _ y => TQ G Tm y)
+      (fun k b hb x hx A y hy => tq_eliminate _ x A (h0 k b hb x hx) y hy)
+  have hg : ∀ (k : Nat) (b : XBlock), t.function.blocks[k]? = some b → ∀ x ∈ b.instructions,
+      TQ G Tm x := by
+    rcases (TraceConflicts.trace_final ht).1 with he | ⟨sp, rd, n, hs⟩
+    · rw [he]; exact h1
+    · have hpred1 : LivenessSound.PredWF X1 :=
+        LivenessSound.predWF_of_sameCFG (LivenessSound.sameCFG_eliminateDeadCode _ _) hpred0
+      exact insertSpills_tq G Tm hG hpred1 h1 hs
+  have hused : ∀ v, Tm v → ∀ (k : Nat) (b : XBlock), t.function.blocks[k]? = some b →
+      ∀ y ∈ b.instructions, v ∉ instructionUses y := by
+    intro v hv k b hb y hy hu
+    exact (tq_iff.mp (hg k b hb y hy)).1 v (uses_others y v hu) hv
+  have hpm : TQ G Tm (.parmove ss ds it ft) := hg i b hb _ (by rw [hsplit]; simp)
+  have hdead : ∀ v, Tm v → v ∉ MoveSideProof.liveAfter t i post := by
+    intro v hv hl
+    rcases foldr_uses _ post _ v hl with ⟨y, hy, hu⟩ | ha
+    · exact hused v hv i b hb y (by rw [hsplit]; simp [hy]) hu
+    · have hA := ((LiveLeast.analyzeLiveness_live (TraceConflicts.trace_final ht).2.1) i v).2 ha
+      obtain ⟨_, _, _, _, hB⟩ := hA
+      
+      obtain ⟨k, b', hb', y, hy, hu⟩ := liveB_used hB
+      exact hused v hv k b' hb' y hy hu
+  exact ⟨hdead it hpm.2.1, hdead ft hpm.2.2⟩
+
 end CompCert4Lean.Allocator.TempsDead
