@@ -1,4 +1,5 @@
 import CompCert4Lean.Allocator.KeyTypesMoves
+import CompCert4Lean.Allocator.KeyTypesMovesProof
 import CompCert4Lean.Allocator.KeyFinishProof
 
 /-!
@@ -1384,5 +1385,10 @@ theorem endTypedAll_of (cfg : CompilerConfig) (context : AllocationContext) (f :
     simpa using hchunk
 
 end Assembly
+
+/-- **`EndTypedAll`**, unconditionally. -/
+theorem endTypedAll (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) :
+    EndTypedAll cfg context f :=
+  endTypedAll_of cfg context f (KeyTypesMovesProof.movesTyped cfg context f)
 
 end CompCert4Lean.Allocator.KeyTypesEnd
