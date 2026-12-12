@@ -38,7 +38,8 @@ theorem spillTraversal_incomingN (P : List Equation → Nat → Prop)
     (hP : ∀ (index : Nat) (block : XBlock), O.blocks[index]? = some block →
       ∀ (s0 s1 : SpillState), O.variables.size ≤ s0.variables.size → s0.code = #[] →
       P s0.equations s0.variables.size →
-      (block.instructions.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) →
+      (block.instructions.forM (spillStep spilled maxAge (touchesOutside block))).run s0 =
+        .ok ((), s1) →
       P s1.equations s1.variables.size) :
     ∀ (pending : List (Nat × List Equation)) (visited : IndexSet) (blocks : Array XBlock)
       (state : SpillState) (rec : Nat → SpillState × SpillState) (blocks' : Array XBlock)
@@ -88,7 +89,7 @@ theorem spillTraversal_incomingN (P : List Equation → Nat → Prop)
           have : p ≠ index := by rintro rfl; rw [hnew] at hp; cases hp
           simp [rec1, this]
         have hs01 : s0.variables.size ≤ s1.variables.size :=
-          run_size_le spilled maxAge _ s0 s1 hr
+          run_size_le spilled maxAge _ _ s0 s1 hr
         have hP0 : P equations state.variables.size := (hpend (index, equations) (by simp)).2
         have hP1 : P s1.equations s1.variables.size := hP index block hblock s0 s1 hgrow rfl hP0 hr
         have hlt : index < blocks.size := by
@@ -157,7 +158,8 @@ theorem insertSpills_incomingN {O F : XFunction} {spilled : IndexSet} {round n :
     (hP : ∀ (index : Nat) (block : XBlock), O.blocks[index]? = some block →
       ∀ (s0 s1 : SpillState), O.variables.size ≤ s0.variables.size → s0.code = #[] →
       P s0.equations s0.variables.size →
-      (block.instructions.forM (spillInstruction spilled (SpillTraversal.roundAge round))).run s0 =
+      (block.instructions.forM (spillStep spilled (SpillTraversal.roundAge round)
+        (touchesOutside block))).run s0 =
         .ok ((), s1) → P s1.equations s1.variables.size)
     (hpred : PredWF O) (h : insertSpills O spilled round = .ok (F, n)) :
     ∃ rec : Nat → SpillState × SpillState, F.blocks.size = O.blocks.size ∧
@@ -1672,6 +1674,25 @@ theorem il (sp : IndexSet) (D g : XFunction) (N age : Nat) (x : XInstruction)
 
 /-! ## Blocks -/
 
+/-- **One step.** In an isolating block the step clears the equations around the instruction,
+which only removes equations. -/
+theorem il_step (sp : IndexSet) (D g : XFunction) (N age : Nat) (st : Bool) (x : XInstruction)
+    (hwf : ∀ v ∈ instrVars x, v < N)
+    (hsh : ∀ op first rest r, x = .op op (first :: rest) r → twoAddress op = true →
+      first = r ∨ r ∉ rest)
+    (hfs : ∀ a < N, fixedStack g a = fixedStack D a) :
+    Run (spillStep sp age st x) (fun s _ s' => ILc sp D g N x s s') := by
+  cases st
+  · exact il sp D g N age x hwf hsh hfs
+  · refine (Run.bind (Run.modify _) fun _ => Run.bind (il sp D g N age x hwf hsh hfs) fun _ =>
+      Run.modify _).mono fun s _ s' ⟨_, s1, h1, _, s2, h2, h3⟩ => ?_
+    subst h1 h3
+    intro hI hN
+    obtain ⟨-, hs2, c, hc, hsh2, hg⟩ := h2 (inv_nil sp s) hN
+    refine ⟨inv_nil sp s2, hs2, c, hc, hsh2, fun L A hA hG w hw => ?_⟩
+    exact Good.mono (fun e he => by cases he) (Sub.refl _) (hg L A hA
+      (fun u hu => Good.mono (fun e he => by cases he) (Sub.refl _) (hG u hu)) w hw)
+
 theorem lb_lt (D : XFunction) {N : Nat} : ∀ (xs : List XInstruction),
     (∀ x ∈ xs, ∀ v ∈ instrVars x, v < N) → ∀ {A : IndexSet}, (∀ w ∈ A, w < N) →
       ∀ w ∈ LB D xs A, w < N
@@ -1689,19 +1710,19 @@ def BLc (sp : IndexSet) (D g : XFunction) (N : Nat) (xs : List XInstruction) (s 
       ∀ (L A : IndexSet), (∀ w ∈ A, w < N) → (∀ w ∈ A, Good sp s'.equations L w) →
         ∀ w ∈ LB D xs A, Good sp s.equations (LB g c L) w
 
-theorem bl (sp : IndexSet) (D g : XFunction) (N age : Nat)
+theorem bl (sp : IndexSet) (D g : XFunction) (N age : Nat) (st : Bool)
     (hfs : ∀ a < N, fixedStack g a = fixedStack D a) :
     ∀ xs : List XInstruction, (∀ x ∈ xs, ∀ v ∈ instrVars x, v < N) →
       (∀ x ∈ xs, ∀ op first rest r, x = .op op (first :: rest) r → twoAddress op = true →
         first = r ∨ r ∉ rest) →
-      Run (xs.forM (spillInstruction sp age)) (fun s _ s' => BLc sp D g N xs s s')
+      Run (xs.forM (spillStep sp age st)) (fun s _ s' => BLc sp D g N xs s s')
   | [], _, _ => (Run.pure _).mono fun s _ s' ⟨_, h⟩ => by
       subst h
       exact fun hI _ => ⟨hI, Nat.le_refl _, [], by simp, fun L A _ hG w hw => hG w hw⟩
   | x :: xs, hv, hs => by
       unfold List.forM
-      refine (Run.bind (il sp D g N age x (hv x List.mem_cons_self) (hs x List.mem_cons_self) hfs)
-        fun _ => bl sp D g N age hfs xs (fun y hy => hv y (List.mem_cons_of_mem _ hy))
+      refine (Run.bind (il_step sp D g N age st x (hv x List.mem_cons_self) (hs x List.mem_cons_self) hfs)
+        fun _ => bl sp D g N age st hfs xs (fun y hy => hv y (List.mem_cons_of_mem _ hy))
           (fun y hy => hs y (List.mem_cons_of_mem _ hy))).mono
         fun s _ s' ⟨_, s1, h1, h2⟩ => ?_
       intro hI hN
@@ -1753,7 +1774,7 @@ theorem runs_exist (h : insertSpills O sp round = .ok (F, n)) (hpred : PredWF O)
     (hP e he).2⟩) (fun _ e he => by cases he) (fun j b hb s0 s1 hs0 _ hP hrun => ?_) hpred h
   have hmem : b ∈ O.blocks.toList := Array.mem_toList_iff.mpr (Array.mem_of_getElem? hb)
   have hb' := hwf.2 b hmem
-  obtain ⟨hI1, -⟩ := bl sp O F O.variables.size _ hfs b.instructions
+  obtain ⟨hI1, -⟩ := bl sp O F O.variables.size _ _ hfs b.instructions
     (fun x hx => (hb'.2 x hx).1)
     (fun x hx op first rest r hxe ht => by
       have := hsh b hmem x hx
@@ -1805,7 +1826,7 @@ theorem transfer {rec : Nat → SpillState × SpillState} (hr : Runs O F sp roun
       obtain ⟨⟨b0, bF, hb0, hbF, hc0, hrun, hins, hs0, -, -⟩, -, hP⟩ := hr i hiO
       rw [hb] at hb0; cases hb0
       have hmem : b ∈ O.blocks.toList := Array.mem_toList_iff.mpr (Array.mem_of_getElem? hb)
-      obtain ⟨-, -, c, hc, hg⟩ := bl sp O F O.variables.size _ hfs b.instructions
+      obtain ⟨-, -, c, hc, hg⟩ := bl sp O F O.variables.size _ _ hfs b.instructions
         (fun x hx => ((hwf.2 b hmem).2 x hx).1)
         (fun x hx op first rest r hxe ht => by
           have := hsh b hmem x hx
@@ -1827,8 +1848,10 @@ theorem transfer_at {rec : Nat → SpillState × SpillState} (hr : Runs O F sp r
     (hcfg : SameCFG F.blocks O.blocks) {i : Nat} {b : XBlock} (hb : O.blocks[i]? = some b)
     {pre suf : List XInstruction} (hsplit : b.instructions = pre ++ suf) :
     ∃ s1 bF, F.blocks[i]? = some bF ∧
-      (pre.forM (spillInstruction sp (SpillTraversal.roundAge round))).run (rec i).1 = .ok ((), s1) ∧
-      (suf.forM (spillInstruction sp (SpillTraversal.roundAge round))).run s1 = .ok ((), (rec i).2) ∧
+      (pre.forM (spillStep sp (SpillTraversal.roundAge round) (touchesOutside b))).run (rec i).1 =
+        .ok ((), s1) ∧
+      (suf.forM (spillStep sp (SpillTraversal.roundAge round) (touchesOutside b))).run s1 =
+        .ok ((), (rec i).2) ∧
       Inv sp s1 ∧ ∃ c, bF.instructions = s1.code.toList ++ c ∧
       ∀ S : IndexSet, (∀ v ∈ S, LiveLeast.LiveA O i v) →
         ∀ w ∈ LB O suf S, Good sp s1.equations (LB F c (LF.after[i]?.getD {})) w := by
@@ -1845,10 +1868,10 @@ theorem transfer_at {rec : Nat → SpillState × SpillState} (hr : Runs O F sp r
     exact this ht
   rw [hsplit] at hrun hv hs
   obtain ⟨s1, h1, h2⟩ := OperandChainsProof.forM_run_append pre hrun
-  obtain ⟨hI1, hs1, -⟩ := bl sp O F O.variables.size _ hfs pre
+  obtain ⟨hI1, hs1, -⟩ := bl sp O F O.variables.size _ _ hfs pre
     (fun x hx => hv x (List.mem_append_left _ hx)) (fun x hx => hs x (List.mem_append_left _ hx))
     (rec i).1 () s1 h1 hP hs0
-  obtain ⟨-, -, c, hc, hg⟩ := bl sp O F O.variables.size _ hfs suf
+  obtain ⟨-, -, c, hc, hg⟩ := bl sp O F O.variables.size _ _ hfs suf
     (fun x hx => hv x (List.mem_append_right _ hx)) (fun x hx => hs x (List.mem_append_right _ hx))
     s1 () (rec i).2 h2 hI1 (by omega)
   refine ⟨s1, bF, hbF, h1, h2, hI1, c, by rw [hins, hc], fun S hS w hw => ?_⟩
@@ -2286,26 +2309,26 @@ theorem elim_split (f : XFunction) (A : IndexSet) {y : XInstruction} (hol : OpLo
             obtain ⟨rfl, rfl⟩ := hpre
             exact ⟨[], xs, rfl, rfl, d, hd, hda⟩
 
-theorem forM_cons_run {sp : IndexSet} {age : Nat} {x : XInstruction} {l : List XInstruction}
-    {s s1 s2 : SpillState} (h1 : (spillInstruction sp age x).run s = .ok ((), s1))
-    (h2 : (l.forM (spillInstruction sp age)).run s1 = .ok ((), s2)) :
-    ((x :: l).forM (spillInstruction sp age)).run s = .ok ((), s2) := by
-  change ((spillInstruction sp age x) >>= fun _ => l.forM (spillInstruction sp age)).run s = _
+theorem forM_cons_run {m : XInstruction → SpillM Unit} {x : XInstruction} {l : List XInstruction}
+    {s s1 s2 : SpillState} (h1 : (m x).run s = .ok ((), s1))
+    (h2 : (l.forM m).run s1 = .ok ((), s2)) :
+    ((x :: l).forM m).run s = .ok ((), s2) := by
+  change ((m x) >>= fun _ => l.forM m).run s = _
   rw [StateT.run_bind, h1]
   exact h2
 
 /-- An operation or load of rewritten code sits in the rewriting of an operation or load. -/
-theorem split_code (sp : IndexSet) (D g : XFunction) (N age : Nat)
+theorem split_code (sp : IndexSet) (D g : XFunction) (N age : Nat) (st : Bool)
     (hfs : ∀ a < N, fixedStack g a = fixedStack D a) :
     ∀ xs : List XInstruction, (∀ x ∈ xs, ∀ v ∈ instrVars x, v < N) →
       (∀ x ∈ xs, ∀ op first rest r, x = .op op (first :: rest) r → twoAddress op = true →
         first = r ∨ r ∉ rest) →
       ∀ s s', Inv sp s → N ≤ s.variables.size →
-      (xs.forM (spillInstruction sp age)).run s = .ok ((), s') →
+      (xs.forM (spillStep sp age st)).run s = .ok ((), s') →
       ∀ pre z post, s'.code.toList = s.code.toList ++ (pre ++ z :: post) → OpLoad z →
       ∃ preD y sufD sB cpost csuf, xs = preD ++ y :: sufD ∧
-        ((preD ++ [y]).forM (spillInstruction sp age)).run s = .ok ((), sB) ∧
-        (sufD.forM (spillInstruction sp age)).run sB = .ok ((), s') ∧
+        ((preD ++ [y]).forM (spillStep sp age st)).run s = .ok ((), sB) ∧
+        (sufD.forM (spillStep sp age st)).run sB = .ok ((), s') ∧
         s'.code.toList = sB.code.toList ++ csuf ∧ post = cpost ++ csuf ∧
         ∃ dy dz, KeyFinish.coreDest y = some dy ∧ OpLoad y ∧ KeyFinish.coreDest z = some dz ∧
           ((sp.contains dy = false ∧ dz = dy ∧ cpost = []) ∨ cpost = [.spill dz dy])
@@ -2314,17 +2337,17 @@ theorem split_code (sp : IndexSet) (D g : XFunction) (N age : Nat)
       simp at hc
   | x :: xs, hv, hs, s, s', hI, hN, h, pre, z, post, hc, hz => by
       obtain ⟨s1, h1, h2⟩ := OperandChainsProof.forM_run_cons h
-      obtain ⟨hI1, hs1, c1, hc1, hsh1, -⟩ := il sp D g N age x (hv x List.mem_cons_self)
+      obtain ⟨hI1, hs1, c1, hc1, hsh1, -⟩ := il_step sp D g N age st x (hv x List.mem_cons_self)
         (hs x List.mem_cons_self) hfs s () s1 h1 hI hN
       have hv' : ∀ y ∈ xs, ∀ v ∈ instrVars y, v < N := fun y hy => hv y (List.mem_cons_of_mem _ hy)
       have hs' := fun y hy => hs y (List.mem_cons_of_mem _ hy)
-      obtain ⟨-, -, c2, hc2, -⟩ := bl sp D g N age hfs xs hv' hs' s1 () s' h2 hI1 (by omega)
+      obtain ⟨-, -, c2, hc2, -⟩ := bl sp D g N age st hfs xs hv' hs' s1 () s' h2 hI1 (by omega)
       have hC : c1 ++ c2 = pre ++ z :: post := by
         rw [hc2, hc1, List.append_assoc] at hc
         exact List.append_cancel_left hc
       rcases List.append_eq_append_iff.1 hC with ⟨a', rfl, h3⟩ | ⟨c', rfl, h3⟩
       · obtain ⟨preD, y, sufD, sB, cpost, csuf, hx, hr1, hr2, hc3, hp, hsh⟩ :=
-          split_code sp D g N age hfs xs hv' hs' s1 s' hI1 (by omega) h2 a' z post
+          split_code sp D g N age st hfs xs hv' hs' s1 s' hI1 (by omega) h2 a' z post
             (by rw [hc2, h3]) hz
         exact ⟨x :: preD, y, sufD, sB, cpost, csuf, by rw [hx]; rfl, forM_cons_run h1 hr1, hr2, hc3,
           hp, hsh⟩
@@ -2332,7 +2355,7 @@ theorem split_code (sp : IndexSet) (D g : XFunction) (N age : Nat)
         | nil =>
             simp only [List.nil_append] at h3
             obtain ⟨preD, y, sufD, sB, cpost, csuf, hx, hr1, hr2, hc3, hp, hsh⟩ :=
-              split_code sp D g N age hfs xs hv' hs' s1 s' hI1 (by omega) h2 [] z post
+              split_code sp D g N age st hfs xs hv' hs' s1 s' hI1 (by omega) h2 [] z post
                 (by rw [hc2, ← h3]; rfl) hz
             exact ⟨x :: preD, y, sufD, sB, cpost, csuf, by rw [hx]; rfl, forM_cons_run h1 hr1, hr2,
               hc3, hp, hsh⟩
@@ -2469,7 +2492,7 @@ theorem liveDest (cfg : Config.CompilerConfig) (context : AllocationContext) (f 
       subst hxe
       exact this ht
     obtain ⟨preD, y, sufD, sB, cpost, csuf, hxsD, hr1, hr2, hc3, hp, dy, dz, hdy, holy, hdz, hcase⟩ :=
-      split_code sp _ t.function _ _ hfs b0.instructions hv hsh (rec i).1 (rec i).2 hP hs0 hrun
+      split_code sp _ t.function _ _ _ hfs b0.instructions hv hsh (rec i).1 (rec i).2 hP hs0 hrun
         pre x post (by rw [hc0, ← hins, hxs]; rfl) hol
     rw [hd] at hdz
     cases hdz
