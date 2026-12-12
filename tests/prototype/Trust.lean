@@ -106,6 +106,7 @@ import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
 import CompCert4Lean.Allocator.SpillDefs
 import CompCert4Lean.Allocator.CrossingCount
+import CompCert4Lean.Allocator.DegenerateGlue
 import CompCert4Lean.Allocator.BuiltinShapesPipeline
 import CompCert4Lean.Allocator.BuiltinBasesPrincipal
 import CompCert4Lean.Allocator.BuiltinShapesFront
@@ -450,6 +451,8 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.CrossingCount.foot_defs
 #print axioms CompCert4Lean.Allocator.CrossingCount.older_neighbour
 #print axioms CompCert4Lean.Allocator.CrossingCount.crossing_peel
+#print axioms CompCert4Lean.Allocator.DegenerateGlue.peel_le_of_competitors
+#print axioms CompCert4Lean.Allocator.DegenerateGlue.degenerate_of_windows
 #print axioms CompCert4Lean.Allocator.Provenance.findColoring_registerTemp
 #print axioms CompCert4Lean.Allocator.Provenance.insertSpills_spec
 #print axioms CompCert4Lean.Allocator.Provenance.round_registers
