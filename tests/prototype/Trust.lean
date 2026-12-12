@@ -20,6 +20,7 @@ import CompCert4Lean.Backend.AllocationMonotone
 import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.ColorabilityProof
 import CompCert4Lean.Backend.RTLgenSupportedOps
+import CompCert4Lean.Backend.RTLSupportedOpsPreserve
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -127,6 +128,9 @@ import CompCert4Lean.Backend.RTLgenSupportedOps
 #print axioms CompCert4Lean.Backend.SelectionSupportedOps.sel_program_ok
 #print axioms CompCert4Lean.Backend.RTLgenSupportedOps.transl_program_ok
 #print axioms CompCert4Lean.Backend.RTLgenSupportedOps.sel_transl_program_ok
+#print axioms CompCert4Lean.Backend.RTLSupportedOps.tailcall_transf_program_ok
+#print axioms CompCert4Lean.Backend.RTLSupportedOps.renumber_transf_program_ok
+#print axioms CompCert4Lean.Backend.RTLSupportedOps.unusedglob_transf_program_ok
 #print axioms CompCert4Lean.Allocator.Colorability.assignColors_no_unspillable_error
 #print axioms CompCert4Lean.Allocator.Colorability.registerPool_length_of_reservedWellFormed
 #print axioms CompCert4Lean.Allocator.Colorability.assignColors_unspillable_register
