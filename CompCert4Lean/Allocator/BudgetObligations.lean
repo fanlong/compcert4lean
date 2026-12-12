@@ -2,6 +2,8 @@ import CompCert4Lean.Allocator.AnnotationEdges
 import CompCert4Lean.Allocator.XTLBuildWF
 import CompCert4Lean.Allocator.RangeOrigins
 
+set_option autoImplicit false
+
 /-!
 # The equation budget, reduced to emission obligations (plan §5.7–§5.10)
 
@@ -305,10 +307,10 @@ def EntryCondition (cfg : CompilerConfig) (context : AllocationContext) (f : RTL
 theorem entry_within {cfg : CompilerConfig} {f : RTL.function} {env : regenv} {mv : moves}
     {A M : eqs} (hM : track_moves env mv A = some M)
     (hg : (compat_entry f.fn_params (Conventions.loc_parameters cfg f.fn_sig) M &&
-      can_undef destroyed_at_function_entry M) = true) :
+      can_undef X86.Machregs.destroyed_at_function_entry M) = true) :
     MovesWithin env mv A M ∧ GuardWithin (fun e =>
       compat_entry f.fn_params (Conventions.loc_parameters cfg f.fn_sig) e &&
-        can_undef destroyed_at_function_entry e) M := by
+        can_undef X86.Machregs.destroyed_at_function_entry e) M := by
   refine ⟨fun e he => track_moves_mono env mv e A M he hM, fun e he => ?_⟩
   simp only [Bool.and_eq_true] at hg ⊢
   exact ⟨compat_entry_anti _ _ _ _ he hg.1, can_undef_anti _ _ _ he hg.2⟩

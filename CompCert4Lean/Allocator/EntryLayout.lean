@@ -1,6 +1,8 @@
 import CompCert4Lean.Allocator.EntryPremises
 import CompCert4Lean.Allocator.ColoringSound
 
+set_option autoImplicit false
+
 /-!
 # Variable-layout facts the entry obligation uses (completeness plan §5.8)
 

@@ -1,3 +1,4 @@
+import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.EntryBlockProof
 import CompCert4Lean.Allocator.EntryShapes
 import CompCert4Lean.Allocator.AnnotationEdges
@@ -55,12 +56,15 @@ import CompCert4Lean.Allocator.ErrorsOnly
 import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.RangeOrigins
 import CompCert4Lean.Allocator.EntryMoves
+import CompCert4Lean.Allocator.ShapeObligations
 import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.LTLReady
 import CompCert4Lean.Allocator.ClassRespect
 import CompCert4Lean.Allocator.EmitEdges
 import CompCert4Lean.Allocator.ParMoves
+import CompCert4Lean.Allocator.EmissionObligations
+import CompCert4Lean.Allocator.MoveStep
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -308,6 +312,7 @@ import CompCert4Lean.Allocator.ParMoves
 #print axioms CompCert4Lean.Allocator.BudgetObligations.shape_of_obligations
 #print axioms CompCert4Lean.Allocator.BudgetObligations.budget_of_obligations
 #print axioms CompCert4Lean.Allocator.BudgetObligations.entry_within
+#print axioms CompCert4Lean.Allocator.ShapeObligations.shapeObligation_of_transfer
 #print axioms CompCert4Lean.Allocator.RangeOrigins.splitLiveRanges_owned
 #print axioms CompCert4Lean.Allocator.RangeOrigins.rangeOrigins_ok
 #print axioms CompCert4Lean.Allocator.RangeOrigins.trace_annotation_ok
@@ -334,3 +339,7 @@ import CompCert4Lean.Allocator.ParMoves
 #print axioms CompCert4Lean.Allocator.ParMoves.track_ok
 #print axioms CompCert4Lean.Allocator.ParMoves.parallelMoves_ok
 #print axioms CompCert4Lean.Allocator.ParMoves.parmoveTrack
+#print axioms CompCert4Lean.Allocator.EmissionObligations.pairs
+#print axioms CompCert4Lean.Allocator.EmissionObligations.split_long
+#print axioms CompCert4Lean.Allocator.MoveStep.moveStepFacts
+#print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live

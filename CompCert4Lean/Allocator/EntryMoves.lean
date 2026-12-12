@@ -1,6 +1,8 @@
 import CompCert4Lean.Allocator.BudgetObligations
 import CompCert4Lean.Allocator.ConventionsFacts
 
+set_option autoImplicit false
+
 /-!
 # Equations through emitted parallel moves (completeness plan §5.6, §5.8)
 

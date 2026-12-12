@@ -10,6 +10,8 @@ import CompCert4Lean.Allocator.AsmgenSupport
 import CompCert4Lean.Backend.RTLtypingComplete
 import CompCert4Lean.Driver.CompilerTyping
 
+set_option autoImplicit false
+
 /-!
 # Completeness of the register allocator (plan §5.10)
 
