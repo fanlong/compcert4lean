@@ -52,7 +52,7 @@ theorem allocate_errors_colour (cfg : Config.CompilerConfig) (context : Allocati
     (hreserved : reservedWellFormed context = true)
     (hwt : RTLtyping.wt_function cfg source env)
     (hasm : ∀ types, RTLtyping.type_function cfg source = .OK types →
-      asmFits context types source = true) :
+      builtinFits context types source = true) :
     Outcome readyMessages (fun _ => True) (allocate cfg context source) :=
   allocate_errors_ready cfg context source env hwin hreserved hwt hasm
     fun types initial liveness hwt' hbuild hlive =>

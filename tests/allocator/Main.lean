@@ -346,7 +346,7 @@ def inlineAsm (count : Nat) (float : Bool := false) (result : Bool := false)
 
 /-- Two single-predecessor arms each feed the same parameter to inline assembly that clobbers
 every integer register but one, a different one in each arm. Every statement fits
-(`asmFits`), but the parameter conflicts with all 15 integer registers, so it is spilled. The
+(`builtinFits`), but the parameter conflicts with all 15 integer registers, so it is spilled. The
 reload placed before the branch must not be reused by both statements. -/
 def asmBranches : RTL.function :=
   let integerNames := ["RAX", "RBX", "RCX", "RDX", "RSI", "RDI", "RBP", "R8", "R9", "R10", "R11",
@@ -1007,7 +1007,38 @@ def testVstoreResults : Except String Unit := do
     { reserved := integerRemaining } (asmgen := false)
   let _ ← validate "7 vstore results across a call" (vstoreAcrossCall 7) (asmgen := false)
 
+/-- A non-asm builtin with `count` integer register arguments. -/
+def manyArgBuiltin (count : Nat) (external : Bool := false) : RTL.function :=
+  let types := (List.range count).map fun _ => xtype.Xint
+  let builtin : external_function := if external then .EF_external (text "ext") (sign types .Xvoid)
+    else .EF_builtin (text "__builtin_many") (sign types .Xvoid)
+  linear (sign [] .Xint) [] ((List.range count).map (fun index => integer index (index + 1)) ++
+    [.Ibuiltin builtin ((List.range count).map fun index => .BA (positiveOf (index + 1))) .BR_none,
+     ret 1])
+
+/-- `builtinFits` covers every builtin that needs register operands, not only inline assembly:
+without it, a builtin with more spilled register arguments than registers left no register for
+an unspillable reload temporary. -/
+def testBuiltinFits : Except String Unit := do
+  let reserved : AllocationContext := { reserved := integerRemaining }
+  let _ ← validate "builtin with 15 integer arguments" (manyArgBuiltin 15) (asmgen := false)
+  let _ ← validate "builtin with 9 integer arguments, 6 reserved" (manyArgBuiltin 9) reserved
+    (asmgen := false)
+  let rejected : List (String × RTL.function × AllocationContext × String) := [
+    ("16 integer arguments", manyArgBuiltin 16, {}, "needs 16 integer registers but only 15"),
+    ("10 integer arguments, 6 reserved", manyArgBuiltin 10, reserved,
+      "needs 10 integer registers but only 9"),
+    ("external, 16 integer arguments", manyArgBuiltin 16 (external := true), {},
+      "needs 16 integer registers but only 15")]
+  for (name, source, context, expected) in rejected do
+    match allocate Prototype.cfg context source with
+    | .ok _ => throw s!"builtin {name}: accepted beyond the register file"
+    | .error message =>
+        require ((message.splitOn expected).length > 1)
+          s!"builtin {name}: unexpected error: {message}"
+
 def tests : Except String (List (String × AllocationStats)) := do
+  testBuiltinFits
   testVstoreResults
   testParallelSaveType
   testParallelSaveCopyClass

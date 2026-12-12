@@ -114,7 +114,7 @@ theorem allocateTrace_target (cfg : CompilerConfig) (context : AllocationContext
       | Error e => simp [ht] at h
       | OK env =>
         simp only [ht] at h
-        cases ha : asmOverflow context env f with
+        cases ha : builtinOverflow context env f with
         | some x => obtain ⟨a, b, c, d⟩ := x; simp [ha] at h
         | none =>
           simp only [ha] at h
