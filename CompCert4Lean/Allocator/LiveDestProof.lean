@@ -24,6 +24,7 @@ Plan:
 namespace CompCert4Lean.Allocator.LiveDestProof
 
 open CompCert4Lean.Allocator LivenessSound SpillIncoming
+open CompCert4Lean.Common.AST
 
 /-! ## Incoming equations with a size-aware invariant -/
 
@@ -459,5 +460,211 @@ theorem rl_mapM (sp : IndexSet) (g : XFunction) (n : Nat) :
           · exact h.2
         · exact rl_back hI hf1 he1 (Nat.lt_of_lt_of_le (hargs x (List.mem_cons_of_mem _ hx)) hn)
             (hu2 _ (fun a' ha' => hL a' (List.mem_cons_of_mem _ ha')) x hx)
+
+/-- Reloads compose. -/
+theorem rlr_append {sp : IndexSet} {g : XFunction} {n : Nat} {A B A' B' : List Nat}
+    {s s1 s2 : SpillState} (h1 : RLR sp g n A s A' s1) (h2 : RLR sp g n B s1 B' s2) :
+    RLR sp g n (A ++ B) s (A' ++ B') s2 := by
+  intro hI hargs hn
+  obtain ⟨hI1, hs1, R1, hc1, hf1, he1, ho1, hu1⟩ :=
+    h1 hI (fun x hx => hargs x (List.mem_append_left _ hx)) hn
+  obtain ⟨hI2, hs2, R2, hc2, hf2, he2, ho2, hu2⟩ :=
+    h2 hI1 (fun x hx => hargs x (List.mem_append_right _ hx)) (by omega)
+  refine ⟨hI2, by omega, R1 ++ R2, by rw [hc2, hc1, List.append_assoc],
+    fresh_append hf1 hf2 hs1 hs2, fun e he => ?_, fun a' ha' => ?_, fun L hL x hx => ?_⟩
+  · rcases he2 e he with ⟨e1, h1', h2', h3'⟩ | ⟨h1', h2', h3'⟩
+    · rcases he1 e1 h1' with ⟨e0, h0, h4, h5⟩ | ⟨h4, h5, h6⟩
+      · exact .inl ⟨e0, h0, h4.trans h2', h5.trans h3'⟩
+      · refine .inr ⟨h3' ▸ h4, h2' ▸ h5, fun L hL => ?_⟩
+        rw [lb_append, ← h2']
+        exact h6 _ (fresh_keep hf2 (h3' ▸ hL) (hI1 e1 h1').1)
+    · refine .inr ⟨by omega, h2', fun L hL => ?_⟩
+      rw [lb_append]
+      exact fresh_keep hf1 (h3' L hL) (by omega)
+  · rcases List.mem_append.1 ha' with ha' | ha'
+    · rcases ho1 a' ha' with h | h | h
+      · exact .inl h
+      · exact .inr (.inl h)
+      · exact .inr (.inr ⟨h.1, by omega⟩)
+    · rcases ho2 a' ha' with h | ⟨e, hm, rfl⟩ | h
+      · exact .inl h
+      · rcases he1 e hm with ⟨e0, h0, -, h5⟩ | ⟨h4, -, -⟩
+        · exact .inr (.inl ⟨e0, h0, h5⟩)
+        · exact .inr (.inr ⟨h4, by have := (hI1 e hm).1; omega⟩)
+      · exact .inr (.inr ⟨by omega, h.2⟩)
+  · rw [lb_append]
+    rcases List.mem_append.1 hx with hx | hx
+    · refine hu1 _ (fun a' ha' => ?_) x hx
+      have hL' := hL a' (List.mem_append_left _ ha')
+      refine fresh_keep hf2 hL' ?_
+      rcases ho1 a' ha' with h | ⟨e, hm, rfl⟩ | h
+      · omega
+      · have := (hI e hm).1; omega
+      · exact h.2
+    · exact rl_back hI hf1 he1 (Nat.lt_of_lt_of_le (hargs x (List.mem_append_right _ hx)) hn)
+        (hu2 _ (fun a' ha' => hL a' (List.mem_append_right _ ha')) x hx)
+
+theorem rlr_nil (sp : IndexSet) (g : XFunction) (n : Nat) (s : SpillState) : RLR sp g n [] s [] s :=
+  fun hI _ _ => ⟨hI, Nat.le_refl _, [], by simp, fresh_nil _ _, fun e h => .inl ⟨e, h, rfl, rfl⟩,
+    by simp, by simp⟩
+
+theorem rl_builtin (sp : IndexSet) (g : XFunction) (n : Nat) :
+    ∀ a : builtin_arg Nat, Run (reloadBuiltin sp a) (fun s a' s1 =>
+      RLR sp g n (params_of_builtin_arg a) s (params_of_builtin_arg a') s1)
+  | .BA v => by
+      unfold reloadBuiltin
+      exact (Run.bind (rl_one sp g n v) fun _ => Run.pure _).mono
+        fun s _ s' ⟨_, s1, h1, h2, h3⟩ => by subst h2 h3; exact h1
+  | .BA_splitlong h l => by
+      unfold reloadBuiltin
+      exact (Run.bind (rl_builtin sp g n h) fun _ => Run.bind (rl_builtin sp g n l)
+        fun _ => Run.pure _).mono fun s _ s' ⟨_, s1, h1, _, s2, h2, h3, h4⟩ => by
+          subst h3 h4; exact rlr_append h1 h2
+  | .BA_addptr h l => by
+      unfold reloadBuiltin
+      exact (Run.bind (rl_builtin sp g n h) fun _ => Run.bind (rl_builtin sp g n l)
+        fun _ => Run.pure _).mono fun s _ s' ⟨_, s1, h1, _, s2, h2, h3, h4⟩ => by
+          subst h3 h4; exact rlr_append h1 h2
+  | .BA_int _ | .BA_long _ | .BA_float _ | .BA_single _ | .BA_loadstack _ _ | .BA_addrstack _
+  | .BA_loadglobal _ _ _ | .BA_addrglobal _ _ => by
+      unfold reloadBuiltin
+      exact (Run.pure _).mono fun s _ s' ⟨h1, h2⟩ => by subst h1 h2; exact rlr_nil sp g n _
+
+theorem rl_builtins (sp : IndexSet) (g : XFunction) (n : Nat) :
+    ∀ l : List (builtin_arg Nat), Run (l.mapM (reloadBuiltin sp)) (fun s l' s1 =>
+      RLR sp g n (params_of_builtin_args l) s (params_of_builtin_args l') s1)
+  | [] => (Run.pure _).mono fun s _ s' ⟨h1, h2⟩ => by subst h1 h2; exact rlr_nil sp g n _
+  | a :: l => by
+      simp only [List.mapM_cons]
+      exact (Run.bind (rl_builtin sp g n a) fun _ => Run.bind (rl_builtins sp g n l)
+        fun _ => Run.pure _).mono fun s _ s' ⟨_, s1, h1, _, s2, h2, h3, h4⟩ => by
+          subst h3 h4
+          simp only [params_of_builtin_args, List.foldr_cons]
+          exact rlr_append h1 h2
+
+/-! ## Saving results -/
+
+theorem mem_kill {v : Nat} {E : List Equation} {e : Equation} :
+    e ∈ killEquation v E ↔ e ∈ E ∧ e.value ≠ v ∧ e.temporary ≠ v := by
+  simp [killEquation, List.mem_filter]
+
+theorem sv (sp : IndexSet) (v : Nat) : Run (saveValue sp v) (fun s p s1 =>
+    (sp.contains v = false ∧ p = (v, []) ∧
+      s1 = { s with equations := killEquation v s.equations }) ∨
+    (sp.contains v = true ∧ p = (s.variables.size, [.spill s.variables.size v]) ∧
+      s1.code = s.code ∧ s1.variables.size = s.variables.size + 1 ∧
+      s1.equations = { value := v, temporary := s.variables.size } :: killEquation v s.equations)) := by
+  intro s p s1 h
+  unfold saveValue at h
+  obtain ⟨_, s2, h1, h⟩ := OperandChainsProof.run_bind h
+  have := OperandChainsProof.run_kill h1; subst this
+  cases hc : sp.contains v
+  · simp only [hc, Bool.not_false, ↓reduceIte] at h
+    obtain ⟨rfl, rfl⟩ := OperandChainsProof.run_pure h
+    exact .inl ⟨rfl, rfl, rfl⟩
+  · simp only [hc, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨T, s3, h3, h⟩ := OperandChainsProof.run_bind h
+    obtain ⟨info, rfl, rfl⟩ := OperandChainsProof.run_spillTemporary h3
+    obtain ⟨_, s4, h4, h⟩ := OperandChainsProof.run_bind h
+    have := OperandChainsProof.run_remember h4; subst this
+    obtain ⟨rfl, rfl⟩ := OperandChainsProof.run_pure h
+    exact .inr ⟨rfl, rfl, rfl, by simp, rfl⟩
+
+/-- What saving a builtin result does. -/
+def SBR (sp : IndexSet) (r : builtin_res Nat) (s : SpillState) (p : builtin_res Nat × List XInstruction)
+    (s1 : SpillState) : Prop :=
+  Inv sp s → Inv sp s1 ∧ s1.code = s.code ∧ s.variables.size ≤ s1.variables.size ∧
+    (∀ e ∈ s1.equations, (e ∈ s.equations ∧ e.value ∉ params_of_builtin_res r ∧
+      e.temporary ∉ params_of_builtin_res r) ∨ e.value ∈ params_of_builtin_res r) ∧
+    (∀ x ∈ params_of_builtin_res p.1, x ∈ params_of_builtin_res r ∨ s.variables.size ≤ x) ∧
+    (∀ y ∈ p.2, ∃ t v, y = .spill t v ∧ v ∈ params_of_builtin_res r)
+
+theorem sb (sp : IndexSet) : ∀ r : builtin_res Nat, Run (saveBuiltin sp r) (fun s p s1 => SBR sp r s p s1)
+  | .BR v => by
+      unfold saveBuiltin
+      refine (Run.bind (sv sp v) fun _ => Run.pure _).mono fun s p s' ⟨q, s1, h1, hp, h2⟩ => ?_
+      subst hp h2
+      intro hI
+      rcases h1 with ⟨hc, rfl, rfl⟩ | ⟨hc, rfl, hcode, hsz, he⟩
+      · refine ⟨fun e he => hI e (mem_kill.1 he).1, rfl, Nat.le_refl _, fun e he => ?_, ?_, by simp⟩
+        · obtain ⟨h1, h2, h3⟩ := mem_kill.1 he
+          exact .inl ⟨h1, by simpa [params_of_builtin_res] using h2,
+            by simpa [params_of_builtin_res] using h3⟩
+        · intro x hx; exact .inl hx
+      · refine ⟨fun e he' => ?_, hcode, by omega, fun e he' => ?_, ?_, ?_⟩
+        · rw [he] at he'
+          rcases List.mem_cons.1 he' with rfl | he'
+          · exact ⟨by simp; omega, hc⟩
+          · exact ⟨by have := (hI e (mem_kill.1 he').1).1; omega, (hI e (mem_kill.1 he').1).2⟩
+        · rw [he] at he'
+          rcases List.mem_cons.1 he' with rfl | he'
+          · exact .inr (by simp [params_of_builtin_res])
+          · obtain ⟨h1, h2, h3⟩ := mem_kill.1 he'
+            exact .inl ⟨h1, by simpa [params_of_builtin_res] using h2,
+              by simpa [params_of_builtin_res] using h3⟩
+        · intro x hx; simp [params_of_builtin_res] at hx; exact .inr (by omega)
+        · intro y hy; simp at hy; exact ⟨_, v, hy, by simp [params_of_builtin_res]⟩
+  | .BR_none => by
+      unfold saveBuiltin
+      exact (Run.pure _).mono fun s p s' ⟨hp, h⟩ => by
+        subst hp h
+        exact fun hI => ⟨hI, rfl, Nat.le_refl _, fun e he => .inl ⟨he, by simp [params_of_builtin_res],
+          by simp [params_of_builtin_res]⟩, by simp [params_of_builtin_res], by simp⟩
+  | .BR_splitlong hi lo => by
+      unfold saveBuiltin
+      refine (Run.bind (sb sp hi) fun _ => Run.bind (sb sp lo) fun _ =>
+        Run.pure _).mono fun s p s' ⟨_, s1, h1, _, s2, h2, hp, h3⟩ => ?_
+      subst hp h3
+      intro hI
+      obtain ⟨hI1, hc1, hs1, he1, hr1, ha1⟩ := h1 hI
+      obtain ⟨hI2, hc2, hs2, he2, hr2, ha2⟩ := h2 hI1
+      refine ⟨hI2, hc2.trans hc1, by omega, fun e he => ?_, fun x hx => ?_, fun y hy => ?_⟩
+      · simp only [params_of_builtin_res, List.mem_append, not_or]
+        rcases he2 e he with ⟨he, h3, h4⟩ | h
+        · rcases he1 e he with ⟨he, h5, h6⟩ | h
+          · exact .inl ⟨he, ⟨h5, h3⟩, ⟨h6, h4⟩⟩
+          · exact .inr (.inl h)
+        · exact .inr (.inr h)
+      · simp only [params_of_builtin_res, List.mem_append] at hx ⊢
+        rcases hx with hx | hx
+        · rcases hr1 x hx with h | h
+          · exact .inl (.inl h)
+          · exact .inr h
+        · rcases hr2 x hx with h | h
+          · exact .inl (.inr h)
+          · exact .inr (by omega)
+      · simp only [List.mem_append] at hy
+        rcases hy with hy | hy
+        · obtain ⟨t, v, rfl, hv⟩ := ha1 y hy
+          exact ⟨t, v, rfl, by simp [params_of_builtin_res, hv]⟩
+        · obtain ⟨t, v, rfl, hv⟩ := ha2 y hy
+          exact ⟨t, v, rfl, by simp [params_of_builtin_res, hv]⟩
+
+theorem kills : ∀ ds : List Nat, Run (ds.forM killValue) (fun s _ s1 => s1.code = s.code ∧
+    s1.variables = s.variables ∧ ∀ e ∈ s1.equations, e ∈ s.equations ∧ e.value ∉ ds ∧
+      e.temporary ∉ ds)
+  | [] => (Run.pure _).mono fun s _ s' ⟨_, h⟩ => by
+      subst h; exact ⟨rfl, rfl, fun e he => ⟨he, by simp, by simp⟩⟩
+  | d :: ds => by
+      unfold List.forM
+      refine (Run.bind (run_killValue d) fun _ => kills ds).mono fun s _ s' ⟨_, s1, h1, h2⟩ => ?_
+      subst h1
+      obtain ⟨hc, hv, he⟩ := h2
+      refine ⟨hc, hv, fun e hm => ?_⟩
+      obtain ⟨hm, h1, h2⟩ := he e hm
+      obtain ⟨hm', h3, h4⟩ := mem_kill.1 hm
+      exact ⟨hm', by simp [*], by simp [*]⟩
+
+/-- `Good` through code that kills neither `w` nor the live temporaries of its equations. -/
+theorem good_keep {sp : IndexSet} {g : XFunction} {E E' : List Equation} {L : IndexSet} {w : Nat}
+    (c : List XInstruction) (hw : ∀ y ∈ c, ¬ SpillLiveness.LKill y w)
+    (he : ∀ e ∈ E', e.value = w → e.temporary ∈ L →
+      ∃ e0 ∈ E, e0.value = w ∧ e0.temporary = e.temporary ∧
+        ∀ y ∈ c, ¬ SpillLiveness.LKill y e.temporary)
+    (h : Good sp E' L w) : Good sp E (LB g c L) w := by
+  rcases h with h | ⟨hs, e, hm, hv, ht⟩
+  · exact .inl (lb_keep g c h hw)
+  · obtain ⟨e0, h0, h1, h2, h3⟩ := he e hm hv ht
+    exact .inr ⟨hs, e0, h0, h1, h2 ▸ lb_keep g c ht h3⟩
 
 end CompCert4Lean.Allocator.LiveDestProof
