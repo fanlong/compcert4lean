@@ -100,7 +100,8 @@ theorem bridge_of_ready (cfg : CompilerConfig) (context : AllocationContext)
 /-! ## The function field -/
 
 /-- The parts of `FunctionHyps` not derived here, each an executable check on the allocated
-function `tf`. -/
+function `tf`. Owner: alloc-function-premises (`ready` from `RTLSupported`; per-function checks
+for `enumerate`, `frame` and `code`; not yet merged here). -/
 structure FunctionPremises (cfg : CompilerConfig) (service : Linearize.EnumerationService)
     (tf : LTL.function) : Prop where
   /-- Every emitted instruction is ready for Asmgen (checker `AsmgenReady`). Open: the

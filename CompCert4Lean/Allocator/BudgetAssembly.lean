@@ -26,13 +26,15 @@ open CompCert4Lean.Config (CompilerConfig)
 /-- The premises `BudgetObligation` still rests on. -/
 structure OpenBudget (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
     (env : regenv) : Prop where
-  /-- The key trace of the non-call blocks. -/
+  /-- The key trace of the non-call blocks. Owner: alloc-shapes (`KeyTraceProof`). -/
   keys : ShapeKeys.ShapeKeys cfg context f env
-  /-- The key part of call, tail-call and builtin blocks. -/
+  /-- The key part of call, tail-call and builtin blocks. Owner: alloc-shapes (`KeyTraceProof`). -/
   callKeys : CallPremises.CallKeys cfg context f env
-  /-- Parallel-move temporaries are dead after the move (`MoveSideFacts`, I-c). -/
+  /-- Parallel-move temporaries are dead after the move (`MoveSideFacts`, I-c). Owner:
+  alloc-entry. -/
   tempsDead : MoveSideProof.TempsDeadFacts cfg context f
-  /-- The `BSmove` field (RTL `Omove` blocks), which `ShapeKeys` does not cover. -/
+  /-- The `BSmove` field (RTL `Omove` blocks), which `ShapeKeys` does not cover. Owner:
+  alloc-shapes. -/
   move : ∀ (A : Annotated cfg context f) n src dst mv s, A.code n = some (.BSmove src dst mv s) →
     ∃ M, MapWithin (subst_reg dst src) (A.after n) M ∧ MovesWithin env mv M (A.before n)
 

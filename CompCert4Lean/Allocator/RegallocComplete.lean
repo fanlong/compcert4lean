@@ -109,13 +109,17 @@ structure EmissionObligation (cfg : CompilerConfig) (context : AllocationContext
 returns. -/
 structure Obligations (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) :
     Prop where
+  /-- Colorability (`ColorabilityObligation`). Owner: alloc-colorability (`findColoring`
+  succeeds given `SpillPicksSpillable` and the `Degenerate` premise, not yet merged here). -/
   color : ∀ env original dead, RTLtyping.type_function cfg f = .OK env →
     IsOriginal cfg f env original dead → ColorabilityObligation cfg context original
+  /-- LTL emission (`EmissionObligation`). Owner: alloc-colorability (`EmitReady.obligations_of`,
+  from the colouring facts, not yet merged here). -/
   emit : ∀ env original dead, RTLtyping.type_function cfg f = .OK env →
     IsOriginal cfg f env original dead → EmissionObligation cfg context original
   /-- The premises `BudgetAssembly.budget_of_open` still needs for `BudgetObligation`: the key
   traces (`ShapeKeys`, the key part of `CallKeys`), the parallel-move fact I-c, and the `BSmove`
-  field. -/
+  field. Owners per field: `keys`, `callKeys`, `move` alloc-shapes; `tempsDead` alloc-entry. -/
   budget : ∀ env, RTLtyping.type_function cfg f = .OK env →
     BudgetAssembly.OpenBudget cfg context f env
 
