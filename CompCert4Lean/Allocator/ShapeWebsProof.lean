@@ -868,6 +868,149 @@ theorem rangeOrigins_labels {t : Trace} {owner : Nat → Option Nat} (h : RangeO
 
 end Labels
 
+/-! ## The initial block of a covered operation or load -/
+
+section MakeBlock
+
+open CompCert4Lean.Backend CompCert4Lean.Backend.Registers
+open BudgetAnnotation XTLFixed EntryPremises LivenessSound EntryBlockProof EntryLiveRoots
+
+theorem zip_constrain : ∀ (vs : List Nat) (cs : List (Option X86.Machregs.mreg)) (x y : Nat),
+    (x, y) ∈ vs.zip (constrainRegisters vs cs) → y = x ∨ ∃ m, y = machineIndex m
+  | [], _, x, y, h => by simp [constrainRegisters] at h
+  | v :: vs, [], x, y, h => by
+      simp only [constrainRegisters] at h
+      exact .inl (List.of_mem_zip_self h)
+  | v :: vs, c :: cs, x, y, h => by
+      simp only [constrainRegisters, List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at h
+      rcases h with ⟨rfl, rfl⟩ | h
+      · cases c with
+        | none => exact .inl rfl
+        | some m => exact .inr ⟨m, rfl⟩
+      · exact zip_constrain vs cs x y h
+where
+  /-- Pairs of `l.zip l` are equal. -/
+  List.of_mem_zip_self {l : List Nat} {x y : Nat} (h : (x, y) ∈ l.zip l) : y = x := by
+    induction l with
+    | nil => simp at h
+    | cons a l ih =>
+        simp only [List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at h
+        rcases h with ⟨rfl, rfl⟩ | h
+        · rfl
+        · exact ih h
+
+theorem zip_tail_mem {α β : Type} {l : List α} {l' : List β} {p : α × β}
+    (h : p ∈ l.tail.zip l'.tail) : p ∈ l.zip l' := by
+  cases l <;> cases l' <;> simp_all
+
+theorem zip_temp {L M : List Nat} {t x y : Nat} (h : (x, y) ∈ L.zip (t :: M.tail)) :
+    y = t ∨ (x, y) ∈ L.zip M := by
+  cases L with
+  | nil => simp at h
+  | cons a rest =>
+      simp only [List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at h
+      rcases h with ⟨-, rfl⟩ | h
+      · exact .inl rfl
+      · exact .inr (zip_tail_mem (l := a :: rest) h)
+
+/-- `makeBlock` on a covered operation or load: argument moves into created or fixed
+variables, the operation into `a0`, and the move of `a0` into the defined root if they differ. -/
+theorem makeBlock_shape {cfg : Config.CompilerConfig} {sg : Common.AST.signature}
+    {types : RTLtyping.regenv} {R : RangeState} {info : RangeInfo} {ins : RTL.instruction}
+    {s s' : BuildState} {code : List XInstruction} (hs : BInv s)
+    (h : (makeBlock cfg sg types R info ins).run s = .ok (code, s')) (hcov : ShapeKeys.Covered ins)
+    {res : reg} (hres : ShapeWebs.defResult ins = some res) :
+    ∃ A x0 a0 n, code = A ++ (if a0 = defV R info res then [x0, .branch n]
+        else [x0, .move a0 (defV R info res), .branch n]) ∧
+      ShapeKeys.isDefInstr x0 = true ∧ SlotSeparation.instrDefs x0 = [a0] ∧
+      (∀ y ∈ A, ∃ a d, y = .move a d ∧ Gs s s' d) ∧ (a0 = defV R info res ∨ Gs s s' a0) := by
+  have hP : Prefix s.variables s'.variables := by
+    have := g_makeBlock s.variables cfg sg types R info ins
+    unfold Pres at this
+    exact (this s ⟨hs, Prefix.refl _⟩ code s' h).2
+  unfold makeBlock at h
+  dsimp only at h
+  split at h
+  rotate_left
+  · exfalso
+    obtain ⟨_, _, h1, _⟩ := run_bind h
+    exact run_throw h1
+  cases ins
+  all_goals try (simp [ShapeWebs.defResult] at hres; done)
+  case Iload chunk addr args dst succ _ =>
+    simp only [ShapeWebs.defResult, Option.some.injEq] at hres
+    subst hres
+    dsimp only at h
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    exact ⟨[], .load chunk addr (args.map fun r => rangeRoot R.parents ((info.before[regKey r]?).getD 0)) (defV R info dst), defV R info dst, succ,
+      by simp [defV], rfl, rfl, by simp, .inl rfl⟩
+  case Iop op args dst succ _ =>
+    simp only [ShapeWebs.defResult, Option.some.injEq] at hres
+    subst hres
+    split at h
+    case h_2 _ a dst' succ' heq =>
+      cases heq; simp [ShapeKeys.Covered, X86.Op.is_move_operation] at hcov
+    case h_3 _ op' args' dst' succ' hnot heq =>
+      cases heq
+      have fin : ∀ (aa : List Nat) (ar : Nat) (c1 c2 : List XInstruction),
+          moveList (args.map (useV R info)) aa = .ok c1 → moveList [ar] [defV R info dst] = .ok c2 →
+          (∀ x y, (x, y) ∈ (args.map (useV R info)).zip aa → x ≠ y → Gs s s' y) →
+          (ar = defV R info dst ∨ Gs s s' ar) →
+          ∃ A x0 a0 n, c1 ++ [XInstruction.op op aa ar] ++ c2 ++ [.branch succ] =
+            A ++ (if a0 = defV R info dst then [x0, .branch n]
+              else [x0, .move a0 (defV R info dst), .branch n]) ∧
+            ShapeKeys.isDefInstr x0 = true ∧ SlotSeparation.instrDefs x0 = [a0] ∧
+            (∀ y ∈ A, ∃ a d, y = .move a d ∧ Gs s s' d) ∧ (a0 = defV R info dst ∨ Gs s s' a0) := by
+        intro aa ar c1 c2 hm1 hm2 haa har
+        obtain ⟨-, m1, -⟩ := moveList_mem hm1
+        refine ⟨c1, .op op aa ar, ar, succ, ?_, rfl, rfl, fun y hy => ?_, har⟩
+        · have hc2 : c2 = if ar = defV R info dst then [] else [.move ar (defV R info dst)] := by
+            unfold moveList at hm2
+            simp only [List.length_singleton, bne_self_eq_false, Bool.false_eq_true,
+              ↓reduceIte, List.zip_cons_cons, List.zip_nil_right, pure, Except.pure] at hm2
+            cases hm2
+            by_cases he : ar = defV R info dst <;> simp [he]
+          subst hc2
+          by_cases he : ar = defV R info dst <;> simp [he]
+        · obtain ⟨a, b, hab, hne, rfl⟩ := m1 y hy
+          exact ⟨a, b, rfl, haa a b hab hne⟩
+      have hcr : ∀ x y, (x, y) ∈ (args.map (useV R info)).zip
+          (constrainRegisters (args.map (useV R info)) (operationConstraints op).1) → x ≠ y →
+          Gs s s' y := by
+        intro x y hxy hne
+        rcases zip_constrain _ _ x y hxy with rfl | ⟨m, rfl⟩
+        · exact absurd rfl hne
+        · exact Gs.machine hs hP m
+      split at h
+      · obtain ⟨t, s1, h1, h2⟩ := run_bind h
+        obtain ⟨ht, -⟩ := run_fresh_eq _ h1
+        have hts : Gs s s' t := .inl (by omega)
+        obtain ⟨x, s2, h3, h4⟩ := run_bind h2
+        obtain ⟨rfl, rfl⟩ := run_pure h3
+        obtain ⟨c1, s3, h5, h6⟩ := run_bind h4
+        obtain ⟨hm1, rfl⟩ := run_liftM' h5
+        obtain ⟨c2, s4, h7, h8⟩ := run_bind h6
+        obtain ⟨hm2, rfl⟩ := run_liftM' h7
+        obtain ⟨rfl, rfl⟩ := run_pure h8
+        refine fin _ _ c1 c2 hm1 hm2 (fun x y hxy hne => ?_) (.inr hts)
+        rcases zip_temp hxy with rfl | hxy
+        · exact hts
+        · exact hcr x y hxy hne
+      · obtain ⟨x, s2, h3, h4⟩ := run_bind h
+        obtain ⟨rfl, rfl⟩ := run_pure h3
+        obtain ⟨c1, s3, h5, h6⟩ := run_bind h4
+        obtain ⟨hm1, rfl⟩ := run_liftM' h5
+        obtain ⟨c2, s4, h7, h8⟩ := run_bind h6
+        obtain ⟨hm2, rfl⟩ := run_liftM' h7
+        obtain ⟨rfl, rfl⟩ := run_pure h8
+        refine fin _ _ c1 c2 hm1 hm2 hcr ?_
+        cases (operationConstraints op).2 with
+        | none => exact .inl rfl
+        | some m => exact .inr (Gs.machine hs hP m)
+    all_goals (rename_i heq; cases heq)
+
+end MakeBlock
+
 /-! ## Holds through one block
 
 `origin` labels each range root with (at most) one RTL key. A variable is a non-root when its
