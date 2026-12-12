@@ -896,7 +896,23 @@ def testAnnotationResults : Except String Unit := do
     for debug in [false, true] do
       let _ ← validate s!"annotation result {count} {debug}" (annotationResultPressure count debug)
 
+/-- A float cycle that saves the float temporary while it holds a single-precision value: the
+save slot must hold any value (`Tany64`), or the validator rejects the moves. -/
+def testParallelSaveType : Except String Unit := do
+  let sources := [loc.R .X0, .S .Local (number 0) .Tsingle, .S .Local (number 2) .Tsingle]
+  let destinations := [loc.S .Local (number 0) .Tsingle, .S .Local (number 2) .Tsingle, .R .X0]
+  let (code, _) ← resolveParallelMoves sources destinations .R11 .X15 4
+  checkParallel sources destinations
+  let moves := (Allocation.extract_moves_ext [] code).1
+  let env : RTLtyping.regenv := fun _ => .Tsingle
+  for (destination, index) in destinations.zip [1, 2, 3] do
+    let equations := Allocation.add_equation
+      { ekind := .Full, ereg := positiveOf index, eloc := destination } Allocation.empty_eqs
+    require (Allocation.track_moves env moves equations).isSome
+      "parallel move save slot cannot hold a single-precision value"
+
 def tests : Except String (List (String × AllocationStats)) := do
+  testParallelSaveType
   testAnnotationResults
   testAsmgenReadyRejects
   testBridgeCompat
