@@ -728,6 +728,107 @@ theorem spill_block (spilled : IndexSet) (maxAge : Nat) (hN : ∀ z, N ≤ z →
 end Block
 
 
+/-! ### Spill rewriting only adds variables -/
+
+/-- `m` never shrinks the variable array. -/
+def Grows {α : Type} (m : SpillM α) : Prop :=
+  Run m (fun s _ s' => s.variables.size ≤ s'.variables.size)
+
+theorem grows_bind {α β : Type} {m : SpillM α} {f : α → SpillM β} (h1 : Grows m)
+    (h2 : ∀ a, Grows (f a)) : Grows (m >>= f) :=
+  (Run.bind h1 h2).mono fun _ _ _ ⟨_, _, a, b⟩ => Nat.le_trans a b
+
+theorem grows_pure {α : Type} (a : α) : Grows (Pure.pure a : SpillM α) :=
+  (Run.pure a).mono fun _ _ _ ⟨_, h⟩ => by subst h; exact Nat.le_refl _
+
+theorem grows_modify (f : SpillState → SpillState) (hf : ∀ s, (f s).variables = s.variables) :
+    Grows (modify f : SpillM Unit) :=
+  (Run.modify f).mono fun s _ s' h => by subst h; rw [hf]; exact Nat.le_refl _
+
+theorem grows_throw {α : Type} (e : String) : Grows (throw e : SpillM α) := Run.throw e _
+
+theorem grows_emit (x : XInstruction) : Grows (emitSpill x) := grows_modify _ fun _ => rfl
+theorem grows_kill (v : Nat) : Grows (killValue v) := grows_modify _ fun _ => rfl
+theorem grows_remember (v t : Nat) : Grows (rememberValue v t) := grows_modify _ fun _ => rfl
+
+theorem grows_map {α β : Type} (g : α → β) {m : SpillM α} (h : Grows m) : Grows (g <$> m) := by
+  rw [← bind_pure_comp]; exact grows_bind h fun _ => grows_pure _
+
+theorem grows_reload (spilled : IndexSet) (v : Nat) : Grows (reloadValue spilled v) :=
+  (run_reloadValue spilled v).mono fun _ _ _ h => h.1
+
+theorem grows_save (spilled : IndexSet) (v : Nat) : Grows (saveValue spilled v) :=
+  (run_saveValue spilled v).mono fun _ _ _ h => h.2.1
+
+theorem grows_mapM {α β : Type} {f : α → SpillM β} (hf : ∀ a, Grows (f a)) :
+    ∀ l : List α, Grows (l.mapM f)
+  | [] => by rw [List.mapM_nil]; exact grows_pure _
+  | a :: l => by
+      simp only [List.mapM_cons]
+      exact grows_bind (hf a) fun b => grows_bind (grows_mapM hf l) fun bs => grows_pure _
+
+theorem grows_forM {α : Type} {f : α → SpillM PUnit} (hf : ∀ a, Grows (f a)) :
+    ∀ l : List α, Grows (l.forM f)
+  | [] => grows_pure _
+  | a :: l => by
+      unfold List.forM
+      exact grows_bind (hf a) fun _ => grows_forM hf l
+
+theorem grows_reloadBuiltin (spilled : IndexSet) :
+    ∀ a : Common.AST.builtin_arg Nat, Grows (reloadBuiltin spilled a)
+  | .BA v => by
+      unfold reloadBuiltin
+      exact grows_bind (grows_reload spilled v) fun _ => grows_pure _
+  | .BA_splitlong h l => by
+      unfold reloadBuiltin
+      exact grows_bind (grows_reloadBuiltin spilled h) fun _ =>
+        grows_bind (grows_reloadBuiltin spilled l) fun _ => grows_pure _
+  | .BA_addptr h l => by
+      unfold reloadBuiltin
+      exact grows_bind (grows_reloadBuiltin spilled h) fun _ =>
+        grows_bind (grows_reloadBuiltin spilled l) fun _ => grows_pure _
+  | .BA_int _ | .BA_long _ | .BA_float _ | .BA_single _ | .BA_loadstack _ _ | .BA_addrstack _
+  | .BA_loadglobal _ _ _ | .BA_addrglobal _ _ => by unfold reloadBuiltin; exact grows_pure _
+
+theorem grows_saveBuiltin (spilled : IndexSet) :
+    ∀ r : Common.AST.builtin_res Nat, Grows (saveBuiltin spilled r)
+  | .BR v => by
+      unfold saveBuiltin
+      exact grows_bind (grows_save spilled v) fun _ => grows_pure _
+  | .BR_none => by unfold saveBuiltin; exact grows_pure _
+  | .BR_splitlong h l => by
+      unfold saveBuiltin
+      exact grows_bind (grows_saveBuiltin spilled h) fun _ =>
+        grows_bind (grows_saveBuiltin spilled l) fun _ => grows_pure _
+
+theorem grows_spillInstruction (spilled : IndexSet) (maxAge : Nat) (x : XInstruction) :
+    Grows (spillInstruction spilled maxAge x) := by
+  unfold spillInstruction
+  refine grows_bind (grows_modify _ fun _ => rfl) fun _ => ?_
+  split
+  all_goals repeat' first
+    | exact grows_pure _
+    | exact grows_throw _
+    | exact grows_emit _
+    | exact grows_kill _
+    | exact grows_remember _ _
+    | exact grows_reload _ _
+    | exact grows_save _ _
+    | exact grows_modify _ fun _ => rfl
+    | exact grows_mapM (grows_reload _) _
+    | exact grows_mapM (grows_reloadBuiltin _) _
+    | exact grows_saveBuiltin _ _
+    | exact grows_forM grows_kill _
+    | exact grows_forM grows_emit _
+    | exact (run_spillTemporary _).mono fun _ _ _ h => by rw [h.2.choose_spec]; simp
+    | refine grows_bind ?_ fun _ => ?_
+    | refine grows_map _ ?_
+    | split
+
+theorem grows_forM_spill (spilled : IndexSet) (maxAge : Nat) (l : List XInstruction) :
+    Grows (l.forM (spillInstruction spilled maxAge)) :=
+  grows_forM (grows_spillInstruction spilled maxAge) l
+
 /-! ## Dead-code elimination of a covered operation or load block -/
 
 section DCE
