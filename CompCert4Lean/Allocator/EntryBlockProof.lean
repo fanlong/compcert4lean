@@ -2,6 +2,8 @@ import CompCert4Lean.Allocator.EntryPremises
 import CompCert4Lean.Allocator.LivenessRounds
 import CompCert4Lean.Allocator.TraceConflicts
 import CompCert4Lean.Allocator.LTLWF
+import CompCert4Lean.Allocator.RangeOrigins
+import CompCert4Lean.Allocator.SpillLiveness
 
 /-!
 # The entry block of a successful allocation (E1)
@@ -1045,5 +1047,82 @@ theorem dce_entry (f : XFunction) (A : IndexSet) (locations destinations : List 
       rfl
     · intro i x y hx hy _ hk
       exact List.mem_filter.2 ⟨mem_zip_iff.2 ⟨i, hx, hy⟩, hk⟩
+
+
+/-! ## Parameters and their live ranges -/
+
+theorem addRanges_fold_contains (types : RTLtyping.regenv) :
+    ∀ (regs : List reg) (m : IndexMap) (st : RangeState) (k : Nat),
+      (m.contains k = true ∨ ∃ r ∈ regs, regKey r = k) →
+      (regs.foldl (fun (acc : IndexMap × RangeState) register =>
+        if acc.1.contains (regKey register) then acc
+        else ((acc.1.insert (regKey register) (newRange (types register) acc.2).1),
+          (newRange (types register) acc.2).2)) (m, st)).1.contains k = true
+  | [], m, st, k, h => by
+      rcases h with h | ⟨r, hr, _⟩
+      · exact h
+      · cases hr
+  | r :: regs, m, st, k, h => by
+      simp only [List.foldl_cons]
+      by_cases hc : m.contains (regKey r) = true
+      · simp only [hc, ↓reduceIte]
+        refine addRanges_fold_contains types regs _ _ k ?_
+        rcases h with h | ⟨r', hr', rfl⟩
+        · exact .inl h
+        · rcases List.mem_cons.1 hr' with rfl | hr'
+          · exact .inl hc
+          · exact .inr ⟨r', hr', rfl⟩
+      · simp only [hc, Bool.false_eq_true, ↓reduceIte]
+        refine addRanges_fold_contains types regs _ _ k ?_
+        rcases h with h | ⟨r', hr', rfl⟩
+        · exact .inl (by simp [Std.TreeMap.contains_insert, h])
+        · rcases List.mem_cons.1 hr' with rfl | hr'
+          · exact .inl (by simp [Std.TreeMap.contains_insert])
+          · exact .inr ⟨r', hr', rfl⟩
+
+theorem splitRanges_params (source : RTL.function) (types : RTLtyping.regenv)
+    (instructions : Array (RTL.node × RTL.instruction)) (indices : Std.HashMap Nat Nat)
+    (entry : Nat) : ∀ r ∈ source.fn_params,
+      ∃ i, (splitRanges source types instructions indices entry).2[regKey r]? = some i := by
+  intro r hr
+  rw [RangeOrigins.splitRanges_eq]
+  dsimp only
+  unfold addRanges
+  generalize splitFixpoint _ _ _ _ = s3
+  have hc := addRanges_fold_contains types source.fn_params {} s3 (regKey r) (.inr ⟨r, hr, rfl⟩)
+  rw [Std.TreeMap.contains_eq_isSome_getElem?] at hc
+  exact Option.isSome_iff_exists.mp hc
+
+/-- Every parameter has a live range. -/
+theorem splitLiveRanges_params {source : RTL.function} {types : RTLtyping.regenv}
+    {st : RangeState} {params : IndexMap} {instrs : Array (RTL.node × RTL.instruction)}
+    (h : splitLiveRanges source types = .ok (st, params, instrs)) :
+    ∀ r ∈ source.fn_params, ∃ i, params[regKey r]? = some i := by
+  unfold splitLiveRanges at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  repeat' split at h
+  all_goals try (simp [throw, throwThe, MonadExceptOf.throw] at h; done)
+  all_goals
+    simp only [Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl, -⟩ := h
+    exact splitRanges_params _ _ _ _ _
+
+/-- A range root is an unfixed split variable. -/
+theorem root_unfixed {owner : Nat → Option Nat} {st : RangeState} (ho : RangeOrigins.Owned owner st)
+    {i k : Nat} (hk : owner i = some k) :
+    rangeRoot st.parents i < st.variables.size ∧
+      XTLFixed.fixedAt st.variables (rangeRoot st.parents i) = none := by
+  have hr := RangeOrigins.owner_rangeRoot ho i
+  rw [hk] at hr
+  have hlt : rangeRoot st.parents i < st.variables.size := by
+    rw [ho.sizes]
+    rcases Nat.lt_or_ge (rangeRoot st.parents i) st.parents.size with h | h
+    · exact h
+    · rw [ho.fresh _ h] at hr; cases hr
+  refine ⟨hlt, ?_⟩
+  unfold XTLFixed.fixedAt
+  rw [Array.getElem?_eq_getElem hlt]
+  simp only [Option.bind_some]
+  exact ho.unfixed _ _ _ hr (Array.getElem?_eq_getElem hlt)
 
 end CompCert4Lean.Allocator.EntryBlockProof
