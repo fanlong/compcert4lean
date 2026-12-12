@@ -3,6 +3,7 @@ import CompCert4Lean.Backend.AllocationComplete
 import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.AsmgenReady
 import CompCert4Lean.Allocator.BridgeCompat
+import CompCert4Lean.Allocator.BridgeLTL
 import CompCert4Lean.Allocator.Demand
 
 namespace AllocatorTests
@@ -124,6 +125,8 @@ it. -/
 def checkAsmgenReady (name : String) (target : LTL.function) : Except String Unit := do
   unless AsmgenReady.AsmgenReady Prototype.cfg target do
     throw s!"{name}: allocated code is not AsmgenReady"
+  unless BridgeLTL.LTLBuiltinsOK target do
+    throw s!"{name}: allocated builtins fail LTLBuiltinsOK"
   let linear ← match Linearize.transf_function Prototype.enumeration
       (Tunneling.tunnel_function target) with
     | .OK linear => pure (CleanupLabels.transf_function linear)
@@ -136,7 +139,7 @@ def checkAsmgenReady (name : String) (target : LTL.function) : Except String Uni
   | .Error errors => throw (name ++ ": asmgen: " ++ Prototype.errorText errors)
 
 def validate (name : String) (source : RTL.function) (context : AllocationContext := {})
-    : Except String (LTL.function × AllocationStats) := do
+    (asmgen : Bool := true) : Except String (LTL.function × AllocationStats) := do
   let (target, stats) ← (allocate Prototype.cfg context source).mapError (name ++ ": " ++ ·)
   let types ← match RTLtyping.type_function Prototype.cfg source with
     | .OK types => pure types
@@ -157,8 +160,10 @@ def validate (name : String) (source : RTL.function) (context : AllocationContex
         for stat in round.classes do
           require stat.selectBound s!"{name}: select bound fails in round {round.round}"
           require stat.freshUnspillable s!"{name}: spill temporary not unspillable in round {round.round}"
+          require (stat.maxMergedUnspillable ≤ 1)
+            s!"{name}: unspillable range merged with another node in round {round.round}"
   | .Error errors => throw (name ++ ": validator: " ++ Prototype.errorText errors)
-  checkAsmgenReady name target
+  if asmgen then checkAsmgenReady name target
   return (target, stats)
 
 def pressureBody (count : Nat) (float : Bool) : List (RTL.node → RTL.instruction) :=
@@ -339,6 +344,58 @@ def inlineAsm (count : Nat) (float : Bool := false) (result : Bool := false)
   linear (sign [] type) [] ((List.range count).map (fun index => define (index + 1)) ++
     [asm] ++ after ++ [ret 1])
 
+/-- Two single-predecessor arms each feed the same parameter to inline assembly that clobbers
+every integer register but one, a different one in each arm. Every statement fits
+(`builtinFits`), but the parameter conflicts with all 15 integer registers, so it is spilled. The
+reload placed before the branch must not be reused by both statements. -/
+def asmBranches : RTL.function :=
+  let integerNames := ["RAX", "RBX", "RCX", "RDX", "RSI", "RDI", "RBP", "R8", "R9", "R10", "R11",
+    "R12", "R13", "R14", "R15"]
+  let asm (keep : String) (next : Nat) : RTL.instruction :=
+    .Ibuiltin (.EF_inline_asm (text "nop") (sign [.Xint] .Xvoid)
+        ((integerNames.filter (· != keep)).map text))
+      [.BA (positiveOf 1)] .BR_none (positiveOf next)
+  let code : List (Nat × RTL.instruction) := [
+    (1, .Icond (.Ccompimm .Ceq Int.zero) [positiveOf 1] (positiveOf 2) (positiveOf 3)),
+    (2, asm "RAX" 4), (3, asm "RCX" 4), (4, .Ireturn none)]
+  { fn_sig := sign [.Xint] .Xvoid, fn_params := [positiveOf 1], fn_stacksize := number 0
+    fn_entrypoint := positiveOf 1
+    fn_code := code.foldl (fun code (node, instruction) => PTree.set (positiveOf node) instruction code)
+      (PTree.empty RTL.instruction) }
+
+/-- RTL self-moves `x := x` in a loop, under pressure: splitting gives each definition its use's
+range, so `makeBlock` drops the move, and reload temporaries of spilled `x` reach the next block
+through it. The annotation must not treat the self-move as a lost definition. -/
+def selfMoves : RTL.function :=
+  let count := 20
+  let header := count + 1
+  let constants : List (Nat × RTL.instruction) := (List.range count).map fun index =>
+    (index + 1, .Iop (.Ointconst (Lib.Integers.Int.repr (number (index + 1)))) []
+      (positiveOf (index + 1)) (positiveOf (index + 2)))
+  let body : List (Nat × RTL.instruction) := (List.range count).flatMap fun index =>
+    let base := header + 3 * index
+    let x := positiveOf (index + 1)
+    [(base + 1, .Iop .Osub [positiveOf 50, x] (positiveOf 50) (positiveOf (base + 2))),
+     (base + 2, .Iop .Omove [x] x (positiveOf (base + 3))),
+     (base + 3, .Iop .Omul [positiveOf 50, x] (positiveOf 50) (positiveOf (base + 4)))]
+  let exit := header + 3 * count + 1
+  let code : List (Nat × RTL.instruction) :=
+    [(200, .Iop (.Ointconst (Lib.Integers.Int.repr (number 7))) [] (positiveOf 50) (positiveOf 1))] ++
+    constants ++ [(header, .Inop (positiveOf (header + 1)))] ++ body ++
+    [(exit, .Icond (.Ccompimm .Cne Int.zero) [positiveOf 50] (positiveOf header)
+        (positiveOf (exit + 1))),
+     (exit + 1, .Ireturn (some (positiveOf 50)))]
+  { fn_sig := sign [] .Xint, fn_params := [], fn_stacksize := number 0
+    fn_entrypoint := positiveOf 200
+    fn_code := code.foldl (fun code (node, instruction) => PTree.set (positiveOf node) instruction code)
+      (PTree.empty RTL.instruction) }
+
+def testSelfMoves : Except String Unit := do
+  let _ ← validate "self-moves under pressure in a loop" selfMoves
+
+def testAsmBranches : Except String Unit := do
+  let _ ← validate "inline asm in both arms of a branch" asmBranches
+
 def testInlineAsmFits : Except String Unit := do
   let reserved : AllocationContext := { reserved := integerRemaining }
   let accepted : List (String × RTL.function × AllocationContext) := [
@@ -394,7 +451,7 @@ def testDegreeCache : Except String Unit := do
   let mut state := initialColoring {} function graph
   for _ in [:300] do
     for index in state.active.toList do
-      require (degree function state index == uncachedDegree function state index) "stale interference degree"
+      require (degree {} function state index == uncachedDegree {} function state index) "stale interference degree"
     if let some move := state.workMoves.toList.head? then
       state := coalesceMove {} function move state
     else if let some index := state.active.toList.head? then
@@ -408,7 +465,7 @@ def checkDegrees (function : XFunction) (state : ColoringState) : Except String 
       "active membership cache differs from ordered set"
   for index in state.graph.present.toList do
     if state.active.contains index || (precolored function index && registerNode function index) then
-      require (degree function state index == uncachedDegree function state index)
+      require (degree {} function state index == uncachedDegree {} function state index)
         ("stale interference degree at " ++ toString index)
     require (hasPendingMoves state index == !(pendingMoves state index).isEmpty)
       "pending-move predicate changed"
@@ -418,17 +475,17 @@ def checkCoalescingCriteria (function : XFunction) (state : ColoringState)
   for left in state.graph.present.toList do
     for right in state.graph.present.toList do
       let capacity := nodeCapacity context function state left
-      let leftAdjacent := adjacent function state left
-      let rightAdjacent := adjacent function state right
+      let leftAdjacent := adjacent context function state left
+      let rightAdjacent := adjacent context function state right
       let high := (setUnion leftAdjacent rightAdjacent).foldl (fun count neighbor =>
         let adjustment := if leftAdjacent.contains neighbor && rightAdjacent.contains neighbor then 1 else 0
-        if precolored function neighbor || degree function state neighbor - adjustment >= capacity
+        if precolored function neighbor || degree context function state neighbor - adjustment >= capacity
           then count + 1 else count) 0
       require (briggs context function state left right == (high < capacity)) "Briggs criterion changed"
       let conservative := rightAdjacent.toList.all fun neighbor =>
         let edge := (state.graph.adjacency[left]?.getD {}).contains neighbor
         if precolored function neighbor then precolored function left || edge
-        else degree function state neighbor < capacity || edge
+        else degree context function state neighbor < capacity || edge
       require (george context function state left right == conservative) "George criterion changed"
 
 def enableMovesReference (indices : IndexSet) (state : ColoringState) : ColoringState :=
@@ -471,15 +528,15 @@ def combineNodesReference (context : AllocationContext) (function : XFunction)
     if neighbor == left || neighbor == right then degrees else
       let oldClass := nodeClass function previous.graph neighbor
       let newClass := nodeClass function state.graph neighbor
-      let removedRight := if countsNeighbor function previous oldClass right then 1 else 0
+      let removedRight := if countsNeighbor context function previous oldClass right then 1 else 0
       let removedLeft := if (previous.graph.adjacency[neighbor]?.getD {}).contains left &&
-          countsNeighbor function previous oldClass left then 1 else 0
-      let addedLeft := if countsNeighbor function state newClass left then 1 else 0
-      degrees.set! neighbor (degree function previous neighbor - removedRight - removedLeft + addedLeft))
+          countsNeighbor context function previous oldClass left then 1 else 0
+      let addedLeft := if countsNeighbor context function state newClass left then 1 else 0
+      degrees.set! neighbor (degree context function previous neighbor - removedRight - removedLeft + addedLeft))
       state.degrees
   state := { state with degrees }
   let degrees := (setOfList [left, right]).foldl (fun degrees index =>
-    degrees.set! index (uncachedDegree function state index)) state.degrees
+    degrees.set! index (uncachedDegree context function state index)) state.degrees
   state := { state with degrees }
   return refreshNodes context function affected state
 
@@ -503,7 +560,7 @@ def classifyReference (context : AllocationContext) (function : XFunction)
     freeze := state.freeze.erase index
     spill := state.spill.erase index }
   if !state.active.contains index then state
-  else if degree function state index >= nodeCapacity context function state index then
+  else if degree context function state index >= nodeCapacity context function state index then
     { state with spill := state.spill.insert index }
   else if hasPendingMoves state index then
     { state with freeze := state.freeze.insert index }
@@ -633,7 +690,7 @@ def testCoalescingThresholds : Except String Unit := do
     checkCoalescingCriteria function state { reserved := integerRemaining }
     let active := state.active.filter (fun index => index % 5 != density % 5)
     let state := { state with active, activeCache := IndexSetCache.empty active, degrees := #[] }
-    let degrees := (List.range variables.size).toArray.map (uncachedDegree function state)
+    let degrees := (List.range variables.size).toArray.map (uncachedDegree {} function state)
     checkCoalescingCriteria function { state with degrees }
 
 def testIndexSetCache : Except String Unit := do
@@ -954,7 +1011,243 @@ def testCycleTempAnyFanout : Except String Unit := do
   require (cycleTemp (.R .X0) [(.R .X0, any2)] .R11 .X15 == .X15)
     "cycle temporary of a float register is not the float one"
 
+/-- `count` volatile stores whose `BR` results (well-typed, never produced by the pipeline) are
+live across a call. Upstream marks these results unspillable; with all callee-saved registers
+reserved, or more such results than callee-saved registers, that made allocation fail. -/
+def vstoreAcrossCall (count : Nat) : RTL.function :=
+  let stores : List (Nat × RTL.instruction) := (List.range count).map fun index =>
+    (index + 1, .Ibuiltin (.EF_vstore .Mint32) [.BA (positiveOf 1), .BA (positiveOf 2)]
+      (.BR (positiveOf (index + 3))) (positiveOf (index + 2)))
+  let call : Nat × RTL.instruction :=
+    (count + 1, .Icall (sign [] .Xvoid) (.inr (positiveOf 77)) [] (positiveOf 50)
+      (positiveOf (count + 2)))
+  let sums : List (Nat × RTL.instruction) := (List.range count).map fun index =>
+    (count + 2 + index, .Iop .Osub [positiveOf 2, positiveOf (index + 3)] (positiveOf 2)
+      (positiveOf (count + 3 + index)))
+  let code := stores ++ [call] ++ sums ++ [(2 * count + 2, .Ireturn (some (positiveOf 2)))]
+  { fn_sig := sign [.Xlong, .Xint] .Xint, fn_params := [positiveOf 1, positiveOf 2]
+    fn_stacksize := number 0, fn_entrypoint := positiveOf 1
+    fn_code := code.foldl (fun code (node, instruction) => PTree.set (positiveOf node) instruction code)
+      (PTree.empty RTL.instruction) }
+
+/-- Asmgen expands `EF_vstore` only with a `BR_none` result, so these are not Asmgen-ready; the
+allocator and its validator must still accept them. -/
+def testVstoreResults : Except String Unit := do
+  let _ ← validate "vstore result across a call, 6 reserved" (vstoreAcrossCall 1)
+    { reserved := integerRemaining } (asmgen := false)
+  let _ ← validate "7 vstore results across a call" (vstoreAcrossCall 7) (asmgen := false)
+
+/-- A non-asm builtin with `count` integer register arguments. -/
+def manyArgBuiltin (count : Nat) (external : Bool := false) : RTL.function :=
+  let types := (List.range count).map fun _ => xtype.Xint
+  let builtin : external_function := if external then .EF_external (text "ext") (sign types .Xvoid)
+    else .EF_builtin (text "__builtin_many") (sign types .Xvoid)
+  linear (sign [] .Xint) [] ((List.range count).map (fun index => integer index (index + 1)) ++
+    [.Ibuiltin builtin ((List.range count).map fun index => .BA (positiveOf (index + 1))) .BR_none,
+     ret 1])
+
+/-- `builtinFits` covers every builtin that needs register operands, not only inline assembly:
+without it, a builtin with more spilled register arguments than registers left no register for
+an unspillable reload temporary. -/
+def testBuiltinFits : Except String Unit := do
+  let reserved : AllocationContext := { reserved := integerRemaining }
+  let _ ← validate "builtin with 15 integer arguments" (manyArgBuiltin 15) (asmgen := false)
+  let _ ← validate "builtin with 9 integer arguments, 6 reserved" (manyArgBuiltin 9) reserved
+    (asmgen := false)
+  let rejected : List (String × RTL.function × AllocationContext × String) := [
+    ("16 integer arguments", manyArgBuiltin 16, {}, "needs 16 integer registers but only 15"),
+    ("10 integer arguments, 6 reserved", manyArgBuiltin 10, reserved,
+      "needs 10 integer registers but only 9"),
+    ("external, 16 integer arguments", manyArgBuiltin 16 (external := true), {},
+      "needs 16 integer registers but only 15")]
+  for (name, source, context, expected) in rejected do
+    match allocate Prototype.cfg context source with
+    | .ok _ => throw s!"builtin {name}: accepted beyond the register file"
+    | .error message =>
+        require ((message.splitOn expected).length > 1)
+          s!"builtin {name}: unexpected error: {message}"
+
+/-- Allocate and validate `source`, and require an empty unspillable core in every round's
+initial interference graph (`Degenerate`), with no spill pick of an unspillable node. -/
+def validateEmptyCore (name : String) (source : RTL.function) (context : AllocationContext)
+    (asmgen : Bool := true) : Except String Unit := do
+  let _ ← validate name source context (asmgen := asmgen)
+  let rounds ← (Demand.measure Prototype.cfg context source).mapError (name ++ ": demand: " ++ ·)
+  for round in rounds do
+    for stat in round.classes do
+      require (stat.initialCore == 0)
+        s!"{name}: unspillable core {stat.initialCore} in round {round.round}"
+      require stat.spillPicksSpillable
+        s!"{name}: spill pick of an unspillable node in round {round.round}"
+
+/-- Two reload temporaries (of 1, 2) live into `arms` jumptable arms; arm `i` reloads function
+pointer `10 + i` next to them and calls it with `args` arguments. With call targets reused from an
+equation, the targets conflict with every argument register and with each other's propagated
+temporaries, building an unspillable clique beyond the register file. -/
+def jumpArms (arms args : Nat) : RTL.function := Id.run do
+  let longConst := fun (value : Nat) => RTL.instruction.Iop (.Olongconst (Int64.repr (number value))) []
+  let mut code : List (Nat × RTL.instruction) :=
+    [(1, longConst 1 (positiveOf 1) (positiveOf 2)), (2, longConst 2 (positiveOf 2) (positiveOf 3)),
+     (3, .Iop (.Ointconst (Lib.Integers.Int.repr (number 0))) [] (positiveOf 3) (positiveOf 4)),
+     (4, longConst 0 (positiveOf 20) (positiveOf 5))]
+  for index in [0:arms] do
+    code := (5 + index, .Iload .Mint64 (.Aindexed (number (8 * index))) [positiveOf 1]
+      (positiveOf (10 + index)) (positiveOf (6 + index))) :: code
+  let callH := 5 + arms
+  code := (callH, .Icall (sign [] .Xvoid) (.inr (positiveOf 77)) [] (positiveOf 99)
+    (positiveOf (callH + 1))) :: code
+  code := (callH + 1, .Istore .Mint64 (.Aindexed2 (number 0)) [positiveOf 1, positiveOf 2]
+    (positiveOf 1) (positiveOf (callH + 2))) :: code
+  let argumentTypes := (List.range args).map fun _ => xtype.Xlong
+  let arguments := (List.range args).map fun _ => positiveOf 20
+  code := (callH + 2, .Ijumptable (positiveOf 3)
+    ((List.range arms).map fun index => positiveOf (100 + 10 * index))) :: code
+  for index in [0:arms] do
+    let node := 100 + 10 * index
+    code := (node, .Istore .Mint64 (.Aindexed2 (number 0)) [positiveOf (10 + index), positiveOf 1]
+      (positiveOf 2) (positiveOf (node + 1))) :: code
+    code := (node + 1, .Icall (sign argumentTypes .Xvoid) (.inl (positiveOf (10 + index))) arguments
+      (positiveOf 98) (positiveOf 1000)) :: code
+  code := (1000, .Ireturn (some (positiveOf 20))) :: code
+  return { fn_sig := sign [] .Xlong, fn_params := [], fn_stacksize := number 0,
+           fn_entrypoint := positiveOf 1,
+           fn_code := code.foldl (fun code (node, instruction) =>
+             PTree.set (positiveOf node) instruction code) (PTree.empty RTL.instruction) }
+
+/-- A tiny assembler for the branch-tree regressions: statements get consecutive nodes, and
+`raw` statements resolve labels. -/
+inductive TreeStatement where
+  | plain (instruction : RTL.node → RTL.instruction)
+  | raw (instruction : (Nat → Nat) → RTL.instruction)
+  | label (name : Nat)
+
+def assembleTree (program : List TreeStatement) : RTL.function := Id.run do
+  let mut next := 1
+  let mut labels : List (Nat × Nat) := []
+  let mut nodes : List (Nat × TreeStatement) := []
+  for statement in program do
+    match statement with
+    | .label name => labels := (name, next) :: labels
+    | statement => nodes := (next, statement) :: nodes; next := next + 1
+  let resolve := fun name => ((labels.find? (·.1 == name)).map (·.2)).getD 1
+  let code := nodes.foldl (fun code (node, statement) => match statement with
+    | .plain instruction => PTree.set (positiveOf node) (instruction (positiveOf (node + 1))) code
+    | .raw instruction => PTree.set (positiveOf node) (instruction resolve) code
+    | .label _ => code) (PTree.empty RTL.instruction)
+  return { fn_sig := sign [] .Xlong, fn_params := [], fn_stacksize := number 0,
+           fn_entrypoint := positiveOf 1, fn_code := code }
+
+/-- Values 1..9 are loaded and then spilled by a call; 20 is zero, 40 an int selector. -/
+def treePrologue : List TreeStatement :=
+  [.plain (.Iop (.Olongconst (Int64.repr (number 0))) [] (positiveOf 20))] ++
+  (List.range 9).map (fun index => .plain (.Iload .Mint64 (.Aindexed (number (8 * index)))
+    [positiveOf 20] (positiveOf (index + 1)))) ++
+  [.plain (.Iop (.Ointconst (Lib.Integers.Int.repr (number 0))) [] (positiveOf 40)),
+   .plain (.Icall (sign [] .Xvoid) (.inr (positiveOf 77)) [] (positiveOf 99))]
+
+def treeStore (base index source : Nat) : TreeStatement :=
+  .plain (.Istore .Mint64 (.Aindexed2 (number 0)) [positiveOf base, positiveOf index]
+    (positiveOf source))
+
+def treeCall (target args : Nat) (tail : Bool) : List TreeStatement :=
+  let types := (List.range args).map fun _ => xtype.Xlong
+  let arguments := (List.range args).map fun _ => positiveOf 20
+  if tail then [.raw fun _ => .Itailcall (sign types .Xlong) (.inl (positiveOf target)) arguments]
+  else [.plain (.Icall (sign types .Xvoid) (.inl (positiveOf target)) arguments (positiveOf 98)),
+        .raw fun resolve => .Inop (positiveOf (resolve 9999))]
+
+/-- A depth-3 tree of conditions on the reloads of 1 and 2; each leaf stores next to a reload of
+its call target and calls (or tail-calls) it with 6 arguments. -/
+def condTree (tail : Bool) : RTL.function := Id.run do
+  let mut program := treePrologue
+  let leaves := 8
+  let child := fun (k : Nat) => if k < leaves then 1000 + k else 2000 + (k - leaves)
+  for k in [1:leaves] do
+    program := program ++ [.label (1000 + k), .raw fun resolve =>
+      .Icond (.Ccompl .Clt) [positiveOf 1, positiveOf 2] (positiveOf (resolve (child (2 * k))))
+        (positiveOf (resolve (child (2 * k + 1))))]
+  for leaf in [0:leaves] do
+    let target := 3 + leaf % 7
+    program := program ++ [.label (2000 + leaf), treeStore target 1 2] ++ treeCall target 6 tail
+  program := program ++ [.label 9999, .raw fun _ => .Ireturn (some (positiveOf 20))]
+  return assembleTree program
+
+/-- Jumptable arms on the selector 40, each a store next to a reloaded call target, then a call
+with 6 arguments. -/
+def jumpTree (arms : Nat) : RTL.function := Id.run do
+  let mut program := treePrologue ++ [treeStore 1 2 1, .raw fun resolve =>
+    .Ijumptable (positiveOf 40) ((List.range arms).map fun arm => positiveOf (resolve (3000 + arm)))]
+  for arm in [0:arms] do
+    let target := 3 + arm % 7
+    program := program ++ [.label (3000 + arm), treeStore target 1 2] ++ treeCall target 6 false
+  program := program ++ [.label 9999, .raw fun _ => .Ireturn (some (positiveOf 20))]
+  return assembleTree program
+
+/-- Call and tailcall targets are reloaded with no equations in scope. Before that, with 6
+registers reserved, reusing targets through branch arms built a non-empty unspillable core in
+the initial interference graph (`Degenerate` failed), and these functions only allocated because
+colouring happened to succeed. Every round must now have an empty unspillable core. -/
+def testFreshCallTargets : Except String Unit := do
+  let reserved : AllocationContext := { reserved := integerRemaining }
+  let cases : List (String × RTL.function) :=
+    [("jumpArms 6", jumpArms 6 6), ("jumpArms 8", jumpArms 8 6), ("jumpArms 12", jumpArms 12 6),
+     ("cond tree, call", condTree false), ("cond tree, tailcall", condTree true),
+     ("jumptable 8 arms", jumpTree 8), ("jumptable 12 arms", jumpTree 12)]
+  for (name, source) in cases do
+    validateEmptyCore s!"{name}, 6 reserved" source reserved
+
+/-- `count` long values (registers 10..) and a pointer 1 live across a call; then a store through
+the pointer (a reload of 1), a builtin taking all the values, and another store reusing the
+reload of 1, so its equation crosses the builtin. `extra` values (50..) are defined before the
+call and stored afterwards. -/
+def builtinCross (count extra : Nat) : RTL.function := Id.run do
+  let longConst := fun (value : Nat) => RTL.instruction.Iop (.Olongconst (Int64.repr (number value))) []
+  let mut code : List (Nat × RTL.instruction) :=
+    [(1, longConst 4096 (positiveOf 1) (positiveOf (if extra > 0 then 300 else 2)))]
+  for index in [0:extra] do
+    code := (300 + index, longConst (index + 100) (positiveOf (50 + index))
+      (positiveOf (if index + 1 == extra then 2 else 301 + index))) :: code
+  code := (2, longConst 0 (positiveOf 2) (positiveOf 3)) :: code
+  for index in [0:count] do
+    code := (3 + index, longConst (index + 7) (positiveOf (10 + index)) (positiveOf (4 + index))) :: code
+  code := (3 + count, .Icall (sign [] .Xvoid) (.inr (positiveOf 77)) [] (positiveOf 99)
+    (positiveOf 200)) :: code
+  code := (200, .Istore .Mint64 (.Aindexed (number 0)) [positiveOf 1] (positiveOf 2)
+    (positiveOf 201)) :: code
+  let builtin : external_function :=
+    .EF_builtin (text "__builtin_cross") (sign ((List.range count).map fun _ => .Xlong) .Xvoid)
+  code := (201, .Ibuiltin builtin ((List.range count).map fun index => .BA (positiveOf (10 + index)))
+    .BR_none (positiveOf 202)) :: code
+  code := (202, .Istore .Mint64 (.Aindexed (number 8)) [positiveOf 1] (positiveOf 2)
+    (positiveOf (if extra > 0 then 400 else 203))) :: code
+  for index in [0:extra] do
+    code := (400 + index, .Istore .Mint64 (.Aindexed (number (16 + 8 * index))) [positiveOf 2]
+      (positiveOf (50 + index)) (positiveOf (if index + 1 == extra then 203 else 401 + index))) :: code
+  code := (203, .Ireturn (some (positiveOf 2))) :: code
+  return { fn_sig := sign [] .Xlong, fn_params := [], fn_stacksize := number 0,
+           fn_entrypoint := positiveOf 1,
+           fn_code := code.foldl (fun code (node, instruction) =>
+             PTree.set (positiveOf node) instruction code) (PTree.empty RTL.instruction) }
+
+/-- A reload equation may cross a builtin whose spilled arguments fill the register file: the
+reloads for the builtin's arguments are pushed as fresh equations, and `trimEquations 3` at the
+next instruction keeps only the 3 newest, so the crossing temporary is not live alongside a
+full set of argument reloads. -/
+def testBuiltinCross : Except String Unit := do
+  let reserved : AllocationContext := { reserved := integerRemaining }
+  for extra in [0, 4, 8, 16] do
+    for count in [8, 9] do
+      validateEmptyCore s!"builtin cross {count} arguments, {extra} extra, 6 reserved"
+        (builtinCross count extra) reserved (asmgen := false)
+    for count in [14, 15] do
+      validateEmptyCore s!"builtin cross {count} arguments, {extra} extra"
+        (builtinCross count extra) {} (asmgen := false)
+
 def tests : Except String (List (String × AllocationStats)) := do
+  testBuiltinCross
+  testFreshCallTargets
+  testBuiltinFits
+  testVstoreResults
   testParallelSaveType
   testParallelSaveCopyClass
   testParallelCycleAnyClass
@@ -972,6 +1265,8 @@ def tests : Except String (List (String × AllocationStats)) := do
   testCallsAndConstraints
   testBuiltins
   testInlineAsmFits
+  testAsmBranches
+  testSelfMoves
   testClobberModel
   testReloadReuse
   testMoveActivation

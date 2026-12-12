@@ -55,13 +55,19 @@ def main():
     output = options.output or folder / "results.json"
     output.write_text(json.dumps(results) + "\n")
     print(f"results: {output}")
-    summarize(results)
+    if not summarize(results):
+        sys.exit(1)
+
+
+# Inputs that violate `asmFits` (more "r" operands than free registers); every other input must
+# never make the spill step pick an unspillable node.
+EXPECTED_PICK_FAILURES = {"asm_r16.c", "asm_r20.c", "reserved_asm10.c"}
 
 
 def summarize(results):
     worst = {0: {}, 1: {}}
     failures, frontend = [], 0
-    bound_failures, fresh_failures, rounds_checked = [], [], 0
+    bound_failures, fresh_failures, pick_failures, rounds_checked = [], [], [], 0
     for result in results:
         if "functions" not in result:
             frontend += 1
@@ -81,9 +87,11 @@ def summarize(results):
                         bound_failures.append(where)
                     if not round_["classes"][0].get("freshUnspillable", True):
                         fresh_failures.append(where)
+                    if not round_["classes"][0].get("spillPicksSpillable", True):
+                        pick_failures.append(where + (round_["classes"][0].get("spillPickAt", ""),))
                 for class_id, stat in enumerate(round_["classes"]):
                     where = (Path(result["source"]).name, result["level"], function["identifier"])
-                    for key in ["pointwise", "maxMergedUnspillable", "unspillableWithSpillableMember", "core"]:
+                    for key in ["pointwise", "maxMergedUnspillable", "unspillableWithSpillableMember", "core", "initialCore"]:
                         if stat[key] > worst[class_id].get(key, (-1,))[0]:
                             at = stat.get("pointwiseAt") if key == "pointwise" else stat.get("minSlackAt")
                             worst[class_id][key] = (stat[key], where, at, stat["capacity"])
@@ -97,7 +105,12 @@ def summarize(results):
     print(json.dumps({"skipped_frontend": frontend, "failures": failures,
                       "rounds_checked": rounds_checked, "selectBound_failures": bound_failures,
                       "freshUnspillable_failures": fresh_failures,
+                      "spillPicksSpillable_failures": pick_failures,
                       "integer": worst[0], "float": worst[1]}, indent=1, default=str))
+    unexpected = [where for where in pick_failures if where[0] not in EXPECTED_PICK_FAILURES]
+    if unexpected:
+        print("unexpected unspillable spill picks:", unexpected)
+    return not unexpected
 
 
 if __name__ == "__main__":

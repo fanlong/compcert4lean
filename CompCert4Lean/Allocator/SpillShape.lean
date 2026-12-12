@@ -339,6 +339,7 @@ theorem spillInstruction_shape (hb : bound ≤ original.size) (spilled : IndexSe
           (do emitSpill (.call sign target' arguments results)
               modify fun state => { state with equations := [] } : SpillM Unit) := fun _ =>
         SOutcome.bind (emitPlain_shape _ trivial) fun _ => clear_shape
+      refine SOutcome.bind clear_shape fun _ => ?_
       cases target with
       | inl value =>
           exact SOutcome.bind (SOutcome.map (reloadValue_shape hb spilled value)
@@ -350,6 +351,7 @@ theorem spillInstruction_shape (hb : bound ≤ original.size) (spilled : IndexSe
           (do emitSpill (.tailcall sign target' arguments)
               modify fun state => { state with equations := [] } : SpillM Unit) := fun _ =>
         SOutcome.bind (emitPlain_shape _ trivial) fun _ => clear_shape
+      refine SOutcome.bind clear_shape fun _ => ?_
       cases target with
       | inl value =>
           exact SOutcome.bind (SOutcome.map (reloadValue_shape hb spilled value)
@@ -389,7 +391,7 @@ theorem spillInstruction_shape (hb : bound ≤ original.size) (spilled : IndexSe
         refine SOutcome.mono (P := ShapeAt original bound NoAllow) ?_ (fun _ h => h ▸ hs') (fun _ h => h)
           fun _ _ h => h
         exact SOutcome.bind (emitPlain_shape _ trivial) fun _ => forM_plain_shape _ hafter
-      cases external <;> first | exact K | exact K2
+      cases external <;> first | exact K | exact K2 | exact SOutcome.bind clear_shape fun _ => K
   | cond condition arguments ifTrue ifFalse =>
       exact SOutcome.bind (SOutcome.mono (reloadValues_shape hb spilled arguments) (fun _ h => h)
         (fun _ h => h) fun _ _ h => h.2) fun _ => emitPlain_shape _ trivial

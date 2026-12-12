@@ -492,6 +492,7 @@ theorem spillInstruction_spec (spilled : IndexSet) (maxAge bound : Nat)
           · exact Nat.lt_of_lt_of_le (hrest value (by simp [hvalue])) hs.2
           · exact Nat.lt_of_lt_of_le (hrest value (by simp [hvalue])) hs.2
         exact SOutcome.bind (emitSpill_spec _ _ hcall) fun _ => clear_spec _
+      refine SOutcome.bind (clear_spec _) fun _ => ?_
       cases target with
       | inl value =>
           exact SOutcome.bind (SOutcome.map (reloadValue_spec spilled value bound
@@ -516,6 +517,7 @@ theorem spillInstruction_spec (spilled : IndexSet) (maxAge bound : Nat)
           · exact htarget value hvalue
           · exact Nat.lt_of_lt_of_le (hrest value hvalue) hs.2
         exact SOutcome.bind (emitSpill_spec _ _ hcall) fun _ => clear_spec _
+      refine SOutcome.bind (clear_spec _) fun _ => ?_
       cases target with
       | inl value =>
           exact SOutcome.bind (SOutcome.map (reloadValue_spec spilled value bound
@@ -571,7 +573,8 @@ theorem spillInstruction_spec (spilled : IndexSet) (maxAge bound : Nat)
           · exact Nat.lt_of_lt_of_le (harguments value hvalue) hs'.2
           · exact hsaved value hvalue
         exact SOutcome.bind (emitSpill_spec _ _ hbuiltin) fun _ => forM_emitSpill_spec _ _ hafter
-      cases external <;> first | exact K | exact K2
+      cases external <;>
+        first | exact K | exact K2 | exact SOutcome.bind (clear_spec bound) fun _ => K
   | cond condition arguments ifTrue ifFalse =>
       have harguments : ∀ value ∈ arguments, value < bound := fun value h =>
         hv value (by simp [instrVars, h])

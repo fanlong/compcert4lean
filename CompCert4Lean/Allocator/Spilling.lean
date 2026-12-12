@@ -194,12 +194,22 @@ def spillInstruction (spilled : IndexSet) (maxAge : Nat) (instruction : XInstruc
       let source ← reloadValue spilled source
       emitSpill (.store chunk address arguments source)
   | .call sign target arguments results =>
+      -- The target is reloaded afresh: equations are cleared before it, as they are after the
+      -- call. A reused reload temporary would be live across the argument parallel move and
+      -- conflict with every argument register; reuse through branch arms could then build an
+      -- unspillable clique beyond the register file (the `jumpArms` regression).
+      modify fun state => { state with equations := [] }
       let target ← match target with
         | .inl value => Sum.inl <$> reloadValue spilled value
         | .inr symbol => pure (Sum.inr symbol)
       emitSpill (.call sign target arguments results)
       modify fun state => { state with equations := [] }
   | .tailcall sign target arguments =>
+      -- The target is reloaded afresh: equations are cleared before it, as they are after the
+      -- call. A reused reload temporary would be live across the argument parallel move and
+      -- conflict with every argument register; reuse through branch arms could then build an
+      -- unspillable clique beyond the register file (the `jumpArms` regression).
+      modify fun state => { state with equations := [] }
       let target ← match target with
         | .inl value => Sum.inl <$> reloadValue spilled value
         | .inr symbol => pure (Sum.inr symbol)
@@ -212,11 +222,15 @@ def spillInstruction (spilled : IndexSet) (maxAge : Nat) (instruction : XInstruc
       emitSpill (.builtin external arguments result)
       after.forM emitSpill
   | .builtin external arguments result =>
+      -- Inline assembly reloads its operands afresh: a reload reused from before it could reach
+      -- several statements whose clobbers together cover the whole class.
+      if let .EF_inline_asm .. := external then
+        modify fun state => { state with equations := [] }
       let arguments ← arguments.mapM (reloadBuiltin spilled)
       let (result, after) ← saveBuiltin spilled result
       emitSpill (.builtin external arguments result)
       after.forM emitSpill
-      -- No reload temporary stays live across inline assembly; `inlineAsmDemand` relies on this.
+      -- No reload temporary stays live across inline assembly; `builtinDemand` relies on this.
       if let .EF_inline_asm .. := external then
         modify fun state => { state with equations := [] }
   | .cond condition arguments ifTrue ifFalse =>

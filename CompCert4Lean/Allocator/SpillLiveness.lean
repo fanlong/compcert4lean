@@ -648,6 +648,7 @@ theorem spillInstruction_track (spilled : IndexSet) (maxAge : Nat) (ins : XInstr
         fun _ _ h => h.mono (fun _ h => h) (fun x hV hx => ?_) (fun x hV hx => ?_)
       all_goals fin_gk
   | call sign target arguments results =>
+      refine SOutcome.bind clear_track fun _ => ?_
       cases target with
       | inl value =>
           refine SOutcome.bind (SOutcome.map (reloadValue_track spilled value)
@@ -674,6 +675,7 @@ theorem spillInstruction_track (spilled : IndexSet) (maxAge : Nat) (ins : XInstr
             fun _ _ h => h.mono (fun _ h => h) (fun x hV hx => ?_) (fun x hV hx => ?_)
           all_goals fin_gk
   | tailcall sign target arguments =>
+      refine SOutcome.bind clear_track fun _ => ?_
       cases target with
       | inl value =>
           refine SOutcome.bind (SOutcome.map (reloadValue_track spilled value)
@@ -748,6 +750,8 @@ theorem spillInstruction_track (spilled : IndexSet) (maxAge : Nat) (ins : XInstr
                   | (simp only [LUse, instructionUses] at h' ⊢)
                   | (simp only [LUse, instructionUses] at h' ⊢; exact h'))
       all_goals
+          -- Inline assembly first forgets the reload equations.
+          try refine SOutcome.bind clear_track fun _ => ?_
           refine SOutcome.bind (reloadBuiltins_track spilled arguments) fun arguments' => ?_
           refine SOutcome.of_forall fun s ⟨hs, hr⟩ => ?_
           refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)

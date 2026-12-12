@@ -84,7 +84,7 @@ def closeKeys (origin : Array (List Nat)) (keys : List Nat) (K : Nat → List Na
 /-- The keys `holdsClose` removes at the end of block `xs` of RTL instruction `ins`. -/
 def lost (origin : Array (List Nat)) (ins : RTL.instruction) (xs : List XInstruction) :
     List Nat :=
-  lostDefs origin xs ((RTL.instr_defs ins).toList.map regKey)
+  lostDefs origin xs (closedDefs ins)
 
 /-- Key maps before each position, without the block-end filter. -/
 def rawKeys (cfg : CompilerConfig) (t : Trace) (ins : RTL.instruction) (K0 : Nat → List Nat)

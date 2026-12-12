@@ -12,19 +12,19 @@ and its negated forms), or for the `Many32`/`Many64` chunks. The allocator
 copies operations, conditions and chunks from RTL unchanged, so these are
 conditions on the RTL it receives: `RTLSupported`.
 
-`RTLSupported` is a hypothesis, not a property of Selection's output carried
-to RTL, because it does not hold after CSE. Selection avoids such `Osel`s
-(`SelectOp.select_supported`, `SelectOp.select_swap`), but CSE's
-`CombineOp.combine_cond` rewrites `Osel (Ccompimm Ceq 0) [.., c]` with
-`c = Ocmp (Ccompf Ceq) ..` into `Osel (Cnotcompf Ceq)`, whose test is
-`Cond_or`. At -O2
+`RTLSupported` follows from `RTLSupportedOps.NoUnsupportedOps`
+(`rtlSupported_of_ok`), which Selection and RTLgen establish and every RTL pass
+before allocation keeps (`SupportedOpsPipeline`). Selection avoids `Osel` under
+`Cond_or` (`SelectOp.select`, `SelectOp.select_swap`), Constprop's condition
+rewrites produce only integer comparisons, and CSE's `CombineOp.combine_op`
+negates a combined `Cond_or` condition and swaps the arms (upstream CompCert
+a3606608, AbsInt/CompCert#619). Before that fix, at -O2
 
     int f(double a, double b, int x, int y) { int c = a == b; return c == 0 ? x : y; }
 
-fails with `Asmgen.mk_sel`, in this port and in CompCert 3.17 alike
-(`-fno-cse` avoids it). `Omakelong`/`Ohighlong` come only from `SplitLong`,
+failed with `Asmgen.mk_sel`. `Omakelong`/`Ohighlong` come only from `SplitLong`,
 which x86-64 does not use, and no front-end pass produces `Many32`/`Many64`;
-neither fact is proved here.
+`NoUnsupportedOps` records both.
 -/
 
 namespace CompCert4Lean.Allocator.AsmgenReady
@@ -87,8 +87,8 @@ theorem ltlInstrReady_supported (cfg : CompCert4Lean.Config.CompilerConfig) (sig
 
 /-! ## From `NoUnsupportedOps`
 
-`RTLSupported` is `NoUnsupportedOps` plus the absence of `Osel` under a
-`Cond_or` test. -/
+`RTLSupported` is `NoUnsupportedOps`, which includes the absence of `Osel`
+under a `Cond_or` test (`noCondOrSel_of_noUnsupportedOps`). -/
 
 /-- No `Osel` of the function has a `Cond_or` test. -/
 def NoCondOrSel (f : CompCert4Lean.Backend.RTL.function) : Prop :=
@@ -125,5 +125,24 @@ theorem rtlSupported_of_noUnsupportedOps (f : CompCert4Lean.Backend.RTL.function
       simpa [rtlInstrSupported, storeSupported_chunkOK,
         CompCert4Lean.Backend.RTLSupportedOps.instrOK] using hi
   | _ => rfl
+
+/-- The conditions with a `Cond_or` test are exactly those `SelectOp.select_swap` flags. -/
+theorem condIsOr_eq_select_swap (c : condition) :
+    condIsOr c = CompCert4Lean.X86.SelectOp.select_swap c := by
+  cases c <;> (try rename_i cmp) <;> (try cases cmp) <;> rfl
+
+/-- `NoUnsupportedOps` excludes an `Osel` under a `Cond_or` test. -/
+theorem noCondOrSel_of_noUnsupportedOps (f : CompCert4Lean.Backend.RTL.function)
+    (h : CompCert4Lean.Backend.RTLSupportedOps.NoUnsupportedOps f) : NoCondOrSel f := by
+  intro pc c ty args dst s hget
+  have hi := h pc _ hget
+  simp only [CompCert4Lean.Backend.RTLSupportedOps.instrOK,
+    CompCert4Lean.Backend.RTLSupportedOps.opOK, Bool.and_eq_true, Bool.not_eq_true'] at hi
+  rw [condIsOr_eq_select_swap]
+  exact hi.1
+
+theorem rtlSupported_of_ok (f : CompCert4Lean.Backend.RTL.function)
+    (h : CompCert4Lean.Backend.RTLSupportedOps.NoUnsupportedOps f) : RTLSupported f = true :=
+  rtlSupported_of_noUnsupportedOps f h (noCondOrSel_of_noUnsupportedOps f h)
 
 end CompCert4Lean.Allocator.AsmgenReady

@@ -650,6 +650,7 @@ theorem pr_spill_good (hG : ∀ v, N ≤ v → G v) (sp : IndexSet) (age : Nat) 
       have hx' := hx
       simp only [VarsG, instrVars, List.mem_append] at hx'
       dsimp only
+      refine PR.seq pr_clear ?_
       split
       · rename_i v
         have hv : G v := hx' v (.inl (.inl (by simp [targetUses])))
@@ -669,6 +670,7 @@ theorem pr_spill_good (hG : ∀ v, N ≤ v → G v) (sp : IndexSet) (age : Nat) 
       have hx' := hx
       simp only [VarsG, instrVars, List.mem_append] at hx'
       dsimp only
+      refine PR.seq pr_clear ?_
       split
       · rename_i v
         have hv : G v := hx' v (.inl (by simp [targetUses]))
@@ -729,6 +731,8 @@ theorem pr_spill_good (hG : ∀ v, N ≤ v → G v) (sp : IndexSet) (age : Nat) 
             hsave a' (ha hargs) _ (PR.pure trivial)
         | exact (pr_reloadBuiltins hG sp args (fun v hv => hq v (hargs v hv))).bind fun a' ha =>
             hsave a' (ha hargs) _ pr_clear
+        | exact PR.seq pr_clear ((pr_reloadBuiltins hG sp args (fun v hv => hq v (hargs v hv))).bind
+            fun a' ha => hsave a' (ha hargs) _ pr_clear)
   | branch _ => exact pr_emitSpill hx
   | cond c args a b =>
       exact (pr_reloads hG sp _ fun v hv => hq v (hx v hv)).bind fun rs hrs =>

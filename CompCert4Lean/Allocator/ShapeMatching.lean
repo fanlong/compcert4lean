@@ -1561,6 +1561,9 @@ theorem spillInstruction_faithful (spilled : IndexSet) (maxAge : Nat) (x : XInst
   case ret =>
     exact EmitsF.bind_silent (EmitsF.emitSpill rfl) fun _ => silent_modify _ fun _ => rfl
   case call =>
+    refine EmitsF.moves_bind (by intro _ h; cases h)
+      (silent_modify (fun state => { state with equations := [] }) fun _ => rfl).movesOnly
+      fun _ => ?_
     split
     · exact EmitsF.moves_bind (by intro _ h; cases h)
         (movesOnly_map _ (movesOnly_reloadValue spilled _)) fun _ =>
@@ -1568,6 +1571,9 @@ theorem spillInstruction_faithful (spilled : IndexSet) (maxAge : Nat) (x : XInst
     · exact EmitsF.moves_bind (by intro _ h; cases h) (movesOnly_pure _) fun _ =>
           EmitsF.bind_silent (EmitsF.emitSpill rfl) fun _ => silent_modify _ fun _ => rfl
   case tailcall =>
+    refine EmitsF.moves_bind (by intro _ h; cases h)
+      (silent_modify (fun state => { state with equations := [] }) fun _ => rfl).movesOnly
+      fun _ => ?_
     split
     · exact EmitsF.moves_bind (by intro _ h; cases h)
         (movesOnly_map _ (movesOnly_reloadValue spilled _)) fun _ =>
@@ -1589,14 +1595,21 @@ theorem spillInstruction_faithful (spilled : IndexSet) (maxAge : Nat) (x : XInst
         movesOnly_forM_emitSpill after hafter
     · rename_i heq
       cases heq
-      refine EmitsF.moves_bind (by intro _ h; cases h)
-        (movesOnly_mapM _ (movesOnly_reloadBuiltin spilled) _) fun _ => ?_
-      refine Emits.save_bind (saveBuiltin_spec spilled _) fun ⟨r, after⟩ hafter => ?_
-      refine EmitsF.bind_moves trivial (EmitsF.emitSpill rfl) fun _ =>
-        MovesOnly.bind (movesOnly_forM_emitSpill after hafter) fun _ => ?_
+      -- Inline assembly first forgets the reload equations, silently.
       split
-      · exact (silent_modify (fun state => { state with equations := [] }) fun _ => rfl).movesOnly
-      · exact movesOnly_pure _
+      all_goals try refine Emits.silent_bind (silent_modify _ fun _ => rfl) fun _ => ?_
+      all_goals
+        refine EmitsF.moves_bind (by intro _ h; cases h)
+          (movesOnly_mapM _ (movesOnly_reloadBuiltin spilled) _) fun _ => ?_
+        refine Emits.save_bind (saveBuiltin_spec spilled _) fun ⟨r, after⟩ hafter => ?_
+        refine EmitsF.bind_moves trivial (EmitsF.emitSpill rfl) fun _ =>
+          MovesOnly.bind (movesOnly_forM_emitSpill after hafter) fun _ => ?_
+        first
+          | exact (silent_modify (fun state => { state with equations := [] }) fun _ => rfl).movesOnly
+          | exact movesOnly_pure _
+          | split
+            · exact (silent_modify (fun state => { state with equations := [] }) fun _ => rfl).movesOnly
+            · exact movesOnly_pure _
   case op operation as res =>
     have nb : ∀ s, Tok.op operation as.length ≠ .branch s := by intro _ h; cases h
     split

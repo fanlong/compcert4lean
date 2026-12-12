@@ -1015,6 +1015,8 @@ theorem em_spill_call (sp : IndexSet) (age : Nat) (sg : signature) (tgt : Sum Na
   unfold spillInstruction
   refine em_bind (em_modify _ (trim_SI age) fun _ => rfl) fun _ d0 h0 => ?_
   subst h0
+  refine em_bind em_clear fun _ dc hc => ?_
+  subst hc
   cases tgt with
   | inl v =>
       dsimp only
@@ -1044,6 +1046,8 @@ theorem em_spill_tailcall (sp : IndexSet) (age : Nat) (sg : signature) (tgt : Su
   unfold spillInstruction
   refine em_bind (em_modify _ (trim_SI age) fun _ => rfl) fun _ d0 h0 => ?_
   subst h0
+  refine em_bind em_clear fun _ dc hc => ?_
+  subst hc
   cases tgt with
   | inl v =>
       dsimp only
@@ -1115,6 +1119,8 @@ theorem em_spill_builtin (sp : IndexSet) (age : Nat) (e : external_function)
           (core args [] p.1 p.2 ⟨by simp, fun r hr => .inl hr⟩ hres haft rs rs')
   all_goals
     dsimp only
+    -- Inline assembly first forgets the reload equations.
+    try (refine em_bind em_clear fun _ dc hc => ?_; subst hc)
     refine em_bind (em_reloadBuiltins sp args) fun args' d1 h1 => ?_
     refine em_bind (em_saveBuiltin sp res) fun p d2 h2 => ?_
     obtain ⟨rfl, hres, haft⟩ := h2
