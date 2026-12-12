@@ -856,7 +856,24 @@ def testBridgeCompat : Except String Unit := do
     unless BridgeCompat.builtinCompatible variadic ef args res == expected do
       throw s!"bridge compatibility case {index} disagrees with bridge.ml"
 
+/-- An annotation whose result is an RTL register, under enough integer pressure that the
+result would otherwise be the cheapest value to leave on the stack. LTL builtin results must be
+registers, so `requiresRegister` covers annotation and debug results. -/
+def annotationResultPressure (count : Nat) (debug : Bool) : RTL.function :=
+  let constants := (List.range count).map fun index => integer (index + 1) (index + 1)
+  let reductions := (List.range (count - 1)).map fun index => operation .Osub [1, index + 2] 1
+  let ef := if debug then .EF_debug (positiveOf 1) (positiveOf 100) [] else
+    .EF_annot (positiveOf 1) (text "annotation result") []
+  linear (sign [] .Xint) [] (constants ++ [.Ibuiltin ef [] (.BR (positiveOf 100))] ++
+    reductions ++ [ret 1])
+
+def testAnnotationResults : Except String Unit := do
+  for count in [15, 16] do
+    for debug in [false, true] do
+      let _ ← validate s!"annotation result {count} {debug}" (annotationResultPressure count debug)
+
 def tests : Except String (List (String × AllocationStats)) := do
+  testAnnotationResults
   testAsmgenReadyRejects
   testBridgeCompat
   testIndexSetCache

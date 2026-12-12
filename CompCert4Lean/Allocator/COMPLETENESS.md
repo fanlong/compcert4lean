@@ -6,6 +6,20 @@ plan, whose section numbers (§) are cited below, is in `COMPLETENESS-PLAN.md`.
 This file tracks every way `allocate` can fail today, and how each is to be
 discharged.
 
+The final theorem is stated and proved in `RegallocComplete.lean`
+(`regalloc_complete`; `regalloc_complete_driver` at the driver's
+configurations; `pipeline_complete` for `transf_rtl_program`). What remains
+open is exactly its hypothesis structures: `ColorabilityObligation` (no
+`colorMessages`), `EmissionObligation` (no `ltlMessages` in the final round),
+`BudgetObligation` (the checker accepts) and, for the pipeline,
+`AsmgenObligation`. That file is the machine-checked gap list.
+`BudgetObligation` is in `BudgetObligations.lean`: one field per block shape
+the validator pairs (the cases of `ShapeObligation`), the XTL edge
+correspondence, shape pairing (`PairsWith`) and the entry moves;
+`budget_of_obligations` builds the `AllocationBudget` from them. The annotation
+always succeeds (`RangeOrigins.trace_annotation_ok`: every live range belongs
+to one RTL register).
+
 Status values: **open**, **hypothesis** (becomes a theorem premise),
 **proved unreachable**, **removed** (code deleted or made total).
 
@@ -362,9 +376,17 @@ first two for every allocated function (`trace_fixedSeparated`,
 `trace_machineFixed`). Splitting, `buildXTL`'s fixed-location table, spilling
 and dead-code elimination only add unfixed variables, and `fixed l` reuses an
 existing entry for `l`. `SlotEdgesSeparated` (interfering stack-fixed variables
-have disjoint slots) is still open. It is semantic: outgoing slots of different
-calls may overlap, so a proof must bound each such variable's liveness to its
-parallel-move-to-call window. `premiseProblems` checks all three in
+have disjoint slots) is reduced to block structure in
+`Allocator/SlotSeparation.lean`. Computed liveness is the least post-fixpoint
+(`analyzeLiveness_least`). If each block defines the outgoing-slot variables it
+uses (`SlotClosed`), none is live at a block boundary (`out_dead`). Every graph
+edge comes from an instruction's definitions (`buildInterference_R`). So
+`SlotEdgesSeparated` follows from `SlotBlocks` (`trace_slotEdgesSeparated`).
+Still open: proving `SlotBlocks` for allocated XTL. That needs a block-shape
+invariant through `buildXTL` (`parallel` args into `fixedPairs` locations, then
+the call), dead-code elimination and spilling. It also needs the elements of
+`loc_arguments` to be pairwise disjoint (`loc_arguments_acceptable` already
+gives registers or outgoing slots). `premiseProblems` checks all three in
 `--allocator-report`.
 
 `Allocator/AnnotationEdges.lean` lifts §5.3 to the block-boundary

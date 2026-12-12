@@ -53,6 +53,14 @@ import CompCert4Lean.Allocator.XTLWF
 import CompCert4Lean.Allocator.XTLBuildWF
 import CompCert4Lean.Allocator.LTLWF
 import CompCert4Lean.Allocator.ErrorsOnly
+import CompCert4Lean.Allocator.SpillShape
+import CompCert4Lean.Allocator.LTLReady
+import CompCert4Lean.Allocator.ClassRespect
+import CompCert4Lean.Allocator.EmitEdges
+import CompCert4Lean.Allocator.RangeOrigins
+import CompCert4Lean.Allocator.BudgetObligations
+import CompCert4Lean.Allocator.EntryMoves
+import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Prototype.AllocationReport
 import CompCert4Lean.Backend.Allocproof
 import CompCert4Lean.Backend.Asmgenproof0
@@ -84,6 +92,7 @@ import CompCert4Lean.Backend.AllocationMonotone
 import CompCert4Lean.Allocator.LivenessSound
 import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.ShapeMatching
+import CompCert4Lean.Allocator.RangeTypes
 import CompCert4Lean.Allocator.EmissionLocations
 import CompCert4Lean.Allocator.LivenessRounds
 import CompCert4Lean.Allocator.InterferenceSound
@@ -95,6 +104,8 @@ import CompCert4Lean.Allocator.AnnotationEdges
 import CompCert4Lean.Allocator.ShapeMatching
 import CompCert4Lean.Allocator.XTLFixed
 import CompCert4Lean.Allocator.TraceConflicts
+import CompCert4Lean.Allocator.SlotSeparation
+import CompCert4Lean.Allocator.ConventionsFacts
 import CompCert4Lean.Backend.LTL
 import CompCert4Lean.Backend.Linear
 import CompCert4Lean.Backend.Linearize

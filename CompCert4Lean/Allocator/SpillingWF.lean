@@ -555,7 +555,23 @@ theorem spillInstruction_spec (spilled : IndexSet) (maxAge bound : Nat)
         split
         · exact clear_spec _
         · exact SOutcome.pure fun _ hs => hs
-      cases external <;> first | exact emitSpill_spec _ bound hwf | exact K
+      have K2 : SOutcome [] (fun state => SpillAt bound state) (fun _ state => SpillAt bound state)
+          (do
+            let (result, after) ← saveBuiltin spilled result
+            emitSpill (.builtin external arguments result)
+            after.forM emitSpill : SpillM Unit) := by
+        refine SOutcome.bind (saveBuiltin_spec spilled result _ hresult) fun saved => ?_
+        refine SOutcome.of_forall fun s' ⟨hs', hsaved, hafter⟩ => ?_
+        refine SOutcome.mono (P := SpillAt s'.variables.size) ?_ (fun _ h => h ▸ hs'.self)
+          (fun _ h => h) fun _ _ (h : SpillAt _ _) => h.mono hs'.2
+        have hbuiltin : InstrWF s'.variables.size (.builtin external arguments saved.1) := by
+          refine ⟨fun value hvalue => ?_, trivial⟩
+          simp only [instrVars, List.mem_append] at hvalue
+          rcases hvalue with hvalue | hvalue
+          · exact Nat.lt_of_lt_of_le (harguments value hvalue) hs'.2
+          · exact hsaved value hvalue
+        exact SOutcome.bind (emitSpill_spec _ _ hbuiltin) fun _ => forM_emitSpill_spec _ _ hafter
+      cases external <;> first | exact K | exact K2
   | cond condition arguments ifTrue ifFalse =>
       have harguments : ∀ value ∈ arguments, value < bound := fun value h =>
         hv value (by simp [instrVars, h])

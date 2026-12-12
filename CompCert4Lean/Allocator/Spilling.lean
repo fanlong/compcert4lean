@@ -18,7 +18,7 @@ def allocatedRegister (coloring : Coloring) (index : Nat) : Except String X86.Ma
 def requiresRegister : XInstruction → List Nat
   | .op _ arguments result | .load _ _ arguments result | .store _ _ arguments result => result :: arguments
   | .call _ target _ _ | .tailcall _ target _ => targetUses target
-  | .builtin (.EF_annot ..) _ _ | .builtin (.EF_debug ..) _ _ => []
+  | .builtin (.EF_annot ..) _ result | .builtin (.EF_debug ..) _ result => params_of_builtin_res result
   | .builtin _ arguments result => params_of_builtin_args arguments ++ params_of_builtin_res result
   | .cond _ arguments _ _ => arguments
   | .jumptable argument _ => [argument]
@@ -79,10 +79,19 @@ def spillTemporary (value : Nat) : SpillM Nat := do
   set { state with variables := state.variables.push { type := info.type } }
   return index
 
+/-- The register class a variable needs: its fixed register's, or its type's. -/
+def reuseClass (variables : Array Variable) (index : Nat) : Nat :=
+  let info := variables[index]?.getD { type := .Tint }
+  match info.fixed with
+  | some (.R register) => machineClass register
+  | _ => registerClass info.type
+
 def reloadValue (spilled : IndexSet) (value : Nat) : SpillM Nat := do
   if !spilled.contains value then return value
   let state ← get
-  if let some equation := state.equations.find? (fun equation => equation.value == value) then
+  -- Reuse only a temporary of the value's register class.
+  if let some equation := state.equations.find? (fun equation => equation.value == value &&
+      reuseClass state.variables equation.temporary == reuseClass state.variables value) then
     modify fun state => { state with reloadsReused := state.reloadsReused + 1 }
     return equation.temporary
   let temporary ← spillTemporary value
@@ -196,7 +205,12 @@ def spillInstruction (spilled : IndexSet) (maxAge : Nat) (instruction : XInstruc
         | .inr symbol => pure (Sum.inr symbol)
       emitSpill (.tailcall sign target arguments)
       modify fun state => { state with equations := [] }
-  | .builtin (.EF_annot ..) _ _ | .builtin (.EF_debug ..) _ _ => emitSpill instruction
+  | .builtin external@(.EF_annot ..) arguments result
+  | .builtin external@(.EF_debug ..) arguments result =>
+      -- Annotation and debug arguments may stay on the stack; LTL builtin results are registers.
+      let (result, after) ← saveBuiltin spilled result
+      emitSpill (.builtin external arguments result)
+      after.forM emitSpill
   | .builtin external arguments result =>
       let arguments ← arguments.mapM (reloadBuiltin spilled)
       let (result, after) ← saveBuiltin spilled result

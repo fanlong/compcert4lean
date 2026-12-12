@@ -1577,8 +1577,16 @@ theorem spillInstruction_faithful (spilled : IndexSet) (maxAge : Nat) (x : XInst
   case builtin ef args res =>
     split
     all_goals try (rename_i h; cases h; done)
-    · exact EmitsF.emitSpill rfl
-    · exact EmitsF.emitSpill rfl
+    · rename_i heq
+      cases heq
+      refine Emits.save_bind (saveBuiltin_spec spilled _) fun ⟨r, after⟩ hafter => ?_
+      exact EmitsF.bind_moves trivial (EmitsF.emitSpill rfl) fun _ =>
+        movesOnly_forM_emitSpill after hafter
+    · rename_i heq
+      cases heq
+      refine Emits.save_bind (saveBuiltin_spec spilled _) fun ⟨r, after⟩ hafter => ?_
+      exact EmitsF.bind_moves trivial (EmitsF.emitSpill rfl) fun _ =>
+        movesOnly_forM_emitSpill after hafter
     · rename_i heq
       cases heq
       refine EmitsF.moves_bind (by intro _ h; cases h)

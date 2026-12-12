@@ -87,10 +87,10 @@ theorem loop_spec {α : Type} (Pre : α → Prop) (Add : α → equation → Pro
                 · exact .inl (.inr hq)
                 · exact .inr ⟨y, hy, hq⟩
 
-/-- A successful `equationsOf` has, for each live variable, one equation per RTL key it holds. -/
+/-- `equationsOf` has, for each live variable with a location, one equation per RTL key it
+holds. -/
 theorem equationsOf_spec (t : Trace) (origin : Array (List Nat)) (H : Holds) (live : IndexSet)
     (w : String) (e : eqs) (h : equationsOf t origin H live w = .ok e) :
-    (∀ x ∈ live, (∃ l, t.coloring.locations[x]? = some l) ∧ holdsOf origin H x ≠ []) ∧
     ∀ q, EqSet.In q e.eqs1 ↔ ∃ x ∈ live, ∃ l, t.coloring.locations[x]? = some l ∧
       ∃ key ∈ holdsOf origin H x, q = eqOf key l := by
   unfold equationsOf at h
@@ -99,12 +99,11 @@ theorem equationsOf_spec (t : Trace) (origin : Array (List Nat)) (H : Holds) (li
   · cases h
   · next v hv =>
     cases h
-    refine (fun hres => ?_) (loop_spec
-      (fun x => (∃ l, t.coloring.locations[x]? = some l) ∧ holdsOf origin H x ≠ [])
+    refine (fun hres => ?_) (loop_spec (fun _ => True)
       (fun x q => ∃ l, t.coloring.locations[x]? = some l ∧ ∃ key ∈ holdsOf origin H x, q = eqOf key l)
       _ ?_ _ _ _ hv)
-    · obtain ⟨h1, h2⟩ := hres
-      refine ⟨fun x hx => h1 x (Std.TreeSet.mem_toList.2 hx), fun q => ?_⟩
+    · obtain ⟨-, h2⟩ := hres
+      intro q
       rw [h2]
       simp only [Std.TreeSet.mem_toList]
       constructor
@@ -115,29 +114,59 @@ theorem equationsOf_spec (t : Trace) (origin : Array (List Nat)) (H : Holds) (li
     · intro x s s' hb
       split at hb
       · next l hl =>
-        split at hb
-        · simp [throw, throwThe, MonadExceptOf.throw] at hb
-        · next keys hk =>
-          rw [forIn_ok_yield] at hb
-          cases hb
-          refine ⟨⟨⟨l, hl⟩, hk⟩, _, rfl, fun q => ?_⟩
-          refine (mem_foldl_add _ l s q).trans ?_
-          constructor
-          · rintro (h | ⟨key, hkey, rfl⟩)
-            · exact .inl h
-            · exact .inr ⟨l, hl, key, hkey, rfl⟩
-          · rintro (h | ⟨l', hl', key, hkey, rfl⟩)
-            · exact .inl h
-            · rw [hl] at hl'; cases hl'; exact .inr ⟨key, hkey, rfl⟩
-      · simp [throw, throwThe, MonadExceptOf.throw] at hb
+        rw [forIn_ok_yield] at hb
+        cases hb
+        refine ⟨trivial, _, rfl, fun q => ?_⟩
+        refine (mem_foldl_add _ l s q).trans ?_
+        constructor
+        · rintro (h | ⟨key, hkey, rfl⟩)
+          · exact .inl h
+          · exact .inr ⟨l, hl, key, hkey, rfl⟩
+        · rintro (h | ⟨l', hl', key, hkey, rfl⟩)
+          · exact .inl h
+          · rw [hl] at hl'; cases hl'; exact .inr ⟨key, hkey, rfl⟩
+      · next hl =>
+        cases hb
+        refine ⟨trivial, _, rfl, fun q => ⟨.inl, ?_⟩⟩
+        rintro (h | ⟨l, hl', _⟩)
+        · exact h
+        · first | (rw [hl] at hl'; cases hl') | exact (hl _ hl').elim
+
+theorem forIn_ne_error {α σ : Type} (L : List α) (body : α → σ → Except String (ForInStep σ))
+    (hb : ∀ x ∈ L, ∀ s, ∃ r, body x s = .ok r) :
+    ∀ (s : σ) (m : String), forIn L s body ≠ .error m := by
+  induction L with
+  | nil => intro s m h; cases h
+  | cons x L ih =>
+      intro s m h
+      rw [List.forIn_cons] at h
+      obtain ⟨r, hr⟩ := hb x (by simp) s
+      rw [hr] at h
+      cases r with
+      | done b => cases h
+      | yield b => exact ih (fun y hy => hb y (by simp [hy])) b m h
+
+/-- `equationsOf` always succeeds. -/
+theorem equationsOf_ok (t : Trace) (origin : Array (List Nat)) (H : Holds) (live : IndexSet)
+    (w : String) : ∃ e, equationsOf t origin H live w = .ok e := by
+  unfold equationsOf
+  simp only [bind, Except.bind, pure, Except.pure]
+  split
+  · next err h =>
+    refine absurd h (forIn_ne_error _ _ (fun x _ s => ?_) _ _)
+    split
+    · rw [forIn_ok_yield]; exact ⟨_, rfl⟩
+    · exact ⟨_, rfl⟩
+  · exact ⟨_, rfl⟩
+
 /-- Equation sets built from fewer live variables holding fewer keys are smaller. -/
 theorem equationsOf_le (t : Trace) (origin : Array (List Nat)) {Hj Hi : Holds} {lj li : IndexSet}
     {wj wi : String} {ej ei : eqs} (hj : equationsOf t origin Hj lj wj = .ok ej)
     (hi : equationsOf t origin Hi li wi = .ok ei) (hsub : Sub lj li)
     (hkeys : ∀ x ∈ lj, ∀ key ∈ holdsOf origin Hj x, key ∈ holdsOf origin Hi x) : EqsLe ej ei := by
   intro q hq
-  obtain ⟨_, sj⟩ := equationsOf_spec t origin Hj lj wj ej hj
-  obtain ⟨_, si⟩ := equationsOf_spec t origin Hi li wi ei hi
+  have sj := equationsOf_spec t origin Hj lj wj ej hj
+  have si := equationsOf_spec t origin Hi li wi ei hi
   obtain ⟨x, hx, l, hl, key, hkey, rfl⟩ := (sj q).1 hq
   exact (si _).2 ⟨x, hsub x hx, l, hl, key, hkeys x hx key hkey, rfl⟩
 
@@ -299,9 +328,7 @@ theorem annotation_edge (t : Trace) (origin : Array (List Nat)) (hpred : PredWF 
   | true => rw [← hspec.2.2.2 i j bi hbi hj hs]; exact hkey
   | false =>
       rw [hspec.2.2.1 j hs] at hkey
-      have hne := ((equationsOf_spec t origin _ _ wj ej hej).1 x hx).2
-      rw [hspec.2.2.1 j hs] at hne
-      rw [holdsOf_empty hne]
+      rw [holdsOf_empty (List.ne_nil_of_mem hkey)]
       exact hkey
 
 /-- `annotation_edge` for the final round of a successful allocation, given `PredWF` of the

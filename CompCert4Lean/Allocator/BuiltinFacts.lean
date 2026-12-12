@@ -1,6 +1,8 @@
 import CompCert4Lean.Allocator.NoFP0
 import CompCert4Lean.Allocator.ProvenanceProof
 import CompCert4Lean.Allocator.TraceConflicts
+import CompCert4Lean.Allocator.RangeTypes
+import CompCert4Lean.Allocator.ClassRespect
 
 /-!
 # Builtins of the allocated function (completeness plan E1–E3)
@@ -505,6 +507,10 @@ inductive ResMatch {α β : Type} (P : α → β → Prop) : builtin_res α → 
   | BR_splitlong {h l h' l'} : ResMatch P h h' → ResMatch P l l' →
       ResMatch P (.BR_splitlong h l) (.BR_splitlong h' l')
 
+theorem ResMatch.br {α β : Type} {P : α → β → Prop} {a : builtin_res α} {b : builtin_res β}
+    (h : ResMatch P a b) {x : α} {y : β} (ha : a = .BR x) (hb : b = .BR y) : P x y := by
+  cases h <;> cases ha <;> cases hb; assumption
+
 abbrev ArgsMatch {α β : Type} (P : α → β → Prop) : List (builtin_arg α) → List (builtin_arg β) → Prop :=
   Forall2 (ArgMatch P)
 
@@ -609,6 +615,39 @@ theorem ResMatch.leaves {P : α → β → Prop} {Q : β → Prop} {a : builtin_
       exact .BR_splitlong (ih1 fun y hy => hq y (by simp [params_of_builtin_res, hy]))
         (ih2 fun y hy => hq y (by simp [params_of_builtin_res, hy]))
 
+theorem ArgMatch.leaves_left {P : α → β → Prop} {Q : α → Prop} {a : builtin_arg α}
+    {b : builtin_arg β} (h : ArgMatch P a b) (hq : ∀ x ∈ params_of_builtin_arg a, Q x) :
+    ArgMatch (fun x y => Q x ∧ P x y) a b := by
+  induction h with
+  | BA h => exact .BA ⟨hq _ (by simp [params_of_builtin_arg]), h⟩
+  | BA_splitlong _ _ ih1 ih2 =>
+      exact .BA_splitlong (ih1 fun y hy => hq y (by simp [params_of_builtin_arg, hy]))
+        (ih2 fun y hy => hq y (by simp [params_of_builtin_arg, hy]))
+  | BA_addptr _ _ ih1 ih2 =>
+      exact .BA_addptr (ih1 fun y hy => hq y (by simp [params_of_builtin_arg, hy]))
+        (ih2 fun y hy => hq y (by simp [params_of_builtin_arg, hy]))
+  | _ => constructor
+
+theorem ArgsMatch.leaves_left {P : α → β → Prop} {Q : α → Prop} {a : List (builtin_arg α)}
+    {b : List (builtin_arg β)} (h : ArgsMatch P a b) (hq : ∀ x ∈ params_of_builtin_args a, Q x) :
+    ArgsMatch (fun x y => Q x ∧ P x y) a b := by
+  induction h with
+  | nil => exact .nil
+  | cons h _ ih =>
+      simp only [params_of_builtin_args, List.foldr_cons, List.mem_append] at hq
+      exact .cons (h.leaves_left fun y hy => hq y (.inl hy)) (ih fun y hy => hq y (.inr hy))
+
+theorem ResMatch.leaves_left {P : α → β → Prop} {Q : α → Prop} {a : builtin_res α}
+    {b : builtin_res β} (h : ResMatch P a b) (hq : ∀ x ∈ params_of_builtin_res a, Q x) :
+    ResMatch (fun x y => Q x ∧ P x y) a b := by
+  induction h with
+  | BR h => exact .BR ⟨hq _ (by simp [params_of_builtin_res]), h⟩
+  | BR_none => exact .BR_none
+  | BR_splitlong _ _ ih1 ih2 =>
+      exact .BR_splitlong (ih1 fun y hy => hq y (by simp [params_of_builtin_res, hy]))
+        (ih2 fun y hy => hq y (by simp [params_of_builtin_res, hy]))
+
+
 theorem argMatch_map (f : α → β) : ∀ a : builtin_arg α, ArgMatch (fun x y => y = f x) a (map_builtin_arg f a)
   | .BA _ => .BA rfl
   | .BA_splitlong h l => .BA_splitlong (argMatch_map f h) (argMatch_map f l)
@@ -660,10 +699,15 @@ theorem consX_append {p1 p2 : List Nat} {cs : List (Option mreg)} (h1 : ConsX p1
     exact hc
 
 /-- `v'` is `v` or a machine register's variable. -/
-def Pin (v v' : Nat) : Prop := v' = v ∨ ∃ m, v' = machineIndex m
+def Pin (cs : List (Option mreg)) (v v' : Nat) : Prop :=
+  v' = v ∨ ∃ m, some m ∈ cs ∧ v' = machineIndex m
+
+theorem Pin.drop {cs : List (Option mreg)} {k : Nat} {v v' : Nat} (h : Pin (cs.drop k) v v') :
+    Pin cs v v' :=
+  h.imp_right fun ⟨m, hm, e⟩ => ⟨m, List.mem_of_mem_drop hm, e⟩
 
 theorem constrainBuiltinArg_pin : ∀ (a : builtin_arg Nat) (cs : List (Option mreg)),
-    ArgMatch Pin a (constrainBuiltinArg a cs).1 ∧
+    ArgMatch (Pin cs) a (constrainBuiltinArg a cs).1 ∧
     (constrainBuiltinArg a cs).2 = cs.drop (params_of_builtin_arg a).length ∧
     ConsX (params_of_builtin_arg (constrainBuiltinArg a cs).1) cs
   | .BA v, [] => ⟨.BA (.inl rfl), rfl, consX_nil _⟩
@@ -671,7 +715,7 @@ theorem constrainBuiltinArg_pin : ∀ (a : builtin_arg Nat) (cs : List (Option m
       refine ⟨.BA ?_, by simp [constrainBuiltinArg, params_of_builtin_arg], ?_⟩
       · cases c with
         | none => exact .inl rfl
-        | some m => exact .inr ⟨m, rfl⟩
+        | some m => exact .inr ⟨m, List.mem_cons_self, rfl⟩
       · intro i w m hw hc
         cases i with
         | zero =>
@@ -683,7 +727,7 @@ theorem constrainBuiltinArg_pin : ∀ (a : builtin_arg Nat) (cs : List (Option m
   | .BA_splitlong h l, cs => by
       obtain ⟨a1, a2, a3⟩ := constrainBuiltinArg_pin h cs
       obtain ⟨b1, b2, b3⟩ := constrainBuiltinArg_pin l (constrainBuiltinArg h cs).2
-      refine ⟨.BA_splitlong a1 b1, ?_, ?_⟩
+      refine ⟨.BA_splitlong a1 (b1.imp fun _ _ h => (a2 ▸ h : Pin (cs.drop _) _ _).drop), ?_, ?_⟩
       · simp only [constrainBuiltinArg, params_of_builtin_arg]
         rw [b2, a2, List.drop_drop, List.length_append]
       · simp only [constrainBuiltinArg, params_of_builtin_arg]
@@ -693,7 +737,7 @@ theorem constrainBuiltinArg_pin : ∀ (a : builtin_arg Nat) (cs : List (Option m
   | .BA_addptr h l, cs => by
       obtain ⟨a1, a2, a3⟩ := constrainBuiltinArg_pin h cs
       obtain ⟨b1, b2, b3⟩ := constrainBuiltinArg_pin l (constrainBuiltinArg h cs).2
-      refine ⟨.BA_addptr a1 b1, ?_, ?_⟩
+      refine ⟨.BA_addptr a1 (b1.imp fun _ _ h => (a2 ▸ h : Pin (cs.drop _) _ _).drop), ?_, ?_⟩
       · simp only [constrainBuiltinArg, params_of_builtin_arg]
         rw [b2, a2, List.drop_drop, List.length_append]
       · simp only [constrainBuiltinArg, params_of_builtin_arg]
@@ -706,20 +750,20 @@ theorem constrainBuiltinArg_pin : ∀ (a : builtin_arg Nat) (cs : List (Option m
         consX_empty _⟩
 
 theorem constrainBuiltinArgs_pin : ∀ (as : List (builtin_arg Nat)) (cs : List (Option mreg)),
-    ArgsMatch Pin as (constrainBuiltinArgs as cs).1 ∧
+    ArgsMatch (Pin cs) as (constrainBuiltinArgs as cs).1 ∧
     ConsX (params_of_builtin_args (constrainBuiltinArgs as cs).1) cs
   | [], cs => ⟨.nil, consX_empty _⟩
   | a :: as, cs => by
       obtain ⟨a1, a2, a3⟩ := constrainBuiltinArg_pin a cs
       obtain ⟨b1, b3⟩ := constrainBuiltinArgs_pin as (constrainBuiltinArg a cs).2
-      refine ⟨.cons a1 b1, ?_⟩
+      refine ⟨.cons a1 (b1.imp fun _ _ h => (a2 ▸ h : Pin (cs.drop _) _ _).drop), ?_⟩
       simp only [constrainBuiltinArgs, params_of_builtin_args_cons]
       refine consX_append a3 ?_
       rw [(constrainBuiltinArg_spec a cs).1, ← a2]
       exact b3
 
 theorem constrainBuiltinResult_pin : ∀ (a : builtin_res Nat) (cs : List (Option mreg)),
-    ResMatch Pin a (constrainBuiltinResult a cs).1 ∧
+    ResMatch (Pin cs) a (constrainBuiltinResult a cs).1 ∧
     (constrainBuiltinResult a cs).2 = cs.drop (params_of_builtin_res a).length ∧
     ConsX (params_of_builtin_res (constrainBuiltinResult a cs).1) cs
   | .BR v, [] => ⟨.BR (.inl rfl), rfl, consX_nil _⟩
@@ -727,7 +771,7 @@ theorem constrainBuiltinResult_pin : ∀ (a : builtin_res Nat) (cs : List (Optio
       refine ⟨.BR ?_, by simp [constrainBuiltinResult, params_of_builtin_res], ?_⟩
       · cases c with
         | none => exact .inl rfl
-        | some m => exact .inr ⟨m, rfl⟩
+        | some m => exact .inr ⟨m, List.mem_cons_self, rfl⟩
       · intro i w m hw hc
         cases i with
         | zero =>
@@ -739,7 +783,7 @@ theorem constrainBuiltinResult_pin : ∀ (a : builtin_res Nat) (cs : List (Optio
   | .BR_splitlong h l, cs => by
       obtain ⟨a1, a2, a3⟩ := constrainBuiltinResult_pin h cs
       obtain ⟨b1, b2, b3⟩ := constrainBuiltinResult_pin l (constrainBuiltinResult h cs).2
-      refine ⟨.BR_splitlong a1 b1, ?_, ?_⟩
+      refine ⟨.BR_splitlong a1 (b1.imp fun _ _ h => (a2 ▸ h : Pin (cs.drop _) _ _).drop), ?_, ?_⟩
       · simp only [constrainBuiltinResult, params_of_builtin_res]
         rw [b2, a2, List.drop_drop, List.length_append]
       · simp only [constrainBuiltinResult, params_of_builtin_res]
@@ -754,30 +798,77 @@ def isDebug : external_function → Bool
   | .EF_debug .. => true
   | _ => false
 
+/-- The register class a variable needs: its fixed register's, or its type's. This is the class
+the spill rounds compare before reusing a reload temporary (`reloadValue`). -/
+def spillClass (x : Variable) : Nat :=
+  match x.fixed with
+  | some (.R m) => machineClass m
+  | _ => registerClass x.type
+
+/-- `V'` extends `V`. -/
+def VExt (V V' : Array Variable) : Prop := ∀ (i : Nat) x, V[i]? = some x → V'[i]? = some x
+
+theorem VExt.refl (V : Array Variable) : VExt V V := fun _ _ h => h
+
+theorem VExt.trans {V V' V'' : Array Variable} (h : VExt V V') (h' : VExt V' V'') : VExt V V'' :=
+  fun i x hx => h' i x (h i x hx)
+
+theorem VExt.push (V : Array Variable) (x : Variable) : VExt V (V.push x) := by
+  intro i y hy
+  rw [Array.getElem?_push]
+  have : i < V.size := (Array.getElem?_eq_some_iff.mp hy).1
+  simp [Nat.ne_of_lt this, hy]
+
+/-- A leaf variable `v` standing for an RTL register of type `t`: a register that `cs` pins, or a
+variable whose class (`spillClass`) is `t`'s. -/
+def TyLeaf (V : Array Variable) (cs : List (Option mreg)) (t : typ) (v : Nat) : Prop :=
+  (∃ m, some m ∈ cs ∧ v = machineIndex m) ∨ ∃ x, V[v]? = some x ∧ spillClass x = registerClass t
+
+theorem TyLeaf.mono {V V' : Array Variable} {cs : List (Option mreg)} {t : typ} {v : Nat}
+    (h : TyLeaf V cs t v) (hV : VExt V V') : TyLeaf V' cs t v :=
+  h.imp_right fun ⟨x, hx, hc⟩ => ⟨x, hV _ _ hx, hc⟩
+
+/-- The leaf relation of an XTL function with variables `V`, for RTL types `T`. -/
+def TK (T : RTLtyping.regenv) (V : Array Variable) (cs : List (Option mreg)) (r : Registers.reg)
+    (v : Nat) : Prop :=
+  TyLeaf V cs (T r) v
+
+theorem TK.mono {T : RTLtyping.regenv} {V V' : Array Variable} (hV : VExt V V') :
+    ∀ cs r v, TK T V cs r v → TK T V' cs r v := fun _ _ _ h => TyLeaf.mono h hV
+
 /-- What a builtin `ef a r` of an XTL function built from the RTL function `f` satisfies,
 with its leaf variables satisfying `G`: it comes from an RTL builtin of `f` with the same
-shapes (for `EF_debug`, a sublist of the RTL arguments), and its leaves at pinned positions
-are the pinned registers' variables. -/
-def BuiltinOK (f : RTL.function) (G : Nat → Prop) (ef : external_function)
+shapes (for `EF_debug`, a sublist of the RTL arguments), with argument leaves (and a plain
+result) related to their RTL registers by `K`, and its leaves at pinned positions are the
+pinned registers' variables. -/
+def BuiltinOK (f : RTL.function) (G : Nat → Prop)
+    (K : List (Option mreg) → Registers.reg → Nat → Prop) (ef : external_function)
     (a : List (builtin_arg Nat)) (r : builtin_res Nat) : Prop :=
   ∃ ra rr s pc, PTree.get pc f.fn_code = some (.Ibuiltin ef ra rr s) ∧
     (∃ ra', ra'.Sublist ra ∧ (isDebug ef = false → ra' = ra) ∧
-      ArgsMatch (fun _ _ => True) ra' a) ∧
+      ArgsMatch (K (builtinConstraints ef).1) ra' a) ∧
     ResMatch (fun _ _ => True) rr r ∧
+    (∀ x v, rr = .BR x → r = .BR v → K (builtinConstraints ef).2 x v) ∧
     ConsX (params_of_builtin_args a) (builtinConstraints ef).1 ∧
     ConsX (params_of_builtin_res r) (builtinConstraints ef).2 ∧
     ∀ v ∈ params_of_builtin_args a ++ params_of_builtin_res r, G v
 
-def XB (f : RTL.function) (G : Nat → Prop) (x : XInstruction) : Prop :=
-  ∀ ef a r, x = .builtin ef a r → BuiltinOK f G ef a r
+def XB (f : RTL.function) (G : Nat → Prop) (K : List (Option mreg) → Registers.reg → Nat → Prop)
+    (x : XInstruction) : Prop :=
+  ∀ ef a r, x = .builtin ef a r → BuiltinOK f G K ef a r
 
-theorem BuiltinOK.mono {f : RTL.function} {G G' : Nat → Prop} {ef a r}
-    (h : BuiltinOK f G ef a r) (hg : ∀ v, G v → G' v) : BuiltinOK f G' ef a r := by
-  obtain ⟨ra, rr, s, pc, h1, h2, h3, h4, h5, h6⟩ := h
-  exact ⟨ra, rr, s, pc, h1, h2, h3, h4, h5, fun v hv => hg v (h6 v hv)⟩
+theorem BuiltinOK.mono {f : RTL.function} {G G' : Nat → Prop}
+    {K K' : List (Option mreg) → Registers.reg → Nat → Prop} {ef a r}
+    (h : BuiltinOK f G K ef a r) (hg : ∀ v, G v → G' v) (hk : ∀ cs r v, K cs r v → K' cs r v) :
+    BuiltinOK f G' K' ef a r := by
+  obtain ⟨ra, rr, s, pc, h1, ⟨ra', hs, hd, hm⟩, h3, hK, h4, h5, h6⟩ := h
+  exact ⟨ra, rr, s, pc, h1, ⟨ra', hs, hd, hm.imp fun _ _ => hk _ _ _⟩, h3,
+    fun x v hx hv => hk _ _ _ (hK x v hx hv), h4, h5, fun v hv => hg v (h6 v hv)⟩
 
-theorem XB.mono {f : RTL.function} {G G' : Nat → Prop} {x : XInstruction} (h : XB f G x)
-    (hg : ∀ v, G v → G' v) : XB f G' x := fun ef a r hx => (h ef a r hx).mono hg
+theorem XB.mono {f : RTL.function} {G G' : Nat → Prop}
+    {K K' : List (Option mreg) → Registers.reg → Nat → Prop} {x : XInstruction}
+    (h : XB f G K x) (hg : ∀ v, G v → G' v) (hk : ∀ cs r v, K cs r v → K' cs r v) : XB f G' K' x :=
+  fun ef a r hx => (h ef a r hx).mono hg hk
 
 theorem allMv_no_builtin {ms : List Tok} (h : AllMv ms) (ef : external_function) :
     Tok.builtin ef ∉ ms := fun hm => by have := h _ hm; cases this
@@ -805,8 +896,9 @@ theorem tshaped_no_builtin {i : RTL.instruction} {toks : List Tok} (hT : TShaped
             reduceCtorEq] at hm
           exact hm.elim (allMv_no_builtin hms ef) (allMv_no_builtin hms' ef)))
 
-theorem xb_of_moves {f : RTL.function} {G : Nat → Prop} {r : List XInstruction}
-    (h : AllMv (r.map xtok)) {x : XInstruction} (hx : x ∈ r) : XB f G x := by
+theorem xb_of_moves {f : RTL.function} {G : Nat → Prop}
+    {K : List (Option mreg) → Registers.reg → Nat → Prop} {r : List XInstruction}
+    (h : AllMv (r.map xtok)) {x : XInstruction} (hx : x ∈ r) : XB f G K x := by
   intro ef a b he
   subst he
   have := h _ (List.mem_map_of_mem hx)
@@ -815,22 +907,33 @@ theorem xb_of_moves {f : RTL.function} {G : Nat → Prop} {r : List XInstruction
 theorem ret_makeBlock_builtin (cfg : Config.CompilerConfig) (f : RTL.function)
     (types : RTLtyping.regenv) (ranges : RangeState) (info : RangeInfo) (i : RTL.instruction)
     (pc : Foundation.Numbers.Rocq.Coq.positive) (hpc : PTree.get pc f.fn_code = some i) (G : Nat → Prop)
+    (V : Array Variable)
     (hu : ∀ k : Nat, G (rangeRoot ranges.parents ((info.before[k]?).getD 0)))
     (hd : ∀ k : Nat, G (rangeRoot ranges.parents ((info.definitions[k]?).getD 0)))
-    (hm : ∀ m, G (machineIndex m)) :
-    Ret (makeBlock cfg f.fn_sig types ranges info i) (fun xs => ∀ x ∈ xs, XB f G x) := by
+    (hm : ∀ m, G (machineIndex m))
+    (hku : ∀ r : Registers.reg, info.before.contains (regKey r) = true →
+      ∃ x, V[rangeRoot ranges.parents ((info.before[regKey r]?).getD 0)]? = some x ∧
+        spillClass x = registerClass (types r))
+    (hkd : ∀ r : Registers.reg, info.definitions.contains (regKey r) = true →
+      ∃ x, V[rangeRoot ranges.parents ((info.definitions[regKey r]?).getD 0)]? = some x ∧
+        spillClass x = registerClass (types r)) :
+    Ret (makeBlock cfg f.fn_sig types ranges info i) (fun xs => ∀ x ∈ xs, XB f G (TK types V) x) := by
   cases i
   case Ibuiltin ef ra rr s =>
     unfold makeBlock
     simp only
     split
-    · refine Ret.bind (ret_moveList _ _) fun r1 h1 => Ret.bind (ret_moveList _ _) fun r2 h2 =>
+    · rename_i hchk
+      refine Ret.bind (ret_moveList _ _) fun r1 h1 => Ret.bind (ret_moveList _ _) fun r2 h2 =>
         ret_pure ?_
-      have hA := (argsMatch_map (fun register => rangeRoot ranges.parents
+      simp only [Bool.and_eq_true, List.all_eq_true] at hchk
+      obtain ⟨hcu, hcd⟩ := hchk
+      have hA := ((argsMatch_map (fun register => rangeRoot ranges.parents
         (info.before[regKey register]?.getD 0)) ra).trans
         (constrainBuiltinArgs_pin (List.map (map_builtin_arg fun register =>
           rangeRoot ranges.parents (info.before[regKey register]?.getD 0)) ra)
-          (builtinConstraints ef).1).1
+          (builtinConstraints ef).1).1) |> fun h => ArgsMatch.leaves_left h
+        (Q := fun r => info.before.contains (regKey r) = true) fun r hr => hcu r hr
       have hR := (resMatch_map (fun register => rangeRoot ranges.parents
         (info.definitions[regKey register]?.getD 0)) rr).trans
         (constrainBuiltinResult_pin (map_builtin_res (fun register =>
@@ -843,16 +946,27 @@ theorem ret_makeBlock_builtin (cfg : Config.CompilerConfig) (f : RTL.function)
       · intro ef' a r he
         cases he
         refine ⟨ra, rr, s, pc, hpc, ⟨ra, List.Sublist.refl _, fun _ => rfl,
-          hA.imp fun _ _ _ => trivial⟩, hR.imp fun _ _ _ => trivial,
+          hA.imp ?_⟩, hR.imp fun _ _ _ => trivial, ?_,
           (constrainBuiltinArgs_pin _ _).2, (constrainBuiltinResult_pin _ _).2.2, ?_⟩
+        · rintro r v ⟨hc, _, rfl, hp⟩
+          rcases hp with rfl | hp
+          · exact .inr (hku r hc)
+          · exact .inl hp
+        · intro x v hx hv
+          subst hx
+          have hc : info.definitions.contains (regKey x) = true := hcd x (by simp [RTL.instr_defs])
+          obtain ⟨_, rfl, hp⟩ := hR.br rfl hv
+          rcases hp with rfl | hp
+          · exact .inr (hkd x hc)
+          · exact .inl hp
         intro v hv
         rcases List.mem_append.mp hv with hv | hv
-        · obtain ⟨_, _, y, rfl, hy⟩ := hA.params.mem v hv
-          rcases hy with rfl | ⟨m, rfl⟩
+        · obtain ⟨_, _, _, y, rfl, hy⟩ := hA.params.mem v hv
+          rcases hy with rfl | ⟨m, _, rfl⟩
           · exact hu _
           · exact hm m
         · obtain ⟨_, _, y, rfl, hy⟩ := hR.params.mem v hv
-          rcases hy with rfl | ⟨m, rfl⟩
+          rcases hy with rfl | ⟨m, _, rfl⟩
           · exact hd _
           · exact hm m
       · exact xb_of_moves h2 hx
@@ -968,8 +1082,30 @@ theorem splitLiveRanges_rangeOK {f : RTL.function} {types : RTLtyping.regenv} {r
     | (simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
        exact (splitRanges_spec _ _ _ _ _).ok)
 
-theorem xb_of_mem_moves {f : RTL.function} {G : Nat → Prop} {r : List XInstruction}
-    (h : AllMv (r.map xtok)) (s : RTL.node) : ∀ x ∈ r ++ [.branch s], XB f G x := by
+theorem splitLiveRanges_types {f : RTL.function} {types : RTLtyping.regenv} {r}
+    (h : splitLiveRanges f types = .ok r) : RangeTypes.TI types r.1 := by
+  unfold splitLiveRanges at h
+  simp only [bind, Except.bind] at h
+  repeat' (split at h)
+  all_goals first
+    | (cases h; done)
+    | (simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
+       exact RangeTypes.splitRanges_types _ _ _ _)
+
+/-- A range recorded for `r` in a typed map has `r`'s class. -/
+theorem root_class {types : RTLtyping.regenv} {R : RangeState} (hT : RangeTypes.TI types R)
+    {map : IndexMap} (hmap : RangeTypes.MapT types R.variables map) (r : Registers.reg)
+    (hc : map.contains (regKey r) = true) :
+    ∃ x, R.variables[rangeRoot R.parents ((map[regKey r]?).getD 0)]? = some x ∧
+      spillClass x = registerClass (types r) := by
+  obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp
+    (by rw [Std.TreeMap.isSome_getElem?_eq_contains]; exact hc : (map[regKey r]?).isSome)
+  rw [hv]
+  exact ⟨_, hT.root hmap r v hv, rfl⟩
+
+theorem xb_of_mem_moves {f : RTL.function} {G : Nat → Prop}
+    {K : List (Option mreg) → Registers.reg → Nat → Prop} {r : List XInstruction}
+    (h : AllMv (r.map xtok)) (s : RTL.node) : ∀ x ∈ r ++ [.branch s], XB f G K x := by
   intro x hx
   rcases List.mem_append.mp hx with hx | hx
   · exact xb_of_moves h hx
@@ -980,13 +1116,14 @@ pinned positions and no stack-fixed leaf. -/
 theorem buildXTL_xb (cfg : Config.CompilerConfig) (f : RTL.function) (types : RTLtyping.regenv)
     {X : XFunction} (h : buildXTL cfg f types = .ok X) :
     ∀ blk ∈ X.blocks.toList, ∀ x ∈ blk.instructions,
-      XB f (fun v => Provenance.NotStack (variableInfo X v)) x := by
+      XB f (fun v => Provenance.NotStack (variableInfo X v)) (TK types X.variables) x := by
   unfold buildXTL at h
   obtain ⟨r, hr, h⟩ := XTLFixed.ex_bind_eq_ok h
   have hok := splitLiveRanges_rangeOK hr
+  have hty := splitLiveRanges_types hr
   have hins := splitLiveRanges_instructions hr
   obtain ⟨R, P, I⟩ := r
-  simp only at hok hins
+  simp only at hok hins hty
   subst hins
   dsimp only at h
   obtain ⟨a, hx, h⟩ := XTLFixed.ex_bind_eq_ok h
@@ -1006,7 +1143,7 @@ theorem buildXTL_xb (cfg : Config.CompilerConfig) (f : RTL.function) (types : RT
       exact XTLFixed.pres_bind (pre_makeBlock ..) fun _ => XTLFixed.pres_pure _ _
     · pre_tac
   let Q : Array XBlock → Prop := fun arr =>
-    ∀ b ∈ arr.toList, ∀ x ∈ b.instructions, XB f (GoodIn R.variables) x
+    ∀ b ∈ arr.toList, ∀ x ∈ b.instructions, XB f (GoodIn R.variables) (TK types R.variables) x
   have hQ : Q blocks := by
     refine Ret.bind (P := Q) ?_ ?_ _ _ _ hx
     · rw [Std.Legacy.Range.forIn'_eq_forIn'_range']
@@ -1018,8 +1155,10 @@ theorem buildXTL_xb (cfg : Config.CompilerConfig) (f : RTL.function) (types : RT
       refine Ret.bind (ret_makeBlock_builtin cfg f types R _ _
         ((PTree.elements f.fn_code).toArray[idx]'hlt).1
         (PTree.elements_complete_proof _ _ _ (by simp; exact List.getElem_mem _))
-        (GoodIn R.variables) (fun k => hok.root_good (hok.entryOf idx).1 k)
-        (fun k => hok.root_good (hok.entryOf idx).2.2.2 k) hok.machine_good) fun code hc =>
+        (GoodIn R.variables) R.variables (fun k => hok.root_good (hok.entryOf idx).1 k)
+        (fun k => hok.root_good (hok.entryOf idx).2.2.2 k) hok.machine_good
+        (root_class hty (RangeTypes.entryOf_T hty idx).1)
+        (root_class hty (RangeTypes.entryOf_T hty idx).2.2.2)) fun code hc =>
           ret_pure ⟨_, rfl, ?_⟩
       intro b hb
       rcases Array.mem_push.mp (Array.mem_toList_iff.mp hb) with hb | rfl
@@ -1036,9 +1175,11 @@ theorem buildXTL_xb (cfg : Config.CompilerConfig) (f : RTL.function) (types : RT
         · exact xb_of_mem_moves hc _
       · exact ret_throw _ _
   intro blk hb x hx'
-  refine (hQ blk hb x hx').mono fun v hv => ?_
-  have := hv.mono hext
-  exact this.2
+  refine (hQ blk hb x hx').mono (fun v hv => ?_) (TK.mono fun i y hy => ?_)
+  · have := hv.mono hext
+    exact this.2
+  · have hi : i < R.variables.size := (Array.getElem?_eq_some_iff.mp hy).1
+    rw [hext.2 i hi]; exact hy
 
 /-! ## Dead-code elimination -/
 
@@ -1073,9 +1214,10 @@ theorem params_sublist {α : Type} {a a' : List (builtin_arg α)} (hs : a'.Subli
   exact mem_params_args' (hs.subset hb) hv
 
 theorem eliminateInstruction_xb (F : XFunction) (f : RTL.function) (G : Nat → Prop)
-    (x : XInstruction) (after : IndexSet) (hx : XB f G x) :
-    ∀ y ∈ eliminateInstruction F x after, XB f G y := by
-  have hnb : ∀ y : XInstruction, (∀ ef a r, y ≠ .builtin ef a r) → XB f G y :=
+    (K : List (Option mreg) → Registers.reg → Nat → Prop)
+    (x : XInstruction) (after : IndexSet) (hx : XB f G K x) :
+    ∀ y ∈ eliminateInstruction F x after, XB f G K y := by
+  have hnb : ∀ y : XInstruction, (∀ ef a r, y ≠ .builtin ef a r) → XB f G K y :=
     fun y hy ef a r he => absurd he (hy ef a r)
   cases x
   case builtin ef args res =>
@@ -1086,13 +1228,13 @@ theorem eliminateInstruction_xb (F : XFunction) (f : RTL.function) (G : Nat → 
       subst hy
       intro ef' a r he
       cases he
-      obtain ⟨ra, rr, s, pc, h1, ⟨ra', hs, _, hm⟩, h3, _, _, h6⟩ := hx _ _ _ rfl
+      obtain ⟨ra, rr, s, pc, h1, ⟨ra', hs, _, hm⟩, h3, hK, _, _, h6⟩ := hx _ _ _ rfl
       have hsub : (keepDebugArguments (fun argument => (params_of_builtin_arg argument).all
           (setRemove (params_of_builtin_res res) after).contains) args).Sublist args :=
         keepDebug_sublist _ [] args
       obtain ⟨ra'', hs'', hm''⟩ := argsMatch_sublist hm hsub
       refine ⟨ra, rr, s, pc, h1, ⟨ra'', hs''.trans hs, fun h => by simp [isDebug] at h, hm''⟩, h3,
-        consX_nil _, consX_nil _, fun v hv => h6 v ?_⟩
+        hK, consX_nil _, consX_nil _, fun v hv => h6 v ?_⟩
       rcases List.mem_append.mp hv with hv | hv
       · exact List.mem_append_left _ (params_sublist hsub hv)
       · exact List.mem_append_right _ hv
@@ -1140,214 +1282,420 @@ open CompCert4Lean.Lib.Maps CompCert4Lean.X86.Machregs
 /-- A leaf of the spill round's output: `v`'s, or a fresh variable. -/
 def Gt (G0 : Nat → Prop) (N v : Nat) : Prop := G0 v ∨ N ≤ v
 
-structure SJ (f : RTL.function) (G0 : Nat → Prop) (N : Nat) (s : SpillState) : Prop where
-  size : N ≤ s.variables.size
-  eqs : ∀ e ∈ s.equations, Gt G0 N e.temporary
-  code : ∀ x ∈ s.code.toList, XB f (Gt G0 N) x
+/-- The spill-round state invariant, for the original variables `V0` and spilled set `sp`. -/
+structure SJ (f : RTL.function) (T : RTLtyping.regenv) (G0 : Nat → Prop) (V0 : Array Variable)
+    (sp : IndexSet) (s : SpillState) : Prop where
+  ext0 : VExt V0 s.variables
+  size : V0.size ≤ s.variables.size
+  temps : ∀ (i : Nat) x, V0.size ≤ i → s.variables[i]? = some x → x.fixed = none
+  nofix : ∀ (v : Nat) x m, sp.contains v = true → s.variables[v]? = some x → x.fixed ≠ some (.R m)
+  eqs : ∀ e ∈ s.equations, Gt G0 V0.size e.temporary ∧ e.temporary < s.variables.size
+  code : ∀ x ∈ s.code.toList, XB f (Gt G0 V0.size) (TK T s.variables) x
 
 section
-variable {f : RTL.function} {G0 : Nat → Prop} {N : Nat}
+variable {f : RTL.function} {T : RTLtyping.regenv} {G0 : Nat → Prop} {V0 : Array Variable}
+  {sp : IndexSet}
 
-def RJ (f : RTL.function) (G0 : Nat → Prop) (N : Nat) {α : Type} (m : SpillM α) (P : α → Prop) :
-    Prop :=
-  ∀ s a s', SJ f G0 N s → m.run s = .ok (a, s') → SJ f G0 N s' ∧ P a
+/-- A spill step from invariant states satisfying `Pre`: it keeps the invariant, extends the
+variables and ends in a state where `P` holds of its result. -/
+def RS (f : RTL.function) (T : RTLtyping.regenv) (G0 : Nat → Prop) (V0 : Array Variable)
+    (sp : IndexSet) {α : Type} (Pre : SpillState → Prop) (m : SpillM α)
+    (P : α → SpillState → Prop) : Prop :=
+  ∀ s a s', SJ f T G0 V0 sp s → Pre s → m.run s = .ok (a, s') →
+    SJ f T G0 V0 sp s' ∧ VExt s.variables s'.variables ∧ P a s'
 
-theorem rj_pure {α : Type} {P : α → Prop} {a : α} (h : P a) : RJ f G0 N (pure a : SpillM α) P := by
-  intro s b s' hs hr
-  simp only [StateT.run_pure] at hr
-  cases hr
-  exact ⟨hs, h⟩
+/-- `RS` without a precondition and with a state-free postcondition. -/
+abbrev RJ (f : RTL.function) (T : RTLtyping.regenv) (G0 : Nat → Prop) (V0 : Array Variable)
+    (sp : IndexSet) {α : Type} (m : SpillM α) (P : α → Prop) : Prop :=
+  RS f T G0 V0 sp (fun _ => True) m (fun a _ => P a)
 
-theorem RJ.bind {α β : Type} {m : SpillM α} {k : α → SpillM β} {P : α → Prop} {Q : β → Prop}
-    (hm : RJ f G0 N m P) (hk : ∀ a, P a → RJ f G0 N (k a) Q) : RJ f G0 N (m >>= k) Q := by
-  intro s b s' hs h
+theorem RS.bind {α β : Type} {m : SpillM α} {k : α → SpillM β} {Pre : SpillState → Prop}
+    {P : α → SpillState → Prop} {Q : β → SpillState → Prop}
+    (hm : RS f T G0 V0 sp Pre m P) (hk : ∀ a, RS f T G0 V0 sp (P a) (k a) Q) :
+    RS f T G0 V0 sp Pre (m >>= k) Q := by
+  intro s b s' hs hp h
   simp only [StateT.run_bind] at h
   cases hr : StateT.run m s with
   | error e => rw [hr] at h; cases h
   | ok r =>
   rw [hr] at h
-  have := hm s r.1 r.2 hs hr
-  exact hk r.1 this.2 r.2 b s' this.1 h
+  obtain ⟨h1, h2, h3⟩ := hm s r.1 r.2 hs hp hr
+  obtain ⟨k1, k2, k3⟩ := hk r.1 r.2 b s' h1 h3 h
+  exact ⟨k1, h2.trans k2, k3⟩
+
+theorem RS.weaken {α : Type} {m : SpillM α} {Pre Pre' : SpillState → Prop}
+    {P P' : α → SpillState → Prop} (h : RS f T G0 V0 sp Pre m P) (hpre : ∀ s, Pre' s → Pre s)
+    (hpost : ∀ a s, P a s → P' a s) : RS f T G0 V0 sp Pre' m P' := fun s a s' hs hp hr =>
+  let ⟨h1, h2, h3⟩ := h s a s' hs (hpre s hp) hr
+  ⟨h1, h2, hpost a s' h3⟩
+
+/-- Keep a fact about the variables that survives extension. -/
+theorem RS.frame {α : Type} {m : SpillM α} {Pre : SpillState → Prop} {P : α → SpillState → Prop}
+    (h : RS f T G0 V0 sp Pre m P) (R : Array Variable → Prop)
+    (hR : ∀ V V', VExt V V' → R V → R V') :
+    RS f T G0 V0 sp (fun s => Pre s ∧ R s.variables) m (fun a s => P a s ∧ R s.variables) :=
+  fun s a s' hs hp hr =>
+    let ⟨h1, h2, h3⟩ := h s a s' hs hp.1 hr
+    ⟨h1, h2, h3, hR _ _ h2 hp.2⟩
+
+theorem RS.of_rj {α : Type} {m : SpillM α} {P : α → Prop} (h : RJ f T G0 V0 sp m P)
+    (Pre : SpillState → Prop) : RS f T G0 V0 sp Pre m (fun a _ => P a) :=
+  fun s a s' hs _ hr => h s a s' hs trivial hr
+
+theorem rs_pure {α : Type} {Pre : SpillState → Prop} {P : α → SpillState → Prop} {a : α}
+    (h : ∀ s, Pre s → P a s) : RS f T G0 V0 sp Pre (pure a : SpillM α) P := by
+  intro s b s' hs hp hr
+  simp only [StateT.run_pure] at hr
+  cases hr
+  exact ⟨hs, VExt.refl _, h s hp⟩
+
+theorem rj_pure {α : Type} {P : α → Prop} {a : α} (h : P a) :
+    RJ f T G0 V0 sp (pure a : SpillM α) P := rs_pure fun _ _ => h
+
+theorem RJ.bind {α β : Type} {m : SpillM α} {k : α → SpillM β} {P : α → Prop} {Q : β → Prop}
+    (hm : RJ f T G0 V0 sp m P) (hk : ∀ a, P a → RJ f T G0 V0 sp (k a) Q) :
+    RJ f T G0 V0 sp (m >>= k) Q :=
+  RS.bind hm fun a s b s' hs hp h => hk a hp s b s' hs trivial h
 
 theorem RJ.seq {α β : Type} {m : SpillM α} {k : SpillM β} {Q : β → Prop}
-    (hm : RJ f G0 N m (fun _ => True)) (hk : RJ f G0 N k Q) : RJ f G0 N (m >>= fun _ => k) Q :=
+    (hm : RJ f T G0 V0 sp m (fun _ => True)) (hk : RJ f T G0 V0 sp k Q) :
+    RJ f T G0 V0 sp (m >>= fun _ => k) Q :=
   RJ.bind hm fun _ _ => hk
 
-theorem rj_throw {α : Type} (msg : String) (P : α → Prop) : RJ f G0 N (throw msg : SpillM α) P := by
-  intro s a s' _ h
+theorem rs_throw {α : Type} (msg : String) (Pre : SpillState → Prop) (P : α → SpillState → Prop) :
+    RS f T G0 V0 sp Pre (throw msg : SpillM α) P := by
+  intro s a s' _ _ h
   cases h
 
-theorem rj_modify (g : SpillState → SpillState) (hg : ∀ s, SJ f G0 N s → SJ f G0 N (g s)) :
-    RJ f G0 N (modify g : SpillM Unit) (fun _ => True) := by
-  intro s a s' hs h
+theorem rj_throw {α : Type} (msg : String) (P : α → Prop) :
+    RJ f T G0 V0 sp (throw msg : SpillM α) P := rs_throw msg _ _
+
+theorem rs_modify {Pre : SpillState → Prop} (g : SpillState → SpillState)
+    (hv : ∀ s, (g s).variables = s.variables)
+    (hg : ∀ s, SJ f T G0 V0 sp s → Pre s → SJ f T G0 V0 sp (g s)) :
+    RS f T G0 V0 sp Pre (modify g : SpillM Unit) (fun _ _ => True) := by
+  intro s a s' hs hp h
   simp only [StateT.run_modify] at h
   cases h
-  exact ⟨hg s hs, trivial⟩
+  exact ⟨hg s hs hp, by rw [hv]; exact VExt.refl _, trivial⟩
+
+theorem rj_modify (g : SpillState → SpillState) (hv : ∀ s, (g s).variables = s.variables)
+    (hg : ∀ s, SJ f T G0 V0 sp s → SJ f T G0 V0 sp (g s)) :
+    RJ f T G0 V0 sp (modify g : SpillM Unit) (fun _ => True) :=
+  rs_modify g hv fun s hs _ => hg s hs
+
+/-- An `SJ` state with new equations and code over the same variables. -/
+theorem SJ.upd {s : SpillState} (hs : SJ f T G0 V0 sp s) (eqs : List Equation) (code : Array XInstruction)
+    (re : Nat)
+    (heqs : ∀ e ∈ eqs, Gt G0 V0.size e.temporary ∧ e.temporary < s.variables.size)
+    (hcode : ∀ x ∈ code.toList, XB f (Gt G0 V0.size) (TK T s.variables) x) :
+    SJ f T G0 V0 sp { s with equations := eqs, code := code, reloadsReused := re } :=
+  ⟨hs.ext0, hs.size, hs.temps, hs.nofix, heqs, hcode⟩
 
 theorem rj_trim (n m : Nat) :
-    RJ f G0 N (modify fun state => { state with equations := trimEquations n m state.equations } :
+    RJ f T G0 V0 sp (modify fun state => { state with equations := trimEquations n m state.equations } :
       SpillM Unit) (fun _ => True) :=
-  rj_modify _ fun s hs => ⟨hs.size, fun e he => by
+  rj_modify _ (fun _ => rfl) fun s hs => hs.upd _ _ _ (fun e he => by
     obtain ⟨e0, h0, _, h2⟩ := trim_sub n m _ e he
-    rw [h2]; exact hs.eqs e0 h0, hs.code⟩
+    rw [h2]; exact hs.eqs e0 h0) hs.code
 
 theorem rj_clear :
-    RJ f G0 N (modify fun state => { state with equations := [] } : SpillM Unit) (fun _ => True) :=
-  rj_modify _ fun s hs => ⟨hs.size, fun e he => (by cases he), hs.code⟩
+    RJ f T G0 V0 sp (modify fun state => { state with equations := [] } : SpillM Unit)
+      (fun _ => True) :=
+  rj_modify _ (fun _ => rfl) fun s hs => hs.upd _ _ _ (fun e he => by cases he) hs.code
 
-theorem rj_killValue (v : Nat) : RJ f G0 N (killValue v) (fun _ => True) :=
-  rj_modify _ fun s hs => ⟨hs.size, fun e he => hs.eqs e (List.mem_filter.mp he).1, hs.code⟩
+theorem rj_killValue (v : Nat) : RJ f T G0 V0 sp (killValue v) (fun _ => True) :=
+  rj_modify _ (fun _ => rfl) fun s hs =>
+    hs.upd _ _ _ (fun e he => hs.eqs e (List.mem_filter.mp he).1) hs.code
 
-theorem rj_rememberValue {v t : Nat} (ht : Gt G0 N t) :
-    RJ f G0 N (rememberValue v t) (fun _ => True) :=
-  rj_modify _ fun s hs => ⟨hs.size, fun e he => by
+theorem rs_rememberValue {v t : Nat} :
+    RS f T G0 V0 sp (fun s => Gt G0 V0.size t ∧ t < s.variables.size) (rememberValue v t)
+      (fun _ _ => True) :=
+  rs_modify _ (fun _ => rfl) fun s hs hp => hs.upd _ _ _ (fun e he => by
     rcases List.mem_cons.mp he with rfl | he
-    · exact ht
-    · exact hs.eqs e he, hs.code⟩
+    · exact hp
+    · exact hs.eqs e he) hs.code
 
-theorem rj_emitSpill {x : XInstruction} (hx : XB f (Gt G0 N) x) :
-    RJ f G0 N (emitSpill x) (fun _ => True) :=
-  rj_modify _ fun s hs => ⟨hs.size, hs.eqs, by
+theorem rj_rememberValue {v t : Nat} (ht : Gt G0 V0.size t) (hlt : t < V0.size) :
+    RJ f T G0 V0 sp (rememberValue v t) (fun _ => True) := fun s a s' hs _ hr =>
+  rs_rememberValue (sp := sp) (f := f) (T := T) s a s' hs ⟨ht, Nat.lt_of_lt_of_le hlt hs.size⟩ hr
+
+/-- `t` exists in `V` and, if `v` is an original variable, has its class. -/
+def Copy (V0 V : Array Variable) (v t : Nat) : Prop :=
+  (∃ y, V[t]? = some y) ∧ ∀ x, V0[v]? = some x → ∃ y, V[t]? = some y ∧ spillClass y = spillClass x
+
+theorem Copy.mono {V0 V V' : Array Variable} {v t : Nat} (h : Copy V0 V v t) (hV : VExt V V') :
+    Copy V0 V' v t :=
+  ⟨let ⟨y, hy⟩ := h.1; ⟨y, hV _ _ hy⟩, fun x hx =>
+    let ⟨y, hy, hc⟩ := h.2 x hx; ⟨y, hV _ _ hy, hc⟩⟩
+
+/-- Remember a temporary that is a copy. -/
+theorem rs_rememberCopy {v w t : Nat} :
+    RS f T G0 V0 sp (fun s => Gt G0 V0.size t ∧ Copy V0 s.variables w t) (rememberValue v t)
+      (fun _ s => Gt G0 V0.size t ∧ Copy V0 s.variables w t) :=
+  (rs_rememberValue.frame (fun V => Gt G0 V0.size t ∧ Copy V0 V w t)
+    fun _ _ hV h => ⟨h.1, h.2.mono hV⟩).weaken
+    (fun s h => ⟨⟨h.1, let ⟨_, hy⟩ := h.2.1; (Array.getElem?_eq_some_iff.mp hy).1⟩, h⟩)
+    (fun _ _ h => h.2)
+
+theorem rs_emitSpill {x : XInstruction} :
+    RS f T G0 V0 sp (fun s => XB f (Gt G0 V0.size) (TK T s.variables) x) (emitSpill x)
+      (fun _ _ => True) :=
+  rs_modify _ (fun _ => rfl) fun s hs hx => hs.upd _ _ _ hs.eqs (by
     intro y hy
     simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hy
     rcases hy with hy | rfl
     · exact hs.code y hy
-    · exact hx⟩
+    · exact hx)
 
-theorem xb_nb {f : RTL.function} {G : Nat → Prop} {x : XInstruction}
-    (h : ∀ ef a r, x ≠ .builtin ef a r) : XB f G x := fun ef a r he => absurd he (h ef a r)
+theorem rj_emitSpill {x : XInstruction} (hx : XB f (Gt G0 V0.size) (TK T V0) x) :
+    RJ f T G0 V0 sp (emitSpill x) (fun _ => True) := by
+  intro s a s' hs _ hr
+  exact rs_emitSpill s a s' hs (hx.mono (fun _ h => h) (TK.mono hs.ext0)) hr
+
+theorem xb_nb {f : RTL.function} {G : Nat → Prop}
+    {K : List (Option mreg) → Registers.reg → Nat → Prop} {x : XInstruction}
+    (h : ∀ ef a r, x ≠ .builtin ef a r) : XB f G K x := fun ef a r he => absurd he (h ef a r)
 
 theorem rj_emit_nb {x : XInstruction} (hx : ∀ ef a r, x ≠ .builtin ef a r) :
-    RJ f G0 N (emitSpill x) (fun _ => True) := rj_emitSpill (xb_nb hx)
+    RJ f T G0 V0 sp (emitSpill x) (fun _ => True) := rj_emitSpill (xb_nb hx)
 
 theorem rj_bumpReused :
-    RJ f G0 N (modify fun state => { state with reloadsReused := state.reloadsReused + 1 } :
+    RJ f T G0 V0 sp (modify fun state => { state with reloadsReused := state.reloadsReused + 1 } :
       SpillM Unit) (fun _ => True) :=
-  rj_modify _ fun s hs => ⟨hs.size, hs.eqs, hs.code⟩
+  rj_modify _ (fun _ => rfl) fun s hs => hs.upd _ _ _ hs.eqs hs.code
 
-theorem rj_get : RJ f G0 N (get : SpillM SpillState)
-    (fun s => ∀ e ∈ s.equations, Gt G0 N e.temporary) := by
-  intro s a s' hs h
+theorem rs_get : RS f T G0 V0 sp (fun _ => True) (get : SpillM SpillState)
+    (fun st s => st = s) := by
+  intro s a s' hs _ h
   simp only [StateT.run_get] at h
   cases h
-  exact ⟨hs, hs.eqs⟩
+  exact ⟨hs, VExt.refl _, rfl⟩
 
-theorem rj_spillTemporary (v : Nat) : RJ f G0 N (spillTemporary v) (Gt G0 N) := by
-  intro s a s' hs h
+theorem reuseClass_eq {V : Array Variable} {i : Nat} {x : Variable} (h : V[i]? = some x) :
+    reuseClass V i = spillClass x := by
+  simp only [reuseClass, h, Option.getD_some]; rfl
+
+theorem spillClass_unfixed {x : Variable} (h : ∀ m, x.fixed ≠ some (.R m)) :
+    spillClass x = registerClass x.type := by
+  unfold spillClass
+  split
+  · rename_i m hm; exact absurd hm (h m)
+  · rfl
+
+/-- A step that keeps any extension-stable fact of the variables. -/
+theorem RJ.keep {α : Type} {m : SpillM α} {P : α → Prop} (h : RJ f T G0 V0 sp m P)
+    (R : Array Variable → Prop) (hR : ∀ V V', VExt V V' → R V → R V') :
+    RS f T G0 V0 sp (fun s => R s.variables) m (fun _ s => R s.variables) :=
+  fun s a s' hs hp hr =>
+    let ⟨h1, h2, _⟩ := h s a s' hs trivial hr
+    ⟨h1, h2, hR _ _ h2 hp⟩
+
+theorem rs_spillTemporary {v : Nat} (hv : sp.contains v = true) :
+    RS f T G0 V0 sp (fun _ => True) (spillTemporary v)
+      (fun t s => Gt G0 V0.size t ∧ Copy V0 s.variables v t) := by
+  intro s a s' hs _ h
   simp only [spillTemporary, StateT.run_bind, StateT.run_get, pure_bind] at h
   split at h
-  · simp only [StateT.run_bind, StateT.run_set, pure_bind, StateT.run_pure] at h
+  · rename_i info hinfo
+    simp only [StateT.run_bind, StateT.run_set, pure_bind, StateT.run_pure] at h
     cases h
-    have := hs.size
-    exact ⟨⟨by simp; omega, hs.eqs, hs.code⟩, .inr this⟩
+    have hext := VExt.push s.variables { type := info.type }
+    have hnew : (s.variables.push { type := info.type })[s.variables.size]? =
+        some { type := info.type } := by simp
+    refine ⟨⟨hs.ext0.trans hext, by simp; have := hs.size; omega, fun i x hi hx => ?_,
+      fun w x m hw hx => ?_, fun e he => ⟨(hs.eqs e he).1, by simp; have := (hs.eqs e he).2; omega⟩,
+      fun y hy => (hs.code y hy).mono (fun _ h => h) (TK.mono hext)⟩, hext,
+      .inr hs.size, ⟨_, hnew⟩, fun x hx => ⟨_, hnew, ?_⟩⟩
+    · rw [Array.getElem?_push] at hx
+      split at hx
+      · cases hx; rfl
+      · exact hs.temps i x hi hx
+    · rw [Array.getElem?_push] at hx
+      split at hx
+      · cases hx; intro h; cases h
+      · exact hs.nofix w x m hw hx
+    · rw [hs.ext0 _ _ hx] at hinfo
+      cases hinfo
+      rw [spillClass_unfixed (fun m => hs.nofix v _ m hv (hs.ext0 _ _ hx))]
+      rfl
   · cases h
 
-/-- How the spill round's leaf `v'` relates to the original leaf `v`. -/
-def Lf (G0 : Nat → Prop) (N : Nat) (sp : IndexSet) (v v' : Nat) : Prop :=
-  (sp.contains v = false → v' = v) ∧ (sp.contains v = true → Gt G0 N v')
+/-- How the spill round's leaf `v'` relates to the original leaf `v`, in variables `V`. -/
+def Lf (G0 : Nat → Prop) (V0 : Array Variable) (sp : IndexSet) (V : Array Variable)
+    (v v' : Nat) : Prop :=
+  (sp.contains v = false → v' = v) ∧ (sp.contains v = true → Gt G0 V0.size v' ∧ Copy V0 V v v')
 
-theorem Lf.gt {G0 : Nat → Prop} {N : Nat} {sp : IndexSet} {v v' : Nat} (h : Lf G0 N sp v v')
-    (hv : Gt G0 N v) : Gt G0 N v' := by
+theorem Lf.mono {V V' : Array Variable} {v v' : Nat} (h : Lf G0 V0 sp V v v') (hV : VExt V V') :
+    Lf G0 V0 sp V' v v' :=
+  ⟨h.1, fun hc => ⟨(h.2 hc).1, (h.2 hc).2.mono hV⟩⟩
+
+theorem Lf.gt {V : Array Variable} {v v' : Nat} (h : Lf G0 V0 sp V v v')
+    (hv : Gt G0 V0.size v) : Gt G0 V0.size v' := by
   cases hc : sp.contains v
   · rw [h.1 hc]; exact hv
-  · exact h.2 hc
+  · exact (h.2 hc).1
 
-theorem rj_reloadValue (sp : IndexSet) (v : Nat) :
-    RJ f G0 N (reloadValue sp v) (Lf G0 N sp v) := by
+theorem rs_reloadValue (v : Nat) :
+    RS f T G0 V0 sp (fun _ => True) (reloadValue sp v) (fun v' s => Lf G0 V0 sp s.variables v v') := by
   unfold reloadValue
   split
   · rename_i hc
-    exact rj_pure ⟨fun _ => rfl, fun h => by simp_all⟩
+    exact rs_pure fun _ _ => ⟨fun _ => rfl, fun h => by simp_all⟩
   · rename_i hc
     have hc' : sp.contains v = true := by simpa using hc
-    refine RJ.bind rj_get fun state hst => ?_
+    refine RS.bind rs_get fun st => ?_
     split
     · rename_i e he
-      exact RJ.seq rj_bumpReused (rj_pure ⟨fun h => by simp_all,
-        fun _ => hst e (List.mem_of_find?_eq_some he)⟩)
-    · exact RJ.bind (rj_spillTemporary v) fun t ht =>
-        RJ.seq (rj_emit_nb (x := .reload v t) (by intro _ _ _ h; cases h))
-          (RJ.seq (rj_rememberValue ht) (rj_pure ⟨fun h => by simp_all, fun _ => ht⟩))
+      intro s a s' hs hst hr
+      subst hst
+      simp only [StateT.run_bind, StateT.run_modify, StateT.run_pure] at hr
+      cases hr
+      have hmem := List.mem_of_find?_eq_some he
+      have hpred := List.find?_some he
+      simp only [Bool.and_eq_true, beq_iff_eq] at hpred
+      obtain ⟨hval, hcls⟩ := hpred
+      obtain ⟨hgt, hlt⟩ := hs.eqs e hmem
+      have hy : st.variables[e.temporary]? = some st.variables[e.temporary] :=
+        Array.getElem?_eq_getElem hlt
+      refine ⟨hs.upd _ _ _ hs.eqs hs.code, VExt.refl _, fun h => by simp_all, fun _ =>
+        ⟨hgt, ⟨_, hy⟩, fun x hx => ⟨_, hy, ?_⟩⟩⟩
+      rw [← reuseClass_eq hy, ← reuseClass_eq (hs.ext0 _ _ hx), hcls]
+    · refine (rs_spillTemporary hc').weaken (fun _ _ => trivial) (fun _ _ h => h) |>.bind
+        fun t => ?_
+      have hR : ∀ V V', VExt V V' → (Gt G0 V0.size t ∧ Copy V0 V v t) →
+          (Gt G0 V0.size t ∧ Copy V0 V' v t) := fun _ _ hV h => ⟨h.1, h.2.mono hV⟩
+      refine RS.bind ((rj_emit_nb (x := .reload v t) (by intro _ _ _ h; cases h)).keep _ hR)
+        fun _ => ?_
+      refine RS.bind rs_rememberCopy fun _ => ?_
+      exact rs_pure fun s h => ⟨fun h' => by simp_all, fun _ => h⟩
 
-theorem rj_saveValue (sp : IndexSet) (v : Nat) :
-    RJ f G0 N (saveValue sp v) (fun r => Lf G0 N sp v r.1 ∧ ∀ x ∈ r.2, XB f (Gt G0 N) x) := by
+theorem RS.keepWith {α : Type} {m : SpillM α} {Q : α → SpillState → Prop}
+    (h : RS f T G0 V0 sp (fun _ => True) m Q) (R : Array Variable → Prop)
+    (hR : ∀ V V', VExt V V' → R V → R V') :
+    RS f T G0 V0 sp (fun s => R s.variables) m (fun a s => Q a s ∧ R s.variables) :=
+  (h.frame R hR).weaken (fun _ h => ⟨trivial, h⟩) (fun _ _ h => h)
+
+theorem RS.toTrue {α : Type} {m : SpillM α} {Pre : SpillState → Prop} {P : α → SpillState → Prop}
+    (h : RS f T G0 V0 sp Pre m P) : RS f T G0 V0 sp Pre m (fun _ _ => True) :=
+  h.weaken (fun _ h => h) (fun _ _ _ => trivial)
+
+/-- Non-builtin instructions. -/
+def NB (x : XInstruction) : Prop := ∀ ef a r, x ≠ .builtin ef a r
+
+theorem rs_saveValue (v : Nat) :
+    RS f T G0 V0 sp (fun _ => True) (saveValue sp v)
+      (fun r s => Lf G0 V0 sp s.variables v r.1 ∧ ∀ x ∈ r.2, NB x) := by
   unfold saveValue
-  refine RJ.seq (rj_killValue v) ?_
+  refine RS.bind (rj_killValue v) fun _ => ?_
   split
   · rename_i hc
-    exact rj_pure ⟨⟨fun _ => rfl, fun h => by simp_all⟩, fun _ h => by cases h⟩
+    exact rs_pure fun _ _ => ⟨⟨fun _ => rfl, fun h => by simp_all⟩, fun _ h => by cases h⟩
   · rename_i hc
-    exact RJ.bind (rj_spillTemporary v) fun t ht =>
-      RJ.seq (rj_rememberValue ht) (rj_pure ⟨⟨fun h => by simp_all, fun _ => ht⟩, by
-        intro x hx
-        simp only [List.mem_singleton] at hx
-        subst hx
-        exact xb_nb (by intro _ _ _ h; cases h)⟩)
-
-theorem rj_mapM {α β : Type} {g : α → SpillM β} {R : α → β → Prop}
-    (hg : ∀ a, RJ f G0 N (g a) (R a)) : ∀ (l : List α), RJ f G0 N (l.mapM g) (Forall2 R l)
-  | [] => by simpa using rj_pure (f := f) (G0 := G0) (N := N) (P := Forall2 R []) (a := []) .nil
-  | a :: l => by
-      rw [List.mapM_cons]
-      exact RJ.bind (hg a) fun b hb => RJ.bind (rj_mapM hg l) fun r hr => rj_pure (.cons hb hr)
+    have hc' : sp.contains v = true := by simpa using hc
+    refine (rs_spillTemporary hc').weaken (fun _ _ => trivial) (fun _ _ h => h) |>.bind
+      fun t => ?_
+    refine RS.bind rs_rememberCopy fun _ => ?_
+    exact rs_pure fun s h => ⟨⟨fun h' => by simp_all, fun _ => h⟩, by
+      intro x hx
+      simp only [List.mem_singleton] at hx
+      subst hx
+      intro _ _ _ h; cases h⟩
 
 theorem rj_any_mapM {α β : Type} {g : α → SpillM β}
-    (hg : ∀ a, RJ f G0 N (g a) (fun _ => True)) (l : List α) :
-    RJ f G0 N (l.mapM g) (fun _ => True) := by
-  intro s a s' hs h
-  exact ⟨(rj_mapM (R := fun _ _ => True) hg l s a s' hs h).1, trivial⟩
+    (hg : ∀ a, RJ f T G0 V0 sp (g a) (fun _ => True)) :
+    ∀ (l : List α), RJ f T G0 V0 sp (l.mapM g) (fun _ => True)
+  | [] => by rw [List.mapM_nil]; exact rj_pure trivial
+  | a :: l => by
+      rw [List.mapM_cons]
+      exact RJ.bind (hg a) fun _ _ => RJ.bind (rj_any_mapM hg l) fun _ _ => rj_pure trivial
 
-theorem rj_forM_emit : ∀ (l : List XInstruction), (∀ x ∈ l, XB f (Gt G0 N) x) →
-    RJ f G0 N (l.forM emitSpill) (fun _ => True)
-  | [], _ => by simpa using rj_pure (f := f) (G0 := G0) (N := N) (P := fun _ : PUnit => True) trivial
+theorem rj_reloads (l : List Nat) :
+    RJ f T G0 V0 sp (l.mapM (reloadValue sp)) (fun _ => True) :=
+  rj_any_mapM (fun v => (rs_reloadValue v).toTrue) l
+
+theorem rj_forM_emit : ∀ (l : List XInstruction), (∀ x ∈ l, NB x) →
+    RJ f T G0 V0 sp (l.forM emitSpill) (fun _ => True)
+  | [], _ => by
+      simpa using rj_pure (f := f) (T := T) (G0 := G0) (V0 := V0) (sp := sp)
+        (P := fun _ : PUnit => True) trivial
   | x :: l, h => by
       unfold List.forM
-      exact RJ.seq (rj_emitSpill (h x List.mem_cons_self))
+      exact RJ.seq (rj_emit_nb (h x List.mem_cons_self))
         (rj_forM_emit l (fun y hy => h y (List.mem_cons_of_mem _ hy)))
 
-theorem rj_forM_kill : ∀ (l : List Nat), RJ f G0 N (l.forM killValue) (fun _ => True)
-  | [] => by simpa using rj_pure (f := f) (G0 := G0) (N := N) (P := fun _ : PUnit => True) trivial
+theorem rj_forM_kill : ∀ (l : List Nat), RJ f T G0 V0 sp (l.forM killValue) (fun _ => True)
+  | [] => by
+      simpa using rj_pure (f := f) (T := T) (G0 := G0) (V0 := V0) (sp := sp)
+        (P := fun _ : PUnit => True) trivial
   | x :: l => by
       unfold List.forM
       exact RJ.seq (rj_killValue x) (rj_forM_kill l)
 
-theorem rj_reloadBuiltin (sp : IndexSet) : ∀ (a : builtin_arg Nat),
-    RJ f G0 N (reloadBuiltin sp a) (ArgMatch (Lf G0 N sp) a)
+theorem argMatch_lf_mono {V V' : Array Variable} (hV : VExt V V') {a b : builtin_arg Nat}
+    (h : ArgMatch (Lf G0 V0 sp V) a b) : ArgMatch (Lf G0 V0 sp V') a b :=
+  h.imp fun _ _ h => h.mono hV
+
+theorem argsMatch_lf_mono {V V' : Array Variable} (hV : VExt V V') {a b : List (builtin_arg Nat)}
+    (h : ArgsMatch (Lf G0 V0 sp V) a b) : ArgsMatch (Lf G0 V0 sp V') a b :=
+  h.imp fun _ _ h => h.mono hV
+
+theorem resMatch_lf_mono {V V' : Array Variable} (hV : VExt V V') {a b : builtin_res Nat}
+    (h : ResMatch (Lf G0 V0 sp V) a b) : ResMatch (Lf G0 V0 sp V') a b :=
+  h.imp fun _ _ h => h.mono hV
+
+theorem rs_reloadBuiltin : ∀ (a : builtin_arg Nat),
+    RS f T G0 V0 sp (fun _ => True) (reloadBuiltin sp a)
+      (fun b s => ArgMatch (Lf G0 V0 sp s.variables) a b)
   | .BA v => by
       simp only [reloadBuiltin]
-      exact RJ.bind (rj_reloadValue sp v) fun t ht => rj_pure (.BA ht)
+      exact RS.bind (rs_reloadValue v) fun t => rs_pure fun _ h => .BA h
   | .BA_splitlong x y => by
       simp only [reloadBuiltin]
-      exact RJ.bind (rj_reloadBuiltin sp x) fun a ha => RJ.bind (rj_reloadBuiltin sp y)
-        fun b hb => rj_pure (.BA_splitlong ha hb)
+      exact RS.bind (rs_reloadBuiltin x) fun a =>
+        RS.bind (RS.keepWith (rs_reloadBuiltin y) _ fun _ _ hV h => argMatch_lf_mono hV h)
+        fun b => rs_pure fun _ h => .BA_splitlong h.2 h.1
   | .BA_addptr x y => by
       simp only [reloadBuiltin]
-      exact RJ.bind (rj_reloadBuiltin sp x) fun a ha => RJ.bind (rj_reloadBuiltin sp y)
-        fun b hb => rj_pure (.BA_addptr ha hb)
+      exact RS.bind (rs_reloadBuiltin x) fun a =>
+        RS.bind (RS.keepWith (rs_reloadBuiltin y) _ fun _ _ hV h => argMatch_lf_mono hV h)
+        fun b => rs_pure fun _ h => .BA_addptr h.2 h.1
   | .BA_int _ | .BA_long _ | .BA_float _ | .BA_single _ | .BA_loadstack .. | .BA_addrstack _
   | .BA_loadglobal .. | .BA_addrglobal .. => by
-      simp only [reloadBuiltin]; exact rj_pure (by constructor)
+      simp only [reloadBuiltin]; exact rs_pure fun _ _ => by constructor
 
-theorem rj_saveBuiltin (sp : IndexSet) : ∀ (a : builtin_res Nat),
-    RJ f G0 N (saveBuiltin sp a)
-      (fun b => ResMatch (Lf G0 N sp) a b.1 ∧ ∀ x ∈ b.2, XB f (Gt G0 N) x)
+theorem rs_mapM_reloadBuiltin : ∀ (l : List (builtin_arg Nat)),
+    RS f T G0 V0 sp (fun _ => True) (l.mapM (reloadBuiltin sp))
+      (fun bs s => ArgsMatch (Lf G0 V0 sp s.variables) l bs)
+  | [] => by rw [List.mapM_nil]; exact rs_pure fun _ _ => .nil
+  | a :: l => by
+      rw [List.mapM_cons]
+      exact RS.bind (rs_reloadBuiltin a) fun b =>
+        RS.bind (RS.keepWith (rs_mapM_reloadBuiltin l) _ fun _ _ hV h => argMatch_lf_mono hV h)
+        fun bs => rs_pure fun _ h => .cons h.2 h.1
+
+theorem rs_saveBuiltin : ∀ (a : builtin_res Nat),
+    RS f T G0 V0 sp (fun _ => True) (saveBuiltin sp a)
+      (fun b s => ResMatch (Lf G0 V0 sp s.variables) a b.1 ∧ ∀ x ∈ b.2, NB x)
   | .BR v => by
       simp only [saveBuiltin]
-      exact RJ.bind (rj_saveValue sp v) fun t ht => rj_pure ⟨.BR ht.1, ht.2⟩
+      exact RS.bind (rs_saveValue v) fun t => rs_pure fun _ h => ⟨.BR h.1, h.2⟩
   | .BR_none => by
-      simp only [saveBuiltin]; exact rj_pure ⟨.BR_none, fun _ h => by cases h⟩
+      simp only [saveBuiltin]; exact rs_pure fun _ _ => ⟨.BR_none, fun _ h => by cases h⟩
   | .BR_splitlong x y => by
       simp only [saveBuiltin]
-      exact RJ.bind (rj_saveBuiltin sp x) fun a ha => RJ.bind (rj_saveBuiltin sp y) fun b hb =>
-        rj_pure ⟨.BR_splitlong ha.1 hb.1, fun z hz => by
+      exact RS.bind (rs_saveBuiltin x) fun a =>
+        RS.bind (RS.keepWith (rs_saveBuiltin y) (fun V => ResMatch (Lf G0 V0 sp V) x a.1 ∧
+            ∀ z ∈ a.2, NB z) fun _ _ hV h => ⟨resMatch_lf_mono hV h.1, h.2⟩)
+        fun b => rs_pure fun _ h => ⟨.BR_splitlong h.2.1 h.1.1, fun z hz => by
           rcases List.mem_append.mp hz with hz | hz
-          · exact ha.2 z hz
-          · exact hb.2 z hz⟩
+          · exact h.2.2 z hz
+          · exact h.1.2 z hz⟩
 
 end
 
-theorem consX_of_forall2 {G0 : Nat → Prop} {N : Nat} {sp : IndexSet} {vs vs' : List Nat}
-    {cs : List (Option mreg)} (hc : ConsX vs cs) (h : Forall2 (Lf G0 N sp) vs vs')
+theorem consX_of_forall2 {G0 : Nat → Prop} {V0 V : Array Variable} {sp : IndexSet} {vs vs' : List Nat}
+    {cs : List (Option mreg)} (hc : ConsX vs cs) (h : Forall2 (Lf G0 V0 sp V) vs vs')
     (hsp : ∀ m, sp.contains (machineIndex m) = false) : ConsX vs' cs := by
   intro i v' m hv' hcs
   obtain ⟨v, hv, hl⟩ := h.get i v' hv'
@@ -1355,34 +1703,88 @@ theorem consX_of_forall2 {G0 : Nat → Prop} {N : Nat} {sp : IndexSet} {vs vs' :
   subst this
   exact hl.1 (hsp m)
 
-theorem builtinOK_spill {f : RTL.function} {G0 : Nat → Prop} {N : Nat} {sp : IndexSet}
+theorem tk_lf {T : RTLtyping.regenv} {G0 : Nat → Prop} {V0 V : Array Variable} {sp : IndexSet}
+    {cs : List (Option mreg)} {r : Registers.reg} {v v' : Nat} (hk : TK T V0 cs r v)
+    (hl : Lf G0 V0 sp V v v') (hV0 : VExt V0 V) (hsp : ∀ m, sp.contains (machineIndex m) = false) :
+    TK T V cs r v' := by
+  cases hc : sp.contains v
+  · rw [hl.1 hc]; exact TyLeaf.mono hk hV0
+  · rcases hk with ⟨m, _, rfl⟩ | ⟨x, hx, hcl⟩
+    · rw [hsp m] at hc; cases hc
+    · obtain ⟨y, hy, hcy⟩ := (hl.2 hc).2.2 x hx
+      exact .inr ⟨y, hy, hcy.trans hcl⟩
+
+theorem builtinOK_spill {f : RTL.function} {T : RTLtyping.regenv} {G0 : Nat → Prop}
+    {V0 V : Array Variable} {sp : IndexSet}
     {ef : external_function} {args args' : List (builtin_arg Nat)} {res res' : builtin_res Nat}
-    (h : BuiltinOK f G0 ef args res) (ha : ArgsMatch (Lf G0 N sp) args args')
-    (hr : ResMatch (Lf G0 N sp) res res') (hsp : ∀ m, sp.contains (machineIndex m) = false) :
-    BuiltinOK f (Gt G0 N) ef args' res' := by
-  obtain ⟨ra, rr, s, pc, h1, ⟨ra', hs, hd, hm⟩, h3, h4, h5, h6⟩ := h
-  refine ⟨ra, rr, s, pc, h1, ⟨ra', hs, hd, (hm.trans ha).imp fun _ _ _ => trivial⟩,
-    (h3.trans hr).imp fun _ _ _ => trivial, consX_of_forall2 h4 ha.params hsp,
-    consX_of_forall2 h5 hr.params hsp, fun v' hv' => ?_⟩
+    (h : BuiltinOK f G0 (TK T V0) ef args res) (hV0 : VExt V0 V)
+    (ha : ArgsMatch (Lf G0 V0 sp V) args args')
+    (hr : ResMatch (Lf G0 V0 sp V) res res') (hsp : ∀ m, sp.contains (machineIndex m) = false) :
+    BuiltinOK f (Gt G0 V0.size) (TK T V) ef args' res' := by
+  obtain ⟨ra, rr, s, pc, h1, ⟨ra', hs, hd, hm⟩, h3, hK, h4, h5, h6⟩ := h
+  refine ⟨ra, rr, s, pc, h1, ⟨ra', hs, hd, (hm.trans ha).imp fun _ _ ⟨_, hk, hl⟩ =>
+    tk_lf hk hl hV0 hsp⟩, (h3.trans hr).imp fun _ _ _ => trivial, ?_,
+    consX_of_forall2 h4 ha.params hsp, consX_of_forall2 h5 hr.params hsp, fun v' hv' => ?_⟩
+  · intro x v' hx hv'
+    subst hx hv'
+    cases h3 with
+    | BR _ =>
+        cases hr with
+        | BR hl => exact tk_lf (hK x _ rfl rfl) hl hV0 hsp
   rcases List.mem_append.mp hv' with hv' | hv'
   · obtain ⟨v, hv, hl⟩ := ha.params.mem v' hv'
     exact hl.gt (.inl (h6 v (List.mem_append_left _ hv)))
   · obtain ⟨v, hv, hl⟩ := hr.params.mem v' hv'
     exact hl.gt (.inl (h6 v (List.mem_append_right _ hv)))
 
+/-- The spill round's version of an annotation or debug builtin: the arguments stay, the
+result is saved. -/
+theorem builtinOK_spill_res {f : RTL.function} {T : RTLtyping.regenv} {G0 : Nat → Prop}
+    {V0 V : Array Variable} {sp : IndexSet}
+    {ef : external_function} {args : List (builtin_arg Nat)} {res res' : builtin_res Nat}
+    (h : BuiltinOK f G0 (TK T V0) ef args res) (hV0 : VExt V0 V)
+    (hr : ResMatch (Lf G0 V0 sp V) res res') (hsp : ∀ m, sp.contains (machineIndex m) = false) :
+    BuiltinOK f (Gt G0 V0.size) (TK T V) ef args res' := by
+  obtain ⟨ra, rr, s, pc, h1, ⟨ra', hs, hd, hm⟩, h3, hK, h4, h5, h6⟩ := h
+  refine ⟨ra, rr, s, pc, h1, ⟨ra', hs, hd, hm.imp fun _ _ hk => TK.mono hV0 _ _ _ hk⟩,
+    (h3.trans hr).imp fun _ _ _ => trivial, ?_, h4, consX_of_forall2 h5 hr.params hsp,
+    fun v' hv' => ?_⟩
+  · intro x v' hx hv'
+    subst hx hv'
+    cases h3 with
+    | BR _ =>
+        cases hr with
+        | BR hl => exact tk_lf (hK x _ rfl rfl) hl hV0 hsp
+  rcases List.mem_append.mp hv' with hv' | hv'
+  · exact .inl (h6 v' (List.mem_append_left _ hv'))
+  · obtain ⟨v, hv, hl⟩ := hr.params.mem v' hv'
+    exact hl.gt (.inl (h6 v (List.mem_append_right _ hv)))
+
 section
-variable {f : RTL.function} {G0 : Nat → Prop} {N : Nat}
+variable {f : RTL.function} {T : RTLtyping.regenv} {G0 : Nat → Prop} {V0 : Array Variable}
+  {sp : IndexSet}
 
-theorem rj_reloads (sp : IndexSet) (l : List Nat) :
-    RJ f G0 N (l.mapM (reloadValue sp)) (fun _ => True) :=
-  rj_any_mapM (fun v s a s' hs h => ⟨(rj_reloadValue sp v s a s' hs h).1, trivial⟩) l
+/-- Facts about a fresh temporary `t` that every later step keeps. -/
+def TmpR (G0 : Nat → Prop) (V0 : Array Variable) (w t : Nat) (V : Array Variable) : Prop :=
+  Gt G0 V0.size t ∧ Copy V0 V w t
 
-theorem rj_spillInstruction (sp : IndexSet) (maxAge : Nat) (x : XInstruction)
-    (hx : XB f G0 x) (hop : ∀ o args r, x = .op o args r → twoAddress o = true → G0 r)
+theorem tmpR_mono {w t : Nat} :
+    ∀ V V', VExt V V' → TmpR G0 V0 w t V → TmpR G0 V0 w t V' := fun _ _ hV h => ⟨h.1, h.2.mono hV⟩
+
+theorem RJ.tmp {α : Type} {m : SpillM α} {P : α → Prop} (h : RJ f T G0 V0 sp m P) (w t : Nat) :
+    RS f T G0 V0 sp (fun s => TmpR G0 V0 w t s.variables) m
+      (fun _ s => TmpR G0 V0 w t s.variables) := h.keep _ tmpR_mono
+
+theorem rs_spillInstruction (maxAge : Nat) (x : XInstruction)
+    (hx : XB f G0 (TK T V0) x) (hop : ∀ o args r, x = .op o args r → twoAddress o = true →
+      G0 r ∧ r < V0.size)
     (hsp : ∀ m, sp.contains (machineIndex m) = false) :
-    RJ f G0 N (spillInstruction sp maxAge x) (fun _ => True) := by
+    RJ f T G0 V0 sp (spillInstruction sp maxAge x) (fun _ => True) := by
   have nb : ∀ y : XInstruction, (∀ ef a r, y ≠ .builtin ef a r) →
-      RJ f G0 N (emitSpill y) (fun _ => True) := fun y hy => rj_emit_nb hy
+      RJ f T G0 V0 sp (emitSpill y) (fun _ => True) := fun y hy => rj_emit_nb hy
+  have nb' : ∀ (y : XInstruction) (w t : Nat), (∀ ef a r, y ≠ .builtin ef a r) →
+      RS f T G0 V0 sp (fun s => TmpR G0 V0 w t s.variables) (emitSpill y)
+        (fun _ s => TmpR G0 V0 w t s.variables) := fun y w t hy => (nb y hy).tmp w t
   unfold spillInstruction
   refine RJ.seq (rj_trim _ _) ?_
   cases x with
@@ -1391,9 +1793,11 @@ theorem rj_spillInstruction (sp : IndexSet) (maxAge : Nat) (x : XInstruction)
       split
       · rename_i hc
         have hca : sp.contains a = true := by simp_all
-        exact RJ.bind (rj_reloadValue sp a) fun t ht =>
-          RJ.seq (nb _ (by intro _ _ _ h; cases h)) (RJ.seq (rj_killValue d)
-            (rj_rememberValue (ht.2 hca)))
+        refine RS.bind (rs_reloadValue a) fun t => ?_
+        refine RS.bind ((nb' _ a t (by intro _ _ _ h; cases h)).weaken
+          (fun _ h => h.2 hca) (fun _ _ h => h)) fun _ => ?_
+        refine RS.bind ((rj_killValue d).tmp a t) fun _ => ?_
+        exact (rs_rememberCopy (v := d)).toTrue
       · exact RJ.seq (nb _ (by intro _ _ _ h; cases h)) (rj_killValue d)
   | reload _ _ => exact rj_throw _ _
   | spill _ _ => exact rj_throw _ _
@@ -1403,42 +1807,47 @@ theorem rj_spillInstruction (sp : IndexSet) (maxAge : Nat) (x : XInstruction)
       simp only
       split
       · rename_i first rest htwo
-        have hr : Gt G0 N r := .inl (hop o _ r rfl (by simp_all))
+        have hr := hop o _ r rfl (by simp_all)
         split
-        · exact RJ.bind (rj_reloads sp rest) fun _ _ =>
+        · exact RJ.bind (rj_reloads rest) fun _ _ =>
             RJ.seq (nb _ (by intro _ _ _ h; cases h)) (rj_killValue r)
-        · exact RJ.bind (rj_spillTemporary r) fun t ht =>
-            RJ.bind (rj_reloads sp rest) fun _ _ =>
-            RJ.seq (nb _ (by intro _ _ _ h; cases h)) (RJ.seq
-              (nb _ (by intro _ _ _ h; cases h))
-              (RJ.seq (nb _ (by intro _ _ _ h; cases h))
-              (RJ.seq (rj_killValue r) (rj_rememberValue ht))))
-        · exact RJ.seq (rj_killValue r) (RJ.seq (rj_rememberValue hr)
+        · rename_i hrs _
+          refine RS.bind (rs_spillTemporary hrs) fun t => ?_
+          refine RS.bind ((rj_reloads rest).tmp r t) fun _ => ?_
+          refine RS.bind (nb' _ r t (by intro _ _ _ h; cases h)) fun _ => ?_
+          refine RS.bind (nb' _ r t (by intro _ _ _ h; cases h)) fun _ => ?_
+          refine RS.bind (nb' _ r t (by intro _ _ _ h; cases h)) fun _ => ?_
+          refine RS.bind ((rj_killValue r).tmp r t) fun _ => ?_
+          exact (rs_rememberCopy (v := r)).toTrue
+        · exact RJ.seq (rj_killValue r) (RJ.seq (rj_rememberValue (.inl hr.1) hr.2)
             (RJ.seq (nb _ (by intro _ _ _ h; cases h))
-              (RJ.bind (rj_reloads sp rest) fun _ _ =>
+              (RJ.bind (rj_reloads rest) fun _ _ =>
                 RJ.seq (nb _ (by intro _ _ _ h; cases h)) (rj_killValue r))))
-        · exact RJ.bind (rj_spillTemporary r) fun t ht =>
-            RJ.seq (rj_rememberValue ht) (RJ.seq (nb _ (by intro _ _ _ h; cases h))
-              (RJ.bind (rj_reloads sp rest) fun _ _ =>
-                RJ.seq (nb _ (by intro _ _ _ h; cases h))
-                (RJ.seq (nb _ (by intro _ _ _ h; cases h))
-                (RJ.seq (rj_killValue r) (RJ.seq (rj_killValue t)
-                  (rj_rememberValue ht))))))
-      · exact RJ.bind (rj_reloads sp _) fun _ _ =>
-          RJ.bind (rj_saveValue sp r) fun p hp =>
-            RJ.seq (nb _ (by intro _ _ _ h; cases h)) (rj_forM_emit _ hp.2)
+        · rename_i hrs _
+          refine RS.bind (rs_spillTemporary hrs) fun t => ?_
+          refine RS.bind (rs_rememberCopy (v := first)) fun _ => ?_
+          refine RS.bind (nb' _ r t (by intro _ _ _ h; cases h)) fun _ => ?_
+          refine RS.bind ((rj_reloads rest).tmp r t) fun _ => ?_
+          refine RS.bind (nb' _ r t (by intro _ _ _ h; cases h)) fun _ => ?_
+          refine RS.bind (nb' _ r t (by intro _ _ _ h; cases h)) fun _ => ?_
+          refine RS.bind ((rj_killValue r).tmp r t) fun _ => ?_
+          refine RS.bind ((rj_killValue t).tmp r t) fun _ => ?_
+          exact (rs_rememberCopy (v := r)).toTrue
+      · exact RJ.bind (rj_reloads _) fun _ _ =>
+          RJ.bind ((rs_saveValue r).weaken (fun _ h => h) (fun p _ hp => hp.2)) fun p hp =>
+            RJ.seq (nb _ (by intro _ _ _ h; cases h)) (rj_forM_emit _ hp)
   | load ch ad args d =>
-      exact RJ.bind (rj_reloads sp args) fun _ _ =>
-        RJ.bind (rj_saveValue sp d) fun p hp =>
-          RJ.seq (nb _ (by intro _ _ _ h; cases h)) (rj_forM_emit _ hp.2)
+      exact RJ.bind (rj_reloads args) fun _ _ =>
+        RJ.bind ((rs_saveValue d).weaken (fun _ h => h) (fun p _ hp => hp.2)) fun p hp =>
+          RJ.seq (nb _ (by intro _ _ _ h; cases h)) (rj_forM_emit _ hp)
   | store ch ad args src =>
-      exact RJ.bind (rj_reloads sp args) fun _ _ =>
-        RJ.bind (rj_reloadValue sp src) fun _ _ => nb _ (by intro _ _ _ h; cases h)
+      exact RJ.bind (rj_reloads args) fun _ _ =>
+        RJ.bind (rs_reloadValue src).toTrue fun _ _ => nb _ (by intro _ _ _ h; cases h)
   | call sg t args res =>
       cases t with
       | inl v =>
           simp only [map_eq_pure_bind, bind_assoc, pure_bind]
-          exact RJ.bind (rj_reloadValue sp v) fun _ _ =>
+          exact RJ.bind (rs_reloadValue v).toTrue fun _ _ =>
             RJ.seq (nb _ (by intro _ _ _ h; cases h)) rj_clear
       | inr sym =>
           simp only [pure_bind]
@@ -1447,67 +1856,100 @@ theorem rj_spillInstruction (sp : IndexSet) (maxAge : Nat) (x : XInstruction)
       cases t with
       | inl v =>
           simp only [map_eq_pure_bind, bind_assoc, pure_bind]
-          exact RJ.bind (rj_reloadValue sp v) fun _ _ =>
+          exact RJ.bind (rs_reloadValue v).toTrue fun _ _ =>
             RJ.seq (nb _ (by intro _ _ _ h; cases h)) rj_clear
       | inr sym =>
           simp only [pure_bind]
           exact RJ.seq (nb _ (by intro _ _ _ h; cases h)) rj_clear
   | builtin ef args res =>
-      have gen : RJ f G0 N (do
+      have gen : RJ f T G0 V0 sp (do
           let arguments ← args.mapM (reloadBuiltin sp)
           let (result, after) ← saveBuiltin sp res
           emitSpill (.builtin ef arguments result)
           after.forM emitSpill
           if let .EF_inline_asm .. := ef then
             modify fun state => { state with equations := [] }) (fun _ => True) := by
-        refine RJ.bind (rj_mapM (rj_reloadBuiltin sp) args) fun as has => ?_
-        refine RJ.bind (rj_saveBuiltin sp res) fun p hp => ?_
-        refine RJ.seq (rj_emitSpill ?_) (RJ.seq (rj_forM_emit _ hp.2) ?_)
-        · intro ef' a r he
+        refine RS.bind (rs_mapM_reloadBuiltin args) fun as => ?_
+        refine RS.bind (RS.keepWith (rs_saveBuiltin res) _ fun _ _ hV h =>
+          argsMatch_lf_mono hV h) fun p => ?_
+        obtain ⟨result, after⟩ := p
+        intro s b s' hs hpre hr
+        obtain ⟨⟨hres, hnb⟩, hargs⟩ := hpre
+        have hxb : XB f (Gt G0 V0.size) (TK T s.variables) (.builtin ef as result) := by
+          intro ef' a r he
           cases he
-          exact builtinOK_spill (hx _ _ _ rfl) has hp.1 hsp
-        · split
-          · exact rj_clear
-          · exact rj_pure trivial
+          exact builtinOK_spill (hx _ _ _ rfl) hs.ext0 hargs hres hsp
+        refine (RS.bind (Q := fun _ _ => True) rs_emitSpill fun _ =>
+          RS.bind (Q := fun _ _ => True) (rj_forM_emit after hnb) fun _ => ?_) s b s' hs hxb hr
+        split
+        · exact rj_clear
+        · exact rj_pure trivial
+      have ann : RJ f T G0 V0 sp (do
+          let (result, after) ← saveBuiltin sp res
+          emitSpill (.builtin ef args result)
+          after.forM emitSpill) (fun _ => True) := by
+        refine RS.bind (rs_saveBuiltin res) fun p => ?_
+        obtain ⟨result, after⟩ := p
+        intro s b s' hs hpre hr
+        obtain ⟨hres, hnb⟩ := hpre
+        have hxb : XB f (Gt G0 V0.size) (TK T s.variables) (.builtin ef args result) := by
+          intro ef' a r he
+          cases he
+          exact builtinOK_spill_res (hx _ _ _ rfl) hs.ext0 hres hsp
+        exact (RS.bind (Q := fun _ _ => True) rs_emitSpill fun _ => rj_forM_emit after hnb)
+          s b s' hs hxb hr
       cases ef
       all_goals first
-        | exact rj_emitSpill (hx.mono fun v hv => .inl hv)
+        | exact ann
         | exact gen
   | branch _ => exact nb _ (by intro _ _ _ h; cases h)
   | cond c args _ _ =>
-      exact RJ.bind (rj_reloads sp args) fun _ _ => nb _ (by intro _ _ _ h; cases h)
+      exact RJ.bind (rj_reloads args) fun _ _ => nb _ (by intro _ _ _ h; cases h)
   | jumptable a _ =>
-      exact RJ.bind (rj_reloadValue sp a) fun _ _ => nb _ (by intro _ _ _ h; cases h)
+      exact RJ.bind (rs_reloadValue a).toTrue fun _ _ => nb _ (by intro _ _ _ h; cases h)
   | ret _ => exact RJ.seq (nb _ (by intro _ _ _ h; cases h)) rj_clear
 
-theorem rj_forM_spill (sp : IndexSet) (maxAge : Nat)
-    (hsp : ∀ m, sp.contains (machineIndex m) = false) :
-    ∀ l : List XInstruction, (∀ x ∈ l, XB f G0 x ∧
-      ∀ o args r, x = .op o args r → twoAddress o = true → G0 r) →
-      RJ f G0 N (l.forM (spillInstruction sp maxAge)) (fun _ => True)
+theorem rj_forM_spill (maxAge : Nat) (hsp : ∀ m, sp.contains (machineIndex m) = false) :
+    ∀ l : List XInstruction, (∀ x ∈ l, XB f G0 (TK T V0) x ∧
+      ∀ o args r, x = .op o args r → twoAddress o = true → G0 r ∧ r < V0.size) →
+      RJ f T G0 V0 sp (l.forM (spillInstruction sp maxAge)) (fun _ => True)
   | [], _ => by unfold List.forM; exact rj_pure trivial
   | x :: l, h => by
       unfold List.forM
-      exact RJ.seq (rj_spillInstruction sp maxAge x (h x List.mem_cons_self).1
+      exact RJ.seq (rs_spillInstruction maxAge x (h x List.mem_cons_self).1
           (h x List.mem_cons_self).2 hsp)
-        (rj_forM_spill sp maxAge hsp l (fun y hy => h y (List.mem_cons_of_mem _ hy)))
+        (rj_forM_spill maxAge hsp l (fun y hy => h y (List.mem_cons_of_mem _ hy)))
 
 end
 
-/-- Spill-round inputs: builtins satisfy `XB f G0`, two-address results satisfy `G0`. -/
-def SpillIn (f : RTL.function) (G0 : Nat → Prop) (x : XInstruction) : Prop :=
-  XB f G0 x ∧ ∀ o args r, x = .op o args r → twoAddress o = true → G0 r
+/-- Spill-round inputs: builtins satisfy `XB f G0 (TK T V0)`, two-address results satisfy `G0`
+and are variables of `V0`. -/
+def SpillIn (f : RTL.function) (T : RTLtyping.regenv) (G0 : Nat → Prop) (V0 : Array Variable)
+    (x : XInstruction) : Prop :=
+  XB f G0 (TK T V0) x ∧ ∀ o args r, x = .op o args r → twoAddress o = true → G0 r ∧ r < V0.size
 
-theorem spillTraversal_xb (f : RTL.function) (G0 : Nat → Prop) (N : Nat) (original : XFunction)
-    (sp : IndexSet) (maxAge : Nat) (hsp : ∀ m, sp.contains (machineIndex m) = false)
-    (ho : ∀ b ∈ original.blocks, ∀ x ∈ b.instructions, SpillIn f G0 x)
+/-- The invariant facts that survive a change of equations and code. -/
+structure SJ0 (G0 : Nat → Prop) (V0 : Array Variable) (sp : IndexSet) (V : Array Variable) : Prop where
+  ext0 : VExt V0 V
+  size : V0.size ≤ V.size
+  temps : ∀ (i : Nat) x, V0.size ≤ i → V[i]? = some x → x.fixed = none
+  nofix : ∀ (v : Nat) x m, sp.contains v = true → V[v]? = some x → x.fixed ≠ some (.R m)
+
+theorem spillTraversal_xb (f : RTL.function) (T : RTLtyping.regenv) (G0 : Nat → Prop)
+    (original : XFunction) (sp : IndexSet) (maxAge : Nat)
+    (hsp : ∀ m, sp.contains (machineIndex m) = false)
+    (ho : ∀ b ∈ original.blocks, ∀ x ∈ b.instructions, SpillIn f T G0 original.variables x)
     (pending : List (Nat × List Equation)) (visited : IndexSet) (blocks : Array XBlock)
     (state : SpillState) (r)
-    (hp : ∀ p ∈ pending, ∀ e ∈ p.2, Gt G0 N e.temporary)
-    (hb : ∀ b ∈ blocks, ∀ x ∈ b.instructions, XB f (Gt G0 N) x)
-    (hs : N ≤ state.variables.size) :
+    (hp : ∀ p ∈ pending, ∀ e ∈ p.2, Gt G0 original.variables.size e.temporary ∧
+      e.temporary < state.variables.size)
+    (hb : ∀ b ∈ blocks, ∀ x ∈ b.instructions,
+      XB f (Gt G0 original.variables.size) (TK T state.variables) x)
+    (hs : SJ0 G0 original.variables sp state.variables) :
     spillTraversal original sp maxAge pending visited blocks state = .ok r →
-      (∀ b ∈ r.1, ∀ x ∈ b.instructions, XB f (Gt G0 N) x) ∧ N ≤ r.2.1.variables.size := by
+      (∀ b ∈ r.1, ∀ x ∈ b.instructions,
+        XB f (Gt G0 original.variables.size) (TK T r.2.1.variables) x) ∧
+      SJ0 G0 original.variables sp r.2.1.variables := by
   fun_induction spillTraversal original sp maxAge pending visited blocks state generalizing r
   case case1 => intro h; cases h; exact ⟨hb, hs⟩
   case case2 ih => exact ih r (fun p h => hp p (List.mem_cons_of_mem _ h)) hb hs
@@ -1519,31 +1961,40 @@ theorem spillTraversal_xb (f : RTL.function) (G0 : Nat → Prop) (N : Nat) (orig
     · cases h
     rename_i q hq
     obtain ⟨_, st'⟩ := q
-    have hsj : SJ f G0 N st := ⟨hs, hp (index, eqs) List.mem_cons_self, by simp [st]⟩
-    have h' := rj_forM_spill sp maxAge hsp block.instructions
-      (ho block (Array.mem_of_getElem? hblock)) st () st' hsj hq
-    refine ih st' r ?_ ?_ h'.1.size (by simpa using h)
+    have hsj : SJ f T G0 original.variables sp st :=
+      ⟨hs.ext0, hs.size, hs.temps, hs.nofix, hp (index, eqs) List.mem_cons_self, by simp [st]⟩
+    have h' := rj_forM_spill maxAge hsp block.instructions
+      (ho block (Array.mem_of_getElem? hblock)) st () st' hsj trivial hq
+    obtain ⟨hj, hV, -⟩ := h'
+    refine ih st' r ?_ ?_ ⟨hj.ext0, hj.size, hj.temps, hj.nofix⟩ (by simpa using h)
     · intro p hpm
       simp only [List.mem_append, List.mem_filterMap] at hpm
       rcases hpm with ⟨succ, _, hsucc⟩ | hpm
       · split at hsucc
         · split at hsucc
-          · cases hsucc; exact h'.1.eqs
+          · cases hsucc; exact hj.eqs
           · cases hsucc
         · cases hsucc
-      · exact hp p (List.mem_cons_of_mem _ hpm)
+      · intro e he
+        obtain ⟨h1, h2⟩ := hp p (List.mem_cons_of_mem _ hpm) e he
+        have : (st.variables[e.temporary]?).isSome := by simp [st, h2]
+        obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp this
+        exact ⟨h1, (Array.getElem?_eq_some_iff.mp (hV _ _ hy)).1⟩
     · intro b hbm
       rw [Array.set!_eq_setIfInBounds] at hbm
       rcases Array.mem_or_eq_of_mem_setIfInBounds hbm with hbm | rfl
-      · exact hb b hbm
-      · exact h'.1.code
+      · exact fun x hx => (hb b hbm x hx).mono (fun _ h => h) (TK.mono hV)
+      · exact hj.code
 
-theorem insertSpills_xb (f : RTL.function) (G0 : Nat → Prop) (original : XFunction)
-    (sp : IndexSet) (round : Nat) {X : XFunction} {n : Nat}
+theorem insertSpills_xb (f : RTL.function) (T : RTLtyping.regenv) (G0 : Nat → Prop)
+    (original : XFunction) (sp : IndexSet) (round : Nat) {X : XFunction} {n : Nat}
     (h : insertSpills original sp round = .ok (X, n))
     (hsp : ∀ m, sp.contains (machineIndex m) = false)
-    (ho : ∀ b ∈ original.blocks.toList, ∀ x ∈ b.instructions, SpillIn f G0 x) :
-    ∀ b ∈ X.blocks.toList, ∀ x ∈ b.instructions, XB f (Gt G0 original.variables.size) x := by
+    (hspR : ∀ (v : Nat) x m, sp.contains v = true → original.variables[v]? = some x →
+      x.fixed ≠ some (.R m))
+    (ho : ∀ b ∈ original.blocks.toList, ∀ x ∈ b.instructions, SpillIn f T G0 original.variables x) :
+    ∀ b ∈ X.blocks.toList, ∀ x ∈ b.instructions,
+      XB f (Gt G0 original.variables.size) (TK T X.variables) x := by
   unfold insertSpills at h
   simp only [bind, Except.bind] at h
   split at h
@@ -1552,52 +2003,73 @@ theorem insertSpills_xb (f : RTL.function) (G0 : Nat → Prop) (original : XFunc
   obtain ⟨blocks, state, _⟩ := p
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨rfl, _⟩ := h
-  have ho' : ∀ b ∈ original.blocks, ∀ x ∈ b.instructions, SpillIn f G0 x :=
+  have ho' : ∀ b ∈ original.blocks, ∀ x ∈ b.instructions, SpillIn f T G0 original.variables x :=
     fun b hb => ho b (Array.mem_toList_iff.mpr hb)
-  have := spillTraversal_xb f G0 original.variables.size original sp _ hsp ho' _ {}
+  have := spillTraversal_xb f T G0 original sp _ hsp ho' _ {}
     original.blocks _ _
     (fun p hp => by
       simp only [List.mem_map] at hp
       obtain ⟨_, _, rfl⟩ := hp
       intro e he; cases he)
-    (fun b hb x hx => (ho' b hb x hx).1.mono fun v hv => .inl hv) (Nat.le_refl _) hp
+    (fun b hb x hx => (ho' b hb x hx).1.mono (fun v hv => .inl hv) fun _ _ _ h => h)
+    ⟨VExt.refl _, Nat.le_refl _, fun i x hi hx => by
+      have := (Array.getElem?_eq_some_iff.mp hx).1; simp at this; omega, hspR⟩ hp
   exact fun b hb => this.1 b (Array.mem_toList_iff.mp hb)
 
 /-! ## Allocation rounds -/
 
-/-- Machine registers' variables are never spilled: each round spills only stack-coloured
-variables, and a machine register's variable is coloured with its register. -/
+/-- No spilled variable is fixed to a machine register. -/
+def SpR (original : XFunction) (sp : IndexSet) : Prop :=
+  ∀ (v : Nat) x m, sp.contains v = true → original.variables[v]? = some x → x.fixed ≠ some (.R m)
+
+theorem SpR.machine {original : XFunction} {sp : IndexSet}
+    (hfix0 : ∀ m, (variableInfo original (machineIndex m)).fixed = some (.R m))
+    (h : SpR original sp) : ∀ m, sp.contains (machineIndex m) = false := by
+  intro m
+  cases hc : sp.contains (machineIndex m)
+  · rfl
+  exfalso
+  have hf := hfix0 m
+  unfold variableInfo at hf
+  cases hx : original.variables[machineIndex m]? with
+  | none => rw [hx] at hf; cases hf
+  | some x => rw [hx] at hf; exact h _ x m hc hx hf
+
+/-- Variables fixed to machine registers are never spilled: each round spills only
+stack-coloured variables, and such a variable is coloured with its register. -/
 theorem allocationRounds_final (cfg : Config.CompilerConfig) (ctx : AllocationContext)
     (original : XFunction) (dead : Nat)
     (hfix : ∀ X, (X = original ∨ ∃ sp rd n, insertSpills original sp rd = .ok (X, n)) →
       ∀ m, (variableInfo X (machineIndex m)).fixed = some (.R m)) :
-    ∀ round spilled {tf stats}, (∀ m, spilled.contains (machineIndex m) = false) →
+    ∀ round spilled {tf stats}, SpR original spilled →
       allocationRounds cfg ctx original dead round spilled = .ok (tf, stats) →
       ∃ X L col needed r, (X = original ∨ ∃ sp rd n, insertSpills original sp rd = .ok (X, n) ∧
-          ∀ m, sp.contains (machineIndex m) = false) ∧
+          SpR original sp) ∧
         findColoring cfg ctx X L = .ok col ∧ neededSpills X col = .ok needed ∧
         needed.isEmpty = true ∧ emitLTL X col = .ok (tf, r)
   | round, spilled, tf, stats, hsp, h => by
       have step : ∀ X, (X = original ∨ ∃ sp rd n, insertSpills original sp rd = .ok (X, n) ∧
-            ∀ m, sp.contains (machineIndex m) = false) → ∀ L col needed,
+            SpR original sp) → ∀ L col needed,
           findColoring cfg ctx X L = .ok col → neededSpills X col = .ok needed →
-          ∀ m, needed.contains (machineIndex m) = false := by
-        intro X hX L col needed hcol hn m
-        cases hc : needed.contains (machineIndex m)
-        · rfl
-        · have hst := Provenance.neededSpills_stack X col needed hn (machineIndex m)
-            (LivenessSound.contains_iff.mp hc)
-          obtain ⟨sl, pos, ty, hS⟩ := hst
-          have hX' : X = original ∨ ∃ sp rd n, insertSpills original sp rd = .ok (X, n) := by
-            rcases hX with hX | ⟨sp, rd, n, h1, _⟩
-            · exact .inl hX
-            · exact .inr ⟨sp, rd, n, h1⟩
-          have := findColoring_fixed cfg ctx X L col hcol _ _ (hfix X hX' m)
-          rw [this] at hS; cases hS
-      have hunion : ∀ needed : IndexSet, (∀ m, needed.contains (machineIndex m) = false) →
-          ∀ m, (setUnion spilled needed).contains (machineIndex m) = false := by
-        intro needed hn m
-        rw [contains_setUnion, hsp m, hn m]; rfl
+          SpR original needed := by
+        intro X hX L col needed hcol hn v x m hc hx hfx
+        obtain ⟨sl, pos, ty, hS⟩ := Provenance.neededSpills_stack X col needed hn v
+          (LivenessSound.contains_iff.mp hc)
+        have hvx : variableInfo X v = x := by
+          unfold variableInfo
+          rcases hX with rfl | ⟨sp, rd, n, h1, _⟩
+          · rw [hx]; rfl
+          · have hv : v < original.variables.size := (Array.getElem?_eq_some_iff.mp hx).1
+            rw [(XTLFixed.insertSpills_ext h1).2.1 v hv, hx]; rfl
+        have := findColoring_fixed cfg ctx X L col hcol v _ (by rw [hvx]; exact hfx)
+        rw [this] at hS; cases hS
+      have hunion : ∀ needed : IndexSet, SpR original needed →
+          SpR original (setUnion spilled needed) := by
+        intro needed hn v x m hc
+        rw [contains_setUnion] at hc
+        cases h1 : spilled.contains v
+        · rw [h1, Bool.false_or] at hc; exact hn v x m hc
+        · exact hsp v x m h1
       unfold allocationRounds at h
       by_cases hr : (round == 0) = true
       · simp only [hr, ↓reduceIte, pure_bind] at h
@@ -1769,38 +2241,6 @@ theorem emitInstruction_no_builtin (col : Coloring) (x : XInstruction) (n : Nat)
 section
 variable {α β : Type}
 
-theorem ArgMatch.leaves_left {P : α → β → Prop} {Q : α → Prop} {a : builtin_arg α}
-    {b : builtin_arg β} (h : ArgMatch P a b) (hq : ∀ x ∈ params_of_builtin_arg a, Q x) :
-    ArgMatch (fun x y => Q x ∧ P x y) a b := by
-  induction h with
-  | BA h => exact .BA ⟨hq _ (by simp [params_of_builtin_arg]), h⟩
-  | BA_splitlong _ _ ih1 ih2 =>
-      exact .BA_splitlong (ih1 fun y hy => hq y (by simp [params_of_builtin_arg, hy]))
-        (ih2 fun y hy => hq y (by simp [params_of_builtin_arg, hy]))
-  | BA_addptr _ _ ih1 ih2 =>
-      exact .BA_addptr (ih1 fun y hy => hq y (by simp [params_of_builtin_arg, hy]))
-        (ih2 fun y hy => hq y (by simp [params_of_builtin_arg, hy]))
-  | _ => constructor
-
-theorem ArgsMatch.leaves_left {P : α → β → Prop} {Q : α → Prop} {a : List (builtin_arg α)}
-    {b : List (builtin_arg β)} (h : ArgsMatch P a b) (hq : ∀ x ∈ params_of_builtin_args a, Q x) :
-    ArgsMatch (fun x y => Q x ∧ P x y) a b := by
-  induction h with
-  | nil => exact .nil
-  | cons h _ ih =>
-      simp only [params_of_builtin_args, List.foldr_cons, List.mem_append] at hq
-      exact .cons (h.leaves_left fun y hy => hq y (.inl hy)) (ih fun y hy => hq y (.inr hy))
-
-theorem ResMatch.leaves_left {P : α → β → Prop} {Q : α → Prop} {a : builtin_res α}
-    {b : builtin_res β} (h : ResMatch P a b) (hq : ∀ x ∈ params_of_builtin_res a, Q x) :
-    ResMatch (fun x y => Q x ∧ P x y) a b := by
-  induction h with
-  | BR h => exact .BR ⟨hq _ (by simp [params_of_builtin_res]), h⟩
-  | BR_none => exact .BR_none
-  | BR_splitlong _ _ ih1 ih2 =>
-      exact .BR_splitlong (ih1 fun y hy => hq y (by simp [params_of_builtin_res, hy]))
-        (ih2 fun y hy => hq y (by simp [params_of_builtin_res, hy]))
-
 end
 
 def isAnnotOrDebug : external_function → Bool
@@ -1821,7 +2261,8 @@ def ArgLeaf (env : RTLtyping.regenv) (ef : external_function) (r : Registers.reg
     Prop :=
   l ≠ .R FP0 ∧ (∀ sl ofs ty, l = .S sl ofs ty → sl = .Local) ∧
     (isAnnotOrDebug ef = false → ∃ m, l = .R m) ∧
-    ∀ m, l = .R m → subtype (env r) (mreg_type m) = true
+    (∀ m, l = .R m → subtype (env r) (mreg_type m) = true) ∧
+    ∀ m, l = .R m → machineClass m = registerClass (env r) ∨ some m ∈ (builtinConstraints ef).1
 
 /-- (E2) What a result register `m` of an emitted builtin, standing for `r`, satisfies. -/
 def ResLeaf (env : RTLtyping.regenv) (r : Registers.reg) (m : mreg) : Prop :=
@@ -1836,22 +2277,64 @@ def PinnedRegs (rs : List mreg) (cs : List (Option mreg)) : Prop :=
 
 /-- (E1–E3) An emitted builtin `Lbuiltin ef args res` comes from an RTL builtin of `f` with the
 same shapes (for `EF_debug`, a sublist of its arguments), with the E2 leaf facts, and holds the
-pinned registers of `builtinConstraints ef` at the pinned positions. -/
+pinned registers of `builtinConstraints ef` at the pinned positions. A single-register result
+has its RTL register's class unless it is pinned. -/
 def EmittedBuiltinOK (f : RTL.function) (env : RTLtyping.regenv) (ef : external_function)
     (args : List (builtin_arg loc)) (res : builtin_res mreg) : Prop :=
   ∃ rargs rres s pc, PTree.get pc f.fn_code = some (.Ibuiltin ef rargs rres s) ∧
     (∃ rargs', rargs'.Sublist rargs ∧ (isDebug ef = false → rargs' = rargs) ∧
       ArgsMatch (ArgLeaf env ef) rargs' args) ∧
     ResMatch (ResLeaf env) rres res ∧
+    (∀ r m, rres = .BR r → res = .BR m →
+      machineClass m = registerClass (env r) ∨ some m ∈ (builtinConstraints ef).2) ∧
     PinnedLocs (params_of_builtin_args args) (builtinConstraints ef).1 ∧
     PinnedRegs (params_of_builtin_res res) (builtinConstraints ef).2
 
-theorem emitInstruction_builtinOK (f : RTL.function) (env : RTLtyping.regenv) (X : XFunction)
-    (col : Coloring)
+theorem ResMatch.br_right {α β : Type} {P : α → β → Prop} {a : builtin_res α} {y : β}
+    (h : ResMatch P a (.BR y)) : ∃ x, a = .BR x ∧ P x y := by
+  generalize hb : (builtin_res.BR y : builtin_res β) = b at h
+  cases h with
+  | BR hp => cases hb; exact ⟨_, rfl, hp⟩
+  | BR_none => cases hb
+  | BR_splitlong => cases hb
+
+/-- A leaf the colouring puts in a register has its class, unless it is a pinned register. -/
+theorem tyLeaf_class (cfg : Config.CompilerConfig) (ctx : AllocationContext) (X : XFunction)
+    (Lv : Liveness) (col : Coloring) (hcol : findColoring cfg ctx X Lv = .ok col)
+    (hpin : ∀ m, col.locations[machineIndex m]? = some (.R m))
+    {cs : List (Option mreg)} {t : typ} {v : Nat} {m : mreg}
+    (h : TyLeaf X.variables cs t v) (hl : col.locations[v]? = some (.R m)) :
+    machineClass m = registerClass t ∨ some m ∈ cs := by
+  rcases h with ⟨m', hm', rfl⟩ | ⟨x, hx, hc⟩
+  · rw [hpin m'] at hl; cases hl; exact .inr hm'
+  · left
+    have hvx : variableInfo X v = x := by unfold variableInfo; rw [hx]; rfl
+    rw [← hc]
+    unfold spillClass
+    split
+    · rename_i m' hm'
+      have h2 := findColoring_fixed cfg ctx X Lv col hcol v (.R m') (by rw [hvx]; exact hm')
+      rw [hl] at h2; cases h2; rfl
+    · rename_i hnot
+      cases hf : x.fixed with
+      | none =>
+          have := LTLReady.findColoring_classRespecting cfg ctx X Lv col hcol v m
+            (Array.getElem?_eq_some_iff.mp hx).1 (by rw [hvx]; exact hf)
+            (by unfold ColoringSound.locOf; rw [hl]; rfl)
+          rw [hvx] at this; exact this
+      | some l =>
+          have h2 := findColoring_fixed cfg ctx X Lv col hcol v l (by rw [hvx]; exact hf)
+          rw [hl] at h2; cases h2
+          exact absurd hf (hnot m)
+
+theorem emitInstruction_builtinOK (cfg : Config.CompilerConfig) (ctx : AllocationContext)
+    (f : RTL.function) (env : RTLtyping.regenv) (X : XFunction) (Lv : Liveness)
+    (col : Coloring) (hcolor : findColoring cfg ctx X Lv = .ok col)
     (hloc : ∀ v sl o t, col.locations[v]? = some (.S sl o t) →
       Provenance.NotStack (variableInfo X v) → sl = .Local)
     (hpin : ∀ m, col.locations[machineIndex m]? = some (.R m))
-    (x : XInstruction) (hx : XB f (fun v => Provenance.NotStack (variableInfo X v)) x)
+    (x : XInstruction)
+    (hx : XB f (fun v => Provenance.NotStack (variableInfo X v)) (TK env X.variables) x)
     (hreq : ∀ v ∈ requiresRegister x, ∃ m, col.locations[v]? = some (.R m))
     (n : Nat) {code n'} (h : emitInstruction col x n = .ok (code, n')) :
     ∀ i ∈ code, (∀ l ∈ emittedLocations i, l ≠ .R FP0) →
@@ -1864,7 +2347,7 @@ theorem emitInstruction_builtinOK (f : RTL.function) (env : RTLtyping.regenv) (X
     subst hi
     cases he
     simp only [emittedLocations, List.mem_append, List.mem_map] at hF
-    obtain ⟨ra, rr, s, pc, hpc, ⟨ra', hs, hd, hm⟩, hres, hc1, hc2, hG⟩ := hx ef xa xr rfl
+    obtain ⟨ra, rr, s, pc, hpc, ⟨ra', hs, hd, hm⟩, hres, hK, hc1, hc2, hG⟩ := hx ef xa xr rfl
     have hA' := (hA.leaves_left (Q := fun v => Provenance.NotStack (variableInfo X v) ∧
       (isAnnotOrDebug ef = false → ∃ m, col.locations[v]? = some (.R m)))
       fun v hv => ⟨hG v (List.mem_append_left _ hv), fun hn => hreq v (by
@@ -1873,12 +2356,18 @@ theorem emitInstruction_builtinOK (f : RTL.function) (env : RTLtyping.regenv) (X
     have hR' := hR.leaves (Q := fun m => m ≠ FP0) fun m hm e =>
       hF (.R m) (.inr ⟨m, hm, rfl⟩) (by rw [e])
     refine ⟨ra, rr, s, pc, hpc, ⟨ra', hs, hd, (hm.trans hA').imp ?_⟩,
-      (hres.trans hR').imp fun _ m ⟨_, _, _, hne⟩ => ⟨hne, subtype_mreg _ _⟩, ?_, ?_⟩
-    · rintro r l ⟨v, -, ⟨⟨hns, hreg⟩, hcol⟩, hne⟩
-      refine ⟨hne, fun sl o t he => ?_, fun hn => ?_, fun m _ => subtype_mreg _ _⟩
+      (hres.trans hR').imp fun _ m ⟨_, _, _, hne⟩ => ⟨hne, subtype_mreg _ _⟩, ?_, ?_, ?_⟩
+    · rintro r l ⟨v, hk, ⟨⟨hns, hreg⟩, hcol⟩, hne⟩
+      refine ⟨hne, fun sl o t he => ?_, fun hn => ?_, fun m _ => subtype_mreg _ _,
+        fun m he => ?_⟩
       · subst he; exact hloc v sl o t hcol hns
       · obtain ⟨m, hm⟩ := hreg hn
         rw [hm] at hcol; cases hcol; exact ⟨m, rfl⟩
+      · subst he; exact tyLeaf_class cfg ctx X Lv col hcolor hpin hk hcol
+    · intro r m hr hm
+      subst hr hm
+      obtain ⟨v, rfl, hcol⟩ := ResMatch.br_right hR
+      exact tyLeaf_class cfg ctx X Lv col hcolor hpin (hK r v rfl rfl) hcol
     · intro i l m hl hc
       obtain ⟨v, hv, hcol⟩ := hA.params.get i l hl
       rw [hc1 i v m hv hc, hpin m] at hcol
@@ -1931,11 +2420,12 @@ theorem notStack_ext {V V' : Array Variable} (hV : XTLFixed.Ext V V') {v : Nat}
         rw [this] at he; cases he
 
 /-- **Builtins of the allocated function** (completeness plan E1–E3): every `Lbuiltin` that a
-successful `allocate` emits satisfies `EmittedBuiltinOK` relative to the RTL source, for any
+successful `allocate` emits satisfies `EmittedBuiltinOK` relative to the RTL source and its
 register typing `env`. -/
 theorem allocate_builtins (cfg : Config.CompilerConfig) (ctx : AllocationContext)
     (f : RTL.function) {tf : LTL.function} {stats : AllocationStats}
-    (h : allocate cfg ctx f = .ok (tf, stats)) (env : RTLtyping.regenv) :
+    (h : allocate cfg ctx f = .ok (tf, stats)) (env : RTLtyping.regenv)
+    (henv : RTLtyping.type_function cfg f = .OK env) :
     ∀ pc (L : List LTL.instruction), PTree.get pc tf.fn_code = some L →
       ∀ ef args res, LTL.instruction.Lbuiltin ef args res ∈ L →
         EmittedBuiltinOK f env ef args res := by
@@ -1951,6 +2441,8 @@ theorem allocate_builtins (cfg : Config.CompilerConfig) (ctx : AllocationContext
     obtain ⟨t, hty, ht⟩ := hty
     simp only [pure, Except.pure, Except.ok.injEq] at ht
     subst ht
+    rw [henv] at hty
+    cases hty
     generalize ho : (eliminateDeadCode X0 lv).1 = original at hr
     have hvars : original.variables = X0.variables := by rw [← ho]; rfl
     have hvi : ∀ v, variableInfo original v = variableInfo X0 v := fun v => by
@@ -1968,31 +2460,35 @@ theorem allocate_builtins (cfg : Config.CompilerConfig) (ctx : AllocationContext
       exact XTLFixed.variableInfo_of_fixedAt (hX'.2 m).2
     -- Builtins of the spill-free original.
     let G0 : Nat → Prop := fun v => Provenance.NotStack (variableInfo original v)
-    have hxb0 : ∀ b ∈ original.blocks.toList, ∀ x ∈ b.instructions, XB f G0 x := by
+    let K0 := TK env original.variables
+    have hxb0 : ∀ b ∈ original.blocks.toList, ∀ x ∈ b.instructions, XB f G0 K0 x := by
       rw [← ho]
-      refine eliminateDeadCode_preserves X0 lv (XB f G0) ?_ ?_
+      refine eliminateDeadCode_preserves X0 lv (XB f G0 K0) ?_ ?_
       · intro x after hx y hy
-        exact eliminateInstruction_xb X0 f G0 x after hx y hy
+        exact eliminateInstruction_xb X0 f G0 K0 x after hx y hy
       · intro b hb' x hx
-        exact (buildXTL_xb cfg f _ hb b hb' x hx).mono fun v hv => by
-          show Provenance.NotStack (variableInfo original v); rw [hvi]; exact hv
+        exact (buildXTL_xb cfg f _ hb b hb' x hx).mono (fun v hv => by
+          show Provenance.NotStack (variableInfo original v); rw [hvi]; exact hv)
+          fun cs r v h => by show TK env original.variables cs r v; rw [hvars]; exact h
     have hready : Provenance.SpillReady original := by
       rw [← ho]
-      have hwt := RTLtyping.type_function_correct cfg f _ hty
-      exact eliminateDeadCode_spillReady X0 lv (Outcome.of_ok (buildXTL_spec cfg f _ hwt) hb).2.2.2
-    have hin : ∀ b ∈ original.blocks.toList, ∀ x ∈ b.instructions, SpillIn f G0 x :=
+      have hwt := RTLtyping.type_function_correct cfg f _ henv
+      exact eliminateDeadCode_spillReady X0 lv (Outcome.of_ok (buildXTL_spec cfg f _ hwt) hb).2.2.2.1
+    have hin : ∀ b ∈ original.blocks.toList, ∀ x ∈ b.instructions,
+        SpillIn f env G0 original.variables x :=
       fun b hb' x hx => ⟨hxb0 b hb' x hx, fun o args r he ht =>
-        ((hready b hb' x hx).2 o args r he ht).2⟩
+        ⟨((hready b hb' x hx).2 o args r he ht).2, ((hready b hb' x hx).2 o args r he ht).1⟩⟩
     -- The final round.
     obtain ⟨X, Lv, col, needed, rr, hX, hcol, hneed, hempty, hem⟩ :=
-      allocationRounds_final cfg ctx original _ hfix 0 ∅ (fun m => rfl) hr
+      allocationRounds_final cfg ctx original _ hfix 0 ∅ (fun _ _ _ h => by cases h) hr
     let GX : Nat → Prop := fun v => Provenance.NotStack (variableInfo X v)
-    have hxb : ∀ b ∈ X.blocks.toList, ∀ x ∈ b.instructions, XB f GX x := by
-      rcases hX with rfl | ⟨sp, rd, n, hs, hsp⟩
+    have hxb : ∀ b ∈ X.blocks.toList, ∀ x ∈ b.instructions, XB f GX (TK env X.variables) x := by
+      rcases hX with rfl | ⟨sp, rd, n, hs, hspR⟩
       · exact hxb0
       · intro b hb' x hx
-        exact (insertSpills_xb f G0 original sp rd hs hsp hin b hb' x hx).mono fun v hv =>
-          notStack_ext (XTLFixed.insertSpills_ext hs) hv
+        exact (insertSpills_xb f env G0 original sp rd hs
+          (hspR.machine (hfix original (.inl rfl))) hspR hin b hb' x hx).mono
+          (fun v hv => notStack_ext (XTLFixed.insertSpills_ext hs) hv) fun _ _ _ h => h
     have hX' : X = original ∨ ∃ sp rd n, insertSpills original sp rd = .ok (X, n) := by
       rcases hX with hX | ⟨sp, rd, n, hs, _⟩
       · exact .inl hX
@@ -2000,11 +2496,12 @@ theorem allocate_builtins (cfg : Config.CompilerConfig) (ctx : AllocationContext
     have hpin : ∀ m, col.locations[machineIndex m]? = some (.R m) := fun m =>
       findColoring_fixed cfg ctx X Lv col hcol _ _ (hfix X hX' m)
     refine EmissionLocations.emitLTL_forall X col
-      (fun x => XB f GX x ∧ ∀ v ∈ requiresRegister x, ∃ m, col.locations[v]? = some (.R m))
+      (fun x => XB f GX (TK env X.variables) x ∧ ∀ v ∈ requiresRegister x, ∃ m, col.locations[v]? = some (.R m))
       (fun i => (∀ l ∈ emittedLocations i, l ≠ .R FP0) →
         ∀ ef a r, i = .Lbuiltin ef a r → EmittedBuiltinOK f env ef a r) ?_ ?_ hem
     · intro x n code n' ⟨hx, hreq⟩ he
-      exact emitInstruction_builtinOK f env X col (findColoring_local cfg ctx X Lv col hcol) hpin
+      exact emitInstruction_builtinOK cfg ctx f env X Lv col hcol
+        (findColoring_local cfg ctx X Lv col hcol) hpin
         x hx hreq n he
     · intro b hb' x hx
       exact ⟨hxb b hb' x hx, neededSpills_register X col needed hneed hempty b hb' x hx⟩
