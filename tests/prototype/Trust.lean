@@ -120,23 +120,33 @@ import CompCert4Lean.Allocator.LocalCompetitors
 import CompCert4Lean.Allocator.WindowCounts
 import CompCert4Lean.Allocator.FixedRanges
 import CompCert4Lean.Allocator.D1Kinds
+import CompCert4Lean.Allocator.D1VarsPrefix
 import CompCert4Lean.Allocator.SegShapes
 import CompCert4Lean.Allocator.D1Simple
 import CompCert4Lean.Allocator.D1Temps
 import CompCert4Lean.Allocator.OArity
 import CompCert4Lean.Allocator.D1Lsc
 import CompCert4Lean.Allocator.D1Op
+import CompCert4Lean.Allocator.D1Glue
+import CompCert4Lean.Allocator.D1Build
+import CompCert4Lean.Allocator.D1All
 import CompCert4Lean.Allocator.D1Call
 import CompCert4Lean.Allocator.OkRegs
 import CompCert4Lean.Allocator.D1Moves
+import CompCert4Lean.Allocator.D1Parmove
 import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
 import CompCert4Lean.Allocator.SpillDefs
 import CompCert4Lean.Allocator.CrossingCount
 import CompCert4Lean.Allocator.DegenerateGlue
+import CompCert4Lean.Allocator.LiveReadersProof
+import CompCert4Lean.Allocator.LiveReadersBuild
+import CompCert4Lean.Allocator.MemberClass
+import CompCert4Lean.Allocator.DegenerateBuild
 import CompCert4Lean.Allocator.MemberOrigin
 import CompCert4Lean.Allocator.SpillChains
 import CompCert4Lean.Allocator.SpillStep
+import CompCert4Lean.Allocator.CrossingRegisters
 import CompCert4Lean.Allocator.BuiltinShapesPipeline
 import CompCert4Lean.Allocator.BuiltinBasesPrincipal
 import CompCert4Lean.Allocator.BuiltinShapesFront
@@ -509,6 +519,8 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.D1Kinds.d1_of_kinds
 #print axioms CompCert4Lean.Allocator.D1Kinds.d1_of_cover
 #print axioms CompCert4Lean.Allocator.D1Kinds.competes_cases
+#print axioms CompCert4Lean.Allocator.D1Kinds.D1Ctx.vars_prefix
+#print axioms CompCert4Lean.Allocator.SpillIncoming.run_ext
 #print axioms CompCert4Lean.Allocator.SegShapes.reloads_rls
 #print axioms CompCert4Lean.Allocator.SegShapes.rls_sum
 #print axioms CompCert4Lean.Allocator.SegShapes.reloadBuiltins_rbs
@@ -522,11 +534,18 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.D1Lsc.d1_cond
 #print axioms CompCert4Lean.Allocator.D1Lsc.lsc_cover
 #print axioms CompCert4Lean.Allocator.D1Op.d1_op
+#print axioms CompCert4Lean.Allocator.D1Glue.hD1_of
+#print axioms CompCert4Lean.Allocator.D1Glue.origin_of
+#print axioms CompCert4Lean.Allocator.D1Build.hD1_build
+#print axioms CompCert4Lean.Allocator.D1All.d1_all_of
 #print axioms CompCert4Lean.Allocator.D1Call.d1_call
 #print axioms CompCert4Lean.Allocator.D1Call.d1_tailcall
 #print axioms CompCert4Lean.Allocator.OkRegs.original_okRegs
 #print axioms CompCert4Lean.Allocator.OkRegs.okW_length
 #print axioms CompCert4Lean.Allocator.D1Moves.d1_move
+#print axioms CompCert4Lean.Allocator.D1Parmove.d1_parmove
+#print axioms CompCert4Lean.Allocator.D1Parmove.d1_parmove_of
+#print axioms CompCert4Lean.Allocator.D1Parmove.parmove_neighbours
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_older_prefix
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_length_le
 #print axioms CompCert4Lean.Allocator.SpillExpansion.spillInstruction_ft
@@ -547,6 +566,18 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.DegenerateGlue.degenerate_of_windows
 #print axioms CompCert4Lean.Allocator.DegenerateGlue.degenerate_of_frame
 #print axioms CompCert4Lean.Allocator.DegenerateGlue.class_of
+#print axioms CompCert4Lean.Allocator.LiveReadersProof.block
+#print axioms CompCert4Lean.Allocator.LiveReadersProof.sem_entry
+#print axioms CompCert4Lean.Allocator.LiveReadersProof.liveReaders
+#print axioms CompCert4Lean.Allocator.LiveReadersBuild.buildXTL_shape
+#print axioms CompCert4Lean.Allocator.LiveReadersBuild.liveReaders_of_build
+#print axioms CompCert4Lean.Allocator.MemberClass.stackOnly_origin
+#print axioms CompCert4Lean.Allocator.MemberClass.pr_spill_mv
+#print axioms CompCert4Lean.Allocator.MemberClass.insertSpills_mv
+#print axioms CompCert4Lean.Allocator.DegenerateBuild.stackOnly_false
+#print axioms CompCert4Lean.Allocator.DegenerateBuild.Frame.sep
+#print axioms CompCert4Lean.Allocator.DegenerateBuild.cap9_of_class
+#print axioms CompCert4Lean.Allocator.DegenerateBuild.degenerate_of_build
 #print axioms CompCert4Lean.Allocator.MemberOrigin.origVars
 #print axioms CompCert4Lean.Allocator.MemberOrigin.machine_lt
 #print axioms CompCert4Lean.Allocator.MemberOrigin.buildXTL_hp
@@ -563,6 +594,10 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.SpillStep.spillStep_run
 #print axioms CompCert4Lean.Allocator.SpillStep.forM_spillStep_inv
 #print axioms CompCert4Lean.Allocator.SpillStep.soutcome_spillStep
+#print axioms CompCert4Lean.Allocator.CrossingRegisters.touch_interval
+#print axioms CompCert4Lean.Allocator.CrossingRegisters.nt_vars
+#print axioms CompCert4Lean.Allocator.CrossingRegisters.nt_clobbers
+#print axioms CompCert4Lean.Allocator.CrossingRegisters.d2
 #print axioms CompCert4Lean.Allocator.Provenance.findColoring_registerTemp
 #print axioms CompCert4Lean.Allocator.Provenance.insertSpills_spec
 #print axioms CompCert4Lean.Allocator.Provenance.round_registers
