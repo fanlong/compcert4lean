@@ -26,7 +26,7 @@ open CompCert4Lean.Lib.Maps
 
 /-! ## Shapes -/
 
-def isBA : builtin_arg Reg → Bool
+def isBA {A : Type} : builtin_arg A → Bool
   | .BA _ => true
   | _ => false
 
@@ -39,20 +39,20 @@ def isNone : builtin_res Reg → Bool
   | _ => false
 
 /-- The address shapes the bridge's memory builtins accept. -/
-def addrShape0 : builtin_arg Reg → Bool
+def addrShape0 {A : Type} : builtin_arg A → Bool
   | .BA _ | .BA_addrstack _ | .BA_addrglobal _ _ => true
   | .BA_addptr (.BA _) (.BA_int _) | .BA_addptr (.BA _) (.BA_long _) => true
   | _ => false
 
 /-- The shape an operand under Selection's constraint `c` must have. -/
-def shapeOK : builtin_arg_constraint → builtin_arg Reg → Bool
+def shapeOK {A : Type} : builtin_arg_constraint → builtin_arg A → Bool
   | .OK_addressing, a | .OK_addrstack, a => addrShape0 a
   | .OK_all, _ | .OK_const, _ => true
   | .OK_default, a => isBA a
 
 /-- `shapeOK` along a constraint list, padded with `OK_default` (as Selection
 and Constprop read it). -/
-def shapesOK : List builtin_arg_constraint → List (builtin_arg Reg) → Bool
+def shapesOK {A : Type} : List builtin_arg_constraint → List (builtin_arg A) → Bool
   | _, [] => true
   | cl, a :: al => shapeOK (cl.headD .OK_default) a && shapesOK cl.tail al
 
@@ -68,8 +68,8 @@ def writeNames : List String := ["__builtin_write16_reversed", "__builtin_write3
 def nopNames : List String := ["__builtin_membar", "__builtin_nop", "__builtin_unreachable"]
 
 /-- The operand count and result form of an inline builtin. -/
-def inlineShape (name : CompCert4Lean.Foundation.RocqString.Rocq.Coq.Strings.String.string)
-    (args : List (builtin_arg Reg)) (res : builtin_res Reg) : Bool :=
+def inlineShape {A : Type} (name : CompCert4Lean.Foundation.RocqString.Rocq.Coq.Strings.String.string)
+    (args : List (builtin_arg A)) (res : builtin_res Reg) : Bool :=
   args.all isBA &&
   ((named name intNames && args.length == 1 && isBR res) ||
     (named name sqrtNames && args.length == 1 && isBR res) ||
@@ -83,7 +83,7 @@ def needsShapes : external_function → Bool
   | _ => true
 
 /-- The `env`-free part of `RTLBuiltinReady`. -/
-def ShapeReady (v : Bool) (ef : external_function) (args : List (builtin_arg Reg))
+def ShapeReady {A : Type} (v : Bool) (ef : external_function) (args : List (builtin_arg A))
     (res : builtin_res Reg) : Bool :=
   simpleRes res &&
   (!needsShapes ef || shapesOK (CompCert4Lean.X86.Machregs.builtin_constraints ef) args) &&
