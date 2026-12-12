@@ -440,12 +440,13 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.EmitReady.coloringFacts
 #print axioms CompCert4Lean.Allocator.EmitReady.allocate_errors_colour
 #print axioms CompCert4Lean.Allocator.EmitReady.emissionObligation
-#print axioms CompCert4Lean.Allocator.EmitReady.obligations_of
 #print axioms CompCert4Lean.Allocator.LTLReady.findColoring_classRespecting
 #print axioms CompCert4Lean.Allocator.LTLReady.buildInterference_emitEdges
 #print axioms CompCert4Lean.Allocator.RegallocComplete.rounds_ok
 #print axioms CompCert4Lean.Allocator.RegallocComplete.allocate_ok
 #print axioms CompCert4Lean.Allocator.RegallocComplete.regalloc_complete
+#print axioms CompCert4Lean.Allocator.RegallocComplete.colorability_of_degenerate
+#print axioms CompCert4Lean.Allocator.RegallocComplete.round_bounds
 #print axioms CompCert4Lean.Allocator.RegallocComplete.transf_function_complete
 #print axioms CompCert4Lean.Allocator.RegallocComplete.pipeline_complete
 #print axioms CompCert4Lean.Allocator.RegallocComplete.regalloc_complete_driver

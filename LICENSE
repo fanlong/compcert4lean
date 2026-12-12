@@ -21,7 +21,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   - in Allocator/: IndexSetCache.lean, Measures.lean, Demand.lean,
     ColorabilityProof.lean, ColoringInvariants.lean, ProvenanceProof.lean,
     SelectBoundProof.lean, ColorCoverProof.lean, Degenerate.lean, SpillPickProof.lean,
-    SpillProvenance.lean, SpillLoop.lean, RegallocComplete.lean,
+    SpillProvenance.lean, SpillLoop.lean, RegallocComplete.lean, RoundObligations.lean,
     BudgetObligations.lean, RangeOrigins.lean, EntryMoves.lean,
     EntryPremises.lean, EntryObligation.lean, EntryConflicts.lean,
     EntryLayout.lean, EntryShapes.lean, BudgetAnnotation.lean,
