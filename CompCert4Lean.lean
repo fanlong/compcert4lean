@@ -28,6 +28,7 @@ import CompCert4Lean.Allocator.BridgeCompat
 import CompCert4Lean.Allocator.BridgeShapes
 import CompCert4Lean.Allocator.AsmgenBuiltins
 import CompCert4Lean.Allocator.BridgeLinear
+import CompCert4Lean.Allocator.BridgeLTL
 import CompCert4Lean.Allocator.ColorabilityProof
 import CompCert4Lean.Allocator.ColoringInvariants
 import CompCert4Lean.Allocator.ProvenanceProof
