@@ -171,6 +171,7 @@ import CompCert4Lean.Allocator.ErrorsOnly
 #print axioms CompCert4Lean.Allocator.SlotSeparation.out_dead
 #print axioms CompCert4Lean.Allocator.SlotSeparation.buildInterference_R
 #print axioms CompCert4Lean.Allocator.SlotSeparation.trace_slotEdgesSeparated
+#print axioms CompCert4Lean.Allocator.SlotSeparation.slotBlocks_of
 #print axioms CompCert4Lean.Allocator.ConventionsFacts.loc_arguments_disjoint
 #print axioms CompCert4Lean.Allocator.AsmgenReady.transl_op_ok
 #print axioms CompCert4Lean.Allocator.AsmgenReady.transf_function_ok

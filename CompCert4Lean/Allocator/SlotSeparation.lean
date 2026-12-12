@@ -16,9 +16,12 @@ reduces it to block structure:
 * `slotEdgesSeparated_of`, `trace_slotEdgesSeparated`: hence `SlotEdgesSeparated` follows from
   `SlotBlocks`, a property of each block on its own.
 
-`SlotBlocks` itself is still open. It asks that each block defines the outgoing-slot variables it
-uses, and that each instruction's new edges join only stack-fixed variables with disjoint slots,
-given a live-out set without outgoing-slot variables.
+`slotBlocks_of` further reduces `SlotBlocks` to `SlotList`, which does not mention liveness. It
+tracks, backwards through a block, the outgoing-slot variables still to be defined (`Pend`). It
+asks that none is pending at the block's start, and that every definition meets `DefOK`: a
+stack-fixed destination is an outgoing slot, nothing else is pending there, and a parallel move's
+destinations have pairwise disjoint slots. Proving `SlotList` for every block of allocated XTL is
+still open.
 -/
 
 namespace CompCert4Lean.Allocator.SlotSeparation
@@ -359,6 +362,132 @@ theorem slotEdgesSeparated_of (cfg : Config.CompilerConfig) {f : XFunction} {L :
       hb.2 i b hblk _ (out_dead hr hpost hb.1 i).2 pre ins post hs)
   intro x y hxy hne hx hy a b ha hb'
   exact hE x y hxy hx hy hne a b ha hb'
+
+/-! ## A liveness-free block property implying `SlotBlocks` -/
+
+/-- The variables `liveBefore` removes from the live set. -/
+def instrDefs : XInstruction → List Nat
+  | .move _ d | .reload _ d | .spill _ d => [d]
+  | .parmove _ ds _ _ => ds
+  | .op _ _ r | .load _ _ _ r => [r]
+  | .call _ _ _ res => res
+  | .builtin _ _ res => params_of_builtin_res res
+  | _ => []
+
+/-- Whether `liveBefore` keeps the rest of the live set. -/
+def keeps : XInstruction → Bool
+  | .tailcall .. | .ret _ => false
+  | _ => true
+
+theorem live_split (f : XFunction) (i : XInstruction) (A : IndexSet) (v : Nat)
+    (h : v ∈ liveBefore f i A) :
+    (v ∈ A ∧ v ∉ instrDefs i ∧ keeps i = true) ∨ v ∈ instructionUses i := by
+  cases i with
+  | builtin e args res =>
+      cases e <;> simp only [liveBefore, mem_addUses, mem_setRemove] at h <;>
+        simp only [instrDefs, keeps, instructionUses] <;> grind
+  | _ =>
+      simp only [liveBefore] at h
+      repeat' split at h
+      all_goals
+        try simp only [mem_addUses, mem_setRemove, mem_insert', mem_erase', mem_setOfList] at h
+        simp only [instrDefs, keeps, instructionUses, List.mem_cons, List.not_mem_nil, or_false,
+          List.mem_append, contains_iff] at *
+        grind
+
+/-- Outgoing-slot variables a block suffix still needs defined. -/
+def Pend (f : XFunction) : List XInstruction → Nat → Prop
+  | [], _ => False
+  | i :: rest, v => (Pend f rest v ∧ v ∉ instrDefs i ∧ keeps i = true) ∨
+      (v ∈ instructionUses i ∧ outB f v = true)
+
+theorem pend_of_live (f : XFunction) {S : IndexSet} (hS : OFree f S) :
+    ∀ (is : List XInstruction) (v : Nat), v ∈ is.foldr (liveBefore f) S → outB f v = true → Pend f is v
+  | [], v, h, ho => by simp only [List.foldr_nil] at h; rw [hS v h] at ho; cases ho
+  | i :: rest, v, h, ho => by
+      rw [List.foldr_cons] at h
+      rcases live_split f i _ v h with ⟨h1, h2, h3⟩ | h1
+      · exact .inl ⟨pend_of_live f hS rest v h1 ho, h2, h3⟩
+      · exact .inr ⟨h1, ho⟩
+
+/-- Conditions on the variables an instruction defines, given the pending set after it. -/
+def DefOK (f : XFunction) : XInstruction → (Nat → Prop) → Prop
+  | .move _ d, P | .reload _ d, P | .spill _ d, P =>
+      registerNode f d = false → outB f d = true ∧ ∀ v, P v → v = d
+  | .parmove _ ds it ft, P =>
+      registerNode f it = true ∧ registerNode f ft = true ∧
+        (∀ d ∈ ds, registerNode f d = false → outB f d = true) ∧ (∀ v, P v → v ∈ ds) ∧
+        ∀ d ∈ ds, ∀ d' ∈ ds, d ≠ d' → SlotR f d d'
+  | .op _ _ r, _ | .load _ _ _ r, _ => registerNode f r = true
+  | .builtin _ _ res, _ => ∀ r ∈ params_of_builtin_res res, registerNode f r = true
+  | _, _ => True
+
+/-- A block needs no outgoing-slot variable from outside, and every instruction's definitions
+meet `DefOK`. -/
+def SlotList (f : XFunction) (is : List XInstruction) : Prop :=
+  (∀ v, ¬ Pend f is v) ∧ ∀ pre ins post, is = pre ++ ins :: post → DefOK f ins (Pend f post)
+
+theorem outB_true {f : XFunction} {x : Nat} (h : outB f x = true) :
+    ∃ d t, (variableInfo f x).fixed = some (.S .Outgoing d t) := by
+  unfold outB at h; split at h
+  · next d t hx => exact ⟨d, t, hx⟩
+  · cases h
+
+/-- An outgoing-slot variable and a stack-fixed variable that is not one have disjoint slots. -/
+theorem slotR_out {f : XFunction} {d o : Nat} (hd : outB f d = true) (ho : outB f o = false) :
+    SlotR f d o := by
+  intro _ hro _ a b ha hb
+  obtain ⟨dd, td, hd⟩ := outB_true hd
+  obtain ⟨sl, od, to, hof⟩ := registerNode_false hro
+  rw [hd] at ha; rw [hof] at hb
+  cases ha; cases hb
+  have : sl ≠ .Outgoing := by
+    rintro rfl; unfold outB at ho; rw [hof] at ho; cases ho
+  rw [locDisjoint_iff]
+  exact .inl (Ne.symm this)
+
+theorem slotR_of_reg {f : XFunction} {d o : Nat} (h : registerNode f d = true) : SlotR f d o :=
+  fun hd => by rw [h] at hd; cases hd
+
+theorem slotBlocks_of (f : XFunction)
+    (h : ∀ (i : Nat) (b : XBlock), f.blocks[i]? = some b → SlotList f b.instructions) :
+    SlotBlocks f := by
+  refine ⟨fun i b hb S hS v hv => ?_, fun i b hb S hS pre ins post hs => ?_⟩
+  · cases hov : outB f v
+    · rfl
+    · exact absurd (pend_of_live f hS _ v hv hov) ((h i b hb).1 v)
+  · have hd := (h i b hb).2 pre ins post hs
+    have hp := pend_of_live f hS post
+    generalize post.foldr (liveBefore f) S = A at hp
+    -- A defined stack-fixed variable is an outgoing one; a live outgoing one is pending.
+    have key : ∀ d o, (registerNode f d = false → outB f d = true) →
+        (outB f o = true → registerNode f d = false → o = d) → SlotR f d o := by
+      intro d o hdo ho hdr hor hne a b ha hb
+      cases hob : outB f o
+      · exact slotR_out (hdo hdr) hob hdr hor hne a b ha hb
+      · exact absurd (ho hob hdr).symm hne
+    cases ins <;> simp only [InstrR, DefOK] at hd ⊢
+    case move s d | reload s d | spill s d =>
+      intro o ho
+      exact key d o (fun hdr => (hd hdr).1) fun hob hdr => (hd hdr).2 o (hp o (mem_erase'.1 ho).2 hob)
+    case parmove srcs ds it ft =>
+      obtain ⟨hit, hft, hdo, hP, hpair⟩ := hd
+      refine ⟨fun d hdm o ho => ?_, fun d hdm o ho => ?_, fun o _ => slotR_of_reg hit,
+        fun o _ => slotR_of_reg hft⟩
+      · rcases List.mem_cons.1 hdm with rfl | hdm
+        · exact slotR_of_reg hit
+        rcases List.mem_cons.1 hdm with rfl | hdm
+        · exact slotR_of_reg hft
+        refine key d o (hdo d hdm) fun hob _ => ?_
+        obtain ⟨hoA, hods⟩ := (mem_setRemove _ _ _).1 ho
+        exact absurd (hP o (hp o hoA hob)) hods
+      · intro hdr hor hne
+        exact hpair d hdm o ((mem_setOfList _ _).1 ho) hne hdr hor hne
+    case op o args r =>
+      exact ⟨fun _ _ => slotR_of_reg hd, fun _ _ _ _ _ => slotR_of_reg hd⟩
+    case load c a args r => exact fun _ _ => slotR_of_reg hd
+    case builtin e args res =>
+      exact fun r hr => ⟨fun _ _ => slotR_of_reg (hd r hr), fun _ _ => slotR_of_reg (hd r hr)⟩
 
 open BudgetAnnotation TraceConflicts in
 /-- `buildXTL`'s output mirrors successors in predecessors. -/
