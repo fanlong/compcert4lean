@@ -15,49 +15,27 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   translations in Backend/, Cfrontend/, Driver/ and X86/, except for the
   dual-licensed modules listed below. It also covers the allocator adaptations
   of Regalloc.ml, IRC.ml, Splitting.ml and the x86 target rules in Allocator/
-  (the source mapping is in Allocator/README.md). The independently written
-  IndexSetCache.lean, Measures.lean, Demand.lean, the allocator README,
-  COMPLETENESS.md and COMPLETENESS-PLAN.md are MIT; the short round loop in
-  Demand.lean that replays the allocator's spill rounds follows the
-  allocator's terms. Backend/KildallWF.lean, a
-  IndexSetCache.lean, Demand.lean, the allocator README, COMPLETENESS.md and
-  COMPLETENESS-PLAN.md are MIT; the short round loop in Demand.lean that
-  replays the allocator's spill rounds follows the allocator's terms, as does
-  the replayed round loop `roundsTrace` in the otherwise MIT BudgetAnnotation.lean.
-  LivenessSound.lean, proofs about the liveness and dead-code passes, is MIT. Backend/KildallWF.lean, a
-  fuel-free iteration of the solver step with its termination proofs, is
-  independently written and MIT; the solver it iterates keeps the INRIA terms.
-  Backend/RTLtypingPreserve.lean, Backend/CSEtyping.lean and
-  Backend/RTLruntimeCalls.lean, proofs that RTL passes preserve
-  well-typedness and runtime-call agreement (no upstream counterpart), and
-  Driver/CompilerTyping.lean, which composes those proofs along the RTL
-  pipeline, are independently written and MIT; the pipeline prefix restated there follows Compiler.lean's
-  terms.
-  Backend/RTLtypingPreserve.lean, proofs that RTL passes preserve
-  well-typedness (no upstream counterpart), is independently written and MIT,
-  as are Backend/RTLtypingDeadcode.lean (the same proof for Deadcode) and
-  Backend/RTLtypingConstprop.lean (call-site facts about Constprop).
-  Backend/AllocationComplete.lean, the acceptance specification for the
-  allocation checker, and Backend/AllocationMonotone.lean, its monotonicity
-  proofs, are likewise independently written and MIT.
-  Allocator/AsmgenReady.lean, the specification of what Asmgen needs from
-  allocated code and its proofs, is independently written and MIT.
-  Allocator/AsmgenReady.lean and Allocator/AsmgenPipeline.lean, the
-  Allocator/AsmgenReady.lean, AsmgenPipeline.lean and AsmgenSupport.lean, the
-  specification of what Asmgen needs from allocated code and its proofs, are
-  independently written and MIT.
-  Allocator/AsmgenReady.lean, AsmgenPipeline.lean, AsmgenSupport.lean and
-  AsmgenProgram.lean, the specification of what Asmgen needs from allocated
-  Allocator/AsmgenReady.lean, AsmgenPipeline.lean, AsmgenSupport.lean,
-  AsmgenProgram.lean, AsmgenDebugvar.lean and BridgeCompat.lean, the
-  specification of what code generation and the bridge need from allocated
-  code and its proofs, are independently written and MIT.
-  IndexSetCache.lean, Demand.lean, ColorabilityProof.lean, the allocator
-  README, COMPLETENESS.md and COMPLETENESS-PLAN.md are MIT; the short round
-  loop in Demand.lean that replays the allocator's spill rounds follows the
-  allocator's terms. Backend/KildallWF.lean, a fuel-free iteration of the
-  solver step with its termination proofs, is independently written and MIT;
-  the solver it iterates keeps the INRIA terms.
+  (the source mapping is in Allocator/README.md). Backend/RTLtypingComplete.lean
+  ports the completeness part of upstream RTLtyping.v and keeps the INRIA
+  terms. The following are independently written and MIT:
+  - in Allocator/: IndexSetCache.lean, Measures.lean, Demand.lean,
+    ColorabilityProof.lean, BudgetAnnotation.lean, LivenessSound.lean,
+    AsmgenReady.lean, AsmgenPipeline.lean, AsmgenSupport.lean,
+    AsmgenProgram.lean, AsmgenDebugvar.lean, BridgeCompat.lean, the allocator
+    README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
+  - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
+    step; the solver it iterates keeps the INRIA terms), AllocationComplete.lean
+    and AllocationMonotone.lean (the allocation checker's acceptance
+    specification and monotonicity), and RTLtypingPreserve.lean,
+    RTLtypingDeadcode.lean, RTLtypingConstprop.lean, CSEtyping.lean and
+    RTLruntimeCalls.lean (well-typedness and runtime-call agreement
+    preservation, with no upstream counterpart);
+  - Driver/CompilerTyping.lean, which composes those proofs along the RTL
+    pipeline.
+  The short round loops replaying the allocator's spill rounds in Demand.lean
+  and BudgetAnnotation.lean (`roundsTrace`) follow the allocator's terms, and
+  the pipeline prefix restated in Driver/CompilerTyping.lean follows
+  Compiler.lean's terms.
 
 * CompCert 3.17, choice of LGPL-2.1-or-later or the INRIA agreement. This
   covers translations of upstream common/ and lib/, Backend/Cminor.lean,
