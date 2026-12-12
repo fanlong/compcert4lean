@@ -448,6 +448,8 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.SpillDefs.ordered_eqsLt
 #print axioms CompCert4Lean.Allocator.CrossingCount.peel_count
 #print axioms CompCert4Lean.Allocator.CrossingCount.foot_defs
+#print axioms CompCert4Lean.Allocator.CrossingCount.older_neighbour
+#print axioms CompCert4Lean.Allocator.CrossingCount.crossing_peel
 #print axioms CompCert4Lean.Allocator.Provenance.findColoring_registerTemp
 #print axioms CompCert4Lean.Allocator.Provenance.insertSpills_spec
 #print axioms CompCert4Lean.Allocator.Provenance.round_registers
