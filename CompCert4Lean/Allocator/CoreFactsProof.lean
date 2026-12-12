@@ -150,18 +150,19 @@ theorem final_P {P : XInstruction → Prop}
     {g : XFunction} {code : List XInstruction} {L : IndexSet} {N : Nat} {b : XBlock}
     (hc : ∀ y ∈ code, P y)
     (hrel : b.instructions = eliminateBlock g code L ∨ ∃ (s0 s1 : SpillState) (sp : IndexSet)
-      (maxAge : Nat), N ≤ s0.variables.size ∧ s0.code = #[] ∧
-      ((eliminateBlock g code L).forM (spillInstruction sp maxAge)).run s0 = .ok ((), s1) ∧
+      (maxAge : Nat) (iso : Bool), N ≤ s0.variables.size ∧ s0.code = #[] ∧
+      ((eliminateBlock g code L).forM (spillStep sp maxAge iso)).run s0 = .ok ((), s1) ∧
       b.instructions = s1.code.toList) :
     ∀ y ∈ b.instructions, P y := by
   have hE : ∀ y ∈ eliminateBlock g code L, P y := by
     intro y hy
     obtain ⟨x, hx, A, h⟩ := mem_eliminateBlock g L code y hy
     exact hel g x A (hc x hx) y h
-  rcases hrel with h | ⟨s0, s1, sp, age, -, hc0, hrun, h⟩
+  rcases hrel with h | ⟨s0, s1, sp, age, iso, -, hc0, hrun, h⟩
   · rw [h]; exact hE
   · rw [h]
-    have hp := pres_forM_mem _ _ (fun x hx => hsp sp age x (hE x hx))
+    have hp := pres_forM_mem (spillStep sp age iso) _
+      (fun x hx => pres_spillStep (fun _ h => h) (hsp sp age x (hE x hx)))
     unfold Pres at hp
     exact hp s0 (fun y hy => by rw [hc0] at hy; simp at hy) () s1 hrun
 

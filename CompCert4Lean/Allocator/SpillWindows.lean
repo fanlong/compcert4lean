@@ -26,9 +26,10 @@ structure Expansion (O F : XFunction) (spilled : IndexSet) (maxAge j : Nat)
     (Fpre seg Fpost : List XInstruction) (s s' : SpillState) : Prop where
   orig : ∃ b0, O.blocks[j]? = some b0 ∧ b0.instructions = pre ++ J :: rest
   block : ∃ b, F.blocks[j]? = some b ∧ b.instructions = Fpre ++ seg ++ Fpost
-  run : (spillInstruction spilled maxAge J).run s = .ok ((), s')
+  run : (spillStep spilled maxAge (SpillStep.blockTouches O j) J).run s = .ok ((), s')
   code : s.code.toList = Fpre ∧ s'.code.toList = Fpre ++ seg
-  post : ∃ s1, (rest.forM (spillInstruction spilled maxAge)).run s' = .ok ((), s1) ∧
+  post : ∃ s1, (rest.forM (spillStep spilled maxAge (SpillStep.blockTouches O j))).run s' =
+    .ok ((), s1) ∧
     s1.code.toList = Fpre ++ seg ++ Fpost
   segs : SpillLiveness.Segs O.variables.size rest Fpost
   vars : O.variables.size ≤ s.variables.size ∧ s.variables.size ≤ s'.variables.size ∧
@@ -65,11 +66,11 @@ theorem run_forM_cons {f : XInstruction → SpillM PUnit} {a : XInstruction} {l 
   obtain ⟨u, s1, h1, h⟩ := run_bind h
   exact ⟨s1, h1, h⟩
 
-theorem spill_size_le (spilled : IndexSet) (maxAge : Nat) (J : XInstruction) (s s' : SpillState)
-    (h : (spillInstruction spilled maxAge J).run s = .ok ((), s')) :
+theorem spill_size_le (spilled : IndexSet) (maxAge : Nat) (b : Bool) (J : XInstruction)
+    (s s' : SpillState) (h : (spillStep spilled maxAge b J).run s = .ok ((), s')) :
     s.variables.size ≤ s'.variables.size :=
-  (IncomingProof.pr_spill_good (G := fun _ => True) (N := s.variables.size)
-    (fun _ _ => trivial) spilled maxAge J (fun _ _ => trivial) s
+  (IncomingProof.pr_spillStep b (IncomingProof.pr_spill_good (G := fun _ => True)
+    (N := s.variables.size) (fun _ _ => trivial) spilled maxAge J (fun _ _ => trivial)) s
     ⟨Nat.le_refl _, fun _ _ => trivial, fun _ _ _ _ => trivial⟩ () s' h).1.1
 
 /-! ## The decomposition -/
@@ -88,8 +89,8 @@ theorem insertSpills_expansion {O F : XFunction} {spilled : IndexSet} {round n :
       ∀ j b0 pre J post, O.blocks[j]? = some b0 → b0.instructions = pre ++ J :: post →
         ∃ Fpre seg Fpost s s',
           Expansion O F spilled (SpillTraversal.roundAge round) j pre J post Fpre seg Fpost s s' ∧
-          (pre.forM (spillInstruction spilled (SpillTraversal.roundAge round))).run (rec j).1 =
-            .ok ((), s) := by
+          (pre.forM (spillStep spilled (SpillTraversal.roundAge round)
+            (SpillStep.blockTouches O j))).run (rec j).1 = .ok ((), s) := by
   let V := O.variables.size
   let age := SpillTraversal.roundAge round
   have hinvOf : ∀ s : SpillState, V ≤ s.variables.size → (∀ e ∈ s.equations, V ≤ e.temporary) →
@@ -97,7 +98,7 @@ theorem insertSpills_expansion {O F : XFunction} {spilled : IndexSet} {round n :
   obtain ⟨rec, hsz, hall⟩ := SpillIncoming.insertSpills_incomingP
     (fun E => ∀ e ∈ E, V ≤ e.temporary) (fun _ he => by simp at he)
     (fun index block _ s0 s1 hs0 hc hP hr => by
-      have := SpillLiveness.forM_spill_track (V := V) spilled age block.instructions [] s0
+      have := SpillLiveness.forM_spill_track (V := V) spilled age (touchesOutside block) block.instructions [] s0
         ⟨hinvOf s0 hs0 hP, by simp [hc]⟩
       rw [hr] at this
       exact fun e he => (this.1.2 e he).elim id False.elim) hpred h
@@ -109,25 +110,26 @@ theorem insertSpills_expansion {O F : XFunction} {spilled : IndexSet} {round n :
   have hj : j < O.blocks.size := (Array.getElem?_eq_some_iff.1 hb0).1
   obtain ⟨⟨b0', b, hb0', hb, hc, hrun, hcode, hv1, hv2, -⟩, -, hPj⟩ := hall j hj
   rw [hb0] at hb0'; cases hb0'
-  rw [hsplit] at hrun
+  rw [hsplit, ← SpillStep.blockTouches_eq hb0] at hrun
   obtain ⟨s, hpre, hrest⟩ := run_forM_append pre (J :: post) hrun
   obtain ⟨s', hJ, hpost⟩ := run_forM_cons hrest
-  have h0 := SpillLiveness.forM_spill_track (V := V) spilled age pre [] (rec j).1
+  have h0 := SpillLiveness.forM_spill_track (V := V) spilled age (SpillStep.blockTouches O j) pre [] (rec j).1
     ⟨hinvOf _ hv1 hPj, by simp [hc]⟩
   rw [hpre] at h0
-  have h1 := SpillLiveness.spillInstruction_track (V := V) (C := s.code.toList) spilled age J s
+  have h1 := SpillLiveness.spillStep_track (V := V) (C := s.code.toList) spilled age
+    (SpillStep.blockTouches O j) J s
     (SpillLiveness.Track.start h0.1)
   rw [hJ] at h1
   obtain ⟨hinv1, seg, hseg, -⟩ := h1
-  have h2 := SpillLiveness.forM_spill_track (V := V) spilled age post s'.code.toList s'
+  have h2 := SpillLiveness.forM_spill_track (V := V) spilled age (SpillStep.blockTouches O j) post s'.code.toList s'
     ⟨hinv1, rfl⟩
   rw [hpost] at h2
   obtain ⟨-, N, hN, hsegs⟩ := h2
   have hs0s : (rec j).1.variables.size ≤ s.variables.size :=
-    SpillIncoming.run_size_le spilled age pre _ _ hpre
-  have hss' : s.variables.size ≤ s'.variables.size := spill_size_le spilled age J s s' hJ
+    SpillIncoming.run_size_le spilled age _ pre _ _ hpre
+  have hss' : s.variables.size ≤ s'.variables.size := spill_size_le spilled age _ J s s' hJ
   have hs's1 : s'.variables.size ≤ (rec j).2.variables.size :=
-    SpillIncoming.run_size_le spilled age post _ _ hpost
+    SpillIncoming.run_size_le spilled age _ post _ _ hpost
   refine ⟨s.code.toList, seg, N, s, s', ⟨⟨b0, hb0, hsplit⟩, ⟨b, hb, ?_⟩, hJ, ⟨rfl, hseg⟩,
     ⟨(rec j).2, hpost, ?_⟩, hsegs, Nat.le_trans hv1 hs0s, hss', Nat.le_trans hs's1 hv2⟩, hpre⟩
   · rw [hcode, hN, hseg]

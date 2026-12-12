@@ -11,7 +11,7 @@ single-predecessor successors. `BudgetAnnotation.holdsTraversal`, run on the *re
 with any instruction step and block-end step, visits the same blocks in the same order and threads
 its holds the same way. `insertSpills_runs`: for a block-level invariant `I` between the equations a block starts
 with and the holds it starts with (true of no equations, and carried by each block's rewriting
-from its start to its end), every rewritten block is the run of `spillInstruction` over its
+from its start to its end), every rewritten block is the run of `spillStep` over its
 original instructions from equations that are empty or satisfy `I` against the holds traversal's
 start of that block. `S` is any invariant of the spill state the runs keep, and `R` any reflexive,
 transitive relation each run and each block's reset advance along; every block's run ends
@@ -49,7 +49,7 @@ def Done (visited : IndexSet) (blocks : Array XBlock) (start : Array Holds) (j :
     (fin : SpillState) : Prop :=
   ∃ (b0 b : XBlock) (E : List Equation) (s0 s1 : SpillState), original.blocks[j]? = some b0 ∧ blocks[j]? = some b ∧ S s0 ∧
     s0.code = #[] ∧ s0.equations = E ∧
-    (b0.instructions.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) ∧
+    (b0.instructions.forM (spillStep spilled maxAge (touchesOutside b0))).run s0 = .ok ((), s1) ∧
     b.instructions = s1.code.toList ∧ Incoming original I visited start j E s0.variables ∧ R s1 fin
 
 variable {original spilled maxAge step close I S R}
@@ -124,7 +124,7 @@ theorem spillTraversal_runs (hpred : PredWF original) (hI0 : ∀ j H vs, I j [] 
     (hrun : ∀ (index : Nat) (block : XBlock), original.blocks[index]? = some block →
       ∀ (s0 s1 : SpillState) (H : Holds),
       S s0 → s0.code = #[] → I index s0.equations H s0.variables →
-      (block.instructions.forM (spillInstruction spilled maxAge)).run s0 = Except.ok ((), s1) →
+      (block.instructions.forM (spillStep spilled maxAge (touchesOutside block))).run s0 = Except.ok ((), s1) →
       S s1 ∧ R s0 s1 ∧ ∀ j ∈ block.successors, Single original j → I j s1.equations
         (close { block with instructions := s1.code.toList } (s1.code.toList.foldl step H))
         s1.variables) :
@@ -345,7 +345,7 @@ theorem insertSpills_runsIx {spilled : IndexSet} {step : Holds → XInstruction 
       I j E H s.variables → I j E H s'.variables)
     (hrun : ∀ (index : Nat) (block : XBlock), original.blocks[index]? = some block →
       ∀ (s0 s1 : SpillState) (H : Holds), S s0 → s0.code = #[] → I index s0.equations H s0.variables →
-      (block.instructions.forM (spillInstruction spilled (roundAge round))).run s0 =
+      (block.instructions.forM (spillStep spilled (roundAge round) (touchesOutside block))).run s0 =
         Except.ok ((), s1) →
       S s1 ∧ R s0 s1 ∧ ∀ j ∈ block.successors, Single original j → I j s1.equations
         (close { block with instructions := s1.code.toList } (s1.code.toList.foldl step H))
@@ -424,7 +424,7 @@ theorem insertSpills_runs {spilled : IndexSet} {step : Holds → XInstruction �
       I E H s.variables → I E H s'.variables)
     (hrun : ∀ (index : Nat) (block : XBlock), original.blocks[index]? = some block →
       ∀ (s0 s1 : SpillState) (H : Holds), S s0 → s0.code = #[] → I s0.equations H s0.variables →
-      (block.instructions.forM (spillInstruction spilled (roundAge round))).run s0 =
+      (block.instructions.forM (spillStep spilled (roundAge round) (touchesOutside block))).run s0 =
         Except.ok ((), s1) →
       S s1 ∧ R s0 s1 ∧ I s1.equations
         (close { block with instructions := s1.code.toList } (s1.code.toList.foldl step H))

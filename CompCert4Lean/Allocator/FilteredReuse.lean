@@ -1179,6 +1179,10 @@ theorem spillInstruction_invF (hroot : ∀ x, V ≤ x → NonRoot origin x) (spi
       cases external
       all_goals dsimp only
       case EF_annot | EF_debug =>
+          try refine SOutcome.bind (SOutcome.mono
+            (SOutcome.forM _ _ fun v _ => killF' (origin := origin) (V := V) (H := H) (B := B) (D := D)
+              (m := m) (Pend := []) (PK := []) (Low := []) v (fun _ _ => True))
+            (fun _ h => ⟨h, trivial⟩) (fun _ h => h) fun _ _ h => h.1) fun _ => ?_
           refine SOutcome.of_forall fun s1 hs1 => ?_
           refine SOutcome.bind (SOutcome.mono (saveBuiltinF spilled result hres [] s1.equations)
             (fun _ h => by subst h; exact ⟨hs1, rfl⟩) (fun _ h => h) fun _ _ h => h) fun r => ?_
@@ -1266,10 +1270,10 @@ def ReuseF (origin : Array (List Nat)) (V : Nat) (B : Nat → Prop) (E : List Eq
 
 theorem block_reuseF {origin : Array (List Nat)} {V : Nat} {B : Nat → Prop}
     (hroot : ∀ x, V ≤ x → NonRoot origin x)
-    (spilled : IndexSet) (maxAge : Nat) (xs : List XInstruction)
+    (spilled : IndexSet) (maxAge : Nat) (b : Bool) (xs : List XInstruction)
     (hdefs : ∀ ins ∈ xs, ∀ x ∈ xtlDefs ins, x < V) (s0 s1 : SpillState) (H : Holds)
     (hS : V ≤ s0.variables.size) (hc : s0.code = #[]) (hI : ReuseF origin V B s0.equations H s0.variables)
-    (hr : (xs.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1)) :
+    (hr : (xs.forM (spillStep spilled maxAge b)).run s0 = .ok ((), s1)) :
     V ≤ s1.variables.size ∧ s0.variables.size ≤ s1.variables.size ∧
       (∀ e ∈ s1.equations, V ≤ e.temporary ∧ e.temporary < s1.variables.size ∧
         (Cur origin B s1.code.toList e.value →
@@ -1277,6 +1281,8 @@ theorem block_reuseF {origin : Array (List Nat)} {V : Nat} {B : Nat → Prop}
       ∀ y ∈ s1.code.toList, ∀ d ∈ hitVars y, V ≤ d ∨ ∃ x ∈ xs, d ∈ xtlDefs x := by
   have hloop := SOutcome.forM (allowed := spillErrors)
     (P := InvF origin V H B (xs.flatMap xtlDefs) s0.variables.size [] [] []) _ xs fun ins hins =>
+      SpillStep.soutcome_spillStep (b := b)
+        (fun _ h => ⟨h.1, h.2.1, h.2.2.1, by simp, by simp, h.2.2.2.2.2⟩) <|
       spillInstruction_invF hroot spilled maxAge ins (hdefs ins hins)
         fun x hx => List.mem_flatMap.2 ⟨ins, hins, hx⟩
   have h0 : InvF origin V H B (xs.flatMap xtlDefs) s0.variables.size [] [] [] s0 := by
@@ -1290,7 +1296,7 @@ theorem block_reuseF {origin : Array (List Nat)} {V : Nat} {B : Nat → Prop}
       · simp [hc] at hy
     simpa [HofF, hc] using b hB
   have := hloop s0 h0
-  rw [show (xs.forM (spillInstruction spilled maxAge)).run s0 = _ from hr] at this
+  rw [show (xs.forM (spillStep spilled maxAge b)).run s0 = _ from hr] at this
   obtain ⟨h1, h2, -, h4, h5, h6⟩ := this
   refine ⟨Nat.le_trans h1 h2, h2, fun e he => ?_, fun y hy d hd =>
     (h6 y hy d hd).imp id fun h => List.mem_flatMap.1 h⟩

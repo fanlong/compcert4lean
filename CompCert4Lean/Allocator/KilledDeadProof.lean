@@ -207,10 +207,10 @@ the elimination of `R'`. -/
 theorem final_def {V : Nat} {f0 : XFunction} {A : IndexSet} {b : XBlock} {A0 R' : List XInstruction}
     {x0 : XInstruction} {a0 : Nat} (hc : coreDest x0 = some a0)
     (hrel : b.instructions = eliminateBlock f0 (A0 ++ x0 :: R') A ∨
-        ∃ (s0 s1 : SpillState) (spilled : IndexSet) (maxAge : Nat),
+        ∃ (s0 s1 : SpillState) (spilled : IndexSet) (maxAge : Nat) (iso : Bool),
           Inv V NoAllow s0 ∧ s0.code = #[] ∧
           ((eliminateBlock f0 (A0 ++ x0 :: R') A).forM
-            (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) ∧
+            (spillStep spilled maxAge iso)).run s0 = .ok ((), s1) ∧
           b.instructions = s1.code.toList) :
     ((∀ u ∈ A0.map xtok ++ R'.map xtok, MB u) → ∀ u ∈ b.instructions.map xtok, MB u) ∨
     ∃ P y S1 N2 d', b.instructions = P ++ y :: (S1 ++ N2) ∧ coreDest y = some d' ∧
@@ -231,34 +231,34 @@ theorem final_def {V : Nat} {f0 : XFunction} {A : IndexSet} {b : XBlock} {A0 R' 
       rcases List.mem_append.1 hu with hu | hu
       · exact elim_mb f0 A0 _ (fun v hv => hmb v (List.mem_append_left _ hv)) u hu
       · exact elim_mb f0 R' A (fun v hv => hmb v (List.mem_append_right _ hv)) u hu
-    rcases hrel with h | ⟨s0, s1, spilled, age, -, hc0, hrun, hb⟩
+    rcases hrel with h | ⟨s0, s1, spilled, age, iso, -, hc0, hrun, hb⟩
     · rw [h]; exact hL
-    · obtain ⟨o, ho, hp⟩ := forM_spill_pieces spilled age _ s0 () s1 hrun
+    · obtain ⟨o, ho, hp⟩ := forM_spill_pieces spilled age _ _ s0 () s1 hrun
       rw [hc0] at ho
       simp only [List.nil_append] at ho
       rw [hb, ho]
       exact pieces_mb hp hL
   · right
     rw [he] at hrel
-    rcases hrel with h | ⟨s0, s1, spilled, age, hinv0, hc0, hrun, hb⟩
+    rcases hrel with h | ⟨s0, s1, spilled, age, iso, hinv0, hc0, hrun, hb⟩
     · exact ⟨eliminateBlock f0 A0 ((x0 :: R').foldr (liveBefore f0) A), x0', [],
         eliminateBlock f0 R' A, a0, by rw [h]; simp, hc', .inl ⟨rfl, rfl⟩, Segs.refl _ _⟩
     rw [forM_append', List.singleton_append, forM_cons'] at hrun
     obtain ⟨_, sE, h1, hrest⟩ := run_bind hrun
     obtain ⟨_, sA, hx, h2⟩ := run_bind hrest
-    have t1 := forM_spill_track (V := V) spilled age
+    have t1 := forM_spill_track (V := V) spilled age iso
       (eliminateBlock f0 A0 ((x0 :: R').foldr (liveBefore f0) A)) [] s0 ⟨hinv0, by simp [hc0]⟩
     rw [h1] at t1
     obtain ⟨hinv1, -⟩ := t1
-    have t2 := spillInstruction_track (V := V) (C := sE.code.toList) spilled age x0' sE
+    have t2 := spillStep_track (V := V) (C := sE.code.toList) spilled age iso x0' sE
       ⟨hinv1, [], by simp, GK.nil V⟩
     rw [hx] at t2
     obtain ⟨hinv2, -⟩ := t2
-    have t3 := forM_spill_track (V := V) spilled age (eliminateBlock f0 R' A) sA.code.toList sA
+    have t3 := forM_spill_track (V := V) spilled age iso (eliminateBlock f0 R' A) sA.code.toList sA
       ⟨hinv2, rfl⟩
     rw [h2] at t3
     obtain ⟨-, N2, hN2, hseg⟩ := t3
-    obtain ⟨-, Rr, x', d', S1, hcode, -, hx', hS, -⟩ := KeyFinishProof.spill_core hc' hx
+    obtain ⟨-, Rr, x', d', S1, hcode, -, hx', hS, -⟩ := KeyFinishProof.step_core hc' hx
     refine ⟨sE.code.toList ++ Rr, x', S1, N2, d', by rw [hb, hN2, hcode]; simp, hx', ?_, hseg⟩
     rcases hS with h | ⟨h, -⟩
     · exact .inl h
@@ -277,10 +277,10 @@ theorem setup {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.func
       (makeBlock cfg f.fn_sig types t.ranges (entryOf t.ranges i) ins).run tk = .ok (code, tk') ∧
       TShaped ins (code.map xtok) ∧
       (b.instructions = eliminateBlock t.initial code (t.initialLiveness.after[i]?.getD {}) ∨
-        ∃ (s0 s1 : SpillState) (spilled : IndexSet) (maxAge : Nat),
+        ∃ (s0 s1 : SpillState) (spilled : IndexSet) (maxAge : Nat) (iso : Bool),
           Inv t.initial.variables.size NoAllow s0 ∧ s0.code = #[] ∧
           ((eliminateBlock t.initial code (t.initialLiveness.after[i]?.getD {})).forM
-            (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) ∧
+            (spillStep spilled maxAge iso)).run s0 = .ok ((), s1) ∧
           b.instructions = s1.code.toList) ∧
       ∀ y ∈ t.initialLiveness.after[i]?.getD {}, Free t y := by
   obtain ⟨types, I, htypes, hsplit, hX, hL0, -⟩ := trace_parts ht

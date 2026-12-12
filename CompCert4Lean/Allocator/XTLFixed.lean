@@ -1,4 +1,5 @@
 import CompCert4Lean.Allocator.LivenessRounds
+import CompCert4Lean.Allocator.SpillStep
 
 /-!
 # Fixed variables in allocated XTL (completeness plan §5.4)
@@ -178,6 +179,12 @@ theorem pres_bind {σ α β : Type} {I : σ → Prop} {m : StateT σ (Except Str
   split at h
   · cases h
   · next p hp => exact hf p.1 p.2 (hm s hs p.1 p.2 hp) b s' h
+
+/-- `spillStep` keeps what `spillInstruction` keeps, if clearing the equations does. -/
+theorem pres_spillStep {I : SpillState → Prop} (hclear : ∀ s, I s → I { s with equations := [] })
+    {sp : IndexSet} {age : Nat} {b : Bool} {x : XInstruction} (h : Pres I (spillInstruction sp age x)) :
+    Pres I (spillStep sp age b x) := fun _ hs _ _ hr =>
+  SpillStep.spillStep_inv I hclear (fun s s' hs' hr' => h s hs' () s' hr') hs hr
 
 theorem pres_throw {σ α : Type} (I : σ → Prop) (e : String) :
     Pres I (throw e : StateT σ (Except String) α) := by
@@ -671,7 +678,8 @@ theorem spillTraversal_ext (original : XFunction) (spilled : IndexSet) (maxAge :
       obtain ⟨_, st'⟩ := p
       dsimp only at h
       have hst' : Ext v0 st'.variables := by
-        have hp := pres_forM (I := SInv v0) _ (pres_spillInstruction v0 spilled maxAge) block.instructions
+        have hp := pres_forM (I := SInv v0) _ (fun x => pres_spillStep (b := touchesOutside block) (fun _ h => h)
+          (pres_spillInstruction v0 spilled maxAge x)) block.instructions
         rw [pres_unfold] at hp
         exact hp st hs _ _ hrun
       have ih' := ih st' r hst'
