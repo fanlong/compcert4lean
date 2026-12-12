@@ -1,4 +1,5 @@
 import CompCert4Lean.Allocator.D1BuiltinReload
+import CompCert4Lean.Allocator.D1BuiltinSave
 
 set_option autoImplicit false
 
@@ -100,5 +101,17 @@ theorem builtin_member
       exact .inr ⟨v, by rw [hseg]; exact List.mem_append_right _ (List.mem_cons_of_mem _ hv)⟩
 
 end
+
+open D1Kinds in
+/-- **D1 for builtins.** -/
+theorem d1_builtin : D1For IsBuiltin := by
+  unfold D1For
+  intro cfg context source types initial L0 spilled round n F L rec j pre J rest Fpre seg Fpost
+    s s' u h hJ
+  obtain ⟨ext, args, res, rfl⟩ : ∃ ext args res, J = .builtin ext args res := by
+    cases J <;> first | exact ⟨_, _, _, rfl⟩ | exact (hJ : False).elim
+  rcases builtin_member h with hu | hu
+  · exact d1_builtin_reload h hu
+  · exact d1_builtin_save h hu
 
 end CompCert4Lean.Allocator.D1Builtin

@@ -135,6 +135,7 @@ import CompCert4Lean.Allocator.D1BuiltinLeaves
 import CompCert4Lean.Allocator.D1BuiltinNbrs
 import CompCert4Lean.Allocator.D1BuiltinWindow
 import CompCert4Lean.Allocator.D1BuiltinReload
+import CompCert4Lean.Allocator.D1BuiltinSave
 import CompCert4Lean.Allocator.D1Builtin
 import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
@@ -553,6 +554,8 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.D1Builtin.fits_strict_at
 #print axioms CompCert4Lean.Allocator.D1Builtin.d1_builtin_reload
 #print axioms CompCert4Lean.Allocator.D1Builtin.builtin_member
+#print axioms CompCert4Lean.Allocator.D1Builtin.d1_builtin_save
+#print axioms CompCert4Lean.Allocator.D1Builtin.d1_builtin
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_older_prefix
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_length_le
 #print axioms CompCert4Lean.Allocator.SpillExpansion.spillInstruction_ft

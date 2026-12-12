@@ -266,7 +266,7 @@ end
 
 /-! ## Counting -/
 
-theorem mem_pinApply : ∀ {vs : List Nat} {cs : List (Option mreg)} {x : Nat},
+theorem mem_pinApply_or : ∀ {vs : List Nat} {cs : List (Option mreg)} {x : Nat},
     x ∈ pinApply vs cs → x ∈ vs ∨ ∃ m, x = machineIndex m
   | vs, [], x, h => .inl (by simpa [pinApply] using h)
   | [], _ :: _, x, h => by simp [pinApply] at h
@@ -276,7 +276,7 @@ theorem mem_pinApply : ∀ {vs : List Nat} {cs : List (Option mreg)} {x : Nat},
       · cases c with
         | none => exact .inl List.mem_cons_self
         | some m => exact .inr ⟨m, rfl⟩
-      · rcases mem_pinApply h with h | h
+      · rcases mem_pinApply_or h with h | h
         · exact .inl (List.mem_cons_of_mem _ h)
         · exact .inr h
 
@@ -381,7 +381,7 @@ theorem d1_builtin_save
     obtain ⟨ra, rr, sR, pc, use, dfn, -, hpa, -, -, -, hleafA, -⟩ :=
       orig_builtin h.init L0 hb0 hsplit hdbg
     rw [hpa] at hva
-    rcases mem_pinApply hva with hm | ⟨m, rfl⟩
+    rcases mem_pinApply_or hva with hm | ⟨m, rfl⟩
     · obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hm
       obtain ⟨hlt, hfix, -⟩ := hleafA r hr
       have hF : variableInfo F (use r) = variableInfo (eliminateDeadCode initial L0).1 (use r) := by

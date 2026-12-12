@@ -92,6 +92,7 @@ import CompCert4Lean.Allocator.D1BuiltinLeaves
 import CompCert4Lean.Allocator.D1BuiltinNbrs
 import CompCert4Lean.Allocator.D1BuiltinWindow
 import CompCert4Lean.Allocator.D1BuiltinReload
+import CompCert4Lean.Allocator.D1BuiltinSave
 import CompCert4Lean.Allocator.D1Builtin
 import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
