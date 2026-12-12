@@ -150,9 +150,18 @@ theorem keys_types_block (cfg : CompilerConfig) (env : RTLtyping.regenv) (t : Tr
   have hraw := fit_rawKeys (cfg := cfg) (t := t) P.start P.flow P.res p hp
   have hk' : k ∈ rawKeys cfg t ins (holdsOf origin ((holdsAtBlocks t origin).1[i]?.getD {})) xs p z := by
     unfold keys at hk
+    have hC : ∀ k, k ∈ (if p = xs.length ∧ xs ≠ [] then
+          closeKeys origin (lost origin ins xs)
+            (rawKeys cfg t ins (holdsOf origin ((holdsAtBlocks t origin).1[i]?.getD {})) xs p)
+        else rawKeys cfg t ins (holdsOf origin ((holdsAtBlocks t origin).1[i]?.getD {})) xs p) z →
+        k ∈ rawKeys cfg t ins (holdsOf origin ((holdsAtBlocks t origin).1[i]?.getD {})) xs p z := by
+      intro k hk
+      split at hk
+      · exact closeKeys_sub _ _ _ _ k hk
+      · exact hk
     split at hk
-    · exact closeKeys_sub _ _ _ _ k hk
-    · exact hk
+    · exact hC k (dropKey_sub _ _ _ k hk)
+    · exact hC k hk
   exact subtype_trans (hraw z k hk') (P.loc p hp z hz l hl)
 
 /-! ## The value types

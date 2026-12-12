@@ -1,7 +1,7 @@
 import CompCert4Lean.Allocator.KeyTypesProof
 import CompCert4Lean.Allocator.ShapeProof
 import CompCert4Lean.Allocator.ColourTypes
-import CompCert4Lean.Allocator.FixedKinds
+import CompCert4Lean.Allocator.FixedTypes
 
 set_option autoImplicit false
 
@@ -14,7 +14,7 @@ set_option autoImplicit false
 * `trace_slotType`: a slot-coloured variable's own type fits its slot, which gives
   `SlotTypePremises.loc`. A stack colour is the variable's own fixed slot (stack-fixed variables
   are never coalesced, `findColoring_slotFixed`), whose type is the variable's
-  (`trace_fixedType`); otherwise it is the class slot type, i.e. its own type or `Tany64`.
+  (`trace_fixedType`, from `FixedTypes.buildXTL_fixTy`); otherwise it is the class slot type, i.e. its own type or `Tany64`.
 -/
 
 namespace CompCert4Lean.Allocator.KeyTypesFacts
@@ -271,140 +271,7 @@ end SlotColour
 /-! ## Stack-fixed variables have their slot's type -/
 
 section FixedTypes
-open XTLFixed FixedKinds
-
-/-- Every stack-fixed variable has its slot's type. -/
-def FT (v : Array Variable) : Prop :=
-  ∀ (i : Nat) (x : Variable) sl o ty, v[i]? = some x → x.fixed = some (.S sl o ty) → x.type = ty
-
-def JT (s : BuildState) : Prop := BInv s ∧ FT s.variables
-
-theorem ft_push {v : Array Variable} (h : FT v) (x : Variable)
-    (hx : ∀ sl o ty, x.fixed = some (.S sl o ty) → x.type = ty) : FT (v.push x) := by
-  intro i y sl o ty hi hf
-  rw [Array.getElem?_push] at hi
-  split at hi
-  · cases hi; exact hx sl o ty hf
-  · exact h i y sl o ty hi hf
-
-theorem ft_ext {v v' : Array Variable} (hv : Ext v v') (h : FT v) : FT v' := by
-  intro i x sl o ty hi hf
-  by_cases hlt : i < v.size
-  · rw [hv.2.1 i hlt] at hi; exact h i x sl o ty hi hf
-  · rw [hv.2.2 i x (by omega) hi] at hf; cases hf
-
-theorem pres_fixedT (l : loc) : Pres JT (fixed l) := by
-  unfold Pres
-  intro s hs a s' h
-  refine ⟨?_, ?_⟩
-  · have := pres_fixed l; unfold Pres at this; exact this s hs.1 a s' h
-  · rcases fixed_vars l s hs.1 h with h1 | h1 <;> rw [h1]
-    · exact hs.2
-    · exact ft_push hs.2 _ (fun sl o ty he => by cases he; rfl)
-
-theorem pres_freshT (t : typ) : Pres JT (fresh t) := by
-  have hb := pres_fresh t
-  unfold Pres at hb ⊢
-  intro s hs a s' h
-  refine ⟨hb s hs.1 a s' h, ?_⟩
-  simp only [fresh, StateT.run, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
-    Except.bind, Except.pure, set, StateT.set, StateT.pure] at h
-  cases h
-  exact ft_push hs.2 _ (fun _ _ _ he => by cases he)
-
-theorem pres_fixedPairsT (L : List (rpair loc)) : Pres JT (fixedPairs L) := by
-  unfold fixedPairs
-  induction L with
-  | nil => simpa [List.mapM_nil] using pres_pure JT ([] : List Nat)
-  | cons p L ih =>
-      rw [List.mapM_cons]
-      refine pres_bind ?_ fun b => pres_bind ih fun _ => pres_pure _ _
-      split
-      · exact pres_fixedT _
-      · exact pres_throw _ _
-
-theorem pres_resultLocationT (sg : signature) : Pres JT (resultLocation sg) := by
-  unfold resultLocation; split
-  · exact pres_pure _ _
-  · exact pres_throw _ _
-
-theorem pres_parallelT (a b : List Nat) : Pres JT (parallel a b) := by
-  unfold parallel
-  have tail : ∀ u : PUnit, Pres JT (match a, b with
-      | [], [] => pure []
-      | [_], [_] => liftM (moveList a b)
-      | _, _ => do
-        let x ← fresh Tint
-        let y ← fresh Tfloat
-        pure [XInstruction.parmove a b x y] : BuildM (List XInstruction)) := by
-    intro _
-    split
-    · exact pres_pure _ _
-    · exact pres_monadLift _ _
-    · exact pres_bind (pres_freshT _) fun _ => pres_bind (pres_freshT _) fun _ => pres_pure _ _
-  dsimp only
-  split
-  · exact tail PUnit.unit
-  · exact pres_bind (pres_throw _ _) tail
-
-macro "presT_tac" : tactic => `(tactic| repeat (first
-  | (intro _)
-  | (dsimp only)
-  | with_reducible apply pres_freshT
-  | with_reducible apply pres_fixedPairsT
-  | with_reducible apply pres_resultLocationT
-  | with_reducible apply pres_parallelT
-  | with_reducible apply pres_monadLift
-  | with_reducible apply pres_lift
-  | with_reducible apply pres_throw
-  | with_reducible apply pres_pure
-  | with_reducible apply pres_bind
-  | with_reducible apply pres_ite
-  | split))
-
-theorem pres_makeBlockT cfg sg types ranges info ins :
-    Pres JT (makeBlock cfg sg types ranges info ins) := by
-  unfold makeBlock
-  presT_tac
-
-theorem buildXTL_ft {cfg : CompilerConfig} {src : RTL.function}
-    {types : RTLtyping.regenv} {f : XFunction} (h : buildXTL cfg src types = .ok f) :
-    FT f.variables := by
-  unfold buildXTL at h
-  obtain ⟨r, hr, h⟩ := ex_bind_eq_ok h
-  obtain ⟨R, P, I⟩ := r
-  have hV := splitLiveRanges_ext hr
-  dsimp only at h
-  obtain ⟨a, hx, h⟩ := ex_bind_eq_ok h
-  have h0 : JT { variables := R.variables, fixedLocations := some fixedMachineLocations } := by
-    refine ⟨binv_init hV, ?_⟩
-    intro i x sl o ty hi hf
-    have : fixedAt R.variables i = some (.S sl o ty) := by simp [fixedAt, hi, hf]
-    rw [fixedAt_ext hV, fixedAt_initialVars] at this
-    obtain ⟨m, -, he⟩ := Option.map_eq_some_iff.1 this
-    cases he
-  have key : ∀ m : BuildM (Array XBlock), Pres JT m →
-      m.run { variables := R.variables, fixedLocations := some fixedMachineLocations } = .ok a →
-      JT a.2 := fun m hm hx => by unfold Pres at hm; exact hm _ h0 _ _ hx
-  have hb : JT a.2 := by
-    refine key _ ?_ hx
-    refine pres_bind ?_ fun _ => ?_
-    · rw [Std.Legacy.Range.forIn'_eq_forIn'_range']
-      refine pres_forIn' _ _ _ fun _ _ _ => ?_
-      exact pres_bind (pres_makeBlockT ..) fun _ => pres_pure _ _
-    · repeat (first
-        | (intro _)
-        | (dsimp only)
-        | with_reducible apply pres_fixedPairsT
-        | with_reducible apply pres_parallelT
-        | with_reducible apply pres_throw
-        | with_reducible apply pres_pure
-        | with_reducible apply pres_bind
-        | split)
-  obtain ⟨blocks, st⟩ := a
-  simp only [pure, Except.pure, Except.ok.injEq] at h
-  subst h
-  exact hb.2
+open XTLFixed
 
 /-- **Stack-fixed types.** In a successful trace, a variable fixed to `.S sl o ty` has type `ty`. -/
 theorem trace_fixedType {cfg : CompilerConfig} {context : AllocationContext}
@@ -413,18 +280,18 @@ theorem trace_fixedType {cfg : CompilerConfig} {context : AllocationContext}
     ∀ z sl o ty, (variableInfo t.function z).fixed = some (.S sl o ty) →
       (variableInfo t.function z).type = ty := by
   obtain ⟨types, -, hinit, -⟩ := SpillLiveness.trace_initial h
-  have h0 := buildXTL_ft hinit
-  have hft : FT t.function.variables := by
+  have h0 := FixedTypes.buildXTL_fixTy hinit
+  have hft : AsmgenSpill.FixTy t.function.variables := by
     rcases (TraceConflicts.trace_final h).1 with hg | ⟨sp, rd, n, hs⟩
-    · rw [hg]; unfold FT; rw [eliminateDeadCode_vars]; exact h0
+    · rw [hg]; unfold AsmgenSpill.FixTy; rw [eliminateDeadCode_vars]; exact h0
     · have := insertSpills_ext hs
       rw [eliminateDeadCode_vars] at this
-      exact ft_ext this h0
+      exact h0.ext this
   intro z sl o ty hz
   unfold variableInfo at hz ⊢
   cases hv : t.function.variables[z]? with
   | none => rw [hv] at hz; cases hz
-  | some x => rw [hv] at hz; simp only [Option.getD_some] at hz ⊢; exact hft z x sl o ty hv hz
+  | some x => rw [hv] at hz; simp only [Option.getD_some] at hz ⊢; exact hft z x hv sl o ty hz
 
 end FixedTypes
 
