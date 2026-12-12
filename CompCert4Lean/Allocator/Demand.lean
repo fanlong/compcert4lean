@@ -126,6 +126,7 @@ def core (function : XFunction) (state : ColoringState) (classId capacity : Nat)
 def selectSlack (context : AllocationContext) (function : XFunction) (state : ColoringState)
     (original : Nat) (stats : Array ClassStat) (round : Nat) : Array ClassStat := Id.run do
   let mut stats := stats
+  let slotTypes := classTypes function state.parents
   let mut colors := function.variables.map Variable.fixed
   let mut starts : Array Nat := #[0, 0]
   let mut members : Array Nat := Array.replicate function.variables.size 0
@@ -169,13 +170,13 @@ def selectSlack (context : AllocationContext) (function : XFunction) (state : Co
           let reused := (state.graph.preferences[index]?.getD {}).toList.findSome? fun neighbor =>
             match (colors[rangeRoot state.parents neighbor]?).join with
             | some (.S .Local offset type) =>
-                let ownType := (variableInfo function index).type
+                let ownType := classSlotType slotTypes function index
                 let location := loc.S .Local offset ownType
                 if slotWords ownType <= slotWords type &&
                     (Foundation.Numbers.Rocq.Coq.intOfZ offset).toNat % slotAlignment ownType == 0 &&
                     availableLocation location then some location else none
             | _ => none
-          some (reused.getD (lowestSlot conflicts (variableInfo function index).type))
+          some (reused.getD (lowestSlot conflicts (classSlotType slotTypes function index)))
     colors := colors.set! index location
   return stats
 

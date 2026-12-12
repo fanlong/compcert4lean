@@ -181,7 +181,7 @@ theorem assignColors_classes (context : AllocationContext) (f : XFunction) (stat
               obtain ⟨d, hd⟩ := Colorability.lowestSlot_isStack
                 (List.filterMap (fun neighbor => s.1[rangeRoot state.parents neighbor]?.join)
                   (Std.TreeSet.toList (state.graph.adjacency[index]?.getD ∅)))
-                (variableInfo f index).type
+                (classSlotType (classTypes f state.parents) f index)
               simp only [Option.getD_none] at hr
               rw [hd] at hr; cases hr
           | some l =>
