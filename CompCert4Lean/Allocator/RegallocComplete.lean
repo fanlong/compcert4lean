@@ -33,13 +33,12 @@ elimination and spill insertion are total on well-typed input (`buildXTL_spec`,
 (`Provenance.round_spills`) and every retry of the spill loop makes progress
 (`SpillLoop.allocationRounds_retry`). Colouring succeeds in every round given the
 `Degenerate` premise (`colorability_of_degenerate`, from `SpillPickProof`), and emission cannot
-fail (`EmitReady.emissionObligation`). The facts not proved yet are the fields of
-`Obligations`, whose docstrings name their owners:
+fail (`EmitReady.emissionObligation`). The per-shape emission obligations
+(`BudgetObligations.BudgetObligation`) are proved (`BudgetAssembly.budget_obligation`), and
+`BudgetObligations.budget_of_obligations` builds the checker's `AllocationBudget` from them. The
+fact not proved yet is the field of `Obligations`, whose docstring names its owner:
 
-* `degenerate`: every round's uncoalesced interference graph is `Degenerate`;
-* `budget` (`BudgetAssembly.OpenBudget`): what remains of the per-shape emission obligations
-  (`BudgetObligations.BudgetObligation`, assembled by `BudgetAssembly.budget_of_open`), from which
-  `BudgetObligations.budget_of_obligations` builds the checker's `AllocationBudget`.
+* `degenerate`: every round's uncoalesced interference graph is `Degenerate`.
 
 The entry condition (`BudgetObligations.EntryCondition`) is proved: `EntryShapes.entry_obligation`
 derives it from E1 `EntryBlockProof.entryBlockFacts`, E4 `EntryLiveRoots.entryLiveRootsFacts`,
@@ -128,7 +127,7 @@ theorem colorability_of_degenerate {cfg : CompilerConfig} {context : AllocationC
 
 /-- All open allocator obligations for one function, at the type assignment `type_function`
 returns. Colorability is `colorability_of_degenerate` and emission is
-`EmitReady.emissionObligation`; what remains is the `Degenerate` premise and the budget. -/
+`EmitReady.emissionObligation`; what remains is the `Degenerate` premise. -/
 structure Obligations (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) :
     Prop where
   /-- Every spill round's uncoalesced interference graph is `Degenerate` (its unspillable
@@ -138,10 +137,6 @@ structure Obligations (cfg : CompilerConfig) (context : AllocationContext) (f : 
     ∀ round spilled function reused l, RoundReaches original round spilled function reused →
       analyzeLiveness function = .ok l →
       Degenerate.Degenerate context function (buildInterference cfg function l)
-  /-- The premises `BudgetAssembly.budget_of_open` still needs for `BudgetObligation`; each
-  field of `OpenBudget` names its owner. -/
-  budget : ∀ env, RTLtyping.type_function cfg f = .OK env →
-    BudgetAssembly.OpenBudget cfg context f env
 
 /-! ## The spill loop terminates successfully -/
 
@@ -277,7 +272,7 @@ theorem regalloc_complete (cfg : CompilerConfig) (context : AllocationContext) (
       (EntryLayoutProof.entryLayoutFacts cfg context f env htype)
       fun _ ht => SlotSeparation.trace_slotBlocks ht
   obtain ⟨B⟩ := BudgetObligations.budget_of_obligations
-    (BudgetAssembly.budget_of_open hwin htype hsimple (O.budget env htype)) hentry htype hreg
+    (BudgetAssembly.budget_obligation hwin htype hsimple) hentry htype hreg
   exact ⟨env, tf, htype, hreg, AllocationComplete.check_function_of_budget B⟩
 
 /-- `Allocation.transf_function` with the allocator as oracle succeeds. -/
