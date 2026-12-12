@@ -98,6 +98,7 @@ import CompCert4Lean.Backend.CminorSeltyping
 import CompCert4Lean.Backend.Selectiontyping
 import CompCert4Lean.Cfrontend.CminorgenPremises
 import CompCert4Lean.Cfrontend.FrontendFresh
+import CompCert4Lean.Cfrontend.FrontendForms
 import CompCert4Lean.Backend.RTLgentyping
 import CompCert4Lean.Backend.RTLSupportedOps
 import CompCert4Lean.Backend.RTLSupportedOpsPasses

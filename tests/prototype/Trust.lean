@@ -20,6 +20,7 @@ import CompCert4Lean.Backend.RTLgentyping
 import CompCert4Lean.Backend.Selectiontyping
 import CompCert4Lean.Cfrontend.CminorgenPremises
 import CompCert4Lean.Cfrontend.FrontendFresh
+import CompCert4Lean.Cfrontend.FrontendForms
 import CompCert4Lean.Driver.CompilerTyping
 import CompCert4Lean.Backend.RTLtypingDeadcode
 import CompCert4Lean.Backend.RTLtypingConstprop
@@ -115,6 +116,12 @@ import CompCert4Lean.Allocator.ErrorsOnly
 #print axioms CompCert4Lean.Cfrontend.CminorgenPremises.transl_program_noTailcall
 #print axioms CompCert4Lean.Cfrontend.FrontendFresh.simplLocals_succeeds
 #print axioms CompCert4Lean.Cfrontend.FrontendFresh.freshIdentsB_sound
+#print axioms CompCert4Lean.Cfrontend.FrontendForms.simplExpr_error_bitfield
+#print axioms CompCert4Lean.Cfrontend.FrontendForms.sourceFormB_sound
+#print axioms CompCert4Lean.Cfrontend.FrontendForms.cshmgen_succeeds_of_functions
+#print axioms CompCert4Lean.Cfrontend.FrontendForms.extSigsB_sound
+#print axioms CompCert4Lean.Cfrontend.FrontendForms.cminorgen_succeeds
+#print axioms CompCert4Lean.Cfrontend.FrontendForms.stackFitsB_sound
 #print axioms CompCert4Lean.Driver.CompilerTyping.transf_rtl_program_prefix
 #print axioms CompCert4Lean.Backend.RTLtyping.deadcode_transf_function_wt
 #print axioms CompCert4Lean.Backend.RTLtyping.deadcode_transf_program_wt

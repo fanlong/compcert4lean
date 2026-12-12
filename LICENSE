@@ -49,7 +49,8 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     Debugvar's analysis and its termination proof);
   - Cfrontend/CminorgenPremises.lean (Selection premises established by
     Cminorgen) and Cfrontend/FrontendFresh.lean (SimplLocals' name checks
-    pass on fresh SimplExpr temporaries);
+    pass on fresh SimplExpr temporaries) and Cfrontend/FrontendForms.lean
+    (source-form, external-signature and stack-size premises);
   - Driver/CompilerTyping.lean, which composes those proofs along the RTL
     pipeline.
   The short round loops replaying the allocator's spill rounds in Demand.lean
