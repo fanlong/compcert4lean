@@ -403,38 +403,42 @@ def allocatedTarget (coloring : Coloring) : Sum Nat ident → Except String (Sum
 
 def emitInstruction (coloring : Coloring) (source : XInstruction) (nextSlot : Nat)
     : Except String (List instruction × Nat) := do
-  if let .parmove sources destinations integerTemp floatTemp := source then
-    return ← resolveParallelMoves (← sources.mapM (allocatedLocation coloring))
-      (← destinations.mapM (allocatedLocation coloring)) (← allocatedRegister coloring integerTemp)
-      (← allocatedRegister coloring floatTemp) nextSlot
-  let code ← match source with
-    | .move source destination | .reload source destination | .spill source destination =>
-        emitMove (← allocatedLocation coloring source) (← allocatedLocation coloring destination)
-    | .parmove .. => throw "unhandled parallel move"
-    | .op operation arguments destination => do
-        let arguments ← arguments.mapM (allocatedRegister coloring)
-        let destination ← allocatedRegister coloring destination
-        if twoAddress operation then
-          if let source :: rest := arguments then
-            unless regEqual source destination || !rest.any (regEqual destination) do
-              throw "two-address result overlaps a remaining operand"
-            pure ((← emitMove (.R source) (.R destination)) ++ [.Lop operation (destination :: rest) destination])
-          else throw "two-address operation has no source operand"
-        else pure [.Lop operation arguments destination]
-    | .load chunk address arguments destination => do
-        pure [.Lload chunk address (← arguments.mapM (allocatedRegister coloring)) (← allocatedRegister coloring destination)]
-    | .store chunk address arguments source => do
-        pure [.Lstore chunk address (← arguments.mapM (allocatedRegister coloring)) (← allocatedRegister coloring source)]
-    | .call sign target _ _ => do pure [.Lcall sign (← allocatedTarget coloring target)]
-    | .tailcall sign target _ => do pure [.Ltailcall sign (← allocatedTarget coloring target)]
-    | .builtin external arguments result => do
-        pure [.Lbuiltin external (← arguments.mapM (allocatedBuiltinArg coloring)) (← allocatedBuiltinResult coloring result)]
-    | .branch successor => pure [.Lbranch successor]
-    | .cond condition arguments ifTrue ifFalse => do
-        pure [.Lcond condition (← arguments.mapM (allocatedRegister coloring)) ifTrue ifFalse]
-    | .jumptable argument targets => do pure [.Ljumptable (← allocatedRegister coloring argument) targets]
-    | .ret _ => pure [.Lreturn]
-  return (code, nextSlot)
+  match source with
+  | .parmove sources destinations integerTemp floatTemp =>
+      resolveParallelMoves (← sources.mapM (allocatedLocation coloring))
+        (← destinations.mapM (allocatedLocation coloring)) (← allocatedRegister coloring integerTemp)
+        (← allocatedRegister coloring floatTemp) nextSlot
+  | .move source destination | .reload source destination | .spill source destination =>
+      return (← emitMove (← allocatedLocation coloring source) (← allocatedLocation coloring destination),
+        nextSlot)
+  | .op operation arguments destination =>
+      let arguments ← arguments.mapM (allocatedRegister coloring)
+      let destination ← allocatedRegister coloring destination
+      if twoAddress operation then
+        if let source :: rest := arguments then
+          unless regEqual source destination || !rest.any (regEqual destination) do
+            throw "two-address result overlaps a remaining operand"
+          return ((← emitMove (.R source) (.R destination)) ++
+            [.Lop operation (destination :: rest) destination], nextSlot)
+        else throw "two-address operation has no source operand"
+      else return ([.Lop operation arguments destination], nextSlot)
+  | .load chunk address arguments destination =>
+      return ([.Lload chunk address (← arguments.mapM (allocatedRegister coloring))
+        (← allocatedRegister coloring destination)], nextSlot)
+  | .store chunk address arguments source =>
+      return ([.Lstore chunk address (← arguments.mapM (allocatedRegister coloring))
+        (← allocatedRegister coloring source)], nextSlot)
+  | .call sign target _ _ => return ([.Lcall sign (← allocatedTarget coloring target)], nextSlot)
+  | .tailcall sign target _ => return ([.Ltailcall sign (← allocatedTarget coloring target)], nextSlot)
+  | .builtin external arguments result =>
+      return ([.Lbuiltin external (← arguments.mapM (allocatedBuiltinArg coloring))
+        (← allocatedBuiltinResult coloring result)], nextSlot)
+  | .branch successor => return ([.Lbranch successor], nextSlot)
+  | .cond condition arguments ifTrue ifFalse =>
+      return ([.Lcond condition (← arguments.mapM (allocatedRegister coloring)) ifTrue ifFalse], nextSlot)
+  | .jumptable argument targets =>
+      return ([.Ljumptable (← allocatedRegister coloring argument) targets], nextSlot)
+  | .ret _ => return ([.Lreturn], nextSlot)
 
 def allocatedStackWords (coloring : Coloring) : Nat :=
   coloring.locations.foldl (fun count location => match location with
