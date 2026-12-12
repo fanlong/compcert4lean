@@ -2205,6 +2205,130 @@ theorem gap (I : XFunction) (L0 : Liveness) (hpf : PostFixpoint I L0) (hpred : P
         exact gap_block I _ b.instructions (hpc j b hb hj) S (fun u hu =>
           (hpf j b hb).1 (succ u) (hsucc u hu) u (liveB_post hpf (hS u hu))) v hv
 
+/-! ## Locating the core -/
+
+theorem parmCall_suffix {P Q : List XInstruction} (h : ParmCall (P ++ Q)) : ParmCall Q :=
+  fun pre ss ds a b post hx => h (P ++ pre) ss ds a b post (by rw [hx, List.append_assoc])
+
+theorem elimI_opLoad (f : XFunction) (x : XInstruction) (a : IndexSet) {y : XInstruction}
+    (hy : y ∈ eliminateInstruction f x a) (hol : OpLoad y) :
+    eliminateInstruction f x a = [x] ∧ y = x ∧ ∃ d, KeyFinish.coreDest x = some d ∧ d ∈ a := by
+  cases x with
+  | op o args d =>
+      simp only [eliminateInstruction] at hy ⊢
+      split at hy
+      · rename_i hc
+        simp only [List.mem_singleton] at hy
+        exact ⟨by simp [hc], hy, d, rfl, contains_iff.1 hc⟩
+      · cases hy
+  | load c ad args d =>
+      simp only [eliminateInstruction] at hy ⊢
+      split at hy
+      · rename_i hc
+        simp only [List.mem_singleton] at hy
+        exact ⟨by simp [hc], hy, d, rfl, contains_iff.1 hc⟩
+      · cases hy
+  | move s d =>
+      simp only [eliminateInstruction] at hy
+      split at hy
+      · simp only [List.mem_singleton] at hy; subst hy; exact absurd hol id
+      · cases hy
+  | parmove ss ds i j =>
+      simp only [eliminateInstruction] at hy
+      split at hy
+      · cases hy
+      · simp only [List.mem_singleton] at hy; subst hy; exact absurd hol id
+      · simp only [List.mem_singleton] at hy; subst hy; exact absurd hol id
+  | builtin ef args res =>
+      cases ef <;> simp only [eliminateInstruction, List.mem_singleton] at hy <;> subst hy <;>
+        exact absurd hol id
+  | _ => simp only [eliminateInstruction, List.mem_singleton] at hy; subst hy; exact absurd hol id
+
+/-- An operation or load of an eliminated block is one of the original's, kept because its
+destination is live after it. -/
+theorem elim_split (f : XFunction) (A : IndexSet) {y : XInstruction} (hol : OpLoad y) :
+    ∀ (bI pre suf : List XInstruction), eliminateBlock f bI A = pre ++ y :: suf →
+      ∃ preI sufI, bI = preI ++ y :: sufI ∧ suf = eliminateBlock f sufI A ∧
+        ∃ d, KeyFinish.coreDest y = some d ∧ d ∈ LB f sufI A
+  | [], pre, suf, h => by simp [eliminateBlock] at h
+  | x :: xs, pre, suf, h => by
+      rw [KeyFinishProof.elimBlock_cons] at h
+      rcases List.append_eq_append_iff.1 h with ⟨a', hpre, h2⟩ | ⟨c', h1, h2⟩
+      · obtain ⟨preI, sufI, h3, h4, h5⟩ := elim_split f A hol xs a' suf h2
+        exact ⟨x :: preI, sufI, by rw [h3]; rfl, h4, h5⟩
+      · cases c' with
+        | nil =>
+            simp only [List.nil_append] at h2
+            obtain ⟨preI, sufI, h3, h4, h5⟩ := elim_split f A hol xs [] suf h2.symm
+            exact ⟨x :: preI, sufI, by rw [h3]; rfl, h4, h5⟩
+        | cons z c'' =>
+            simp only [List.cons_append, List.cons.injEq] at h2
+            obtain ⟨rfl, rfl⟩ := h2
+            obtain ⟨he, rfl, d, hd, hda⟩ := elimI_opLoad f x _ (by rw [h1]; simp) hol
+            rw [he] at h1
+            have hpre : pre = [] ∧ c'' = [] := by
+              cases pre with
+              | nil => simp at h1; exact ⟨rfl, h1⟩
+              | cons _ _ => simp at h1
+            obtain ⟨rfl, rfl⟩ := hpre
+            exact ⟨[], xs, rfl, rfl, d, hd, hda⟩
+
+theorem forM_cons_run {sp : IndexSet} {age : Nat} {x : XInstruction} {l : List XInstruction}
+    {s s1 s2 : SpillState} (h1 : (spillInstruction sp age x).run s = .ok ((), s1))
+    (h2 : (l.forM (spillInstruction sp age)).run s1 = .ok ((), s2)) :
+    ((x :: l).forM (spillInstruction sp age)).run s = .ok ((), s2) := by
+  change ((spillInstruction sp age x) >>= fun _ => l.forM (spillInstruction sp age)).run s = _
+  rw [StateT.run_bind, h1]
+  exact h2
+
+/-- An operation or load of rewritten code sits in the rewriting of an operation or load. -/
+theorem split_code (sp : IndexSet) (D g : XFunction) (N age : Nat)
+    (hfs : ∀ a < N, fixedStack g a = fixedStack D a) :
+    ∀ xs : List XInstruction, (∀ x ∈ xs, ∀ v ∈ instrVars x, v < N) →
+      (∀ x ∈ xs, ∀ op first rest r, x = .op op (first :: rest) r → twoAddress op = true →
+        first = r ∨ r ∉ rest) →
+      ∀ s s', Inv sp s → N ≤ s.variables.size →
+      (xs.forM (spillInstruction sp age)).run s = .ok ((), s') →
+      ∀ pre z post, s'.code.toList = s.code.toList ++ (pre ++ z :: post) → OpLoad z →
+      ∃ preD y sufD sB cpost csuf, xs = preD ++ y :: sufD ∧
+        ((preD ++ [y]).forM (spillInstruction sp age)).run s = .ok ((), sB) ∧
+        (sufD.forM (spillInstruction sp age)).run sB = .ok ((), s') ∧
+        s'.code.toList = sB.code.toList ++ csuf ∧ post = cpost ++ csuf ∧
+        ∃ dy dz, KeyFinish.coreDest y = some dy ∧ OpLoad y ∧ KeyFinish.coreDest z = some dz ∧
+          ((sp.contains dy = false ∧ dz = dy ∧ cpost = []) ∨ cpost = [.spill dz dy])
+  | [], _, _, s, s', _, _, h, pre, z, post, hc, _ => by
+      obtain ⟨-, rfl⟩ := OperandChainsProof.run_pure h
+      simp at hc
+  | x :: xs, hv, hs, s, s', hI, hN, h, pre, z, post, hc, hz => by
+      obtain ⟨s1, h1, h2⟩ := OperandChainsProof.forM_run_cons h
+      obtain ⟨hI1, hs1, c1, hc1, hsh1, -⟩ := il sp D g N age x (hv x List.mem_cons_self)
+        (hs x List.mem_cons_self) hfs s () s1 h1 hI hN
+      have hv' : ∀ y ∈ xs, ∀ v ∈ instrVars y, v < N := fun y hy => hv y (List.mem_cons_of_mem _ hy)
+      have hs' := fun y hy => hs y (List.mem_cons_of_mem _ hy)
+      obtain ⟨-, -, c2, hc2, -⟩ := bl sp D g N age hfs xs hv' hs' s1 () s' h2 hI1 (by omega)
+      have hC : c1 ++ c2 = pre ++ z :: post := by
+        rw [hc2, hc1, List.append_assoc] at hc
+        exact List.append_cancel_left hc
+      rcases List.append_eq_append_iff.1 hC with ⟨a', rfl, h3⟩ | ⟨c', rfl, h3⟩
+      · obtain ⟨preD, y, sufD, sB, cpost, csuf, hx, hr1, hr2, hc3, hp, hsh⟩ :=
+          split_code sp D g N age hfs xs hv' hs' s1 s' hI1 (by omega) h2 a' z post
+            (by rw [hc2, h3]) hz
+        exact ⟨x :: preD, y, sufD, sB, cpost, csuf, by rw [hx]; rfl, forM_cons_run h1 hr1, hr2, hc3,
+          hp, hsh⟩
+      · cases c' with
+        | nil =>
+            simp only [List.nil_append] at h3
+            obtain ⟨preD, y, sufD, sB, cpost, csuf, hx, hr1, hr2, hc3, hp, hsh⟩ :=
+              split_code sp D g N age hfs xs hv' hs' s1 s' hI1 (by omega) h2 [] z post
+                (by rw [hc2, ← h3]; rfl) hz
+            exact ⟨x :: preD, y, sufD, sB, cpost, csuf, by rw [hx]; rfl, forM_cons_run h1 hr1, hr2,
+              hc3, hp, hsh⟩
+        | cons z' c'' =>
+            simp only [List.cons_append, List.cons.injEq] at h3
+            obtain ⟨rfl, rfl⟩ := h3
+            refine ⟨[], x, xs, s1, c'', c2, rfl, forM_cons_run h1 (by rfl), h2, hc2, rfl, ?_⟩
+            exact hsh1 pre z c'' rfl hz
+
 end Gap
 
 end CompCert4Lean.Allocator.LiveDestProof
