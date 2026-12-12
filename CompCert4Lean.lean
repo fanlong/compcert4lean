@@ -121,6 +121,8 @@ import CompCert4Lean.Allocator.KeyTypesStart
 import CompCert4Lean.Allocator.KeyTypesShapes
 import CompCert4Lean.Allocator.KeyTypesMoves
 import CompCert4Lean.Allocator.KeyTypesEnd
+import CompCert4Lean.Allocator.SlotFlowProof
+import CompCert4Lean.Allocator.SlotFlowBuild
 import CompCert4Lean.Allocator.KeyTypesMovesProof
 import CompCert4Lean.Allocator.CallShapesProof
 import CompCert4Lean.Allocator.EntryPremises

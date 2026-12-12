@@ -1,5 +1,6 @@
 import CompCert4Lean.Allocator.KeyTypesMovesProof
 import CompCert4Lean.Allocator.KeyFinishProof
+import CompCert4Lean.Allocator.SlotFlowProof
 
 set_option autoImplicit false
 set_option linter.unusedSimpArgs false
@@ -271,5 +272,182 @@ theorem makeBlock_bshape {cfg : CompCert4Lean.Config.CompilerConfig} {f : RTL.fu
     first
       | (subst hy; exact srcOK_plain ⟨rfl, fun _ => rfl, rfl⟩)
       | (rcases hy with rfl | rfl <;> exact srcOK_plain ⟨rfl, fun _ => rfl, rfl⟩)
+
+/-! ## Dead-code elimination keeps the shape -/
+
+theorem plain_elim (F : XFunction) {y y' : XInstruction} (L : IndexSet) (hy : PlainX y)
+    (h : y' ∈ eliminateInstruction F y L) : PlainX y' := by
+  cases y with
+  | move a d => exact absurd hy.2.2 (by simp [xtlDefs])
+  | op o a d => exact absurd hy.1 (by simp [keyDest])
+  | load c a as d => exact absurd hy.1 (by simp [keyDest])
+  | parmove ss ds it ft =>
+      have hds : ds = [] := hy.2.2
+      subst hds
+      simp [eliminateInstruction] at h
+  | builtin ef args r =>
+      cases ef
+      all_goals simp only [eliminateInstruction, List.mem_singleton] at h
+      all_goals subst h
+      all_goals cases r
+      all_goals exact hy
+  | _ => simp only [eliminateInstruction, List.mem_singleton] at h; subst h; exact hy
+
+theorem srcOK_elim (F : XFunction) {V : Array Variable} {y y' : XInstruction} (L : IndexSet)
+    (hy : SrcOK V y) (h : y' ∈ eliminateInstruction F y L) : SrcOK V y' := by
+  rcases hy with ⟨a, d, t, rfl, hu⟩ | ⟨ss, ds, it, ft, rfl, hu⟩ | hp
+  · rw [KeyFinishProof.elimI_move] at h
+    split at h
+    · simp only [List.mem_singleton] at h; subst h; exact .inl ⟨a, d, t, rfl, hu⟩
+    · cases h
+  · rcases SpillPreserve.eliminateInstruction_cases F _ L y' h with rfl | he |
+        ⟨ss', ds', it', ft', heq, hc⟩
+    · exact .inr (.inl ⟨ss, ds, it, ft, rfl, hu⟩)
+    · cases y' <;> simp [SpillPreserve.erase] at he
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := he
+      exact .inr (.inl ⟨_, _, _, _, rfl, hu⟩)
+    · cases heq
+      rcases hc with ⟨a, d, hm, rfl⟩ | ⟨pairs, hsub, rfl⟩
+      · exact .inl ⟨a, d, _, rfl, (hu a (List.of_mem_zip hm).1).choose_spec⟩
+      · refine .inr (.inl ⟨_, _, _, _, rfl, fun a ha => ?_⟩)
+        obtain ⟨p, hp, rfl⟩ := List.mem_map.1 ha
+        exact hu p.1 (List.of_mem_zip (hsub.subset hp)).1
+  · exact .inr (.inr (plain_elim F L hp h))
+
+/-! ## Typing the code after dead-code elimination -/
+
+section Typed
+
+open CompCert4Lean.Allocator.SlotFlowProof (own mach TyOK NoOther TypedL mStep tgt MOwn keyT
+  mOwn_mStep)
+open CompCert4Lean.Allocator.KeyTypesMoves (MovesOK MoveTyped FixedReg)
+
+variable {env : RTLtyping.regenv} {X : XFunction} {ins : RTL.instruction}
+
+/-- `y` is typed from any bound that is the own type off machine registers. -/
+def LT (env : RTLtyping.regenv) (X : XFunction) (ins : RTL.instruction) (y : XInstruction) :
+    Prop := ∀ M, MOwn X M → TyOK env X ins M y ∧ NoOther y
+
+theorem typedL_append : ∀ (A : List XInstruction) {M : Nat → typ} {T : List XInstruction},
+    (∀ y ∈ A, LT env X ins y) → MOwn X M →
+    (∀ M', MOwn X M' → TypedL env X ins M' T) → TypedL env X ins M (A ++ T)
+  | [], M, T, _, hM, hT => hT M hM
+  | y :: A, M, T, hA, hM, hT =>
+      ⟨(hA y List.mem_cons_self M hM).1, (hA y List.mem_cons_self M hM).2,
+        typedL_append A (fun z hz => hA z (List.mem_cons_of_mem _ hz)) (mOwn_mStep hM y) hT⟩
+
+theorem tgt_none {M : Nat → typ} {y : XInstruction} (hk : keyDest y = none) (w : Nat) :
+    tgt env X ins M y w = M (flowSrc y w) := by
+  unfold tgt; rw [hk]; simp
+
+theorem lt_plain {y : XInstruction} (hy : PlainX y) : LT env X ins y := by
+  intro M hM
+  refine ⟨fun w hw => ?_, fun w _ => ?_⟩
+  · rw [tgt_none hy.1, hy.2.1, hM w hw]; exact KeyTypesProof.subtype_refl _
+  · unfold otherDef; rw [hy.2.2]; simp
+
+theorem lt_move {a d : Nat} (ha : mach X a = false)
+    (hd : mach X d = false → subtype (own X a) (own X d) = true) : LT env X ins (.move a d) := by
+  intro M hM
+  refine ⟨fun w hw => ?_, fun w _ => by simp [otherDef, moveLike]⟩
+  rw [tgt_none rfl]
+  simp only [flowSrc]
+  split
+  · subst w; rw [hM a ha]; exact hd hw
+  · rw [hM w hw]; exact KeyTypesProof.subtype_refl _
+
+theorem lt_parmove {ss ds : List Nat} {it ft : Nat}
+    (hp : ∀ p ∈ ss.zip ds, mach X p.1 = false ∧
+      (mach X p.2 = false → subtype (own X p.1) (own X p.2) = true)) :
+    LT env X ins (.parmove ss ds it ft) := by
+  intro M hM
+  refine ⟨fun w hw => ?_, fun w _ => by simp [otherDef, moveLike]⟩
+  rw [tgt_none rfl]
+  simp only [flowSrc]
+  split
+  · rename_i j hj
+    cases hs : ss[j]? with
+    | none => simp only [Option.getD_none]; rw [hM w hw]; exact KeyTypesProof.subtype_refl _
+    | some a =>
+        simp only [Option.getD_some]
+        obtain ⟨hjl, hjw, -⟩ := List.findIdx?_eq_some_iff_getElem.1 hj
+        have hdw : ds[j] = w := by simpa using hjw
+        have hm : (a, w) ∈ ss.zip ds := by
+          rw [List.mem_iff_getElem?]
+          exact ⟨j, by rw [List.getElem?_zip_eq_some]; exact ⟨hs, by rw [← hdw]; simp⟩⟩
+        obtain ⟨ha, hd⟩ := hp _ hm
+        rw [hM a ha]; exact hd hw
+  · rw [hM w hw]; exact KeyTypesProof.subtype_refl _
+
+theorem core_facts {x0 : XInstruction} {a0 : Nat} (h : coreDest x0 = some a0) :
+    keyDest x0 = some a0 ∧ (∀ w, flowSrc x0 w = w) ∧ moveLike x0 = false ∧ xtlDefs x0 = [a0] := by
+  cases x0 with
+  | op _ _ d => simp only [coreDest, Option.some.injEq] at h; subst h; exact ⟨rfl, fun _ => rfl, rfl, rfl⟩
+  | load _ _ _ d => simp only [coreDest, Option.some.injEq] at h; subst h; exact ⟨rfl, fun _ => rfl, rfl, rfl⟩
+  | call sg tg as res =>
+      match res, h with
+      | [d], h => simp only [coreDest, Option.some.injEq] at h; subst h; exact ⟨rfl, fun _ => rfl, rfl, rfl⟩
+      | [], h => simp [coreDest] at h
+      | _ :: _ :: _, h => simp [coreDest] at h
+  | builtin ef as r =>
+      cases r with
+      | BR d => simp only [coreDest, Option.some.injEq] at h; subst h; exact ⟨rfl, fun _ => rfl, rfl, rfl⟩
+      | _ => simp [coreDest] at h
+  | _ => simp [coreDest] at h
+
+theorem lt_core {x0 : XInstruction} {a0 : Nat} {dst : Registers.reg} (h : coreDest x0 = some a0)
+    (hk : KeyTraceProof.resKey ins = some dst)
+    (ha : mach X a0 = false → subtype (env dst) (own X a0) = true) : LT env X ins x0 := by
+  obtain ⟨h1, h2, h3, h4⟩ := core_facts h
+  intro M hM
+  refine ⟨fun w hw => ?_, fun w hw => ?_⟩
+  · unfold tgt
+    by_cases e : a0 = w
+    · subst e; rw [h1]; simp only [↓reduceIte]; unfold keyT; rw [hk]; exact ha hw
+    · rw [h1]; simp only [Option.some.injEq, e, ↓reduceIte]; rw [h2, hM w hw]
+      exact KeyTypesProof.subtype_refl _
+  · unfold otherDef; rw [h3, h4]
+    have : a0 ≠ w := fun e => hw (by rw [h1, e])
+    simp [this, Ne.symm this]
+
+/-- The facts of the variables of a block, read in the final function. -/
+theorem un_X {V : Array Variable} (hP : Prefix V X.variables) {a : Nat} {t : typ}
+    (h : Un V a t) : own X a = t ∧ mach X a = false := by
+  have e : variableInfo X a = { type := t } := by
+    unfold variableInfo; rw [hP.2 a (Array.getElem?_eq_some_iff.1 h).1, h]; rfl
+  unfold own mach; rw [e]; exact ⟨rfl, rfl⟩
+
+theorem mr_X {V : Array Variable} (hP : Prefix V X.variables) {a : Nat} (h : MR V a) :
+    mach X a = true := by
+  obtain ⟨m, hm⟩ := h
+  have := hP.fixedAt hm
+  unfold XTLFixed.fixedAt at this
+  unfold mach variableInfo
+  cases hx : X.variables[a]? with
+  | none => rw [hx] at this; cases this
+  | some x => rw [hx] at this; simp only [Option.bind_some] at this; simp [this]
+
+theorem fixedReg_mach {z : Nat} (h : FixedReg X z) : mach X z = true := by
+  obtain ⟨m, hm⟩ := h; unfold mach; rw [hm]
+
+theorem lt_src {V : Array Variable} {origin : Array (List Nat)} (hP : Prefix V X.variables)
+    {y : XInstruction} (hy : SrcOK V y) (hm : MovesOK origin X y) : LT env X ins y := by
+  have mt : ∀ a d t, Un V a t → MoveTyped origin X a d →
+      mach X a = false ∧ (mach X d = false → subtype (own X a) (own X d) = true) := by
+    intro a d t hu hmt
+    have ha := (un_X hP hu).2
+    refine ⟨ha, fun hd => ?_⟩
+    rcases hmt with e | ⟨hf, -⟩ | ⟨hf, -⟩
+    · unfold own; rw [e]; exact KeyTypesProof.subtype_refl _
+    · rw [fixedReg_mach hf] at hd; cases hd
+    · rw [fixedReg_mach hf] at ha; cases ha
+  rcases hy with ⟨a, d, t, rfl, hu⟩ | ⟨ss, ds, it, ft, rfl, hu⟩ | hp
+  · obtain ⟨h1, h2⟩ := mt a d t hu hm; exact lt_move h1 h2
+  · refine lt_parmove fun p hp => ?_
+    obtain ⟨t, ht⟩ := hu p.1 (List.of_mem_zip hp).1
+    exact mt p.1 p.2 t ht (hm p hp)
+  · exact lt_plain hp
+
+end Typed
 
 end CompCert4Lean.Allocator.SlotFlowBuild
