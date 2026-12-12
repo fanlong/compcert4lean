@@ -182,6 +182,8 @@ import CompCert4Lean.Allocator.KeyTypesStart
 import CompCert4Lean.Allocator.KeyTypesMovesProof
 import CompCert4Lean.Allocator.KeyTypesShapes
 import CompCert4Lean.Allocator.KeyTypesEnd
+import CompCert4Lean.Allocator.SlotFlowProof
+import CompCert4Lean.Allocator.SlotFlowBuild
 import CompCert4Lean.Allocator.MoveKeysProof
 import CompCert4Lean.Allocator.MoveChainProof
 import CompCert4Lean.Allocator.OperandChainsProof
@@ -730,4 +732,9 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.MoveChainProof.moveKeys_of
 #print axioms CompCert4Lean.Allocator.KeyTypesMovesProof.movesTyped
 #print axioms CompCert4Lean.Allocator.KeyTypesEnd.endTypedAll
+#print axioms CompCert4Lean.Allocator.SlotFlowProof.spillBlock_st
+#print axioms CompCert4Lean.Allocator.SlotFlowProof.spillBlock_eo
+#print axioms CompCert4Lean.Allocator.SlotFlowBuild.makeBlock_bshape
+#print axioms CompCert4Lean.Allocator.SlotFlowBuild.dce_typedL
+#print axioms CompCert4Lean.Allocator.SlotFlowBuild.slotFlow
 #print axioms CompCert4Lean.Allocator.KilledDeadProof.killedDead

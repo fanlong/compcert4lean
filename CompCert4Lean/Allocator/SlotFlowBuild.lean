@@ -597,4 +597,205 @@ theorem dce_simple {V : Array Variable} {types : RTLtyping.regenv} (F : XFunctio
 
 end Tail
 
+/-! ## Assembly -/
+
+section Assembly
+
+open CompCert4Lean.Allocator.SlotFlowProof
+open CompCert4Lean.Allocator.KeyTypesMoves (MovesOK MoveTyped FixedReg)
+open CompCert4Lean.Allocator.LivenessSound (eliminateBlock)
+open CompCert4Lean.Config (CompilerConfig)
+
+theorem own_pfx {X X' : XFunction} (h : Prefix X.variables X'.variables) {z : Nat}
+    (hz : z < X.variables.size) : own X z = own X' z := by
+  unfold own variableInfo; rw [h.2 z hz]
+
+theorem eo_pfx {X X' : XFunction} {V : Nat} {e : Equation} (h : Prefix X.variables X'.variables)
+    (hv : e.value < X.variables.size) (ht : e.temporary < X.variables.size) (he : EO X V e) :
+    EO X' V e :=
+  ⟨he.1, by rw [← own_pfx h ht, ← own_pfx h hv]; exact he.2⟩
+
+theorem mach_fixed {X : XFunction} {z : Nat} (h : mach X z = true) : FixedReg X z := by
+  unfold mach at h
+  split at h
+  · exact ⟨_, ‹_›⟩
+  · cases h
+
+/-- **`SlotFlowAll`**: a move into a slot-coloured variable carries a value its own type holds,
+in every non-entry block of the final round. -/
+theorem slotFlow (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
+    (env : RTLtyping.regenv) :
+    KeyFinish.SimpleBuiltins f → KeyTypesStart.SlotFlowAll cfg context f env := fun hsimple => by
+  intro t ht henv i b hb hi ins hget
+  suffices hfl : Flow env t.function (slotVar t) ins b.instructions by
+    intro p hp z hz hk
+    exact hfl p hp z hz hk
+  obtain ⟨types, I, tk, tk', code, htypes, hsplit, hX, hL0, -, -, hBI, hpre1, hmk, hpost, hcode,
+    -, -⟩ := KeyFinishProof.final_block ht hb hi hget
+  have hte : types = env := by rw [htypes] at henv; cases henv; rfl
+  have hsr : ∀ ef args res sc, ins = .Ibuiltin ef args res sc → SimpleRes res := by
+    intro ef args res sc e; subst e; exact hsimple _ _ _ _ _ hget
+  have hsh := makeBlock_bshape (f := f) ins
+    (AsmgenBuildXTL.roots_of (BuiltinFacts.splitLiveRanges_types hsplit) i) hsr hBI hpre1 hmk
+  have hwt := RTLtyping.type_function_correct cfg f _ htypes
+  obtain ⟨hwf0, hno0, hpred0, -⟩ := Outcome.of_ok (buildXTL_spec cfg f types hwt) hX
+  obtain ⟨hwf1, hno1, hvars1, -, -⟩ := eliminateDeadCode_wf t.initial t.initialLiveness hwf0 hno0
+  let D := (eliminateDeadCode t.initial t.initialLiveness).1
+  let N := D.variables.size
+  let L := t.initialLiveness.after[i]?.getD {}
+  obtain ⟨bX, hbX, hinsX⟩ : ∃ bX, t.initial.blocks[i]? = some bX ∧ bX.instructions = code := by
+    cases e : t.initial.blocks[i]? with
+    | none => rw [e] at hcode; cases hcode
+    | some bX => rw [e] at hcode; cases hcode; exact ⟨bX, rfl, rfl⟩
+  have hbD : D.blocks[i]? = some (LivenessSound.eliminatedBlock t.initial t.initialLiveness i bX) := by
+    show (eliminateDeadCode t.initial t.initialLiveness).1.blocks[i]? = _
+    rw [LivenessSound.eliminateDeadCode_blocks, hbX]; rfl
+  have hinsD : (LivenessSound.eliminatedBlock t.initial t.initialLiveness i bX).instructions =
+      eliminateBlock t.initial code L := by
+    simp only [LivenessSound.eliminatedBlock]; rw [hinsX]
+  obtain ⟨types', instrs', hs'⟩ := RangeOrigins.trace_split ht
+  obtain ⟨owner, ho, hgo⟩ := RangeOrigins.splitLiveRanges_owned hs'
+  obtain ⟨origin, hor⟩ := RangeOrigins.rangeOrigins_ok ho hgo
+  have hmov : ∀ (k : Nat) (b : XBlock), D.blocks[k]? = some b → ∀ x ∈ b.instructions,
+      MovesOK origin t.function x :=
+    SpillPreserve.eliminateDeadCode_preserves t.initial t.initialLiveness
+      (fun _ y => MovesOK origin t.function y)
+      (fun k b hb x hx A y hy => KeyTypesEnd.movesOK_elim _ A
+        (KeyTypesMovesProof.movesTyped cfg context f t origin ht hor k b hb x hx) hy)
+  have hvar : ∀ (k : Nat) (b : XBlock), D.blocks[k]? = some b → ∀ x ∈ b.instructions,
+      ∀ z ∈ instrVars x, z < N := fun k b hb x hx z hz =>
+    ((hwf1.2 b (Array.mem_toList_iff.2 (Array.mem_of_getElem? hb))).2 x hx).1 z hz
+  obtain ⟨-, -, hcol, -⟩ := TraceConflicts.trace_final ht
+  have hsv : ∀ z, slotVar t z = true → mach t.function z = false := by
+    intro z hz
+    cases hm : mach t.function z
+    · rfl
+    · exfalso
+      obtain ⟨m, hfx⟩ := mach_fixed hm
+      have := BuiltinFacts.findColoring_fixed cfg context _ _ _ hcol z _ hfx
+      unfold slotVar at hz; rw [this] at hz; cases hz
+  have hmovi : ∀ y ∈ eliminateBlock t.initial code L, MovesOK origin t.function y := by
+    rw [← hinsD]; exact hmov i _ hbD
+  have hdefs : ∀ y ∈ eliminateBlock t.initial code L, ∀ w ∈ xtlDefs y, w < N := by
+    rw [← hinsD]
+    exact fun y hy w hw => hvar i _ hbD y hy w (SpillReuseTrace.xtlDefs_sub_instrVars y w hw)
+  rcases KeyTypesEnd.trace_spilled ht with hg | ⟨sp, rd, n, hsp, hs⟩
+  · have hPX : Prefix tk'.variables t.function.variables := by
+      rw [hg, hvars1]; exact hpost
+    have hty := dce_typedL (env := env) (ins := ins) t.initial L hPX hte hsh hmovi
+      (own t.function) (fun _ _ => rfl)
+    have hbi : b.instructions = eliminateBlock t.initial code L := by
+      have e : t.function.blocks[i]? = D.blocks[i]? := by rw [hg]
+      rw [e, hbD] at hb; cases hb; exact hinsD
+    rw [hbi]
+    have := good_typedL hsv _ (own t.function) [] (fun _ _ => rfl)
+      (good_nil (fun w => KeyTypesProof.subtype_refl _)) hty
+    simpa using this
+  · have hext := XTLFixed.insertSpills_ext hs
+    have hDX : Prefix D.variables t.function.variables := Prefix.of_ext hext
+    have hPX : Prefix tk'.variables t.function.variables :=
+      hpost.trans (by rw [← hvars1]; exact hDX)
+    have hpred1 : LivenessSound.PredWF D :=
+      LivenessSound.predWF_of_sameCFG (LivenessSound.sameCFG_eliminateDeadCode _ _) hpred0
+    let VX : Array Variable → XFunction := fun V => { D with variables := V }
+    let S : SpillState → Prop := fun s => N ≤ s.variables.size ∧ Prefix D.variables s.variables
+    let Iv : List Equation → Holds → Array Variable → Prop := fun E _ Vs =>
+      ∀ e ∈ E, e.value < Vs.size ∧ e.temporary < Vs.size ∧ EO (VX Vs) N e
+    have hspX : ∀ (X : XFunction), Prefix D.variables X.variables → ∀ v, sp.contains v = true →
+        v < N ∧ ¬ FixedReg X v := by
+      intro X hX v hv
+      refine ⟨(hsp v hv).1, fun hf => (hsp v hv).2 ?_⟩
+      unfold FixedReg variableInfo at hf ⊢
+      rwa [KeyTypesEnd.vinfo_prefix hX (hsp v hv).1] at hf
+    have hmovX : ∀ X : XFunction, Prefix D.variables X.variables → ∀ (k : Nat) (b : XBlock),
+        D.blocks[k]? = some b → ∀ x ∈ b.instructions, MovesOK origin X x := by
+      intro X hX k b hb x hx
+      refine KeyTypesEnd.movesOK_congr (fun z hz => ?_) (hmov k b hb x hx)
+      unfold variableInfo
+      have hz' := hvar k b hb x hx z hz
+      rw [KeyTypesEnd.vinfo_prefix hX hz', KeyTypesEnd.vinfo_prefix hDX hz']
+    have hmtX : ∀ X : XFunction, Prefix D.variables X.variables → ∀ (k : Nat) (b : XBlock),
+        D.blocks[k]? = some b → ∀ x ∈ b.instructions, MT X sp x := by
+      intro X hX k b hb x hx a d e ha hd
+      have hm := hmovX X hX k b hb x hx
+      subst e
+      rcases (hm : MoveTyped origin X a d) with e | ⟨hf, -⟩ | ⟨hf, -⟩
+      · unfold own; rw [e]; exact KeyTypesProof.subtype_refl _
+      · exact absurd hf (hspX X hX d hd).2
+      · exact absurd hf (hspX X hX a ha).2
+    obtain ⟨fin, hgv, -, hruns⟩ := SpillTraversal.insertSpills_runs (step := fun H _ => H)
+      (close := fun _ H => H) (I := Iv) (S := S) (R := fun s s' => Prefix s.variables s'.variables)
+      rd hpred1 (fun _ _ e he => nomatch he) (fun s E hs => hs) (fun s => Prefix.refl _)
+      (fun _ _ _ h1 h2 => h1.trans h2) (fun _ _ => Prefix.refl _)
+      (fun s s' E H hR hI e he => ⟨Nat.lt_of_lt_of_le (hI e he).1 hR.1,
+        Nat.lt_of_lt_of_le (hI e he).2.1 hR.1,
+        eo_pfx (X := VX s.variables) (X' := VX s'.variables) hR (hI e he).1 (hI e he).2.1
+          (hI e he).2.2⟩)
+      (fun index block hblock s0 s1 H hS0 hc0 hI0 hrun => by
+        have p01 := (forM_ext block.instructions hrun).1
+        have hS1 : S s1 := ⟨Nat.le_trans hS0.1 p01.1, hS0.2.trans p01⟩
+        have hmem : block ∈ D.blocks.toList := Array.mem_toList_iff.2 (Array.mem_of_getElem? hblock)
+        have hforM : SOutcome [] (SpillAt s0.variables.size)
+            (fun _ s => SpillAt s0.variables.size s)
+            (block.instructions.forM (spillStep sp (SpillTraversal.roundAge rd) (touchesOutside block))) :=
+          SOutcome.forM _ _ fun y hy => SpillStep.soutcome_spillStep
+            (P := SpillAt s0.variables.size)
+            (fun s hs => ⟨⟨fun e he => (nomatch he), hs.1.2⟩, hs.2⟩)
+            (spillInstruction_spec sp _ _ y (((hwf1.2 block hmem).2 y hy).mono hS0.1)
+              (hno1 block hmem y hy))
+        have hstart : SpillAt s0.variables.size s0 :=
+          ⟨⟨fun e he => ⟨(hI0 e he).1, (hI0 e he).2.1⟩, fun y hy => by
+            rw [hc0] at hy; simp at hy⟩, Nat.le_refl _⟩
+        have hat : SpillAt s0.variables.size s1 := by
+          have := Outcome.of_ok (hforM s0 hstart) hrun
+          exact this
+        have hP1 : Prefix D.variables (VX s1.variables).variables := hS1.2
+        have hE0 : ∀ e ∈ s0.equations, EO (VX s1.variables) N e := fun e he =>
+          eo_pfx (X := VX s0.variables) p01 (hI0 e he).1 (hI0 e he).2.1 (hI0 e he).2.2
+        have hE1 := spillBlock_eo (X := VX s1.variables) block.instructions hS0.1 hE0
+          (fun y hy => hmtX _ hP1 index block hblock y hy) (Prefix.refl _) hrun
+        exact ⟨hS1, p01, fun e he => ⟨(hat.1.1 e he).1, (hat.1.1 e he).2, hE1 e he⟩⟩)
+      ⟨Nat.le_refl _, Prefix.refl _⟩ hs
+    obtain ⟨visited, b0, b', E, s0, s1, hb0, hb', hS0, hc0, hE, hrun, hins, hinc, hR1⟩ :=
+      hruns i b hb
+    rw [hb] at hb'; cases hb'
+    rw [hbD] at hb0; cases hb0
+    have hX1 : Prefix s1.variables t.function.variables := by rw [hgv]; exact hR1
+    have hP0 : Prefix s0.variables t.function.variables := (forM_ext _ hrun).1.trans hX1
+    have hE0 : ∀ e ∈ s0.equations, e.temporary < s0.variables.size ∧ EO t.function N e := by
+      intro e he
+      rw [hE] at he
+      rcases hinc with rfl | ⟨hI, -⟩
+      · cases he
+      · exact ⟨(hI e he).2.1, eo_pfx (X := VX s0.variables) hP0 (hI e he).1 (hI e he).2.1
+          (hI e he).2.2⟩
+    have C : Ctx t.function (slotVar t) sp N := by
+      refine ⟨hsv, fun z hz => ?_, fun z hz => (hsp z hz).1, fun w hw => ?_⟩
+      · cases hm : mach t.function z
+        · rfl
+        · exact absurd (mach_fixed hm) (hspX t.function hDX z hz).2
+      · refine Classical.byContradiction fun hlt => ?_
+        have hge : N ≤ w := by omega
+        obtain ⟨m, hfx⟩ := mach_fixed hw
+        unfold variableInfo at hfx
+        cases hx : t.function.variables[w]? with
+        | none => rw [hx] at hfx; cases hfx
+        | some x =>
+          rw [hx] at hfx; simp only [Option.getD_some] at hfx; rw [hext.2.2 w x hge hx] at hfx
+          cases hfx
+    have hSt : St env t.function (slotVar t) ins sp N (own t.function) s0 :=
+      ⟨by rw [hc0]; exact good_nil (fun w => KeyTypesProof.subtype_refl _),
+        fun e he => (hE0 e he).2.2, fun _ _ => rfl, fun _ _ _ => rfl, fun _ _ => rfl, hS0.1,
+        fun e he => (hE0 e he).1⟩
+    have hty := dce_typedL (env := env) (ins := ins) t.initial L hPX hte hsh hmovi
+      (own t.function) (fun _ _ => rfl)
+    have hG : Guard t.function (slotVar t) s1 :=
+      ⟨hX1, fun y hy d hd => KeyTypesFacts.keyDest_not_slot ht hb (by rw [hins]; exact hy) hd⟩
+    rw [hinsD] at hrun
+    obtain ⟨M, hM⟩ := spillBlock_st C _ hSt (fun _ _ => rfl) (fun e he => (hE0 e he).2) hty hdefs
+      (dce_simple t.initial L hsh) hrun hG
+    rw [hins]; exact hM.good.1
+
+end Assembly
+
 end CompCert4Lean.Allocator.SlotFlowBuild
