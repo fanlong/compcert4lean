@@ -191,4 +191,74 @@ theorem holdsAtBlocks_finish (t : Trace) (origin : Array (List Nat)) :
   · refine ⟨fun j _ => ?_, fun i bi _ _ => .inl ?_⟩ <;>
       simp only [Array.getElem?_replicate] <;> (try split) <;> rfl
 
+/-! ## Origins are the range maps' keys -/
+
+/-- Partial correctness of an `Except` computation: every successful result satisfies `P`. -/
+def OkThen {α : Type} (P : α → Prop) (x : Except String α) : Prop := ∀ v, x = .ok v → P v
+
+theorem OkThen.bind {α β : Type} {P : α → Prop} {Q : β → Prop} {x : Except String α}
+    {f : α → Except String β} (hx : OkThen P x) (hf : ∀ a, P a → OkThen Q (f a)) :
+    OkThen Q (x >>= f) := by
+  intro v hv
+  cases hc : x with
+  | ok a => rw [hc] at hv; exact hf a (hx a hc) v hv
+  | error e => rw [hc] at hv; cases hv
+
+theorem OkThen.pure {α : Type} {P : α → Prop} {a : α} (h : P a) :
+    OkThen P (Pure.pure a : Except String α) := fun v hv => by cases hv; exact h
+
+theorem OkThen.throw {α : Type} {P : α → Prop} {m : String} :
+    OkThen P (MonadExcept.throw m : Except String α) := fun v hv => by cases hv
+
+theorem OkThen.forIn {γ β : Type} (inv : β → Prop) (f : γ → β → Except String (ForInStep β)) :
+    ∀ (values : List γ) (init : β), inv init →
+      (∀ value ∈ values, ∀ state, inv state → OkThen (fun step => inv step.value) (f value state)) →
+      OkThen inv (ForIn.forIn values init f)
+  | [], _, hinit, _ => fun v hv => by cases hv; exact hinit
+  | value :: rest, init, hinit, h => by
+      rw [List.forIn_cons]
+      refine OkThen.bind (h value (by simp) init hinit) fun step hstep => ?_
+      cases step with
+      | done result => exact OkThen.pure hstep
+      | yield result =>
+          exact OkThen.forIn inv f rest result hstep fun other hother =>
+            h other (by simp [hother])
+
+open EntryPremises in
+/-- A nonempty origin is a single key whose live-range map names the variable. -/
+theorem origin_sound {t : Trace} {origin : Array (List Nat)} (ho : rangeOrigins t = .ok origin) :
+    ∀ r l, origin[r]? = some l → l = [] ∨ ∃ k, l = [k] ∧ RangeOf t r k := by
+  let Inv : Array (List Nat) → Prop := fun origin =>
+    ∀ r l, origin[r]? = some l → l = [] ∨ ∃ k, l = [k] ∧ RangeOf t r k
+  have hinit : Inv (Array.replicate t.function.variables.size []) := by
+    intro r l hl
+    rw [Array.getElem?_replicate] at hl
+    split at hl
+    · cases hl; exact .inl rfl
+    · cases hl
+  have hO : OkThen Inv (rangeOrigins t) := by
+    unfold rangeOrigins
+    refine OkThen.bind (OkThen.forIn Inv _ _ _ hinit fun m hm origin hinv => ?_)
+      fun o ho => OkThen.pure ho
+    refine OkThen.bind (OkThen.forIn Inv _ _ _ hinv fun p hp' origin hinv => ?_)
+      fun o ho => OkThen.pure ho
+    obtain ⟨key, index⟩ := p
+    have hR : RangeOf t (rangeRoot t.ranges.parents index) key :=
+      ⟨m, hm, index, Std.TreeMap.mem_toList_iff_getElem?_eq_some.1 hp', rfl⟩
+    dsimp only
+    split
+    · refine OkThen.pure fun r l hl => ?_
+      simp only [ForInStep.value, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds] at hl
+      split at hl
+      · next he =>
+        split at hl
+        · cases hl; exact .inr ⟨key, rfl, he ▸ hR⟩
+        · cases hl
+      · exact hinv r l hl
+    · split
+      · exact OkThen.throw
+      · exact OkThen.pure hinv
+    · exact OkThen.pure hinv
+  exact hO _ ho
+
 end CompCert4Lean.Allocator.EntryObligation

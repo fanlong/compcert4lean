@@ -14,7 +14,7 @@ coloring that the entry obligation (`EntryObligation`) needs besides `EntryBlock
 * an unfixed variable is colored to a register other than `FP0` or to a local slot of its own
   type at a nonnegative offset;
 * a reload temporary in the entry block is colored to a register;
-* the profile is System V.
+* every parameter has a live range (`splitRanges`' `parameters` map).
 -/
 
 namespace CompCert4Lean.Allocator.EntryLayout
@@ -25,7 +25,8 @@ open CompCert4Lean.Allocator BudgetAnnotation XTLFixed EntryPremises ColoringSou
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 
 /-- **E7.** Layout facts of every successful trace of `f` typed by `env`. -/
-structure EntryLayout (cfg : Config.CompilerConfig) (env : RTLtyping.regenv) (t : Trace) : Prop where
+structure EntryLayout (cfg : Config.CompilerConfig) (f : RTL.function) (env : RTLtyping.regenv)
+    (t : Trace) : Prop where
   entry_preds : ∀ b : XBlock, t.function.blocks[t.function.entry]? = some b → b.predecessors = []
   fixed_fresh : ∀ (x : Nat) (l : loc), fixedAt t.function.variables x = some l →
     t.ranges.parents.size ≤ x
@@ -38,10 +39,10 @@ structure EntryLayout (cfg : Config.CompilerConfig) (env : RTLtyping.regenv) (t 
   reload_reg : ∀ (b : XBlock) (s tmp : Nat) (rest : List XInstruction),
     t.function.blocks[t.function.entry]? = some b → b.instructions = .reload s tmp :: rest →
     ∃ m, locOf t.coloring tmp = .R m
-  win64 : X86_64.Archi.win64 cfg = false
+  params_mapped : ∀ r ∈ f.fn_params, ∃ i, t.parameters[regKey r]? = some i
 
 def EntryLayoutFacts (cfg : Config.CompilerConfig) (context : AllocationContext)
     (f : RTL.function) (env : RTLtyping.regenv) : Prop :=
-  ∀ t, allocateTrace cfg context f = .ok t → EntryLayout cfg env t
+  ∀ t, allocateTrace cfg context f = .ok t → EntryLayout cfg f env t
 
 end CompCert4Lean.Allocator.EntryLayout
