@@ -129,6 +129,7 @@ import CompCert4Lean.Allocator.ShapeObligations
 import CompCert4Lean.Allocator.ShapeProof
 import CompCert4Lean.Allocator.KeyFinishField
 import CompCert4Lean.Allocator.KeyFinishProof
+import CompCert4Lean.Allocator.KeyStep
 import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.EmitReady
@@ -484,6 +485,8 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.TailTargetsProof.tailTargets
 #print axioms CompCert4Lean.Allocator.BudgetAssembly.budget_of_open
 #print axioms CompCert4Lean.Allocator.KeyFinish.finish_field
+#print axioms CompCert4Lean.Allocator.KeyFinish.dead_field
+#print axioms CompCert4Lean.Allocator.KeyFinish.step_field
 #print axioms CompCert4Lean.Allocator.RangeOrigins.splitLiveRanges_owned
 #print axioms CompCert4Lean.Allocator.RangeOrigins.rangeOrigins_ok
 #print axioms CompCert4Lean.Allocator.RangeOrigins.trace_annotation_ok
