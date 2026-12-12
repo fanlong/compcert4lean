@@ -55,7 +55,13 @@ def main():
     output = options.output or folder / "results.json"
     output.write_text(json.dumps(results) + "\n")
     print(f"results: {output}")
-    summarize(results)
+    if not summarize(results):
+        sys.exit(1)
+
+
+# Inputs that violate `asmFits` (more "r" operands than free registers); every other input must
+# never make the spill step pick an unspillable node.
+EXPECTED_PICK_FAILURES = {"asm_r16.c", "asm_r20.c", "reserved_asm10.c"}
 
 
 def summarize(results):
@@ -101,6 +107,10 @@ def summarize(results):
                       "freshUnspillable_failures": fresh_failures,
                       "spillPicksSpillable_failures": pick_failures,
                       "integer": worst[0], "float": worst[1]}, indent=1, default=str))
+    unexpected = [where for where in pick_failures if where[0] not in EXPECTED_PICK_FAILURES]
+    if unexpected:
+        print("unexpected unspillable spill picks:", unexpected)
+    return not unexpected
 
 
 if __name__ == "__main__":

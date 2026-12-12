@@ -80,6 +80,7 @@ import CompCert4Lean.Allocator.BuiltinShapesInlining
 import CompCert4Lean.Allocator.BuiltinShapesRTLgen
 import CompCert4Lean.Allocator.BuiltinShapesSelection
 import CompCert4Lean.Allocator.ColorCoverProof
+import CompCert4Lean.Allocator.SpillPickProof
 import CompCert4Lean.Allocator.BuiltinShapesPipeline
 import CompCert4Lean.Allocator.BuiltinBasesPrincipal
 import CompCert4Lean.Allocator.BuiltinShapesFront
@@ -394,6 +395,9 @@ import CompCert4Lean.Allocator.DstsNodupProof
 #print axioms CompCert4Lean.Allocator.SelectBoundProof.assignColors_only_unspillable
 #print axioms CompCert4Lean.Allocator.ColorCoverProof.covered_findColoring_state
 #print axioms CompCert4Lean.Allocator.ColorCoverProof.findColoring_ok
+#print axioms CompCert4Lean.Allocator.SpillPickProof.spill_spillable
+#print axioms CompCert4Lean.Allocator.SpillPickProof.invariants_colorWorklists
+#print axioms CompCert4Lean.Allocator.SpillPickProof.findColoring_ok_of_degenerate
 #print axioms CompCert4Lean.Allocator.Provenance.findColoring_registerTemp
 #print axioms CompCert4Lean.Allocator.Provenance.insertSpills_spec
 #print axioms CompCert4Lean.Allocator.Provenance.round_registers

@@ -421,7 +421,7 @@ def testDegreeCache : Except String Unit := do
   let mut state := initialColoring {} function graph
   for _ in [:300] do
     for index in state.active.toList do
-      require (degree function state index == uncachedDegree function state index) "stale interference degree"
+      require (degree {} function state index == uncachedDegree {} function state index) "stale interference degree"
     if let some move := state.workMoves.toList.head? then
       state := coalesceMove {} function move state
     else if let some index := state.active.toList.head? then
@@ -435,7 +435,7 @@ def checkDegrees (function : XFunction) (state : ColoringState) : Except String 
       "active membership cache differs from ordered set"
   for index in state.graph.present.toList do
     if state.active.contains index || (precolored function index && registerNode function index) then
-      require (degree function state index == uncachedDegree function state index)
+      require (degree {} function state index == uncachedDegree {} function state index)
         ("stale interference degree at " ++ toString index)
     require (hasPendingMoves state index == !(pendingMoves state index).isEmpty)
       "pending-move predicate changed"
@@ -445,17 +445,17 @@ def checkCoalescingCriteria (function : XFunction) (state : ColoringState)
   for left in state.graph.present.toList do
     for right in state.graph.present.toList do
       let capacity := nodeCapacity context function state left
-      let leftAdjacent := adjacent function state left
-      let rightAdjacent := adjacent function state right
+      let leftAdjacent := adjacent context function state left
+      let rightAdjacent := adjacent context function state right
       let high := (setUnion leftAdjacent rightAdjacent).foldl (fun count neighbor =>
         let adjustment := if leftAdjacent.contains neighbor && rightAdjacent.contains neighbor then 1 else 0
-        if precolored function neighbor || degree function state neighbor - adjustment >= capacity
+        if precolored function neighbor || degree context function state neighbor - adjustment >= capacity
           then count + 1 else count) 0
       require (briggs context function state left right == (high < capacity)) "Briggs criterion changed"
       let conservative := rightAdjacent.toList.all fun neighbor =>
         let edge := (state.graph.adjacency[left]?.getD {}).contains neighbor
         if precolored function neighbor then precolored function left || edge
-        else degree function state neighbor < capacity || edge
+        else degree context function state neighbor < capacity || edge
       require (george context function state left right == conservative) "George criterion changed"
 
 def enableMovesReference (indices : IndexSet) (state : ColoringState) : ColoringState :=
@@ -498,15 +498,15 @@ def combineNodesReference (context : AllocationContext) (function : XFunction)
     if neighbor == left || neighbor == right then degrees else
       let oldClass := nodeClass function previous.graph neighbor
       let newClass := nodeClass function state.graph neighbor
-      let removedRight := if countsNeighbor function previous oldClass right then 1 else 0
+      let removedRight := if countsNeighbor context function previous oldClass right then 1 else 0
       let removedLeft := if (previous.graph.adjacency[neighbor]?.getD {}).contains left &&
-          countsNeighbor function previous oldClass left then 1 else 0
-      let addedLeft := if countsNeighbor function state newClass left then 1 else 0
-      degrees.set! neighbor (degree function previous neighbor - removedRight - removedLeft + addedLeft))
+          countsNeighbor context function previous oldClass left then 1 else 0
+      let addedLeft := if countsNeighbor context function state newClass left then 1 else 0
+      degrees.set! neighbor (degree context function previous neighbor - removedRight - removedLeft + addedLeft))
       state.degrees
   state := { state with degrees }
   let degrees := (setOfList [left, right]).foldl (fun degrees index =>
-    degrees.set! index (uncachedDegree function state index)) state.degrees
+    degrees.set! index (uncachedDegree context function state index)) state.degrees
   state := { state with degrees }
   return refreshNodes context function affected state
 
@@ -530,7 +530,7 @@ def classifyReference (context : AllocationContext) (function : XFunction)
     freeze := state.freeze.erase index
     spill := state.spill.erase index }
   if !state.active.contains index then state
-  else if degree function state index >= nodeCapacity context function state index then
+  else if degree context function state index >= nodeCapacity context function state index then
     { state with spill := state.spill.insert index }
   else if hasPendingMoves state index then
     { state with freeze := state.freeze.insert index }
@@ -660,7 +660,7 @@ def testCoalescingThresholds : Except String Unit := do
     checkCoalescingCriteria function state { reserved := integerRemaining }
     let active := state.active.filter (fun index => index % 5 != density % 5)
     let state := { state with active, activeCache := IndexSetCache.empty active, degrees := #[] }
-    let degrees := (List.range variables.size).toArray.map (uncachedDegree function state)
+    let degrees := (List.range variables.size).toArray.map (uncachedDegree {} function state)
     checkCoalescingCriteria function { state with degrees }
 
 def testIndexSetCache : Except String Unit := do

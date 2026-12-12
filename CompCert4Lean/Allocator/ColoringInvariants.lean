@@ -801,7 +801,7 @@ theorem colorWorklists_preserves_active (context : AllocationContext) (function 
           · split
             · next index' hi =>
               rw [hsp] at hi; cases hi
-              have hmem := foldl_select_mem s.spill (fun candidate best => cheaperSpill function s candidate best)
+              have hmem := foldl_select_mem s.spill (fun candidate best => cheaperSpill context function s candidate best)
                 first (Std.TreeSet.contains_min? hsp)
               refine ih (hremove _ _ ?_ (hfreeze _ _ h))
               rw [freezeMoves_active]
@@ -1176,22 +1176,23 @@ theorem foldl_count (p : Nat → Bool) (l : List Nat) (n : Nat) :
       cases p x <;> simp <;> omega
 
 /-- `countsNeighbor`, read through the active set rather than its cache. -/
-def Counts (function : XFunction) (g : Interference) (active : IndexSet) (classId z : Nat) : Bool :=
+def Counts (context : AllocationContext) (function : XFunction) (g : Interference) (active : IndexSet)
+    (classId z : Nat) : Bool :=
   match (variableInfo function z).fixed with
-  | some (.R register) => machineClass register == classId
+  | some (.R register) => machineClass register == classId && !context.reserved.any (regEqual register)
   | some (.S ..) => false
   | none => active.contains z && nodeClass function g z == classId
 
 theorem countsNeighbor_eq (function : XFunction) (s : ColoringState) (c z : Nat) :
-    countsNeighbor function s c z = Counts function s.graph s.active c z := by
+    countsNeighbor context function s c z = Counts context function s.graph s.active c z := by
   unfold countsNeighbor Counts nodeClass
   rw [IndexSetCache.contains_eq]
   rcases h : (variableInfo function z).fixed with _ | ⟨r | ⟨_, _, _⟩⟩ <;> simp [h]
 
 theorem uncached_eq (function : XFunction) (s : ColoringState) (x : Nat) :
-    uncachedDegree function s x =
+    uncachedDegree context function s x =
       (adj s.graph x).toList.countP
-        (Counts function s.graph s.active (nodeClass function s.graph x)) := by
+        (Counts context function s.graph s.active (nodeClass function s.graph x)) := by
   unfold uncachedDegree
   rw [Std.TreeSet.foldl_eq_foldl_toList, foldl_count, Nat.zero_add]
   exact List.countP_congr fun z _ => by rw [countsNeighbor_eq]
@@ -1261,14 +1262,14 @@ theorem fold_dec (L : List Nat) (hL : L.Nodup) (d : Array Nat) (x : Nat) :
 /-- The degree-cache invariant: classes are stable (step 1), active nodes are unfixed and inside
 the adjacency array, adjacency is irreflexive and symmetric between active nodes, and the cache
 is exact on active nodes. -/
-structure DegInv (function : XFunction) (g0 : Interference) (s : ColoringState) : Prop where
+structure DegInv (context : AllocationContext) (function : XFunction) (g0 : Interference) (s : ColoringState) : Prop where
   cls : ClassInv function g0 s
   lt : ∀ x, s.active.contains x = true → x < s.graph.adjacency.size
   unfixed : ∀ x, s.active.contains x = true → precolored function x = false
   irr : ∀ x, (adj s.graph x).contains x = false
   sym : ∀ a b, s.active.contains a = true → s.active.contains b = true →
     (adj s.graph a).contains b = true → (adj s.graph b).contains a = true
-  exact : ∀ x, s.active.contains x = true → degree function s x = uncachedDegree function s x
+  exact : ∀ x, s.active.contains x = true → degree context function s x = uncachedDegree context function s x
 
 /-- `s'` agrees with `s` on everything the degree invariant reads. -/
 def Keep (s s' : ColoringState) : Prop :=
@@ -1279,11 +1280,11 @@ theorem Keep.trans {a b c : ColoringState} (h1 : Keep a b) (h2 : Keep b c) : Kee
 
 theorem uncached_congr (function : XFunction) {s s' : ColoringState} (hg : s'.graph = s.graph)
     (ha : s'.active = s.active) (x : Nat) :
-    uncachedDegree function s' x = uncachedDegree function s x := by
+    uncachedDegree context function s' x = uncachedDegree context function s x := by
   rw [uncached_eq, uncached_eq, hg, ha]
 
 theorem DegInv.keep {function : XFunction} {g0 : Interference} {s s' : ColoringState}
-    (h : DegInv function g0 s) (hk : Keep s s') : DegInv function g0 s' := by
+    (h : DegInv context function g0 s) (hk : Keep s s') : DegInv context function g0 s' := by
   obtain ⟨hf, ha, hd⟩ := hk
   have hg := hf.1
   refine ⟨h.cls.frame hf, ?_, ?_, ?_, ?_, ?_⟩
@@ -1293,7 +1294,7 @@ theorem DegInv.keep {function : XFunction} {g0 : Interference} {s s' : ColoringS
   · intro a b ha' hb' hab; rw [ha] at ha' hb'; rw [hg] at hab ⊢; exact h.sym a b ha' hb' hab
   · intro x hx
     rw [ha] at hx
-    have e : degree function s' x = degree function s x := by
+    have e : degree context function s' x = degree context function s x := by
       unfold degree; rw [hd, uncached_congr function hg ha]
     rw [e, h.exact x hx, uncached_congr function hg ha]
 
@@ -1313,7 +1314,7 @@ theorem freezeMoves_keep (context : AllocationContext) (function : XFunction) (i
 /-- `Counts` after removing `index` from the active set. -/
 theorem counts_erase (function : XFunction) (g : Interference) (active : IndexSet) (index c z : Nat)
     (hi : precolored function index = false) :
-    Counts function g (active.erase index) c z = (Counts function g active c z && z != index) := by
+    Counts context function g (active.erase index) c z = (Counts context function g active c z && z != index) := by
   unfold Counts
   rcases h : (variableInfo function z).fixed with _ | ⟨r | ⟨_, _, _⟩⟩
   · simp only [contains_del]; cases active.contains z <;> cases (z != index) <;> simp
@@ -1342,39 +1343,39 @@ theorem removeNode_fields (context : AllocationContext) (function : XFunction) (
     (s : ColoringState) :
     let s' := removeNode context function index s
     s'.graph = s.graph ∧ s'.active = s.active.erase index ∧
-      s'.degrees = (adjacent function s index).toList.foldl
+      s'.degrees = (adjacent context function s index).toList.foldl
         (fun d n => d.set! n ((d[n]?.getD 0) - 1)) s.degrees := by
   unfold removeNode
   dsimp only
-  have k := (MovesOnly.keep (enableMoves_spec ((adjacent function s index).insert index)
+  have k := (MovesOnly.keep (enableMoves_spec ((adjacent context function s index).insert index)
       { s with
         active := s.active.erase index
         activeCache := IndexSetCache.erase s.active s.activeCache index
         stack := index :: s.stack
-        degrees := (adjacent function s index).foldl (fun degrees neighbor =>
+        degrees := (adjacent context function s index).foldl (fun degrees neighbor =>
           degrees.set! neighbor ((degrees[neighbor]?.getD 0) - 1)) s.degrees })).trans
-    (refreshNodes_keep context function ((adjacent function s index).insert index) _)
+    (refreshNodes_keep context function ((adjacent context function s index).insert index) _)
   refine ⟨k.1.1, k.2.1, ?_⟩
   rw [k.2.2, Std.TreeSet.foldl_eq_foldl_toList]
 
 theorem adjacent_contains (function : XFunction) (s : ColoringState) (index x : Nat) :
-    (adjacent function s index).contains x =
+    (adjacent context function s index).contains x =
       ((adj s.graph index).contains x &&
-        Counts function s.graph s.active (nodeClass function s.graph index) x) := by
+        Counts context function s.graph s.active (nodeClass function s.graph index) x) := by
   unfold adjacent
   rw [contains_filterSet]
   simp [countsNeighbor_eq]
 
 theorem counts_active (function : XFunction) (g : Interference) (active : IndexSet) (c z : Nat)
     (hz : precolored function z = false) :
-    Counts function g active c z = (active.contains z && nodeClass function g z == c) := by
+    Counts context function g active c z = (active.contains z && nodeClass function g z == c) := by
   unfold Counts
   have : (variableInfo function z).fixed = none := by unfold precolored at hz; simpa using hz
   rw [this]
 
 theorem degInv_removeNode (context : AllocationContext) {function : XFunction} {g0 : Interference}
-    {s : ColoringState} (h : DegInv function g0 s) (index : Nat) (hi : s.active.contains index = true) :
-    DegInv function g0 (removeNode context function index s) := by
+    {s : ColoringState} (h : DegInv context function g0 s) (index : Nat) (hi : s.active.contains index = true) :
+    DegInv context function g0 (removeNode context function index s) := by
   obtain ⟨hg, ha, hd⟩ := removeNode_fields context function index s
   have hif := h.unfixed index hi
   have hsub : ∀ x, (removeNode context function index s).active.contains x = true →
@@ -1390,24 +1391,24 @@ theorem degInv_removeNode (context : AllocationContext) {function : XFunction} {
     obtain ⟨hxa, hxi⟩ := hsub x hx
     have hxf := h.unfixed x hxa
     -- the true degree drops by one exactly when `index` was a counted neighbour of `x`
-    have hu : uncachedDegree function (removeNode context function index s) x +
+    have hu : uncachedDegree context function (removeNode context function index s) x +
         (if (adj s.graph x).contains index &&
-          Counts function s.graph s.active (nodeClass function s.graph x) index then 1 else 0) =
-        uncachedDegree function s x := by
+          Counts context function s.graph s.active (nodeClass function s.graph x) index then 1 else 0) =
+        uncachedDegree context function s x := by
       rw [uncached_eq, uncached_eq, hg, ha,
-        ← countP_drop (Counts function s.graph s.active (nodeClass function s.graph x)) _ index]
-      have e1 : ∀ z, Counts function s.graph (s.active.erase index) (nodeClass function s.graph x) z =
-          (Counts function s.graph s.active (nodeClass function s.graph x) z && z != index) :=
+        ← countP_drop (Counts context function s.graph s.active (nodeClass function s.graph x)) _ index]
+      have e1 : ∀ z, Counts context function s.graph (s.active.erase index) (nodeClass function s.graph x) z =
+          (Counts context function s.graph s.active (nodeClass function s.graph x) z && z != index) :=
         fun z => counts_erase _ _ _ _ _ _ hif
       have e2 : (adj s.graph x).toList.countP
-          (Counts function s.graph (s.active.erase index) (nodeClass function s.graph x)) =
+          (Counts context function s.graph (s.active.erase index) (nodeClass function s.graph x)) =
           (adj s.graph x).toList.countP
-            (fun z => Counts function s.graph s.active (nodeClass function s.graph x) z && z != index) :=
+            (fun z => Counts context function s.graph s.active (nodeClass function s.graph x) z && z != index) :=
         List.countP_congr fun z _ => by rw [e1]
       rw [e2]
-    have hiff : (adjacent function s index).contains x =
+    have hiff : (adjacent context function s index).contains x =
         ((adj s.graph x).contains index &&
-          Counts function s.graph s.active (nodeClass function s.graph x) index) := by
+          Counts context function s.graph s.active (nodeClass function s.graph x) index) := by
       rw [adjacent_contains, counts_active _ _ _ _ _ hxf, counts_active _ _ _ _ _ hif, hxa, hi]
       cases e1 : (adj s.graph index).contains x <;> cases e2 : (adj s.graph x).contains index
       · rfl
@@ -1420,7 +1421,7 @@ theorem degInv_removeNode (context : AllocationContext) {function : XFunction} {
     rw [hd, fold_dec _ (nodup_toList _)]
     simp only [mem_toList_contains, hiff]
     by_cases hc : ((adj s.graph x).contains index &&
-        Counts function s.graph s.active (nodeClass function s.graph x) index) = true
+        Counts context function s.graph s.active (nodeClass function s.graph x) index) = true
     · rw [if_pos hc]
       rw [hc] at hu
       cases hdx : s.degrees[x]? with
@@ -1496,18 +1497,18 @@ theorem combineNodes_degrees (context : AllocationContext) (function : XFunction
     let act' := s.active.erase right
     (combineNodes context function left right s).degrees[x]? =
       if x ∈ (setOfList [left, right]).toList ∧ x < s.degrees.size then
-        some (uncachedDegree function (combineNodes context function left right s) x)
+        some (uncachedDegree context function (combineNodes context function left right s) x)
       else if x ∈ ((adj s.graph right).toList.filter fun n => !(n == left || n == right)) ∧
           x < s.degrees.size then
-        some ((degree function s x -
-            (if Counts function s.graph s.active (nodeClass function s.graph x) right then 1 else 0) -
+        some ((degree context function s x -
+            (if Counts context function s.graph s.active (nodeClass function s.graph x) right then 1 else 0) -
             (if (adj s.graph x).contains left &&
-              Counts function s.graph s.active (nodeClass function s.graph x) left then 1 else 0)) +
-          (if Counts function g' act' (nodeClass function g' x) left then 1 else 0))
+              Counts context function s.graph s.active (nodeClass function s.graph x) left then 1 else 0)) +
+          (if Counts context function g' act' (nodeClass function g' x) left then 1 else 0))
       else s.degrees[x]? := by
   intro g' act'
-  have hU : ∀ y, uncachedDegree function (combineNodes context function left right s) y =
-      (adj g' y).toList.countP (Counts function g' act' (nodeClass function g' y)) := by
+  have hU : ∀ y, uncachedDegree context function (combineNodes context function left right s) y =
+      (adj g' y).toList.countP (Counts context function g' act' (nodeClass function g' y)) := by
     intro y
     rw [uncached_eq, (combineNodes_fields context function left right s).1,
       combineNodes_active]
@@ -1530,10 +1531,10 @@ theorem combineNodes_degrees (context : AllocationContext) (function : XFunction
   simp only [uncached_eq, countsNeighbor_eq]
   rw [fold_set_gen _ (fun _ _ _ => rfl), ← Array.foldl_toList, fold_set_size _ (fun _ _ _ => rfl),
     Array.toList_map, foldl_push_filter _ (fun n => n == left || n == right)
-      (fun n => (n, (degree function s n -
-          (if Counts function s.graph s.active (nodeClass function s.graph n) right then 1 else 0)) -
+      (fun n => (n, (degree context function s n -
+          (if Counts context function s.graph s.active (nodeClass function s.graph n) right then 1 else 0)) -
           (if (adj s.graph n).contains left &&
-            Counts function s.graph s.active (nodeClass function s.graph n) left then 1 else 0)))
+            Counts context function s.graph s.active (nodeClass function s.graph n) left then 1 else 0)))
       _ (fun _ _ => rfl), List.map_map]
   simp only [Function.comp_def]
   rw [fold_set_gen _ (fun _ _ _ => rfl)]
@@ -1541,26 +1542,26 @@ theorem combineNodes_degrees (context : AllocationContext) (function : XFunction
 
 theorem counts_graph (function : XFunction) {g g' : Interference} (active : IndexSet) (c z : Nat)
     (h : nodeClass function g' z = nodeClass function g z) :
-    Counts function g' active c z = Counts function g active c z := by
+    Counts context function g' active c z = Counts context function g active c z := by
   unfold Counts; rw [h]
 
 theorem adj_out (g : Interference) (y : Nat) (hy : ¬ y < g.adjacency.size) : adj g y = ∅ := by
   unfold adj; rw [Array.getElem?_eq_none (Nat.le_of_not_lt hy)]; rfl
 
 theorem degInv_combineNodes (context : AllocationContext) {function : XFunction}
-    {g0 : Interference} {s : ColoringState} (h : DegInv function g0 s) (left right : Nat)
+    {g0 : Interference} {s : ColoringState} (h : DegInv context function g0 s) (left right : Nat)
     (hlr : left ≠ right) (hpre : precolored function right = false)
     (hrl : (adj s.graph left).contains right = false)
     (hcls : nodeClass function s.graph left = nodeClass function s.graph right)
     (hci : ClassInv function g0 (combineNodes context function left right s)) :
-    DegInv function g0 (combineNodes context function left right s) := by
+    DegInv context function g0 (combineNodes context function left right s) := by
   have hg := (combineNodes_fields context function left right s).1
   have ha := combineNodes_active context function left right s
   obtain ⟨hsize, hform⟩ := combineGraph_adj left right s.graph hlr (h.irr right) hrl
   have hnc : ∀ z, nodeClass function (combineGraph left right s.graph) z =
       nodeClass function s.graph z := fun z => nodeClass_combineGraph function left right z _ hcls hpre
-  have hC : ∀ c z, Counts function (combineGraph left right s.graph) (s.active.erase right) c z =
-      (Counts function s.graph s.active c z && z != right) := fun c z => by
+  have hC : ∀ c z, Counts context function (combineGraph left right s.graph) (s.active.erase right) c z =
+      (Counts context function s.graph s.active c z && z != right) := fun c z => by
     rw [counts_graph _ _ _ _ (hnc z), counts_erase _ _ _ _ _ _ hpre]
   have hsub : ∀ x, (combineNodes context function left right s).active.contains x = true →
       s.active.contains x = true ∧ x ≠ right := by
@@ -1568,7 +1569,7 @@ theorem degInv_combineNodes (context : AllocationContext) {function : XFunction}
     exact ⟨hx.2, hx.1⟩
   -- a counted `right` is active, hence a symmetric neighbour
   have hR : ∀ x, s.active.contains x = true → ∀ c,
-      Counts function s.graph s.active c right = true →
+      Counts context function s.graph s.active c right = true →
       (adj s.graph right).contains x = true → (adj s.graph x).contains right = true := by
     intro x hx c hc hxr
     rw [counts_active _ _ _ _ _ hpre] at hc
@@ -1629,9 +1630,9 @@ theorem degInv_combineNodes (context : AllocationContext) {function : XFunction}
     obtain ⟨hxa, hxr⟩ := hsub x hx
     have hxlt := h.lt x hxa
     have hex := h.exact x hxa
-    have hU : uncachedDegree function (combineNodes context function left right s) x =
+    have hU : uncachedDegree context function (combineNodes context function left right s) x =
         (adj (combineGraph left right s.graph) x).toList.countP
-          (fun z => Counts function s.graph s.active (nodeClass function s.graph x) z && z != right) := by
+          (fun z => Counts context function s.graph s.active (nodeClass function s.graph x) z && z != right) := by
       rw [uncached_eq, hg, ha, hnc]
       exact List.countP_congr fun z _ => by rw [hC]
     have hd := combineNodes_degrees context function left right s x
@@ -1649,7 +1650,7 @@ theorem degInv_combineNodes (context : AllocationContext) {function : XFunction}
           have := (List.mem_filter.mp c2.1).2; intro e; subst e; simp at this
         rw [hU]
         -- count the new neighbourhood of `x`: the old one, minus `right` and `left`, plus `left`
-        let C := Counts function s.graph s.active (nodeClass function s.graph x)
+        let C := Counts context function s.graph s.active (nodeClass function s.graph x)
         have hA1 := countP_remove C (adj s.graph x) ((adj s.graph x).erase right) right
           (fun z => by rw [contains_del]; cases (adj s.graph x).contains z <;> simp)
         have hA2 := countP_remove C ((adj s.graph x).erase right)
@@ -1679,7 +1680,7 @@ theorem degInv_combineNodes (context : AllocationContext) {function : XFunction}
           cases hcr : C right
           · simp
           · simp [hR x hxa _ hcr hxN]
-        have hex' : degree function s x = (adj s.graph x).toList.countP C := by
+        have hex' : degree context function s x = (adj s.graph x).toList.countP C := by
           rw [h.exact x hxa, uncached_eq]
         rw [hBl, Bool.true_and, hBC] at hB
         rw [hA1l] at hA2
@@ -1689,9 +1690,9 @@ theorem degInv_combineNodes (context : AllocationContext) {function : XFunction}
         rw [hl', Bool.and_true]
         generalize ((((adj s.graph x).erase right).erase left)).toList.countP C = n
         simp only [C]
-        rcases Bool.eq_false_or_eq_true (Counts function s.graph s.active
+        rcases Bool.eq_false_or_eq_true (Counts context function s.graph s.active
             (nodeClass function s.graph x) right) with e1 | e1 <;>
-        rcases Bool.eq_false_or_eq_true (Counts function s.graph s.active
+        rcases Bool.eq_false_or_eq_true (Counts context function s.graph s.active
             (nodeClass function s.graph x) left) with e2 | e2 <;>
         rcases Bool.eq_false_or_eq_true ((adj s.graph x).contains left) with e3 | e3 <;>
         simp [e1, e2, e3]
@@ -1722,7 +1723,7 @@ theorem degInv_combineNodes (context : AllocationContext) {function : XFunction}
               rw [hform x z hxlt, if_neg hxlr.1, hxN] at hz; exact hz
             by_cases e : z = right
             · rw [e] at hz' ⊢
-              cases hcr : Counts function s.graph s.active (nodeClass function s.graph x) right
+              cases hcr : Counts context function s.graph s.active (nodeClass function s.graph x) right
               · simp
               · exfalso
                 rw [counts_active _ _ _ _ _ hpre] at hcr
@@ -1782,14 +1783,14 @@ theorem coalesceMove_cases_keep (context : AllocationContext) (function : XFunct
         · exact .inl ⟨⟨rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
 
 theorem degInv_coalesceMove (context : AllocationContext) {function : XFunction}
-    {g0 : Interference} {s : ColoringState} (h : DegInv function g0 s) (move : Nat) :
-    DegInv function g0 (coalesceMove context function move s) := by
+    {g0 : Interference} {s : ColoringState} (h : DegInv context function g0 s) (move : Nat) :
+    DegInv context function g0 (coalesceMove context function move s) := by
   have hci := classInv_coalesceMove context h.cls move
   rcases coalesceMove_cases_keep context function move s with
     hk | ⟨a, b, left, right, hm, hlr, hne, hpre, hrl, he⟩
   · exact h.keep hk
   · rw [he] at hci ⊢
-    have h1 : DegInv function g0 { s with workMoves := s.workMoves.erase move } :=
+    have h1 : DegInv context function g0 { s with workMoves := s.workMoves.erase move } :=
       h.keep ⟨⟨rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
     have hroot : ∀ y, nodeClass function g0 (rangeRoot s.parents y) = nodeClass function g0 y :=
       fun y => rangeRoot_closed (fun z => nodeClass function g0 z = nodeClass function g0 y)
@@ -1804,9 +1805,9 @@ theorem degInv_coalesceMove (context : AllocationContext) {function : XFunction}
 
 
 theorem degInv_colorWorklists (context : AllocationContext) (function : XFunction)
-    (g0 : Interference) (s : ColoringState) (hinv : WorkInv s) (h : DegInv function g0 s) :
-    DegInv function g0 (colorWorklists context function s hinv) :=
-  colorWorklists_preserves_active context function (DegInv function g0)
+    (g0 : Interference) (s : ColoringState) (hinv : WorkInv s) (h : DegInv context function g0 s) :
+    DegInv context function g0 (colorWorklists context function s hinv) :=
+  colorWorklists_preserves_active context function (DegInv context function g0)
     (fun index _ ha h => degInv_removeNode context h index ha)
     (fun move _ h => degInv_coalesceMove context h move)
     (fun _ _ h => h.keep (freezeMoves_keep _ _ _ _)) s hinv h
@@ -1828,15 +1829,15 @@ theorem initialMoves_degrees (context : AllocationContext) (function : XFunction
       s.active = graph.present.foldl (fun (result : IndexSet) index =>
         if precolored function index then result else result.insert index) ({} : IndexSet) ∧
       ∀ x, s.degrees[x]? =
-        if x < function.variables.size then some (uncachedDegree function s x) else none := by
+        if x < function.variables.size then some (uncachedDegree context function s x) else none := by
   intro s
   let A := graph.present.foldl (fun (result : IndexSet) index =>
     if precolored function index then result else result.insert index) ({} : IndexSet)
   have key : ∀ X : ColoringState, X.graph = graph ∧ X.active = A →
       let R := { X with degrees :=
-        (List.range function.variables.size).toArray.map (uncachedDegree function X) }
+        (List.range function.variables.size).toArray.map (uncachedDegree context function X) }
       R.graph = graph ∧ R.active = A ∧ ∀ x, R.degrees[x]? =
-        if x < function.variables.size then some (uncachedDegree function R x) else none := by
+        if x < function.variables.size then some (uncachedDegree context function R x) else none := by
     intro X hX R
     refine ⟨hX.1, hX.2, fun x => ?_⟩
     simp only [R, Array.getElem?_map, List.getElem?_toArray, List.getElem?_range]
@@ -1858,7 +1859,7 @@ theorem initialMoves_degrees (context : AllocationContext) (function : XFunction
 
 theorem degInv_initial (context : AllocationContext) (function : XFunction) (graph : Interference)
     (hg : GraphOK graph) :
-    DegInv function graph (initialColoring context function graph) := by
+    DegInv context function graph (initialColoring context function graph) := by
   obtain ⟨hgr, hact, hdeg⟩ := initialMoves_degrees context function graph
   obtain ⟨h1, h2, _, h4⟩ := initialMoves_spec context function graph
   have hA : ∀ x, (initialMoves context function graph).active.contains x = true →
@@ -1874,7 +1875,7 @@ theorem degInv_initial (context : AllocationContext) (function : XFunction) (gra
     rcases hx with hx | hx
     · simp at hx
     · exact hx
-  have h0 : DegInv function graph (initialMoves context function graph) := by
+  have h0 : DegInv context function graph (initialMoves context function graph) := by
     refine ⟨⟨fun x => by rw [h1], fun x => by rw [h2, step_range],
       fun m a b hm => (h4 m a b hm).2.2.2⟩, ?_, ?_, ?_, ?_, ?_⟩
     · intro x hx; rw [hgr]; exact hg.present x (hA x hx).1
@@ -2358,7 +2359,7 @@ theorem buildInterference_gok (cfg : Config.CompilerConfig) (f : XFunction) (L :
 /-- **Step 2.** Throughout the worklist phase, the degree cache is exact on active nodes. -/
 theorem degInv_findColoring_state (context : AllocationContext) (function : XFunction)
     (graph : Interference) (hg : GraphOK graph) :
-    DegInv function graph (colorWorklists context function (initialColoring context function graph)
+    DegInv context function graph (colorWorklists context function (initialColoring context function graph)
       (initialColoring_work context function graph)) :=
   degInv_colorWorklists context function graph _ _ (degInv_initial context function graph hg)
 
@@ -2368,7 +2369,7 @@ theorem degree_exact (cfg : Config.CompilerConfig) (context : AllocationContext)
     let graph := buildInterference cfg function L
     let s := colorWorklists context function (initialColoring context function graph)
       (initialColoring_work context function graph)
-    ∀ x, s.active.contains x = true → degree function s x = uncachedDegree function s x :=
+    ∀ x, s.active.contains x = true → degree context function s x = uncachedDegree context function s x :=
   (degInv_findColoring_state context function _ (buildInterference_gok cfg function L hb).graphOK).exact
 
 /-! ## Step 3: worklist membership -/
@@ -2379,14 +2380,14 @@ def MemAt (context : AllocationContext) (function : XFunction) (s : ColoringStat
     Prop :=
   s.active.contains x = true →
     (s.simplify.contains x || s.freeze.contains x || s.spill.contains x) = true ∧
-    (s.simplify.contains x = true → degree function s x < nodeCapacity context function s x) ∧
-    (s.spill.contains x = true → nodeCapacity context function s x ≤ degree function s x)
+    (s.simplify.contains x = true → degree context function s x < nodeCapacity context function s x) ∧
+    (s.spill.contains x = true → nodeCapacity context function s x ≤ degree context function s x)
 
 def MemInv (context : AllocationContext) (function : XFunction) (s : ColoringState) : Prop :=
   ∀ x, MemAt context function s x
 
 theorem degree_lists (function : XFunction) (s : ColoringState) (a b c : IndexSet) (x : Nat) :
-    degree function { s with simplify := a, freeze := b, spill := c } x = degree function s x := rfl
+    degree context function { s with simplify := a, freeze := b, spill := c } x = degree context function s x := rfl
 
 theorem capacity_lists (context : AllocationContext) (function : XFunction) (s : ColoringState)
     (a b c : IndexSet) (x : Nat) :
@@ -2400,7 +2401,7 @@ theorem classify_mem_self (context : AllocationContext) (function : XFunction)
   rw [IndexSetCache.contains_eq]
   by_cases ha : s.active.contains index = true
   · rw [if_neg (by simp [ha])]
-    by_cases hd : degree function s index >= nodeCapacity context function s index
+    by_cases hd : degree context function s index >= nodeCapacity context function s index
     · rw [if_pos hd, degree_lists, capacity_lists]
       intro _; simp only [contains_ins, contains_del]; simp; exact hd
     · rw [if_neg hd]
@@ -2451,7 +2452,7 @@ theorem MovesOnly.lists {s s' : ColoringState} (h : MovesOnly s s') : Lists s s'
   obtain ⟨_, _, rfl, _⟩ := h; exact ⟨rfl, rfl, rfl⟩
 
 theorem Keep.deg {function : XFunction} {s s' : ColoringState} (hk : Keep s s') (x : Nat) :
-    degree function s' x = degree function s x := by
+    degree context function s' x = degree context function s x := by
   unfold CompCert4Lean.Allocator.degree
   rw [hk.2.2, uncached_congr function hk.1.1 hk.2.1]
 
@@ -2470,7 +2471,7 @@ status, degree and capacity. -/
 theorem memInv_refresh (context : AllocationContext) (function : XFunction) {s t : ColoringState}
     (S : IndexSet) (h : MemInv context function s) (hl : Lists s t)
     (hout : ∀ q, S.contains q = false → t.active.contains q = true →
-      s.active.contains q = true ∧ degree function t q = degree function s q ∧
+      s.active.contains q = true ∧ degree context function t q = degree context function s q ∧
         nodeCapacity context function t q = nodeCapacity context function s q) :
     MemInv context function (refreshNodes context function S t) := by
   refine refreshNodes_mem context function S t fun q hq ha => ?_
@@ -2500,7 +2501,7 @@ theorem memInv_freezeMoves (context : AllocationContext) (function : XFunction) 
 theorem removeNode_refresh (context : AllocationContext) (function : XFunction) (index : Nat)
     (s : ColoringState) :
     ∃ t, removeNode context function index s =
-      refreshNodes context function ((adjacent function s index).insert index) t ∧ Lists s t := by
+      refreshNodes context function ((adjacent context function s index).insert index) t ∧ Lists s t := by
   unfold removeNode
   refine ⟨_, rfl, ?_, ?_, ?_⟩
   · exact (MovesOnly.lists (enableMoves_spec _ _)).1
@@ -2509,31 +2510,31 @@ theorem removeNode_refresh (context : AllocationContext) (function : XFunction) 
 
 /-- Removing `index` leaves the true degree of a node outside its counted neighbours. -/
 theorem removeNode_uncached (context : AllocationContext) {function : XFunction}
-    {g0 : Interference} {s : ColoringState} (h : DegInv function g0 s) (index : Nat)
+    {g0 : Interference} {s : ColoringState} (h : DegInv context function g0 s) (index : Nat)
     (hi : s.active.contains index = true) (x : Nat) (hxa : s.active.contains x = true)
-    (hxn : (adjacent function s index).contains x = false) :
-    uncachedDegree function (removeNode context function index s) x = uncachedDegree function s x := by
+    (hxn : (adjacent context function s index).contains x = false) :
+    uncachedDegree context function (removeNode context function index s) x = uncachedDegree context function s x := by
   obtain ⟨hg, ha, _⟩ := removeNode_fields context function index s
   have hif := h.unfixed index hi
   have hxf := h.unfixed x hxa
-  have hu : uncachedDegree function (removeNode context function index s) x +
+  have hu : uncachedDegree context function (removeNode context function index s) x +
       (if (adj s.graph x).contains index &&
-        Counts function s.graph s.active (nodeClass function s.graph x) index then 1 else 0) =
-      uncachedDegree function s x := by
+        Counts context function s.graph s.active (nodeClass function s.graph x) index then 1 else 0) =
+      uncachedDegree context function s x := by
     rw [uncached_eq, uncached_eq, hg, ha,
-      ← countP_drop (Counts function s.graph s.active (nodeClass function s.graph x)) _ index]
-    have e1 : ∀ z, Counts function s.graph (s.active.erase index) (nodeClass function s.graph x) z =
-        (Counts function s.graph s.active (nodeClass function s.graph x) z && z != index) :=
+      ← countP_drop (Counts context function s.graph s.active (nodeClass function s.graph x)) _ index]
+    have e1 : ∀ z, Counts context function s.graph (s.active.erase index) (nodeClass function s.graph x) z =
+        (Counts context function s.graph s.active (nodeClass function s.graph x) z && z != index) :=
       fun z => counts_erase _ _ _ _ _ _ hif
     have e2 : (adj s.graph x).toList.countP
-        (Counts function s.graph (s.active.erase index) (nodeClass function s.graph x)) =
+        (Counts context function s.graph (s.active.erase index) (nodeClass function s.graph x)) =
         (adj s.graph x).toList.countP
-          (fun z => Counts function s.graph s.active (nodeClass function s.graph x) z && z != index) :=
+          (fun z => Counts context function s.graph s.active (nodeClass function s.graph x) z && z != index) :=
       List.countP_congr fun z _ => by rw [e1]
     rw [e2]
-  have hiff : (adjacent function s index).contains x =
+  have hiff : (adjacent context function s index).contains x =
       ((adj s.graph x).contains index &&
-        Counts function s.graph s.active (nodeClass function s.graph x) index) := by
+        Counts context function s.graph s.active (nodeClass function s.graph x) index) := by
     rw [adjacent_contains, counts_active _ _ _ _ _ hxf, counts_active _ _ _ _ _ hif, hxa, hi]
     cases e1 : (adj s.graph index).contains x <;> cases e2 : (adj s.graph x).contains index
     · rfl
@@ -2545,7 +2546,7 @@ theorem removeNode_uncached (context : AllocationContext) {function : XFunction}
   simpa using hu
 
 theorem memInv_removeNode (context : AllocationContext) {function : XFunction}
-    {g0 : Interference} {s : ColoringState} (h : DegInv function g0 s)
+    {g0 : Interference} {s : ColoringState} (h : DegInv context function g0 s)
     (hm : MemInv context function s) (index : Nat) (hi : s.active.contains index = true) :
     MemInv context function (removeNode context function index s) := by
   have hD := degInv_removeNode context h index hi
@@ -2580,26 +2581,26 @@ theorem combineNodes_refresh (context : AllocationContext) (function : XFunction
 /-- A merge leaves the true degree of an active node away from both endpoints and the
 neighbours of `right`. -/
 theorem combineNodes_uncached (context : AllocationContext) {function : XFunction}
-    {g0 : Interference} {s : ColoringState} (h : DegInv function g0 s) (left right : Nat)
+    {g0 : Interference} {s : ColoringState} (h : DegInv context function g0 s) (left right : Nat)
     (hlr : left ≠ right) (hpre : precolored function right = false)
     (hrl : (adj s.graph left).contains right = false)
     (hcls : nodeClass function s.graph left = nodeClass function s.graph right)
     (x : Nat) (hxa : s.active.contains x = true) (hxl : x ≠ left)
     (hxN : (adj s.graph right).contains x = false) :
-    uncachedDegree function (combineNodes context function left right s) x =
-      uncachedDegree function s x := by
+    uncachedDegree context function (combineNodes context function left right s) x =
+      uncachedDegree context function s x := by
   have hg := (combineNodes_fields context function left right s).1
   have ha := combineNodes_active context function left right s
   obtain ⟨_, hform⟩ := combineGraph_adj left right s.graph hlr (h.irr right) hrl
   have hnc : ∀ z, nodeClass function (combineGraph left right s.graph) z =
       nodeClass function s.graph z := fun z => nodeClass_combineGraph function left right z _ hcls hpre
-  have hC : ∀ c z, Counts function (combineGraph left right s.graph) (s.active.erase right) c z =
-      (Counts function s.graph s.active c z && z != right) := fun c z => by
+  have hC : ∀ c z, Counts context function (combineGraph left right s.graph) (s.active.erase right) c z =
+      (Counts context function s.graph s.active c z && z != right) := fun c z => by
     rw [counts_graph _ _ _ _ (hnc z), counts_erase _ _ _ _ _ _ hpre]
   have hxlt := h.lt x hxa
-  have hU : uncachedDegree function (combineNodes context function left right s) x =
+  have hU : uncachedDegree context function (combineNodes context function left right s) x =
       (adj (combineGraph left right s.graph) x).toList.countP
-        (fun z => Counts function s.graph s.active (nodeClass function s.graph x) z && z != right) := by
+        (fun z => Counts context function s.graph s.active (nodeClass function s.graph x) z && z != right) := by
     rw [uncached_eq, hg, ha, hnc]
     exact List.countP_congr fun z _ => by rw [hC]
   rw [hU, uncached_eq]
@@ -2609,7 +2610,7 @@ theorem combineNodes_uncached (context : AllocationContext) {function : XFunctio
       rw [hform x z hxlt, if_neg hxl, hxN] at hz; exact hz
     by_cases e : z = right
     · rw [e] at hz' ⊢
-      cases hcr : Counts function s.graph s.active (nodeClass function s.graph x) right
+      cases hcr : Counts context function s.graph s.active (nodeClass function s.graph x) right
       · simp
       · exfalso
         rw [counts_active _ _ _ _ _ hpre] at hcr
@@ -2619,7 +2620,7 @@ theorem combineNodes_uncached (context : AllocationContext) {function : XFunctio
     · simp [e]
 
 theorem memInv_combineNodes (context : AllocationContext) {function : XFunction}
-    {g0 : Interference} {s : ColoringState} (h : DegInv function g0 s)
+    {g0 : Interference} {s : ColoringState} (h : DegInv context function g0 s)
     (hm : MemInv context function s) (left right : Nat)
     (hlr : left ≠ right) (hpre : precolored function right = false)
     (hrl : (adj s.graph left).contains right = false)
@@ -2698,7 +2699,7 @@ theorem coalesceMove_cases_lists (context : AllocationContext) (function : XFunc
         · exact .inr (.inl ⟨⟨⟨rfl, rfl, rfl, rfl⟩, rfl, rfl⟩, rfl, rfl, rfl⟩)
 
 theorem memInv_coalesceMove (context : AllocationContext) {function : XFunction}
-    {g0 : Interference} {s : ColoringState} (h : DegInv function g0 s)
+    {g0 : Interference} {s : ColoringState} (h : DegInv context function g0 s)
     (hm : MemInv context function s) (move : Nat) :
     MemInv context function (coalesceMove context function move s) := by
   have hci := classInv_coalesceMove context h.cls move
@@ -2710,7 +2711,7 @@ theorem memInv_coalesceMove (context : AllocationContext) {function : XFunction}
   · exact memInv_keep context function hm hk hl
   · rw [he] at hci ⊢
     have k1 : Keep s { s with workMoves := s.workMoves.erase move } := ⟨⟨rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
-    have h1 : DegInv function g0 { s with workMoves := s.workMoves.erase move } := h.keep k1
+    have h1 : DegInv context function g0 { s with workMoves := s.workMoves.erase move } := h.keep k1
     have hm1 := memInv_keep context function hm k1 ⟨rfl, rfl, rfl⟩
     have hroot : ∀ y, nodeClass function g0 (rangeRoot s.parents y) = nodeClass function g0 y :=
       fun y => rangeRoot_closed (fun z => nodeClass function g0 z = nodeClass function g0 y)
@@ -2724,11 +2725,11 @@ theorem memInv_coalesceMove (context : AllocationContext) {function : XFunction}
     exact memInv_combineNodes context h1 hm1 left right hne hpre hrl hcls hci
 
 theorem memInv_colorWorklists (context : AllocationContext) (function : XFunction)
-    (g0 : Interference) (s : ColoringState) (hinv : WorkInv s) (h : DegInv function g0 s)
+    (g0 : Interference) (s : ColoringState) (hinv : WorkInv s) (h : DegInv context function g0 s)
     (hm : MemInv context function s) :
     MemInv context function (colorWorklists context function s hinv) :=
   (colorWorklists_preserves_active context function
-    (fun s => DegInv function g0 s ∧ MemInv context function s)
+    (fun s => DegInv context function g0 s ∧ MemInv context function s)
     (fun index _ ha h => ⟨degInv_removeNode context h.1 index ha, memInv_removeNode context h.1 h.2 index ha⟩)
     (fun move _ h => ⟨degInv_coalesceMove context h.1 move, memInv_coalesceMove context h.1 h.2 move⟩)
     (fun _ _ h => ⟨h.1.keep (freezeMoves_keep _ _ _ _), memInv_freezeMoves context function _ h.2⟩)

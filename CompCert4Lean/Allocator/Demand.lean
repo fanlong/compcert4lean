@@ -104,8 +104,8 @@ def pointwise (function : XFunction) (liveness : Liveness) (graph : Interference
   return stats
 
 /-- Size of the `capacity`-core of the subgraph induced on unspillable representatives together with
-precolored machine registers of the class. -/
-def core (function : XFunction) (state : ColoringState) (classId capacity : Nat) : Nat := Id.run do
+precolored unreserved machine registers of the class (the nodes `countsNeighbor` counts). -/
+def core (context : AllocationContext) (function : XFunction) (state : ColoringState) (classId capacity : Nat) : Nat := Id.run do
   let graph := state.graph
   let mut members : IndexSet := {}
   for index in [:function.variables.size] do
@@ -113,7 +113,7 @@ def core (function : XFunction) (state : ColoringState) (classId capacity : Nat)
         classOfNode function graph index == classId then
       let unspillable := (graph.costs[index]?.getD {}).unspillable
       let fixedRegister := match (variableInfo function index).fixed with
-        | some (.R _) => true | _ => false
+        | some (.R register) => !context.reserved.any (regEqual register) | _ => false
       if unspillable || fixedRegister then members := members.insert index
   let mut changed := true
   let mut guard := members.size + 1
@@ -204,9 +204,9 @@ def spillPicks (context : AllocationContext) (function : XFunction) :
     match state.spill.min? with
     | some first =>
         let index := state.spill.foldl (fun best candidate =>
-          if cheaperSpill function state candidate best then candidate else best) first
+          if cheaperSpill context function state candidate best then candidate else best) first
         if (state.graph.costs[index]?.getD {}).unspillable then
-          some s!"node {index} active {state.active.size} spill {state.spill.size} degree {degree function state index} capacity {nodeCapacity context function state index}"
+          some s!"node {index} active {state.active.size} spill {state.spill.size} degree {degree context function state index} capacity {nodeCapacity context function state index}"
         else
           spillPicks context function fuel
             (removeNode context function index (freezeMoves context function index state))
@@ -229,8 +229,8 @@ def roundStats (configuration : Config.CompilerConfig) (context : AllocationCont
     !state.graph.present.contains index ||
       (state.graph.costs[rangeRoot state.parents index]?.getD {}).unspillable
   for classId in [0, 1] do
-    let size := core function state classId (capacities[classId]?.getD 0)
-    let initialSize := core function initial classId (capacities[classId]?.getD 0)
+    let size := core context function state classId (capacities[classId]?.getD 0)
+    let initialSize := core context function initial classId (capacities[classId]?.getD 0)
     stats := bump stats classId fun stat =>
       { stat with core := size, initialCore := initialSize, selectBound := selectOk, freshUnspillable := fresh, spillPicksSpillable := pick.isNone, spillPickAt := pick.getD "" }
   return stats
