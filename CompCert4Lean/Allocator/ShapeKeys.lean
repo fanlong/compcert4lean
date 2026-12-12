@@ -183,6 +183,16 @@ def Covered : RTL.instruction → Prop
   | .Iop op args _ _ => X86.Op.is_move_operation op args = none
   | _ => False
 
+/-- XTL instructions that define a value computed from operands (operations and loads). -/
+def isDefInstr : XInstruction → Bool
+  | .op .. | .load .. => true
+  | _ => false
+
+/-- The RTL result of an operation or load whose block lost its operation (dead code). -/
+def deadResult : RTL.instruction → List XInstruction → Option reg
+  | .Iop _ _ res _, xs | .Iload _ _ _ res _, xs => if xs.any isDefInstr then none else some res
+  | _, _ => none
+
 /-- A key trace for block `i` (instructions `xs`, RTL instruction `ins`): it contains the
 annotation's holds at the end, is contained in them at the start, fits the types, and every
 instruction relates consecutive key maps. -/
@@ -196,6 +206,9 @@ structure KeyTrace (env : regenv) (t : Trace) (origin : Array (List Nat)) (sg : 
   types : ∀ p ≤ xs.length, TypeFit env t (K p) (liveAt t i xs p)
   step : ∀ p (hp : p < xs.length),
     LocalKeys t sg ins xs[p] (K p) (K (p + 1)) (liveAt t i xs (p + 1)) (liveAt t i xs p)
+  /-- A dead operation's or load's result is held by nothing live at the end of its block. -/
+  dead : ∀ res, deadResult ins xs = some res → ∀ z ∈ t.liveness.after[i]?.getD {},
+    ∀ k ∈ K xs.length z, PArith.BinPos.Pos.of_nat k ≠ res
 
 /-- **Allocator statement.** Every covered non-entry block of the final round has a key trace. -/
 def ShapeKeys (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)

@@ -49,8 +49,14 @@ import CompCert4Lean.Allocator.BudgetObligations
 import CompCert4Lean.Allocator.EntryMoves
 import CompCert4Lean.Allocator.ShapeObligations
 import CompCert4Lean.Allocator.ShapeKeys
+import CompCert4Lean.Allocator.ShapeWebs
 import CompCert4Lean.Allocator.ShapeProof
 import CompCert4Lean.Allocator.EntryPremises
+import CompCert4Lean.Allocator.SpillLiveness
+import CompCert4Lean.Allocator.EntryBlockProof
+import CompCert4Lean.Allocator.ColourTypes
+import CompCert4Lean.Allocator.FixedKinds
+import CompCert4Lean.Allocator.EntryLayoutProof
 import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.EntryLayout
 import CompCert4Lean.Allocator.EntryShapes
@@ -108,6 +114,7 @@ import CompCert4Lean.Allocator.ShapeMatching
 import CompCert4Lean.Allocator.XTLFixed
 import CompCert4Lean.Allocator.TraceConflicts
 import CompCert4Lean.Allocator.SlotSeparation
+import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.SlotShape
 import CompCert4Lean.Allocator.SlotBuild
 import CompCert4Lean.Allocator.ConventionsFacts

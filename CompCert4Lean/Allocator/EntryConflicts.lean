@@ -1,5 +1,7 @@
 import CompCert4Lean.Allocator.TraceConflicts
 
+set_option autoImplicit false
+
 /-!
 # Parallel-move conflicts beyond `requiredEdges` (completeness plan §5.8)
 

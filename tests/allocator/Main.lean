@@ -923,10 +923,30 @@ def testParallelCycleAnyClass : Except String Unit := do
           "parallel move cycle copies a float through the integer temporary"
     | _ => pure ()
 
+/-- `count` live `Olowlong` pairs. A two-address preference coalesces each `Tlong` source with its
+`Tint` result, so under register pressure a type-mixed class lands on a stack slot (in an
+intermediate round), which `classTypes` widens to `Tany64`. -/
+def mixedBody (count : Nat) : List (RTL.node → RTL.instruction) :=
+  let lows := (List.range count).flatMap fun k =>
+    [operation (.Olongconst (Int64.repr (.Zpos (positiveOf (k + 8))))) [] (100 + k),
+     operation (.Oshllimm (Lib.Integers.Int.repr (number 3))) [100 + k] (100 + k),
+     operation .Olowlong [100 + k] (200 + k)]
+  let reductions := (List.range (count - 1)).map fun k => operation .Osub [200, 201 + k] 200
+  lows ++ reductions ++ [ret 200]
+
+def testMixedSlots : Except String Unit := do
+  let reserved : AllocationContext := { reserved := integerRemaining }
+  for count in [12, 24] do
+    for context in [({} : AllocationContext), reserved] do
+      let (target, _) ← validate s!"type-mixed coalescing {count}" (linear (sign []) [] (mixedBody count)) context
+      if count == 24 then
+        require (stackOperations target > 0) s!"type-mixed coalescing {count} did not spill"
+
 def tests : Except String (List (String × AllocationStats)) := do
   testParallelSaveType
   testParallelSaveCopyClass
   testParallelCycleAnyClass
+  testMixedSlots
   testAnnotationResults
   testAsmgenReadyRejects
   testBridgeCompat
