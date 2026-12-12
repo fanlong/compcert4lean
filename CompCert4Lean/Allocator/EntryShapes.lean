@@ -1,0 +1,177 @@
+import CompCert4Lean.Allocator.EntryObligation
+import CompCert4Lean.Allocator.EntryLayout
+import CompCert4Lean.Allocator.EntryConflicts
+import CompCert4Lean.Allocator.SlotSeparation
+
+/-!
+# The entry obligation, shape by shape (completeness plan §5.8)
+
+From E1 (`EntryBlockFacts`), E4 (`EntryLiveRootsFacts`), E7 (`EntryLayoutFacts`), the shared
+emitted-move lemma (`ParmoveTrack`) and `SlotBlocks`, `entry_obligation` proves
+`BudgetObligation.entry`. The entry moves are a parallel move, a single move, nothing, or (after
+a spill round) a reload into a fresh temporary and a spill. In each case the equations at the RTL
+entry are `ParSafe` for the emitted moves and every parameter equation renames to the
+parameter's location (`entry_finish`).
+-/
+
+namespace CompCert4Lean.Allocator.EntryShapes
+
+open CompCert4Lean.Backend CompCert4Lean.Backend.Allocation CompCert4Lean.Backend.Locations
+open CompCert4Lean.Backend.Registers CompCert4Lean.Common.AST CompCert4Lean.X86.Machregs
+open CompCert4Lean.Allocator BudgetAnnotation BudgetObligations XTLFixed ColoringSound ColoringProper
+open EntryPremises EntryLayout EntryMoves EntryObligation LivenessSound
+open CompCert4Lean.Foundation.Numbers.Rocq.Coq
+
+theorem norepet_nodup {α : Type} : ∀ {l : List α}, CompCert4Lean.Lib.Coqlib.list_norepet l → l.Nodup
+  | [], _ => List.nodup_nil
+  | _ :: _, .cons _ h1 h2 => List.nodup_cons.2 ⟨h1, norepet_nodup h2⟩
+
+theorem of_nat_eq {key : Nat} {r : reg} (hk : 0 < key)
+    (h : PArith.BinPos.Pos.of_nat key = r) : key = regKey r := by
+  subst h
+  exact (posToNat_posOfNat hk).symm
+
+theorem of_nat_regKey (r : reg) : PArith.BinPos.Pos.of_nat (regKey r) = r :=
+  posOfNat_posToNat r
+
+/-- The facts about one successful trace that the shape cases use. -/
+structure Ctx (cfg : Config.CompilerConfig) (context : AllocationContext) (f : RTL.function)
+    (env : RTLtyping.regenv) (t : Trace) (eb : EntryBlock cfg f t) : Prop where
+  ok : allocateTrace cfg context f = .ok t
+  lay : EntryLayout cfg f env t
+  e4 : ∀ x ∈ t.liveness.before[eb.successor]?.getD {}, ∀ r ∈ f.fn_params,
+    RangeOf t x (regKey r) → x = paramRoot t r
+  win : X86_64.Archi.win64 cfg = false
+  wt : RTLtyping.wt_function cfg f env
+  slot : SlotEdgesSeparated (buildInterference cfg t.function t.liveness) t.function
+
+section
+variable {cfg : Config.CompilerConfig} {context : AllocationContext} {f : RTL.function}
+  {env : RTLtyping.regenv} {t : Trace} {eb : EntryBlock cfg f t}
+
+theorem Ctx.post (C : Ctx cfg context f env t eb) : PostFixpoint t.function t.liveness :=
+  (trace_liveness cfg context f t C.ok (SlotSeparation.trace_predWF C.ok)).2.1
+
+theorem Ctx.predWF (C : Ctx cfg context f env t eb) : PredWF t.function :=
+  predWF_of_sameCFG
+    (trace_liveness cfg context f t C.ok (SlotSeparation.trace_predWF C.ok)).2.2
+    (SlotSeparation.trace_predWF C.ok)
+
+theorem Ctx.coloring (C : Ctx cfg context f env t eb) :
+    t.coloring.locations.size = t.function.variables.size ∧
+      Proper (buildInterference cfg t.function t.liveness) t.coloring ∧
+      FixedColored t.coloring ∧ FixedKept t.function t.coloring :=
+  TraceConflicts.trace_coloring C.ok C.slot
+
+/-- Live at the successor's start means live after the entry block. -/
+theorem Ctx.succ_after (C : Ctx cfg context f env t eb) :
+    Sub (t.liveness.before[eb.successor]?.getD {}) (t.liveness.after[t.function.entry]?.getD {}) :=
+  (C.post _ eb.block eb.block_get).1 _ (by rw [eb.block_successors]; simp)
+
+theorem Ctx.paramRoot_range (C : Ctx cfg context f env t eb) {r : reg} (hr : r ∈ f.fn_params) :
+    RangeOf t (paramRoot t r) (regKey r) := by
+  obtain ⟨i, hi⟩ := C.lay.params_mapped r hr
+  exact ⟨t.parameters, by simp, i, hi, by simp [paramRoot, hi]⟩
+
+/-- A pair's parameter: its index, location, the source's color and the root's only key. -/
+theorem Ctx.pair (C : Ctx cfg context f env t eb) {s d : Nat} (hp : (s, d) ∈ eb.pairs) :
+    ∃ i, ∃ (hi : i < f.fn_params.length), ∃ l,
+      (Conventions.loc_parameters cfg f.fn_sig)[i]? = some (.One l) ∧
+      fixedAt t.function.variables s = some l ∧ locOf t.coloring s = l ∧
+      d = paramRoot t f.fn_params[i] ∧ ∀ key, RangeOf t d key → key = regKey f.fn_params[i] := by
+  obtain ⟨i, hi, l, hl, hfix, hd⟩ := eb.pairs_params (s, d) hp
+  obtain ⟨hsz, _, _, hkept⟩ := C.coloring
+  have hs : s < t.coloring.locations.size := by
+    rw [hsz]
+    unfold fixedAt at hfix
+    cases hv : t.function.variables[s]? with
+    | none => rw [hv] at hfix; cases hfix
+    | some _ => exact (Array.getElem?_eq_some_iff.1 hv).1
+  have hfix' : (variableInfo t.function s).fixed = some l := by
+    unfold fixedAt at hfix; unfold variableInfo
+    cases hv : t.function.variables[s]? with
+    | none => rw [hv] at hfix; cases hfix
+    | some v => rw [hv] at hfix; simpa using hfix
+  refine ⟨i, hi, l, hl, hfix, hkept s l hs hfix', hd, fun key hk => ?_⟩
+  simp only at hd
+  exact rangeOf_functional C.ok hk (hd ▸ C.paramRoot_range (List.getElem_mem hi))
+
+theorem subtype_any64 (ty : typ) : subtype ty .Tany64 = true := by cases ty <;> rfl
+
+theorem type_reg (m : mreg) : Loc.type (.R m) = .Tany64 := by
+  cases m <;> rfl
+
+theorem fixed_of_variableInfo {fn : XFunction} {x : Nat} {l : loc}
+    (h : (variableInfo fn x).fixed = some l) (hx : x < fn.variables.size) :
+    fixedAt fn.variables x = some l := by
+  unfold variableInfo at h; unfold fixedAt
+  rw [Array.getElem?_eq_getElem hx] at h ⊢
+  simpa using h
+
+/-- A range variable is unfixed, in range, below the range count, and keyed by a register key. -/
+theorem Ctx.range (C : Ctx cfg context f env t eb) {x key : Nat} (h : RangeOf t x key) :
+    x < t.ranges.parents.size ∧ x < t.function.variables.size ∧
+      fixedAt t.function.variables x = none ∧ 0 < key :=
+  ⟨(C.lay.range_type x key h).1, (C.lay.range_type x key h).2.1, C.lay.range_unfixed x key h,
+    C.lay.range_key x key h⟩
+
+/-- An unfixed variable is not a machine register's variable. -/
+theorem Ctx.not_machine (C : Ctx cfg context f env t eb) {x : Nat}
+    (hx : x < t.function.variables.size) (hfix : fixedAt t.function.variables x = none) (m : mreg) :
+    machineIndex m ≠ x := by
+  intro he
+  subst he
+  have := fixed_of_variableInfo (trace_machineFixed C.ok m hx) hx
+  rw [this] at hfix; cases hfix
+
+/-- The parameter a live range variable's key names is the root of an entry pair. -/
+theorem Ctx.param_pair (C : Ctx cfg context f env t eb) {x key : Nat}
+    (hx : x ∈ t.liveness.before[eb.successor]?.getD {}) (hR : RangeOf t x key)
+    {k : Nat} (hk : k < f.fn_params.length)
+    (he : PArith.BinPos.Pos.of_nat key = f.fn_params[k]) :
+    key = regKey f.fn_params[k] ∧ x = paramRoot t f.fn_params[k] ∧ ∃ s', (s', x) ∈ eb.pairs := by
+  have hkey := of_nat_eq (C.range hR).2.2.2 he
+  subst hkey
+  have hroot := C.e4 x hx _ (List.getElem_mem hk) hR
+  refine ⟨rfl, hroot, ?_⟩
+  obtain ⟨s', hs'⟩ := eb.pairs_live k hk (hroot ▸ C.succ_after x hx)
+  exact ⟨s', hroot ▸ hs'⟩
+
+/-- The location of a parameter equation's pair source is the parameter's location. -/
+theorem Ctx.pair_param (C : Ctx cfg context f env t eb) {s x : Nat} (hp : (s, x) ∈ eb.pairs)
+    {k : Nat} (hk : k < f.fn_params.length) (hroot : x = paramRoot t f.fn_params[k]) :
+    ∃ l, (Conventions.loc_parameters cfg f.fn_sig)[k]? = some (.One l) ∧ locOf t.coloring s = l := by
+  obtain ⟨i, hi, l, hl, _, hls, hd, hkeys⟩ := C.pair hp
+  have hik : regKey f.fn_params[k] = regKey f.fn_params[i] :=
+    hkeys _ (hroot ▸ C.paramRoot_range (List.getElem_mem hk))
+  have hreg : f.fn_params[k] = f.fn_params[i] := posToNat_injective hik
+  have hki : k = i := (List.Nodup.getElem_inj (norepet_nodup C.wt.wt_norepet)).mp hreg
+  subst hki
+  exact ⟨l, hl, hls⟩
+
+/-- Equations at a pair's destination have types its locations hold. -/
+theorem Ctx.pair_types (C : Ctx cfg context f env t eb) {s x key : Nat} (hp : (s, x) ∈ eb.pairs)
+    (hR : RangeOf t x key) :
+    subtype (env (PArith.BinPos.Pos.of_nat key)) (Loc.type (locOf t.coloring x)) = true ∧
+      subtype (env (PArith.BinPos.Pos.of_nat key)) (Loc.type (locOf t.coloring s)) = true := by
+  obtain ⟨i, hi, l, hl, _, hls, hd, hkeys⟩ := C.pair hp
+  have hkey := hkeys key hR
+  subst hkey
+  rw [of_nat_regKey]
+  obtain ⟨ty, hty, hsub⟩ := param_loc_type cfg f.fn_sig C.win i l hl
+  have henv : (proj_sig_args f.fn_sig)[i]? = some (env f.fn_params[i]) := by
+    have h1 := congrArg (fun l => l[i]?) C.wt.wt_params
+    rw [← h1]; erw [List.getElem?_map, List.getElem?_eq_getElem hi]; rfl
+  rw [henv] at hty; cases hty
+  refine ⟨?_, hls ▸ hsub⟩
+  obtain ⟨_, hxs, hfix, _⟩ := C.range hR
+  rcases C.lay.colour x hxs hfix with ⟨m, hm, _⟩ | ⟨ofs, _, hm⟩
+  · rw [hm, type_reg]; exact subtype_any64 _
+  · rw [hm]
+    show subtype _ (variableInfo t.function x).type = true
+    rw [(C.lay.range_type x _ hR).2.2 _ rfl]
+    exact subtype_refl _
+
+end
+
+end CompCert4Lean.Allocator.EntryShapes
