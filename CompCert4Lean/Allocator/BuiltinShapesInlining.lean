@@ -274,6 +274,24 @@ def NoVariadicInlined (cfg : InliningConfig) (p : program) : Prop :=
   ∀ id f, (id, Gfun (Internal f)) ∈ p.prog_defs →
     should_inline cfg (inlining_analysis cfg p) id f = true → f.fn_sig.sig_cc.cc_vararg = none
 
+/-- (P2') as the frontend states it: upstream `C2C` gives every variadic
+function the `noinline` status (`fd_vararg`, CompCert PR#15), and the bridge
+passes `C2C.atom_inline` through as `inlineStatus`. -/
+def VariadicNoinline (cfg : InliningConfig) (p : program) : Prop :=
+  ∀ id f, (id, Gfun (Internal f)) ∈ p.prog_defs → f.fn_sig.sig_cc.cc_vararg.isSome = true →
+    cfg.inlineStatus id = .noinline
+
+theorem noVariadicInlined_of (cfg : InliningConfig) (p : program) (h : VariadicNoinline cfg p) :
+    NoVariadicInlined cfg p := by
+  intro id f hm hs
+  cases hv : f.fn_sig.sig_cc.cc_vararg with
+  | none => rfl
+  | some _ =>
+      have := h id f hm (by simp [hv])
+      unfold should_inline at hs
+      rw [this] at hs
+      split at hs <;> simp_all
+
 theorem funenv_program_ready (cfg : InliningConfig) (p : program)
     (hp : ShapesReadyProgram p) (hv : NoVariadicInlined cfg p) : FenvOK (funenv_program cfg p) := by
   unfold funenv_program
