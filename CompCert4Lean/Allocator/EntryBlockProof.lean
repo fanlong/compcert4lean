@@ -941,4 +941,57 @@ theorem buildXTL_sources_unique {cfg : Config.CompilerConfig} {src : RTL.functio
     exact absurd (congrArg regKey hs.symm) (Nat.ne_of_lt (hentry_key i' hi'))
   · rfl
 
+/-! ## The surviving entry moves -/
+
+theorem mem_zip_iff {a b : List Nat} {p : Nat × Nat} :
+    p ∈ a.zip b ↔ ∃ i : Nat, a[i]? = some p.1 ∧ b[i]? = some p.2 := by
+  rw [List.mem_iff_getElem?]
+  exact exists_congr fun _ => List.getElem?_zip_eq_some
+
+/-- Dead-code elimination keeps exactly the entry moves into a live destination or out of a stack
+slot. -/
+theorem dce_entry (f : XFunction) (A : IndexSet) (locations destinations : List Nat)
+    (code : List XInstruction)
+    (hcode : (locations = [] ∧ code = []) ∨
+      (∃ x y, locations = [x] ∧ destinations = [y] ∧ code = if x = y then [] else [.move x y]) ∨
+      (2 ≤ locations.length ∧ ∃ it ft, code = [.parmove locations destinations it ft])) :
+    ∃ pairs it ft, eliminateBlock f code A = entryCode pairs it ft ∧
+      (∀ p ∈ pairs, ∃ i : Nat, locations[i]? = some p.1 ∧ destinations[i]? = some p.2) ∧
+      ∀ (i : Nat) x y, locations[i]? = some x → destinations[i]? = some y → x ≠ y →
+        (A.contains y || fixedStack f x) = true → (x, y) ∈ pairs := by
+  rcases hcode with ⟨rfl, rfl⟩ | ⟨x, y, rfl, rfl, rfl⟩ | ⟨-, it, ft, rfl⟩
+  · exact ⟨[], 0, 0, rfl, fun p hp => (by cases hp), fun i x y hx => by simp at hx⟩
+  · by_cases hxy : x = y
+    · subst hxy
+      refine ⟨[], 0, 0, by simp [eliminateBlock, entryCode], fun p hp => (by cases hp), ?_⟩
+      intro i a b ha hb hne
+      cases i with
+      | zero => simp at ha hb; subst ha; subst hb; exact (hne rfl).elim
+      | succ i => simp at ha
+    · by_cases hk : (A.contains y || fixedStack f x) = true
+      · have hk2 : y ∈ A ∨ fixedStack f x = true := by simpa using hk
+        refine ⟨[(x, y)], 0, 0, ?_, fun p hp => ⟨0, ?_⟩, ?_⟩
+        · simp [eliminateBlock, eliminateInstruction, entryCode, hxy, hk2]
+        · simp at hp; subst hp; simp
+        intro i a b ha hb _ _
+        cases i with
+        | zero => simp at ha hb; subst ha; subst hb; simp
+        | succ i => simp at ha
+      · refine ⟨[], 0, 0, ?_, fun p hp => (by cases hp), ?_⟩
+        · have hk2 : ¬(y ∈ A ∨ fixedStack f x = true) := by simpa using hk
+          simp only [eliminateBlock, eliminateInstruction, entryCode, hxy, ite_false,
+            List.foldr_cons, List.foldr_nil]
+          simp [hk2]
+        · intro i a b ha hb _ hk'
+          cases i with
+          | zero => simp at ha hb; subst ha; subst hb; exact absurd hk' (by simpa using hk)
+          | succ i => simp at ha
+  · refine ⟨(locations.zip destinations).filter fun p => A.contains p.2 || fixedStack f p.1, it, ft,
+      ?_, fun p hp => mem_zip_iff.1 (List.mem_filter.1 hp).1, ?_⟩
+    · simp only [eliminateBlock, List.foldr_cons, List.foldr_nil, List.append_nil, eliminateInstruction,
+        entryCode]
+      rfl
+    · intro i x y hx hy _ hk
+      exact List.mem_filter.2 ⟨mem_zip_iff.2 ⟨i, hx, hy⟩, hk⟩
+
 end CompCert4Lean.Allocator.EntryBlockProof

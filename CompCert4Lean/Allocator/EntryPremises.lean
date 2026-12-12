@@ -67,6 +67,9 @@ structure EntryBlock (cfg : Config.CompilerConfig) (f : RTL.function) (t : Trace
   moves_shape : moves = entryCode pairs integerTemp floatTemp ∨
     ∃ s d tmp, pairs = [(s, d)] ∧ moves = [.reload s tmp, .spill tmp d] ∧
       t.ranges.parents.size ≤ tmp ∧ tmp ≠ s ∧ tmp ≠ d
+  /-- The parallel-move temporaries are fresh, unfixed variables. -/
+  temps_fresh : t.ranges.parents.size ≤ integerTemp ∧ t.ranges.parents.size ≤ floatTemp ∧
+    fixedAt t.function.variables integerTemp = none ∧ fixedAt t.function.variables floatTemp = none
   block_code : block.instructions = moves ++ [.branch f.fn_entrypoint]
   block_successors : block.successors = [successor]
   successor_get : t.function.blocks[successor]? = some successorBlock

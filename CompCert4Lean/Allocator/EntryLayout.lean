@@ -9,11 +9,12 @@ coloring that the entry obligation (`EntryObligation`) needs besides `EntryBlock
 `EntryLiveRootsFacts` (E4):
 
 * the XTL entry block has no predecessors (so `holdsAtBlocks` starts it empty);
-* fixed variables come after the live ranges, so no range root is fixed;
+* range keys are RTL register keys (positive); no range root is fixed; the entry moves'
+  destinations are distinct;
 * a live range of RTL register `r` has `r`'s type;
 * an unfixed variable is colored to a register other than `FP0` or to a local slot of its own
   type at a nonnegative offset;
-* a reload temporary in the entry block is colored to a register;
+* a reload temporary in the entry block is colored to a register and dead after the block;
 * every parameter has a live range (`splitRanges`' `parameters` map).
 -/
 
@@ -28,17 +29,18 @@ open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 structure EntryLayout (cfg : Config.CompilerConfig) (f : RTL.function) (env : RTLtyping.regenv)
     (t : Trace) : Prop where
   entry_preds : ∀ b : XBlock, t.function.blocks[t.function.entry]? = some b → b.predecessors = []
-  fixed_fresh : ∀ (x : Nat) (l : loc), fixedAt t.function.variables x = some l →
-    t.ranges.parents.size ≤ x
-  range_type : ∀ (x : Nat) (r : reg), RangeOf t x (regKey r) →
+  range_unfixed : ∀ (x k : Nat), RangeOf t x k → fixedAt t.function.variables x = none
+  range_key : ∀ (x k : Nat), RangeOf t x k → 0 < k
+  pairs_nodup : ∀ eb : EntryBlock cfg f t, (eb.pairs.map Prod.snd).Nodup
+  range_type : ∀ (x k : Nat), RangeOf t x k →
     x < t.ranges.parents.size ∧ x < t.function.variables.size ∧
-      (variableInfo t.function x).type = env r
+      ∀ r : reg, regKey r = k → (variableInfo t.function x).type = env r
   colour : ∀ x : Nat, x < t.function.variables.size → fixedAt t.function.variables x = none →
     (∃ m, locOf t.coloring x = .R m ∧ m ≠ FP0) ∨
       ∃ ofs, 0 ≤ intOfZ ofs ∧ locOf t.coloring x = .S .Local ofs (variableInfo t.function x).type
   reload_reg : ∀ (b : XBlock) (s tmp : Nat) (rest : List XInstruction),
     t.function.blocks[t.function.entry]? = some b → b.instructions = .reload s tmp :: rest →
-    ∃ m, locOf t.coloring tmp = .R m
+    (∃ m, locOf t.coloring tmp = .R m) ∧ tmp ∉ t.liveness.after[t.function.entry]?.getD {}
   params_mapped : ∀ r ∈ f.fn_params, ∃ i, t.parameters[regKey r]? = some i
 
 def EntryLayoutFacts (cfg : Config.CompilerConfig) (context : AllocationContext)
