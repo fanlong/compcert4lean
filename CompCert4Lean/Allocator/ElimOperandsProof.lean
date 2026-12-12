@@ -702,6 +702,30 @@ theorem run_parallel {S D : List Nat} {s s' : BuildState} {c : List XInstruction
     trivial c s' h
   exact ⟨h1, h2, ps_of_parShape h3⟩
 
+theorem ps_mv {S D : List Nat} {c : List XInstruction} (h : PS S D c) :
+    ∀ y ∈ c, xtok y = .mv := by
+  rcases h with ⟨rfl, -⟩ | ⟨s, d, rfl, -⟩ | ⟨it, ft, rfl, -⟩ <;> intro y hy <;>
+    simp only [List.mem_singleton, List.not_mem_nil] at hy <;> subst hy <;> rfl
+
+theorem call_core {ins : Backend.RTL.instruction} {U : reg → Nat} {args : List reg}
+    {locs T : List Nat} {TP : List (reg × Nat)} {c1 R : List XInstruction} {x0 : XInstruction}
+    (hps : PS (args.map U) locs c1) (hnd : locs.Nodup)
+    (hx : xtok x0 ≠ .mv) (hd : ¬ IsDebug x0) (hR : ∀ y ∈ R, xtok y = .mv ∨ ∃ n, y = .branch n)
+    (huses : instructionUses x0 = locs ++ T) (hpairs : operandPairs ins x0 = args.zip locs ++ TP)
+    (hTP : ∀ p ∈ TP, p.2 ∈ T ∧ p.2 ∉ locs ∧ p.2 = U p.1) :
+    CoreShape ins U (c1 ++ x0 :: R) := by
+  refine ⟨c1, x0, R, rfl, hx, hd, hR, fun p hp => ?_, .inr ⟨args.map U, locs, hps, hnd,
+    fun d hd => by rw [huses]; exact List.mem_append_left _ hd, fun p hp => ?_⟩⟩
+  · rw [hpairs] at hp
+    rw [huses]
+    rcases List.mem_append.1 hp with hp | hp
+    · exact List.mem_append_left _ (List.of_mem_zip hp).2
+    · exact List.mem_append_right _ (hTP p hp).1
+  · rw [hpairs] at hp
+    rcases List.mem_append.1 hp with hp | hp
+    · exact .inl (mem_zip_map U args locs p hp)
+    · exact .inr (hTP p hp).2
+
 theorem makeBlock_core {cfg : Config.CompilerConfig} {sg : Common.AST.signature}
     {types : RTLtyping.regenv} {R : RangeState} {info : RangeInfo} {ins : Backend.RTL.instruction}
     {s s' : BuildState} {code : List XInstruction} {owner : Nat → Option Nat}
@@ -781,6 +805,72 @@ theorem makeBlock_core {cfg : Config.CompilerConfig} {sg : Common.AST.signature}
           simp only [operandPairs, ShapeWebs.argPairs, List.zip_cons_cons, List.zip_nil_right,
             List.mem_singleton] at hp
           subst hp; exact .inl (by simp)
+  case Icall sig fn args dst succ _ =>
+    dsimp only at h
+    obtain ⟨m, -, hm'⟩ := resultLocation_eq' sig
+    obtain ⟨locs, s1, h1, h⟩ := run_bind h
+    obtain ⟨hs1, he1, -, hF⟩ := ht_fixedPairs (X86.Conventions1.loc_arguments cfg sig)
+      (Inv := fun _ => True) (fun _ _ _ _ => trivial) s hs trivial locs s1 h1
+    simp only [hm', pure_bind] at h
+    obtain ⟨c1, s2, h2, h⟩ := run_bind h
+    obtain ⟨hs2, he2, hps1⟩ := run_parallel hs1 h2
+    obtain ⟨c2, s3, h3, h⟩ := run_bind h
+    obtain ⟨-, he3, hps2⟩ := run_parallel hs2 h3
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    have hnd' := DstsNodup.fixedList_nodup hF (ConventionsFacts.loc_arguments_disjoint cfg sig).2
+    have hlocs : ∀ x ∈ locs, owner x = none := fun x hx => by
+      obtain ⟨q, -, l, -, hfx⟩ := hF.mem x hx
+      exact hG x (.inr ⟨l, Prefix.fixedAt (he2.trans he3) hfx⟩)
+    have hR : ∀ y ∈ c2 ++ [XInstruction.branch succ], xtok y = .mv ∨ ∃ n, y = .branch n := by
+      intro y hy
+      rcases List.mem_append.1 hy with hy | hy
+      · exact .inl (ps_mv hps2 y hy)
+      · exact branch_tail succ y hy
+    rw [List.append_assoc, List.append_assoc, List.singleton_append]
+    cases fn with
+    | inl r =>
+        refine call_core (TP := [(r, useV R info r)]) (T := [useV R info r]) hps1 hnd'
+          (by simp [xtok]) (by simp [IsDebug]) hR (by simp [instructionUses, targetUses, useV])
+          (by simp [operandPairs, targetPairs, useV]) ?_
+        intro p hp
+        simp only [List.mem_singleton] at hp
+        subst hp
+        refine ⟨List.mem_singleton_self _, fun hm => ?_, rfl⟩
+        have h1 := hlocs _ hm
+        rw [hroot r (by simp [Backend.RTL.instr_uses])] at h1
+        cases h1
+    | inr id =>
+        exact call_core (TP := []) (T := []) hps1 hnd' (by simp [xtok]) (by simp [IsDebug]) hR
+          (by simp [instructionUses, targetUses]) (by simp [operandPairs, targetPairs])
+          (by simp)
+  case Itailcall sig fn args _ =>
+    dsimp only at h
+    obtain ⟨locs, s1, h1, h⟩ := run_bind h
+    obtain ⟨hs1, he1, -, hF⟩ := ht_fixedPairs (X86.Conventions1.loc_arguments cfg sig)
+      (Inv := fun _ => True) (fun _ _ _ _ => trivial) s hs trivial locs s1 h1
+    obtain ⟨c1, s2, h2, h⟩ := run_bind h
+    obtain ⟨hs2, he2, hps1⟩ := run_parallel hs1 h2
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    have hnd' := DstsNodup.fixedList_nodup hF (ConventionsFacts.loc_arguments_disjoint cfg sig).2
+    have hlocs : ∀ x ∈ locs, owner x = none := fun x hx => by
+      obtain ⟨q, -, l, -, hfx⟩ := hF.mem x hx
+      exact hG x (.inr ⟨l, Prefix.fixedAt he2 hfx⟩)
+    cases fn with
+    | inl r =>
+        refine call_core (R := []) (TP := [(r, useV R info r)]) (T := [useV R info r]) hps1 hnd'
+          (by simp [xtok]) (by simp [IsDebug]) (by simp) (by simp [instructionUses, targetUses, useV])
+          (by simp [operandPairs, targetPairs, useV]) ?_
+        intro p hp
+        simp only [List.mem_singleton] at hp
+        subst hp
+        refine ⟨List.mem_singleton_self _, fun hm => ?_, rfl⟩
+        have h1 := hlocs _ hm
+        rw [hroot r (by simp [Backend.RTL.instr_uses])] at h1
+        cases h1
+    | inr id =>
+        exact call_core (R := []) (TP := []) (T := []) hps1 hnd' (by simp [xtok]) (by simp [IsDebug])
+          (by simp) (by simp [instructionUses, targetUses]) (by simp [operandPairs, targetPairs])
+          (by simp)
   all_goals sorry
 
 end MakeBlock
