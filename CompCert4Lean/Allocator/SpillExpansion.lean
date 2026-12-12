@@ -998,4 +998,143 @@ theorem live_after {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
   · rw [h0] at hmem; simp [temps, trimEquations] at hmem
   · rw [← h0]; exact hmem
 
+/-! ## The cuts around one original instruction -/
+
+/-- In an `Expansion` reached by the recorded run, the rest of the block runs from `s'` to the
+block's final state, whose code is the whole rewritten block. -/
+theorem expansion_rest {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
+    {rec : Nat → SpillState × SpillState} (hrec : Rec O F spilled maxAge rec) {j : Nat}
+    {pre : List XInstruction} {J : XInstruction} {rest Fpre seg Fpost : List XInstruction}
+    {s s' : SpillState} (hx : SpillWindows.Expansion O F spilled maxAge j pre J rest Fpre seg Fpost s s')
+    (hpre : (pre.forM (spillInstruction spilled maxAge)).run (rec j).1 = .ok ((), s)) :
+    ((J :: rest).forM (spillInstruction spilled maxAge)).run s = .ok ((), (rec j).2) ∧
+    (rest.forM (spillInstruction spilled maxAge)).run s' = .ok ((), (rec j).2) ∧
+    (rec j).2.code.toList = Fpre ++ seg ++ Fpost := by
+  obtain ⟨b0, hb0, hsplit⟩ := hx.orig
+  obtain ⟨b, hb, hbi⟩ := hx.block
+  obtain ⟨⟨b0', b', hb0', hb', -, hrun, hcode, -⟩, -⟩ := hrec j b hb
+  rw [hb0] at hb0'; cases hb0'
+  rw [hb] at hb'; cases hb'
+  rw [hsplit] at hrun
+  obtain ⟨sm, h1, h2⟩ := SpillWindows.run_forM_append pre (J :: rest) hrun
+  rw [hpre] at h1; cases h1
+  obtain ⟨s'', h3, h4⟩ := SpillWindows.run_forM_cons h2
+  rw [hx.run] at h3; cases h3
+  exact ⟨h2, h4, by rw [← hcode, hbi]⟩
+
+/-- **D3 before `J`.** Fresh variables live at the cut before `J`'s segment are temporaries of
+the equations `J`'s expansion can reuse: at most three (`vis_length_le`), none if `J` clears
+first. -/
+theorem d3_before {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
+    {rec : Nat → SpillState × SpillState} (hrec : Rec O F spilled maxAge rec) (hpred : PredWF O)
+    (hcfg : SameCFG F.blocks O.blocks) (hO : OrigVars O) {j : Nat}
+    {pre : List XInstruction} {J : XInstruction} {rest Fpre seg Fpost : List XInstruction}
+    {s s' : SpillState} (hx : SpillWindows.Expansion O F spilled maxAge j pre J rest Fpre seg Fpost s s')
+    (hpre : (pre.forM (spillInstruction spilled maxAge)).run (rec j).1 = .ok ((), s))
+    (S : IndexSet) (hS : ∀ x ∈ S, O.variables.size ≤ x → LiveLeast.LiveA F j x) :
+    ∀ x ∈ (seg ++ Fpost).foldr (liveBefore F) S, O.variables.size ≤ x →
+      x ∈ temps (vis maxAge J s.equations) := by
+  obtain ⟨h1, -, hcode⟩ := expansion_rest hrec hx hpre
+  obtain ⟨b0, hb0, hsplit⟩ := hx.orig
+  have hL : ∀ J' ∈ J :: rest, ∀ x ∈ instrVars J', x < O.variables.size := fun J' hJ' =>
+    hO j b0 hb0 J' (by rw [hsplit]; exact List.mem_append_right _ hJ')
+  intro x hx' hV
+  have := (block_fresh F spilled maxAge O.variables.size (J :: rest) s (rec j).2 hL h1).2 S
+    (fun y hy hVy => temps_trim 3 maxAge _ (live_after hrec hpred hcfg hO (hS y hy hVy) hVy)) x
+  rw [hcode, hx.code.1, List.append_assoc, List.drop_left] at this
+  exact this hx' hV
+
+/-- **D3 after `J`.** Fresh variables live at the cut after `J`'s segment are temporaries of
+the trimmed equations `J`'s expansion ends with. -/
+theorem d3_after {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
+    {rec : Nat → SpillState × SpillState} (hrec : Rec O F spilled maxAge rec) (hpred : PredWF O)
+    (hcfg : SameCFG F.blocks O.blocks) (hO : OrigVars O) {j : Nat}
+    {pre : List XInstruction} {J : XInstruction} {rest Fpre seg Fpost : List XInstruction}
+    {s s' : SpillState} (hx : SpillWindows.Expansion O F spilled maxAge j pre J rest Fpre seg Fpost s s')
+    (hpre : (pre.forM (spillInstruction spilled maxAge)).run (rec j).1 = .ok ((), s))
+    (S : IndexSet) (hS : ∀ x ∈ S, O.variables.size ≤ x → LiveLeast.LiveA F j x) :
+    ∀ x ∈ Fpost.foldr (liveBefore F) S, O.variables.size ≤ x →
+      x ∈ temps (trimEquations 3 maxAge s'.equations) := by
+  obtain ⟨-, h2, hcode⟩ := expansion_rest hrec hx hpre
+  obtain ⟨b0, hb0, hsplit⟩ := hx.orig
+  have hL : ∀ J' ∈ rest, ∀ x ∈ instrVars J', x < O.variables.size := fun J' hJ' =>
+    hO j b0 hb0 J' (by rw [hsplit]; exact List.mem_append_right _ (List.mem_cons_of_mem _ hJ'))
+  intro x hx' hV
+  have := block_fresh_trim F spilled maxAge O.variables.size rest s' (rec j).2 hL h2 S
+    (fun y hy hVy => live_after hrec hpred hcfg hO (hS y hy hVy) hVy) x
+  rw [hcode, hx.code.2, List.drop_left] at this
+  exact this hx' hV
+
+theorem temps_trim_split (maxAge : Nat) (K : List Equation) :
+    ∀ (N : List Equation) (count : Nat) {x : Nat}, x ∈ temps (trimEquations count maxAge (N ++ K)) →
+      x ∈ temps N ∨ x ∈ temps (K.take (count - N.length))
+  | [], count, x, h => by
+      refine .inr ?_
+      simp only [List.length_nil, Nat.sub_zero]
+      rw [List.nil_append] at h
+      induction count generalizing K with
+      | zero => simp [trimEquations, temps] at h
+      | succ count ih =>
+          cases K with
+          | nil => simp [trimEquations, temps] at h
+          | cons e K =>
+              simp only [trimEquations] at h
+              split at h
+              · simp only [temps, List.map_cons, List.mem_cons, List.take_succ_cons] at h ⊢
+                rcases h with h | h
+                · exact .inl h
+                · exact .inr (ih K h)
+              · simp [temps] at h
+  | e :: N, 0, x, h => by simp [trimEquations, temps] at h
+  | e :: N, count + 1, x, h => by
+      simp only [List.cons_append, trimEquations] at h
+      split at h
+      · simp only [temps, List.map_cons, List.mem_cons] at h
+        rcases h with h | h
+        · exact .inl (by simp [temps, h])
+        · rcases temps_trim_split maxAge K N count h with h | h
+          · exact .inl (by simp [temps] at h ⊢; exact .inr h)
+          · exact .inr (by simpa using h)
+      · simp [temps] at h
+
+/-- **D3 at the end of `J`'s segment.** Of the fresh variables live after the segment, those
+older than it and not mentioned in it are temporaries of at most `3 - |pushed|` of the older
+equations it ends with. -/
+theorem d3_end {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
+    {rec : Nat → SpillState × SpillState} (hrec : Rec O F spilled maxAge rec) (hpred : PredWF O)
+    (hcfg : SameCFG F.blocks O.blocks) (hO : OrigVars O) {j : Nat}
+    {pre : List XInstruction} {J : XInstruction} {rest Fpre seg Fpost : List XInstruction}
+    {s s' : SpillState} (hx : SpillWindows.Expansion O F spilled maxAge j pre J rest Fpre seg Fpost s s')
+    (hpre : (pre.forM (spillInstruction spilled maxAge)).run (rec j).1 = .ok ((), s))
+    (S : IndexSet) (hS : ∀ x ∈ S, O.variables.size ≤ x → LiveLeast.LiveA F j x) :
+    ∀ x ∈ Fpost.foldr (liveBefore F) S, O.variables.size ≤ x → x < s.variables.size →
+      x ∉ varsL seg →
+      x ∈ temps ((s'.equations.filter (1 ≤ ·.age)).take (3 - (pushed s'.equations).length)) := by
+  intro x hx' hV hW hseg
+  have hmem := d3_after hrec hpred hcfg hO hx hpre S hS x hx' hV
+  obtain ⟨b0, hb0, hsplit⟩ := hx.orig
+  have hF := spillInstruction_ft (V0 := O.variables.size) (W := s.variables.size)
+    (E0 := trimEquations 3 maxAge s.equations)
+    (vis := fun x => x ∈ temps (vis maxAge J s.equations)) (C := s.code.toList) spilled maxAge J
+    (hO j b0 hb0 J (by rw [hsplit]; exact List.mem_append_right _ (List.mem_cons_self ..)))
+    s rfl rfl rfl (fun _ => Iff.rfl) s rfl () s' hx.run
+  obtain ⟨N, K, hE, hK, hN⟩ := hF.split
+  have hseg' : segOf s.code.toList s' = seg := by
+    simp only [segOf, hx.code.1, hx.code.2, List.drop_left]
+  have hKage : ∀ e ∈ K, 1 ≤ e.age := fun e he => trimEquations_age 3 maxAge _ e (hK.subset he)
+  have hpush : pushed s'.equations = N := by
+    rw [hE, pushed, List.filter_append, List.filter_eq_self.2 (fun e he => by simp [(hN e he).1]),
+      List.filter_eq_nil_iff.2 (fun e he => by have := hKage e he; simp; omega), List.append_nil]
+  have hold : s'.equations.filter (1 ≤ ·.age) = K := by
+    rw [hE, List.filter_append, List.filter_eq_nil_iff.2 (fun e he => by simp [(hN e he).1]),
+      List.filter_eq_self.2 (fun e he => by simpa using hKage e he), List.nil_append]
+  rw [hpush, hold]
+  rw [hE] at hmem
+  rcases temps_trim_split maxAge K N 3 hmem with h | h
+  · obtain ⟨e, he, rfl⟩ := List.mem_map.1 h
+    rcases (hN e he).2 hV with h' | h'
+    · omega
+    · rw [hseg'] at h'; exact absurd h' hseg
+  · exact h
+
 end CompCert4Lean.Allocator.SpillExpansion
