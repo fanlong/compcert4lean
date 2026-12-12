@@ -1,6 +1,7 @@
 import CompCert4Lean.Allocator.FixedRanges
 import CompCert4Lean.Allocator.CrossingCount
 import CompCert4Lean.Allocator.MemberOrigin
+import CompCert4Lean.Allocator.KeyFinish
 
 /-!
 # D1 split by instruction kind
@@ -42,6 +43,10 @@ structure D1Ctx (cfg : Config.CompilerConfig) (context : AllocationContext)
     (SpillTraversal.roundAge round) rec j pre J rest Fpre seg Fpost s s'
   /-- Fresh equation temporaries of the block's incoming state exist. -/
   eqs : SpillDefs.EqsLt (eliminateDeadCode initial L0).1.variables.size (rec j).1
+  /-- Equation temporaries at the window's start are fresh. -/
+  eqs_fresh : ∀ e ∈ s.equations, (eliminateDeadCode initial L0).1.variables.size ≤ e.temporary
+  /-- Builtin results are simple and debug builtins have no arguments to spare. -/
+  simple : KeyFinish.SimpleBuiltins source
   loc : Local F L u j Fpre seg Fpost
   mem : Members F (buildInterference cfg F L) u
   cap9 : 9 ≤ (selectPool context (nodeClass F (buildInterference cfg F L) u)).length
