@@ -784,4 +784,101 @@ theorem emitLTL_last {g : XFunction} {c : Coloring} {tg : LTL.function} {a b : N
       split at hs <;> (try split at hs) <;>
         (simp only [pure, Except.pure, Except.ok.injEq] at hs; exact ⟨_, hx, hs.symm⟩)
 
+/-! ## Block sources -/
+
+theorem nodup_of_norepet {A : Type} {l : List A} (h : Lib.Coqlib.list_norepet l) : l.Nodup := by
+  induction h with
+  | nil => exact List.nodup_nil
+  | cons hd hmem _ ih => exact List.nodup_cons.2 ⟨hmem, ih⟩
+
+theorem nodup_inj {α : Type} {l : List α} (h : l.Nodup) {i j : Nat} (hi : i < l.length)
+    (hj : j < l.length) (he : l[i] = l[j]) : i = j := by
+  have hp := List.pairwise_iff_getElem.1 h
+  rcases Nat.lt_trichotomy i j with hlt | heq | hgt
+  · exact (hp i j hi hj hlt he).elim
+  · exact heq
+  · exact (hp j i hj hi hgt he.symm).elim
+
+theorem regKey_inj {a b : reg} (h : regKey a = regKey b) : a = b :=
+  Foundation.Numbers.Rocq.Coq.posToNat_injective h
+
+theorem splitLiveRanges_instructions {src : RTL.function} {types : RTLtyping.regenv}
+    {R : RangeState} {P : IndexMap} {I : Array (RTL.node × RTL.instruction)}
+    (h : splitLiveRanges src types = .ok (R, P, I)) :
+    I = (Lib.Maps.PTree.elements src.fn_code).toArray := by
+  unfold splitLiveRanges at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  repeat' split at h
+  all_goals first
+    | (simp only [Except.ok.injEq, Prod.mk.injEq] at h; obtain ⟨-, -, rfl⟩ := h; rfl)
+    | (simp [throw, throwThe, MonadExceptOf.throw] at h; done)
+    | cases h
+
+theorem foldl_max_ge (I : Array (RTL.node × RTL.instruction)) (k : Nat) (hk : k < I.size) :
+    regKey I[k].1 ≤ I.foldl (fun highest pair => max highest (regKey pair.1)) 0 := by
+  rw [← Array.foldl_toList]
+  have gen : ∀ (l : List (RTL.node × RTL.instruction)) (m : Nat) (x : RTL.node × RTL.instruction),
+      x ∈ l ∨ False → regKey x.1 ≤ l.foldl (fun highest pair => max highest (regKey pair.1)) m := by
+    intro l
+    induction l with
+    | nil => intro m x h; simp at h
+    | cons y l ih =>
+        intro m x h
+        simp only [List.foldl_cons]
+        rcases h with h | h
+        · rcases List.mem_cons.1 h with rfl | h
+          · have : ∀ (l : List (RTL.node × RTL.instruction)) m, m ≤ l.foldl
+                (fun highest pair => max highest (regKey pair.1)) m := by
+              intro l; induction l with
+              | nil => intro m; exact Nat.le_refl _
+              | cons z l ih => intro m; exact Nat.le_trans (Nat.le_max_left _ _) (ih _)
+            exact Nat.le_trans (Nat.le_max_right _ _) (this l _)
+          · exact ih _ x (.inl h)
+        · exact h.elim
+  exact gen _ 0 _ (.inl (by simp))
+
+/-- `buildXTL`'s blocks have distinct sources. -/
+theorem buildXTL_sources_unique {cfg : Config.CompilerConfig} {src : RTL.function}
+    {types : RTLtyping.regenv} {f : XFunction} (h : buildXTL cfg src types = .ok f) :
+    ∀ (i i' : Nat) (b b' : XBlock), f.blocks[i]? = some b → f.blocks[i']? = some b' →
+      b.source = b'.source → i = i' := by
+  obtain ⟨R, P, I, entry, locations, code, hsplit, -, hsize, -, hsrc, hlast, -⟩ := buildXTL_entry h
+  have hI := splitLiveRanges_instructions hsplit
+  have hnodup : (I.toList.map Prod.fst).Nodup := by
+    rw [hI]; exact nodup_of_norepet (Lib.Maps.PTree.elements_keys_norepet src.fn_code)
+  -- the source of block `i`
+  have key : ∀ i b, f.blocks[i]? = some b →
+      (∃ hi : i < I.size, b.source = I[i].1) ∨ (i = I.size ∧ b.source =
+        Foundation.Numbers.Rocq.Coq.PArith.BinPos.Pos.of_nat
+          (1 + I.foldl (fun highest pair => max highest (regKey pair.1)) 0)) := by
+    intro i b hb
+    have hi : i < f.blocks.size := (Array.getElem?_eq_some_iff.mp hb).1
+    by_cases hlt : i < I.size
+    · obtain ⟨b0, hb0, hs⟩ := hsrc i hlt
+      rw [hb] at hb0; cases hb0
+      exact .inl ⟨hlt, hs⟩
+    · have : i = I.size := by omega
+      subst this
+      rw [hb] at hlast; cases hlast
+      exact .inr ⟨rfl, rfl⟩
+  have hentry_key : ∀ k (hk : k < I.size), regKey I[k].1 <
+      regKey (Foundation.Numbers.Rocq.Coq.PArith.BinPos.Pos.of_nat
+        (1 + I.foldl (fun highest pair => max highest (regKey pair.1)) 0)) := by
+    intro k hk
+    unfold regKey
+    show _ < Foundation.Numbers.Rocq.Coq.posToNat (Foundation.Numbers.Rocq.Coq.posOfNat _)
+    rw [Foundation.Numbers.Rocq.Coq.posToNat_posOfNat (by omega)]
+    have := foldl_max_ge I k hk
+    unfold regKey at this
+    omega
+  intro i i' b b' hb hb' hs
+  rcases key i b hb with ⟨hi, h1⟩ | ⟨rfl, h1⟩ <;> rcases key i' b' hb' with ⟨hi', h2⟩ | ⟨rfl, h2⟩
+  · rw [h1, h2] at hs
+    exact nodup_inj hnodup (by simpa using hi) (by simpa using hi') (by simpa using hs)
+  · rw [h1, h2] at hs
+    exact absurd (congrArg regKey hs) (Nat.ne_of_lt (hentry_key i hi))
+  · rw [h1, h2] at hs
+    exact absurd (congrArg regKey hs.symm) (Nat.ne_of_lt (hentry_key i' hi'))
+  · rfl
+
 end CompCert4Lean.Allocator.EntryBlockProof
