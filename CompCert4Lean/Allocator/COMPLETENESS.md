@@ -6,6 +6,20 @@ plan, whose section numbers (§) are cited below, is in `COMPLETENESS-PLAN.md`.
 This file tracks every way `allocate` can fail today, and how each is to be
 discharged.
 
+The final theorem is stated and proved in `RegallocComplete.lean`
+(`regalloc_complete`; `regalloc_complete_driver` at the driver's
+configurations; `pipeline_complete` for `transf_rtl_program`). What remains
+open is exactly its hypothesis structures: `ColorabilityObligation` (no
+`colorMessages`), `EmissionObligation` (no `ltlMessages` in the final round),
+`BudgetObligation` (the checker accepts) and, for the pipeline,
+`AsmgenObligation`. That file is the machine-checked gap list.
+`BudgetObligation` is in `BudgetObligations.lean`: one field per block shape
+the validator pairs (the cases of `ShapeObligation`), the XTL edge
+correspondence, shape pairing (`PairsWith`) and the entry moves;
+`budget_of_obligations` builds the `AllocationBudget` from them. The annotation
+always succeeds (`RangeOrigins.trace_annotation_ok`: every live range belongs
+to one RTL register).
+
 Status values: **open**, **hypothesis** (becomes a theorem premise),
 **proved unreachable**, **removed** (code deleted or made total).
 
