@@ -40,6 +40,8 @@ structure D1Ctx (cfg : Config.CompilerConfig) (context : AllocationContext)
     (SpillTraversal.roundAge round) rec
   win : CrossingCount.Win (eliminateDeadCode initial L0).1 F spilled
     (SpillTraversal.roundAge round) rec j pre J rest Fpre seg Fpost s s'
+  /-- Fresh equation temporaries of the block's incoming state exist. -/
+  eqs : SpillDefs.EqsLt (eliminateDeadCode initial L0).1.variables.size (rec j).1
   loc : Local F L u j Fpre seg Fpost
   mem : Members F (buildInterference cfg F L) u
   cap9 : 9 ≤ (selectPool context (nodeClass F (buildInterference cfg F L) u)).length
