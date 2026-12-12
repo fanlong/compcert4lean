@@ -641,6 +641,64 @@ theorem target_cx {V : Array Variable} {tgt tgt' : Sum Nat ident}
     exact ⟨hr.1.good, hr.1.cls.trans (hx w rfl).2⟩
 
 omit hT0 hsp in
+theorem consX_tail {a : Nat} {l : List Nat} {cs : List (Option mreg)} (h : ConsX (a :: l) cs) :
+    ConsX l cs.tail := by
+  intro i v m hv hc
+  cases cs with
+  | nil => simp at hc
+  | cons c cs => exact h (i + 1) v m (by simpa using hv) (by simpa using hc)
+
+omit hT0 hsp in
+theorem consX_of_tail {b : Nat} {l : List Nat} {cs : List (Option mreg)} (h : ConsX l cs.tail)
+    (h0 : ∀ m, cs[0]? ≠ some (some m)) : ConsX (b :: l) cs := by
+  intro i v m hv hc
+  cases i with
+  | zero => exact absurd hc (h0 m)
+  | succ i =>
+      cases cs with
+      | nil => simp at hc
+      | cons c cs => exact h i v m (by simpa using hv) (by simpa using hc)
+
+omit hT0 hsp in
+theorem two_cls {V : Array Variable} {o : operation} {first r : Nat} {rest : List Nat}
+    (hx : CX cfg V (.op o (first :: rest) r)) (htw : twoAddress o = true) :
+    vclass (xv V) first = vclass (xv V) r := by
+  obtain ⟨-, -, hs, -, hcl, hcd, -⟩ := hx
+  cases e : (type_of_operation o).1 with
+  | nil => rw [e] at hcl; simp at hcl
+  | cons ty0 tys =>
+      rw [e] at hcl
+      simp only [List.map_cons, List.cons.injEq] at hcl
+      rw [hcl.1, hcd, two_class htw hs e]
+
+omit hT0 hsp in
+theorem two_cx {V : Array Variable} {o : operation} {first r a r' : Nat} {rest ts : List Nat}
+    (hx : CX cfg V (.op o (first :: rest) r)) (htw : twoAddress o = true)
+    (hr : Forall2 (RV spilled V) rest ts) (hsp : SpOK spilled V) (hm : MachV V)
+    (ha : a < V.size ∧ NoFP0.Good (xv V) a) (hac : vclass (xv V) a = vclass (xv V) r)
+    (hr' : r' < V.size ∧ NoFP0.Good (xv V) r') (hrc : vclass (xv V) r' = vclass (xv V) r)
+    (hns : NotSlot (xv V) r') : CX cfg V (.op o (a :: ts) r') := by
+  refine op_cx hx (by simp only [List.map_cons, rvs_map hr, hac, two_cls hx htw]) (fun t ht => ?_) hrc
+    (consX_of_tail (rvs_consX hr hsp hm (consX_tail hx.2.2.2.2.2.2.1)) (two_pin0 htw))
+    (fun m e => by rw [two_noRes htw] at e; cases e) (by simp [forall2_length hr]) hns
+  simp only [List.mem_cons] at ht
+  rcases ht with rfl | rfl | ht
+  · exact hr'
+  · exact ha
+  · exact rvs_ok hr t ht
+
+omit hT0 hsp in
+theorem mv_cx {V : Array Variable} {a b : Nat} (ha : a < V.size) (hb : b < V.size) (h : MV (xv V) a b) :
+    CX cfg V (.move a b) ∧ CX cfg V (.reload a b) ∧ CX cfg V (.spill a b) := by
+  have hv : ∀ w ∈ [a, b], w < V.size := by
+    intro w hw
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
+    rcases hw with rfl | rfl
+    · exact ha
+    · exact hb
+  exact ⟨⟨hv, h⟩, ⟨hv, h⟩, ⟨hv, h⟩⟩
+
+omit hT0 hsp in
 theorem rel_res {V : Array Variable} {l l' : List Nat} (h : Rel spilled l l' V)
     (hn : ∀ v ∈ l, NotInc (xv V) v) :
     ∀ t ∈ l', t < V.size ∧ NoFP0.Good (xv V) t ∧ NotInc (xv V) t := fun t ht =>
@@ -713,7 +771,132 @@ theorem hs_spillInstruction (maxAge : Nat) (x : XInstruction) :
   | op o args r =>
       simp only at h
       split at h
-      · sorry
+      · rename_i first rest htw
+        have hrl : r < s1.variables.size := hx1.1 r (by simp [instrVars])
+        have hfl : first < s1.variables.size := hx1.1 first (by simp [instrVars])
+        have hrestOK : ∀ (V : Array Variable), XTLFixed.Ext s1.variables V → VarsOK rest V := fun V hV v hv =>
+          ⟨(cx_mono _ _ _ hV hx1).1 v (by simp [instrVars, hv]), (cx_mono _ _ _ hV hx1).2.1 v (by simp [hv])⟩
+        split at h
+        · -- neither spilled
+          obtain ⟨ts, s2, h2, h⟩ := run_bind h
+          obtain ⟨hs2, hE2, hr⟩ := hs_reloads hT0 hsp rest s1 ts s2 hs1 (hrestOK _ (XTLFixed.Ext.refl _)) h2
+          have hx2 := cx_mono _ _ _ hE2 hx1
+          obtain ⟨u3, s3, h3, h⟩ := run_bind h
+          obtain ⟨hs3, hE3, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.op o (first :: ts) r) (fun _ => True)
+            s2 u3 s3 hs2 ⟨trivial, two_cx hx2 htw hr (spOK_of hT0 hsp hs2) (machV_mono _ _ hE2 hm1)
+              ⟨hx2.1 first (by simp [instrVars]), hx2.2.1 first (by simp)⟩ (two_cls hx2 htw)
+              ⟨hx2.1 r (by simp [instrVars]), hx2.2.1 r (by simp)⟩ rfl hx2.2.2.2.2.2.2.2.2.2⟩ h3
+          obtain ⟨hs4, hE4, -⟩ := hs_kill (cfg := cfg) (V0 := V0) r (fun _ => True) s3 u s' hs3 trivial h
+          exact ⟨hs4, hE1.trans (hE2.trans (hE3.trans hE4)), trivial⟩
+        · -- result spilled
+          rename_i hcr _
+          obtain ⟨t, s2, h2, h⟩ := run_bind h
+          obtain ⟨hs2, hE2, hu, -⟩ := hs_spillTemporary r s1 t s2 hs1 hrl h2
+          obtain ⟨ts, s3, h3, h⟩ := run_bind h
+          obtain ⟨hs3, hE3, hr⟩ := hs_reloads hT0 hsp rest s2 ts s3 hs2 (hrestOK _ hE2) h3
+          have hx3 := cx_mono _ _ _ (hE2.trans hE3) hx1
+          have hu3 := Un.ext hu hE3
+          have hsp3 := spOK_of hT0 hsp hs3
+          have hrl3 := hx3.1 r (by simp [instrVars])
+          have htr : vclass (xv s3.variables) t = vclass (xv s3.variables) r := by
+            rw [Un.vclass hu3, vclass_notR hsp3.1 (hsp3.2 r hcr), info_mono (Prefix.of_ext hE3) (by
+              exact Nat.lt_of_lt_of_le hrl hE2.1)]
+          have hns3 : NotSlot (xv s3.variables) r := hx3.2.2.2.2.2.2.2.2.2
+          have hgr3 := hx3.2.1 r (by simp)
+          have hcfr := two_cls hx3 htw
+          obtain ⟨u4, s4, h4, h⟩ := run_bind h
+          obtain ⟨hs4, hE4, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.move first t) (fun _ => True)
+            s3 u4 s4 hs3 ⟨trivial, (mv_cx (hx3.1 first (by simp [instrVars])) hu3.lt
+              ⟨hx3.2.1 first (by simp), hu3.good, hcfr.trans htr.symm, hu3.notInc⟩).1⟩ h4
+          have hcx := two_cx hx3 htw hr hsp3 (machV_mono _ _ (hE2.trans hE3) hm1) ⟨hu3.lt, hu3.good⟩ htr
+            ⟨hu3.lt, hu3.good⟩ htr hu3.notSlot
+          have hsx := (mv_cx (cfg := cfg) hu3.lt hrl3 ⟨hu3.good, hgr3, htr, fun o ty => hns3 _ o ty⟩).2.2
+          obtain ⟨u5, s5, h5, h⟩ := run_bind h
+          obtain ⟨hs5, hE5, -⟩ := hs_emit (cfg := cfg) (V0 := V0) _ (fun _ => True)
+            s4 u5 s5 hs4 ⟨trivial, cx_mono _ _ _ hE4 hcx⟩ h5
+          obtain ⟨u6, s6, h6, h⟩ := run_bind h
+          obtain ⟨hs6, hE6, -⟩ := hs_emit (cfg := cfg) (V0 := V0) _ (fun _ => True)
+            s5 u6 s6 hs5 ⟨trivial, cx_mono _ _ _ (hE4.trans hE5) hsx⟩ h6
+          obtain ⟨u7, s7, h7, h⟩ := run_bind h
+          obtain ⟨hs7, hE7, -⟩ := hs_kill (cfg := cfg) (V0 := V0) r (fun _ => True) s6 u7 s7 hs6 trivial h7
+          have hP := Prefix.of_ext (hE4.trans (hE5.trans (hE6.trans hE7)))
+          obtain ⟨hs8, hE8, -⟩ := hs_remember (cfg := cfg) (V0 := V0) r t (fun _ => True) s7 u s' hs7
+            ⟨trivial, (hu3.mono hP).lt, (hu3.mono hP).good, (hu3.mono hP).notSlot⟩ h
+          exact ⟨hs8, hE1.trans (hE2.trans (hE3.trans (hE4.trans (hE5.trans (hE6.trans (hE7.trans hE8)))))),
+            trivial⟩
+        · -- first spilled
+          obtain ⟨u2, s2, h2, h⟩ := run_bind h
+          obtain ⟨hs2, hE2, -⟩ := hs_kill (cfg := cfg) (V0 := V0) r (fun _ => True) s1 u2 s2 hs1 trivial h2
+          have hx2 := cx_mono _ _ _ hE2 hx1
+          have hrl2 := hx2.1 r (by simp [instrVars])
+          have hns2 : NotSlot (xv s2.variables) r := hx2.2.2.2.2.2.2.2.2.2
+          have hgr2 := hx2.2.1 r (by simp)
+          obtain ⟨u3, s3, h3, h⟩ := run_bind h
+          obtain ⟨hs3, hE3, -⟩ := hs_remember (cfg := cfg) (V0 := V0) first r (fun _ => True) s2 u3 s3 hs2
+            ⟨trivial, hrl2, hgr2, hns2⟩ h3
+          have hx3 := cx_mono _ _ _ hE3 hx2
+          obtain ⟨u4, s4, h4, h⟩ := run_bind h
+          obtain ⟨hs4, hE4, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.move first r) (fun _ => True)
+            s3 u4 s4 hs3 ⟨trivial, (mv_cx (hx3.1 first (by simp [instrVars])) (hx3.1 r (by simp [instrVars]))
+              ⟨hx3.2.1 first (by simp), hx3.2.1 r (by simp), two_cls hx3 htw,
+                fun o ty => hx3.2.2.2.2.2.2.2.2.2 _ o ty⟩).1⟩ h4
+          have hE := hE2.trans (hE3.trans hE4)
+          obtain ⟨ts, s5, h5, h⟩ := run_bind h
+          obtain ⟨hs5, hE5, hr⟩ := hs_reloads hT0 hsp rest s4 ts s5 hs4 (hrestOK _ hE) h5
+          have hx5 := cx_mono _ _ _ (hE.trans hE5) hx1
+          obtain ⟨u6, s6, h6, h⟩ := run_bind h
+          obtain ⟨hs6, hE6, -⟩ := hs_emit (cfg := cfg) (V0 := V0) _ (fun _ => True)
+            s5 u6 s6 hs5 ⟨trivial, two_cx hx5 htw hr (spOK_of hT0 hsp hs5) (machV_mono _ _ (hE.trans hE5) hm1)
+              ⟨hx5.1 r (by simp [instrVars]), hx5.2.1 r (by simp)⟩ rfl
+              ⟨hx5.1 r (by simp [instrVars]), hx5.2.1 r (by simp)⟩ rfl hx5.2.2.2.2.2.2.2.2.2⟩ h6
+          obtain ⟨hs7, hE7, -⟩ := hs_kill (cfg := cfg) (V0 := V0) r (fun _ => True) s6 u s' hs6 trivial h
+          exact ⟨hs7, hE1.trans (hE.trans (hE5.trans (hE6.trans hE7))), trivial⟩
+        · -- both spilled
+          rename_i hcr _
+          obtain ⟨t, s2, h2, h⟩ := run_bind h
+          obtain ⟨hs2, hE2, hu, -⟩ := hs_spillTemporary r s1 t s2 hs1 hrl h2
+          obtain ⟨u3, s3, h3, h⟩ := run_bind h
+          obtain ⟨hs3, hE3, -⟩ := hs_remember (cfg := cfg) (V0 := V0) first t (fun _ => True) s2 u3 s3 hs2
+            ⟨trivial, hu.lt, hu.good, hu.notSlot⟩ h3
+          have hx3 := cx_mono _ _ _ (hE2.trans hE3) hx1
+          have hu3 := Un.ext hu hE3
+          have hsp3 := spOK_of hT0 hsp hs3
+          have htr3 : vclass (xv s3.variables) t = vclass (xv s3.variables) r := by
+            rw [Un.vclass hu3, vclass_notR hsp3.1 (hsp3.2 r hcr), info_mono (Prefix.of_ext hE3) (by
+              exact Nat.lt_of_lt_of_le hrl hE2.1)]
+          obtain ⟨u4, s4, h4, h⟩ := run_bind h
+          obtain ⟨hs4, hE4, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.reload first t) (fun _ => True)
+            s3 u4 s4 hs3 ⟨trivial, (mv_cx (hx3.1 first (by simp [instrVars])) hu3.lt
+              ⟨hx3.2.1 first (by simp), hu3.good, (two_cls hx3 htw).trans htr3.symm, hu3.notInc⟩).2.1⟩ h4
+          have hE := hE2.trans (hE3.trans hE4)
+          obtain ⟨ts, s5, h5, h⟩ := run_bind h
+          obtain ⟨hs5, hE5, hr⟩ := hs_reloads hT0 hsp rest s4 ts s5 hs4 (hrestOK _ hE) h5
+          have hx5 := cx_mono _ _ _ (hE.trans hE5) hx1
+          have hu5 := Un.ext hu (hE3.trans (hE4.trans hE5))
+          have hsp5 := spOK_of hT0 hsp hs5
+          have hrl5 := hx5.1 r (by simp [instrVars])
+          have htr : vclass (xv s5.variables) t = vclass (xv s5.variables) r := by
+            rw [Un.vclass hu5, vclass_notR hsp5.1 (hsp5.2 r hcr), info_mono
+              (Prefix.of_ext (hE3.trans (hE4.trans hE5))) (Nat.lt_of_lt_of_le hrl hE2.1)]
+          have hns5 : NotSlot (xv s5.variables) r := hx5.2.2.2.2.2.2.2.2.2
+          have hcx := two_cx hx5 htw hr hsp5 (machV_mono _ _ (hE.trans hE5) hm1) ⟨hu5.lt, hu5.good⟩ htr
+            ⟨hu5.lt, hu5.good⟩ htr hu5.notSlot
+          have hsx := (mv_cx (cfg := cfg) hu5.lt hrl5 ⟨hu5.good, hx5.2.1 r (by simp), htr, fun o ty => hns5 _ o ty⟩).2.2
+          obtain ⟨u6, s6, h6, h⟩ := run_bind h
+          obtain ⟨hs6, hE6, -⟩ := hs_emit (cfg := cfg) (V0 := V0) _ (fun _ => True)
+            s5 u6 s6 hs5 ⟨trivial, hcx⟩ h6
+          obtain ⟨u7, s7, h7, h⟩ := run_bind h
+          obtain ⟨hs7, hE7, -⟩ := hs_emit (cfg := cfg) (V0 := V0) _ (fun _ => True)
+            s6 u7 s7 hs6 ⟨trivial, cx_mono _ _ _ hE6 hsx⟩ h7
+          obtain ⟨u8, s8, h8, h⟩ := run_bind h
+          obtain ⟨hs8, hE8, -⟩ := hs_kill (cfg := cfg) (V0 := V0) r (fun _ => True) s7 u8 s8 hs7 trivial h8
+          obtain ⟨u9, s9, h9, h⟩ := run_bind h
+          obtain ⟨hs9, hE9, -⟩ := hs_kill (cfg := cfg) (V0 := V0) t (fun _ => True) s8 u9 s9 hs8 trivial h9
+          have hP := Prefix.of_ext (hE6.trans (hE7.trans (hE8.trans hE9)))
+          obtain ⟨hs10, hE10, -⟩ := hs_remember (cfg := cfg) (V0 := V0) r t (fun _ => True) s9 u s' hs9
+            ⟨trivial, (hu5.mono hP).lt, (hu5.mono hP).good, (hu5.mono hP).notSlot⟩ h
+          exact ⟨hs10, hE1.trans (hE.trans (hE5.trans (hE6.trans (hE7.trans (hE8.trans (hE9.trans hE10)))))),
+            trivial⟩
       · rename_i args _ _ _
         obtain ⟨hb, hg, hsup, hne, hcl, hcd, hcons, hres, h2a, hns⟩ := hx1
         obtain ⟨ts, s2, h2, h⟩ := run_bind h
