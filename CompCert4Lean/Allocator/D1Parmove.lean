@@ -2,6 +2,7 @@ import CompCert4Lean.Allocator.D1Call
 import CompCert4Lean.Allocator.D1Lsc
 import CompCert4Lean.Allocator.WindowCounts
 import CompCert4Lean.Allocator.OperandChainsProof
+import CompCert4Lean.Allocator.OkRegs
 
 set_option autoImplicit false
 
@@ -16,7 +17,8 @@ ends with no equation and nothing unspillable unfixed is live after it (`D1Ctx.n
 unspillable unfixed sources and destinations would be fresh or scratches, which they are not. So
 the competitors are register-fixed variables of original instructions of the block: its
 registers of `u`'s class among `R` (`d1_parmove_of`, for any register list `R` holding every
-register an original instruction names, with at most eight per class).
+register an original instruction names, with at most eight per class). Original code names only
+`OkRegs.okRegs` (`OkRegs.original_okRegs`), so `d1_parmove` holds outright.
 -/
 
 namespace CompCert4Lean.Allocator.D1Parmove
@@ -196,5 +198,9 @@ theorem d1_parmove_of (R : List mreg) (hR : RegsIn R)
           (by rw [hsp0]; simp) w (by rcases hu0 with rfl | rfl <;> simp [TempsDead.temps])
         exact hnot ⟨k, c1, hc1, y1, hy1, hv1⟩ hw'
     · exact (D1Ctx.no_unsp_live h) heq hun hw
+
+/-- **D1 for parallel moves.** -/
+theorem d1_parmove : D1For IsParmove :=
+  d1_parmove_of OkRegs.okRegs (fun h1 h2 => OkRegs.original_okRegs h1 h2) OkRegs.okRegs_class_le
 
 end CompCert4Lean.Allocator.D1Parmove
