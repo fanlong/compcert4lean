@@ -1407,32 +1407,48 @@ theorem live_load {f' : XFunction} {L' : IndexSet} {xargs : List Nat} {d z : Nat
   · exact (mem_addUses _ _ _).2 (.inl (mem_erase'.2 ⟨hzd, hz⟩))
   · exact hz
 
-/-- **Operation blocks.** -/
-theorem op_ok (P : Premises cfg context f env) {op : X86.Op.operation} {args : List reg}
-    {res : reg} {mv1 : moves} {args' : List mreg} {res' : mreg} {mv2 : moves} {s : RTL.node}
-    (hsh : A.code n = some (.BSop op args res mv1 args' res' mv2 s)) :
-    ShapeObligations.TransferOK cfg f env (.BSop op args res mv1 args' res' mv2 s) (A.after n)
-      (A.before n) := by
-  obtain ⟨N⟩ := nodeBlock A hsh
-  have hins : N.ins = .Iop op args res s := pair_op N.pair
+/-- A block whose tokens are moves then a branch defines nothing. -/
+theorem no_def_of_tok {xs : List XInstruction} {ms : List ShapeMatching.Tok} {s : RTL.node}
+    (hms : ShapeMatching.AllMv ms) (htok : xs.map ShapeMatching.xtok = ms ++ [.branch s]) :
+    xs.any isDefInstr = false := by
+  rw [List.any_eq_false]
+  intro x hx hd
+  have hm : ShapeMatching.xtok x ∈ ms ++ [.branch s] := htok ▸ List.mem_map_of_mem hx
+  rcases List.mem_append.1 hm with h | h
+  · have := hms _ h
+    cases x <;> simp_all [isDefInstr, ShapeMatching.xtok]
+  · simp only [List.mem_singleton] at h
+    cases x <;> simp_all [isDefInstr, ShapeMatching.xtok]
+
+/-- The end of a dead block: the result register is unconstrained, and the bound passes the
+branch. -/
+theorem dead_core (N : NodeBlock A n sh) {K : Nat → Nat → List Nat}
+    (hK : KeyTrace env A.trace A.origin f.fn_sig N.ins N.idx N.block.instructions K)
+    {xa : List XInstruction} {s : RTL.node} (hsplit : N.block.instructions = xa ++ [.branch s])
+    {res : reg} (hres : deadResult N.ins N.block.instructions = some res) :
+    reg_unconstrained res (A.after n) = true ∧
+      Below A.trace (K xa.length) (liveAt A.trace N.idx N.block.instructions xa.length) (A.after n) := by
+  obtain ⟨hend, hlb, hbr⟩ := last_setup N hK hsplit
+  simp only [LocalKeys] at hbr
+  refine ⟨reg_unconstrained_ok _ _ fun q hq => ?_, ?_⟩
+  · obtain ⟨z, hz, l, -, key, hkey, rfl⟩ := hend q hq
+    have hlen : N.block.instructions.length = xa.length + 1 := by rw [hsplit]; simp
+    exact hK.dead res hres z hz key (by rw [hlen]; exact hkey)
+  · rw [hlb]
+    simpa [liveBefore] using below_pass hbr (fun z hz => by simpa [liveBefore] using hz) hend
+
+/-- An operation block whose operation survived. -/
+theorem op_live (P : Premises cfg context f env) (N : NodeBlock A n sh) {op : X86.Op.operation}
+    {args : List reg} {res : reg} {s : RTL.node} (hins : N.ins = .Iop op args res s)
+    (hcov : X86.Op.is_move_operation op args = none) {K : Nat → Nat → List Nat}
+    (hK : KeyTrace env A.trace A.origin f.fn_sig N.ins N.idx N.block.instructions K)
+    {ms ms' : List ShapeMatching.Tok} (hms : ShapeMatching.AllMv ms) (hms' : ShapeMatching.AllMv ms')
+    (htok : N.block.instructions.map ShapeMatching.xtok =
+      ms ++ .op op args.length :: ms' ++ [.branch s]) :
+    ∃ mv1 args' res' mv2, sh = .BSop op args res mv1 args' res' mv2 s ∧
+      ShapeObligations.TransferOK cfg f env sh (A.after n) (A.before n) := by
   have hpair := N.pair
-  rw [hins] at hpair
-  have hcov : X86.Op.is_move_operation op args = none :=
-    not_move_of_pair hpair (fun _ _ h => by cases h)
-  rw [pair_Iop_eq hcov] at hpair
-  obtain ⟨K, hK⟩ := keyTrace P N (by rw [hins]; exact hcov)
-  have ht := block_tshaped N
-  rw [hins] at ht
-  obtain ⟨ms, ms', hms, hms', htok | htok⟩ := ht
-  · -- no operation left: the pairing gives a dead shape
-    exfalso
-    obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, -⟩ :=
-      prefix_moves P N hK (ShapeMatching.allMv_append.2 ⟨hms, hms'⟩) htok
-    obtain ⟨y, rfl, hy⟩ := single_of_map hbtok
-    rw [xtok_branch hy] at heb
-    rw [emits_branch heb] at hext
-    simp only [pair_Iop_block, (hext []).1, List.append_nil, extract_branch] at hpair
-    split at hpair <;> cases hpair
+  rw [hins, pair_Iop_eq hcov] at hpair
   obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, hmid, heb, hext, htr⟩ := prefix_moves P N hK hms
     (Q := .op op args.length :: (ms' ++ [.branch s])) (by simpa using htok)
   obtain ⟨core, xr, rfl, hcore, hxr⟩ : ∃ core xr, xb = core :: xr ∧
@@ -1478,16 +1494,83 @@ theorem op_ok (P : Premises cfg context f env) {op : X86.Op.operation} {args : L
   split at hpair
   case isFalse hne => exact absurd rfl hne
   simp only [Option.some.injEq] at hpair
-  injection hpair with _ _ _ hmv1 hargs' hres' hmv2
-  subst hargs' hres'
-  rw [List.reverse_append, List.reverse_reverse, List.reverse_reverse] at hmv1
-  simp only [List.append_nil, List.reverse_reverse] at hmv2
-  subst hmv1 hmv2
+  subst hpair
+  refine ⟨_, _, _, _, rfl, ?_⟩
   obtain ⟨e2, he2, e3, he3, hb3⟩ := hcore' e1 (by rw [← hl1]; exact hb1)
   obtain ⟨e4, he4, hle⟩ := htr e3 (by rw [hl0]; exact hb3)
   refine ⟨e4, ?_, hle⟩
-  simp only [transfer_aux, he1, he2, track_moves_append, he3]
+  simp only [transfer_aux, he1, he2, List.reverse_append, List.reverse_reverse, List.append_nil,
+    track_moves_append, he3]
   exact he4
+
+/-- An operation block whose operation was removed. -/
+theorem op_dead (P : Premises cfg context f env) (N : NodeBlock A n sh) {op : X86.Op.operation}
+    {args : List reg} {res : reg} {s : RTL.node} (hins : N.ins = .Iop op args res s)
+    (hcov : X86.Op.is_move_operation op args = none) {K : Nat → Nat → List Nat}
+    (hK : KeyTrace env A.trace A.origin f.fn_sig N.ins N.idx N.block.instructions K)
+    {ms : List ShapeMatching.Tok} (hms : ShapeMatching.AllMv ms)
+    (htok : N.block.instructions.map ShapeMatching.xtok = ms ++ [.branch s]) :
+    ∃ mv, sh = .BSopdead op args res mv s ∧
+      ShapeObligations.TransferOK cfg f env sh (A.after n) (A.before n) := by
+  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, htr⟩ := prefix_moves P N hK hms htok
+  obtain ⟨y, rfl, hy⟩ := single_of_map hbtok
+  rw [xtok_branch hy] at heb hsplit
+  rw [emits_branch heb] at hext
+  have hpair := N.pair
+  rw [hins, pair_Iop_eq hcov] at hpair
+  simp only [pair_Iop_block, (hext []).1, List.append_nil, extract_branch, check_succ_self,
+    ↓reduceIte, Option.some.injEq] at hpair
+  subst hpair
+  refine ⟨_, rfl, ?_⟩
+  have hres : deadResult N.ins N.block.instructions = some res := by
+    rw [hins]; simp [deadResult, no_def_of_tok hms htok]
+  obtain ⟨hu, hb⟩ := dead_core N hK hsplit hres
+  obtain ⟨e', he', hle⟩ := htr _ hb
+  exact ⟨e', by simp only [transfer_aux, hu, ↓reduceIte, List.reverse_reverse]; exact he', hle⟩
+
+/-- **Operation blocks.** -/
+theorem op_ok (P : Premises cfg context f env) {op : X86.Op.operation} {args : List reg}
+    {res : reg} {mv1 : moves} {args' : List mreg} {res' : mreg} {mv2 : moves} {s : RTL.node}
+    (hsh : A.code n = some (.BSop op args res mv1 args' res' mv2 s)) :
+    ShapeObligations.TransferOK cfg f env (.BSop op args res mv1 args' res' mv2 s) (A.after n)
+      (A.before n) := by
+  obtain ⟨N⟩ := nodeBlock A hsh
+  have hins : N.ins = .Iop op args res s := pair_op N.pair
+  have hcov : X86.Op.is_move_operation op args = none :=
+    not_move_of_pair (hins ▸ N.pair) (fun _ _ h => by cases h)
+  obtain ⟨K, hK⟩ := keyTrace P N (by rw [hins]; exact hcov)
+  have ht := block_tshaped N
+  rw [hins] at ht
+  obtain ⟨ms, ms', hms, hms', htok | htok⟩ := ht
+  · obtain ⟨_, h, -⟩ := op_dead P N hins hcov hK (ShapeMatching.allMv_append.2 ⟨hms, hms'⟩) htok
+    cases h
+  · obtain ⟨_, _, _, _, -, h⟩ := op_live P N hins hcov hK hms hms' htok
+    exact h
+
+theorem pair_opdead {ins : RTL.instruction} {b : List LTL.instruction} {op : X86.Op.operation}
+    {args : List reg} {res : reg} {mv : moves} {s : RTL.node}
+    (h : pair_instr_block ins b = some (.BSopdead op args res mv s)) :
+    ins = .Iop op args res s := by
+  cases ins <;> simp only [pair_instr_block, pair_Iop_block] at h <;> (repeat' split at h) <;>
+    simp_all
+
+/-- **Dead operation blocks.** -/
+theorem opdead_ok (P : Premises cfg context f env) {op : X86.Op.operation} {args : List reg}
+    {res : reg} {mv : moves} {s : RTL.node} (hsh : A.code n = some (.BSopdead op args res mv s)) :
+    ShapeObligations.TransferOK cfg f env (.BSopdead op args res mv s) (A.after n) (A.before n) := by
+  obtain ⟨N⟩ := nodeBlock A hsh
+  have hins : N.ins = .Iop op args res s := pair_opdead N.pair
+  have hcov : X86.Op.is_move_operation op args = none :=
+    not_move_of_pair (hins ▸ N.pair) (fun _ _ h => by cases h)
+  obtain ⟨K, hK⟩ := keyTrace P N (by rw [hins]; exact hcov)
+  have ht := block_tshaped N
+  rw [hins] at ht
+  obtain ⟨ms, ms', hms, hms', htok | htok⟩ := ht
+  · obtain ⟨_, -, h⟩ := op_dead P N hins hcov hK (ShapeMatching.allMv_append.2 ⟨hms, hms'⟩) htok
+    exact h
+  · obtain ⟨_, _, _, _, h, -⟩ := op_live P N hins hcov hK hms hms' htok
+    cases h
+
 
 theorem pair_load {ins : RTL.instruction} {b : List LTL.instruction} {chunk : memory_chunk}
     {addr : X86.Op.addressing} {args : List reg} {dst : reg} {mv1 : moves} {args' : List mreg}
