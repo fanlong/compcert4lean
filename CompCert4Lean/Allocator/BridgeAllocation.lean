@@ -571,21 +571,215 @@ theorem rtlBuiltinsReady_of_check (f : CompCert4Lean.Backend.RTL.function) (env 
   have hm := CompCert4Lean.Lib.Maps.PTree.elements_correct_proof f.fn_code pc hpc
   exact List.all_eq_true.mp h _ hm
 
-/-- The emission facts for one allocated function: each LTL builtin matches an
-RTL builtin of the source (E1, E2) and meets its fixed-register constraints
-(E3). -/
+/-! ## The emission interface
+
+These restate, with no dependency on the emission proofs, the facts the
+allocator's emission establishes for each `Lbuiltin` (`BuiltinFacts`'s
+`EmittedBuiltinOK`, with the class fact E2'). -/
+
+def isDebugEF : external_function → Bool
+  | .EF_debug .. => true
+  | _ => false
+
+/-- (E2, E2') A leaf location `l` standing for RTL register `r`. -/
+def ELeaf (env : Env) (annot : Bool) (r : Reg) (l : loc) : Prop :=
+  l ≠ .R .FP0 ∧ (∀ sl ofs ty, l = .S sl ofs ty → sl = .Local) ∧
+    (annot = false → ∃ m, l = .R m) ∧
+    ∀ m, l = .R m → CompCert4Lean.Allocator.machineClass m =
+      CompCert4Lean.Allocator.registerClass (env r)
+
+/-- (E2, E2') A result register `m` standing for RTL register `r`. -/
+def ERes (env : Env) (r : Reg) (m : mreg) : Prop :=
+  m ≠ .FP0 ∧ CompCert4Lean.Allocator.machineClass m =
+    CompCert4Lean.Allocator.registerClass (env r)
+
+/-- Same shape, leaves related by `P`. -/
+def argMatchP (P : Reg → loc → Prop) : builtin_arg Reg → builtin_arg loc → Prop
+  | .BA r, .BA l => P r l
+  | .BA_int n, .BA_int m => n = m
+  | .BA_long n, .BA_long m => n = m
+  | .BA_float n, .BA_float m => n = m
+  | .BA_single n, .BA_single m => n = m
+  | .BA_loadstack c o, .BA_loadstack c' o' => c = c' ∧ o = o'
+  | .BA_addrstack o, .BA_addrstack o' => o = o'
+  | .BA_loadglobal c i o, .BA_loadglobal c' i' o' => c = c' ∧ i = i' ∧ o = o'
+  | .BA_addrglobal i o, .BA_addrglobal i' o' => i = i' ∧ o = o'
+  | .BA_splitlong a b, .BA_splitlong c d => argMatchP P a c ∧ argMatchP P b d
+  | .BA_addptr a b, .BA_addptr c d => argMatchP P a c ∧ argMatchP P b d
+  | _, _ => False
+
+def argsMatchP (P : Reg → loc → Prop) : List (builtin_arg Reg) → List (builtin_arg loc) → Prop
+  | [], [] => True
+  | a :: as, b :: bs => argMatchP P a b ∧ argsMatchP P as bs
+  | _, _ => False
+
+def resMatchP (P : Reg → mreg → Prop) : builtin_res Reg → builtin_res mreg → Prop
+  | .BR r, .BR m => P r m
+  | .BR_none, .BR_none => True
+  | .BR_splitlong a b, .BR_splitlong c d => resMatchP P a c ∧ resMatchP P b d
+  | _, _ => False
+
+/-- (E3) Every position that `cs` pins to `m` holds `m`. -/
+def PinnedLocs (ls : List loc) (cs : List (Option mreg)) : Prop :=
+  ∀ (i : Nat) l m, ls[i]? = some l → cs[i]? = some (some m) → l = .R m
+
+def PinnedRegs (rs : List mreg) (cs : List (Option mreg)) : Prop :=
+  ∀ (i : Nat) r m, rs[i]? = some r → cs[i]? = some (some m) → r = m
+
+/-- The emission facts for one allocated function (E1–E3, E2'): its signature is
+the source's, and each LTL builtin comes from an RTL builtin of the source with
+the same shapes (for `EF_debug`, on a sublist of the RTL arguments), with
+`ELeaf`/`ERes` leaves and the pinned registers at the pinned positions. -/
 def EmissionMatches (f : CompCert4Lean.Backend.RTL.function) (env : Env)
     (tf : CompCert4Lean.Backend.LTL.function) : Prop :=
   tf.fn_sig = f.fn_sig ∧
   ∀ pc (L : List CompCert4Lean.Backend.LTL.instruction),
     CompCert4Lean.Lib.Maps.PTree.get pc tf.fn_code = some L →
     ∀ ef args res, CompCert4Lean.Backend.LTL.instruction.Lbuiltin ef args res ∈ L →
-      ∃ pc' rargs rres s, CompCert4Lean.Lib.Maps.PTree.get pc' f.fn_code =
+      ∃ rargs rres s pc', CompCert4Lean.Lib.Maps.PTree.get pc' f.fn_code =
           some (.Ibuiltin ef rargs rres s) ∧
-        argsMatch (annotLike ef) env rargs args ∧ resMatch env rres res ∧
-        ConstraintsHold ef args res
+        (∃ rargs', rargs'.Sublist rargs ∧ (isDebugEF ef = false → rargs' = rargs) ∧
+          argsMatchP (ELeaf env (annotLike ef)) rargs' args) ∧
+        resMatchP (ERes env) rres res ∧
+        PinnedLocs (params_of_builtin_args args) (CompCert4Lean.Allocator.builtinConstraints ef).1 ∧
+        PinnedRegs (params_of_builtin_res res) (CompCert4Lean.Allocator.builtinConstraints ef).2
 
-/-- **`LTLBuiltinsOK` of allocated code.** -/
+theorem classOK_of_class {ty : typ} {m : mreg} (h0 : m ≠ .FP0)
+    (h : CompCert4Lean.Allocator.machineClass m = CompCert4Lean.Allocator.registerClass ty) :
+    AsmgenReady.classOK ty m = true := by
+  unfold AsmgenReady.classOK AsmgenReady.regClass
+  rw [← h]
+  cases m <;> first | rfl | exact absurd rfl h0
+
+theorem leaf_conv {env : Env} {annot : Bool} {r : Reg} {l : loc} (h : ELeaf env annot r l) :
+    LeafOK annot (env r) l := by
+  obtain ⟨h0, hs, hr, hc⟩ := h
+  cases l with
+  | R m => exact classOK_of_class (fun e => h0 (by rw [e])) (hc m rfl)
+  | S sl o t =>
+      refine ⟨hs sl o t rfl, ?_⟩
+      cases annot
+      · obtain ⟨m, hm⟩ := hr rfl; cases hm
+      · rfl
+
+theorem arg_conv {env : Env} {annot : Bool} :
+    ∀ (a : builtin_arg Reg) (b : builtin_arg loc), argMatchP (ELeaf env annot) a b →
+      argMatch annot env a b := by
+  intro a
+  induction a with
+  | BA r =>
+      intro b h; cases b <;> simp only [argMatchP, argMatch] at h ⊢ <;>
+        first | exact leaf_conv h | exact h
+  | BA_splitlong a1 a2 ih1 ih2 | BA_addptr a1 a2 ih1 ih2 =>
+      intro b h; cases b <;> simp only [argMatchP, argMatch] at h ⊢ <;>
+        first | exact ⟨ih1 _ h.1, ih2 _ h.2⟩ | exact h
+  | _ => intro b h; cases b <;> simp only [argMatchP, argMatch] at h ⊢ <;> exact h
+
+theorem args_conv {env : Env} {annot : Bool} :
+    ∀ (a : List (builtin_arg Reg)) (b : List (builtin_arg loc)),
+      argsMatchP (ELeaf env annot) a b → argsMatch annot env a b
+  | [], [], _ => trivial
+  | a :: as, b :: bs, h => ⟨arg_conv a b h.1, args_conv as bs h.2⟩
+  | [], _ :: _, h | _ :: _, [], h => h.elim
+
+theorem res_conv {env : Env} :
+    ∀ (a : builtin_res Reg) (b : builtin_res mreg), resMatchP (ERes env) a b → resMatch env a b
+  | .BR _, .BR _, h => classOK_of_class h.1 h.2
+  | .BR_none, .BR_none, _ => trivial
+  | .BR_splitlong a1 a2, .BR_splitlong b1 b2, h => ⟨res_conv a1 b1 h.1, res_conv a2 b2 h.2⟩
+  | .BR _, .BR_none, h | .BR _, .BR_splitlong .., h | .BR_none, .BR _, h
+  | .BR_none, .BR_splitlong .., h | .BR_splitlong .., .BR _, h
+  | .BR_splitlong .., .BR_none, h => h.elim
+
+/-- Without annotation leaves, every leaf is a register, and the bridge's
+register list is the leaves'. -/
+theorem arg_regs {env : Env} :
+    ∀ (a : builtin_arg Reg) (b : builtin_arg loc), argMatchP (ELeaf env false) a b →
+      ∃ ms : List mreg, params_of_builtin_arg b = ms.map .R ∧
+        argumentRegisters (ltlShape b) = ms.map preg_of := by
+  intro a
+  induction a with
+  | BA r =>
+      intro b h; cases b <;> simp only [argMatchP] at h
+      obtain ⟨m, rfl⟩ := h.2.2.1 rfl
+      exact ⟨[m], rfl, rfl⟩
+  | BA_splitlong a1 a2 ih1 ih2 | BA_addptr a1 a2 ih1 ih2 =>
+      intro b h; cases b <;> simp only [argMatchP] at h
+      all_goals
+        obtain ⟨m1, h1, k1⟩ := ih1 _ h.1
+        obtain ⟨m2, h2, k2⟩ := ih2 _ h.2
+        exact ⟨m1 ++ m2, by simp [params_of_builtin_arg, h1, h2],
+          by simp [ltlShape, argumentRegisters, k1, k2]⟩
+  | _ =>
+      intro b h; cases b <;> simp only [argMatchP] at h
+      all_goals exact ⟨[], rfl, rfl⟩
+
+theorem args_regs {env : Env} :
+    ∀ (a : List (builtin_arg Reg)) (b : List (builtin_arg loc)),
+      argsMatchP (ELeaf env false) a b →
+      ∃ ms : List mreg, params_of_builtin_args b = ms.map .R ∧
+        (b.map ltlShape).flatMap argumentRegisters = ms.map preg_of
+  | [], [], _ => ⟨[], rfl, rfl⟩
+  | a :: as, b :: bs, h => by
+      obtain ⟨m1, h1, k1⟩ := arg_regs a b h.1
+      obtain ⟨m2, h2, k2⟩ := args_regs as bs h.2
+      refine ⟨m1 ++ m2, ?_, ?_⟩
+      · simp only [params_of_builtin_args, List.foldr_cons] at h2 ⊢
+        rw [h2, h1]; simp
+      · simp [k1, k2]
+  | [], _ :: _, h | _ :: _, [], h => h.elim
+
+theorem res_regs (r : builtin_res mreg) :
+    resultRegisters (map_builtin_res preg_of r) = (params_of_builtin_res r).map preg_of := by
+  induction r with
+  | BR _ => rfl
+  | BR_none => rfl
+  | BR_splitlong _ _ ih1 ih2 => simp [map_builtin_res, resultRegisters, params_of_builtin_res, ih1, ih2]
+
+theorem pinnedRegs_of_locs {ms : List mreg} {cs : List (Option mreg)}
+    (h : PinnedLocs (ms.map .R) cs) : PinnedRegs ms cs := by
+  intro i r m hr hc
+  have := h i (.R r) m (by simp [hr]) hc
+  cases this; rfl
+
+theorem pinned_sat : ∀ (ms : List mreg) (cs : List (Option mreg)), PinnedRegs ms cs →
+    satisfiesConstraints (ms.map preg_of) cs = true
+  | [], cs, _ => by cases cs <;> rfl
+  | _ :: _, [], _ => rfl
+  | m :: ms, c :: cs, h => by
+      simp only [List.map_cons, satisfiesConstraints, Bool.and_eq_true]
+      refine ⟨?_, pinned_sat ms cs fun i r m' hr hc => h (i + 1) r m' hr hc⟩
+      cases c with
+      | none => rfl
+      | some e => have := h 0 m e rfl rfl; subst this; simp
+
+theorem annot_constraints {ef : external_function} (h : annotLike ef = true) :
+    (CompCert4Lean.Allocator.builtinConstraints ef).1 = [] := by
+  cases ef <;> first | rfl | simp [annotLike] at h
+
+theorem ready_debug {v : Bool} {env : Env} {ef : external_function} (h : isDebugEF ef = true)
+    (a a' : List (builtin_arg Reg)) (r : builtin_res Reg) :
+    RTLBuiltinReady v env ef a r = RTLBuiltinReady v env ef a' r := by
+  cases ef <;> first | rfl | simp [isDebugEF] at h
+
+theorem constraints_of_pinned {env : Env} {ef : external_function}
+    {rargs : List (builtin_arg Reg)} {args : List (builtin_arg loc)} {res : builtin_res mreg}
+    (ha : argsMatchP (ELeaf env (annotLike ef)) rargs args)
+    (h1 : PinnedLocs (params_of_builtin_args args) (CompCert4Lean.Allocator.builtinConstraints ef).1)
+    (h2 : PinnedRegs (params_of_builtin_res res) (CompCert4Lean.Allocator.builtinConstraints ef).2) :
+    ConstraintsHold ef args res := by
+  refine ⟨?_, by rw [res_regs]; exact pinned_sat _ _ h2⟩
+  cases hn : annotLike ef
+  · rw [hn] at ha
+    obtain ⟨ms, hp, hr⟩ := args_regs rargs args ha
+    rw [hr]
+    rw [hp] at h1
+    exact pinned_sat _ _ (pinnedRegs_of_locs h1)
+  · rw [annot_constraints hn]
+    cases (args.map ltlShape).flatMap argumentRegisters <;> rfl
+
+/-- **`LTLBuiltinsOK` of allocated code**, from RTL readiness and the emission
+facts. -/
 theorem ltlBuiltinsOK_of_emission (f : CompCert4Lean.Backend.RTL.function) (env : Env)
     (tf : CompCert4Lean.Backend.LTL.function) (hf : RTLBuiltinsReady f env)
     (he : EmissionMatches f env tf) : LTLBuiltinsOK tf = true := by
@@ -598,9 +792,15 @@ theorem ltlBuiltinsOK_of_emission (f : CompCert4Lean.Backend.RTL.function) (env 
   intro i hi
   cases i with
   | Lbuiltin ef args res =>
-      obtain ⟨pc', rargs, rres, s, hpc, ha, hr, hc⟩ := he pc block hget ef args res hi
+      obtain ⟨rargs, rres, s, pc', hpc, ⟨rargs', _, hd, ha⟩, hr, h1, h2⟩ :=
+        he pc block hget ef args res hi
+      have hready : RTLBuiltinReady f.fn_sig.sig_cc.cc_vararg.isSome env ef rargs' rres = true := by
+        cases hdb : isDebugEF ef
+        · rw [hd hdb]; exact hf pc' ef rargs rres s hpc
+        · rw [ready_debug hdb rargs' rargs]; exact hf pc' ef rargs rres s hpc
       rw [hsig]
-      exact builtinOK_of_match _ env ef rargs rres args res (hf pc' ef rargs rres s hpc) ha hr hc
+      exact builtinOK_of_match _ env ef rargs' rres args res hready (args_conv _ _ ha)
+        (res_conv _ _ hr) (constraints_of_pinned ha h1 h2)
   | _ => rfl
 
 end CompCert4Lean.Allocator.BridgeAllocation
