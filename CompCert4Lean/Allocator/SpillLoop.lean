@@ -359,6 +359,7 @@ theorem spillInstruction_clean (maxAge : Nat) (ins : XInstruction) :
     · exact hr
     · exact hrs x hx
   · -- call
+    refine Hoare.seq (clear_spec spilled) ?_
     split
     · refine Hoare.bind (Q := fun t s => CInv spilled n s ∧ ∀ x ∈ targetUses t, Unsp spilled x)
         (Hoare.map _ (Hoare.mono (reload_unsp spilled hsp _) (fun s h => h)
@@ -370,6 +371,7 @@ theorem spillInstruction_clean (maxAge : Nat) (ins : XInstruction) :
       exact Hoare.seq (emit_spec spilled _ (clean_of_requires spilled ht (by intro _ _ h; cases h)))
         (clear_spec spilled)
   · -- tailcall
+    refine Hoare.seq (clear_spec spilled) ?_
     split
     · refine Hoare.bind (Q := fun t s => CInv spilled n s ∧ ∀ x ∈ targetUses t, Unsp spilled x)
         (Hoare.map _ (Hoare.mono (reload_unsp spilled hsp _) (fun s h => h)

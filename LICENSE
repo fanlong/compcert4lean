@@ -23,31 +23,35 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     SelectBoundProof.lean, ColorCoverProof.lean, Degenerate.lean, SpillPickProof.lean,
     InterferenceFootprint.lean, UnspillableOrigin.lean,
     BoundaryRegisters.lean, DegenerateOfPeeling.lean, LocalCompetitors.lean,
-    SpillProvenance.lean, SpillLoop.lean, RegallocComplete.lean,
+    SpillProvenance.lean, SpillLoop.lean, RegallocComplete.lean, RoundObligations.lean,
     BudgetObligations.lean, RangeOrigins.lean, EntryMoves.lean,
     EntryPremises.lean, EntryObligation.lean, EntryConflicts.lean,
-    EntryLayout.lean, EntryBlockProof.lean, BudgetAnnotation.lean,
+    EntryLayout.lean, EntryShapes.lean, BudgetAnnotation.lean,
     LivenessSound.lean, LivenessRounds.lean, InterferenceSound.lean,
     ColoringSound.lean, ColoringProper.lean, AnnotationEdges.lean,
-    XTLFixed.lean, TraceConflicts.lean, SlotSeparation.lean, SlotShape.lean,
-    ConventionsFacts.lean, AsmgenReady.lean, AsmgenUnfold.lean,
-    AsmgenPipeline.lean, AsmgenSupport.lean, AsmgenProgram.lean,
-    AsmgenDebugvar.lean, BridgeCompat.lean, BridgeShapes.lean,
-    AsmgenBuiltins.lean, BridgeLinear.lean, Errors.lean, ErrorsOnly.lean,
-    BridgeLTL.lean, BridgeAllocation.lean, BuiltinReadiness.lean,
-    BuiltinShapesPasses.lean, BuiltinShapesInlining.lean,
-    BuiltinShapesRTLgen.lean, BuiltinShapesSelection.lean,
-    BuiltinShapesPipeline.lean, BuiltinBasesPrincipal.lean,
-    BuiltinShapesFront.lean, BuiltinShapesClight.lean,
-    BuiltinShapesSimpl.lean, BuiltinShapesSimplExpr.lean,
-    BuiltinEmission.lean, WellFormed.lean, XTLWF.lean, XTLBuildWF.lean,
-    SpillingWF.lean, LTLWF.lean, ShapeMatching.lean, EmissionLocations.lean,
-    NoFP0.lean, BuiltinFacts.lean, RangeTypes.lean, ParMoves.lean,
-    SlotBuild.lean, SpillShape.lean, LTLReady.lean, ClassRespect.lean,
-    EmitEdges.lean, EmitReady.lean, ShapeObligations.lean, ShapeKeys.lean,
-    EmissionObligations.lean, AsmgenComplete.lean, EntryShapes.lean,
-    SpillLiveness.lean, LiveLeast.lean, ShapeProof.lean, ShapeWebs.lean,
-    MoveStep.lean,
+    XTLFixed.lean, TraceConflicts.lean, SlotSeparation.lean, SlotShape.lean, SlotBuild.lean,
+    LiveLeast.lean, SpillTraversal.lean, SpillReuse.lean, SpillReuseTrace.lean,
+    ConventionsFacts.lean, AsmgenReady.lean, AsmgenUnfold.lean, AsmgenPipeline.lean,
+    AsmgenSupport.lean, AsmgenProgram.lean, AsmgenDebugvar.lean, BridgeCompat.lean,
+    BridgeShapes.lean, AsmgenBuiltins.lean, BridgeLinear.lean, Errors.lean, ErrorsOnly.lean,
+    RangeVarTypes.lean, AsmgenVarTypes.lean, AsmgenFinal.lean, WellFormed.lean, XTLWF.lean,
+    XTLBuildWF.lean, SpillingWF.lean, LTLWF.lean, ShapeMatching.lean, EmissionLocations.lean,
+    NoFP0.lean, BuiltinFacts.lean, RangeTypes.lean, ParMoves.lean, ShapeObligations.lean,
+    ShapeKeys.lean, ShapeProof.lean, ShapeWebs.lean, CallPremises.lean, CallSitesProof.lean,
+    TailTargetsProof.lean, EmissionObligations.lean, MoveStep.lean, SpillLiveness.lean,
+    EntryBlockProof.lean, ColourTypes.lean, FixedKinds.lean, EntryLayoutProof.lean,
+    SplitStable.lean, EntryLiveRoots.lean, MoveSideProof.lean, SpillPreserve.lean,
+    IncomingProof.lean, XTLEdgeProof.lean, DstsNodupProof.lean, TempsDeadProof.lean,
+    BudgetAssembly.lean, BridgeLTL.lean, BridgeAllocation.lean, BuiltinReadiness.lean,
+    BuiltinShapesPasses.lean, BuiltinShapesInlining.lean, BuiltinShapesRTLgen.lean,
+    BuiltinShapesSelection.lean, BuiltinShapesPipeline.lean, BuiltinBasesPrincipal.lean,
+    BuiltinShapesFront.lean, BuiltinShapesClight.lean, BuiltinShapesSimpl.lean,
+    BuiltinShapesSimplExpr.lean, AsmgenComplete.lean, AsmgenEmission.lean, AsmgenColours.lean,
+    AsmgenXC.lean, AsmgenBuild.lean, AsmgenBuildXTL.lean, ColourSlots.lean, AsmgenSpill.lean,
+    FixedTypes.lean, AsmgenRounds.lean, AsmgenNoAny32.lean, AsmgenFinalCF.lean,
+    BuiltinEmission.lean, KeyTraceProof.lean, SpillShape.lean, LTLReady.lean, ClassRespect.lean,
+    EmitEdges.lean, EmitReady.lean, CSECondOrSel.lean, SupportedOpsPipeline.lean,
+    FunctionChecks.lean, ShapeWebsProof.lean, MoveBlockProof.lean, OperandChains.lean,
     the allocator README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
     step; the solver it iterates keeps the INRIA terms), AllocationBounds.lean
@@ -62,7 +66,9 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     RTLSupportedOps.lean (the operations and chunks Asmgen supports),
     RTLSupportedOpsPasses.lean (their preservation by Constprop, CSE and
     Deadcode), CminortypingComplete.lean (completeness of Cminor type
-    inference),
+    inference), RTLgenSucceeds.lean (RTLgen succeeds on well-formed
+    CminorSel), SelectionReady.lean (Selection's output is well formed for
+    RTLgen),
     SelectionSupportedOps.lean, RTLgenSupportedOps.lean,
     RTLSupportedOpsPreserve.lean and InliningSupportedOps.lean (Selection and
     RTLgen establish them, and the remaining RTL passes keep them), and
@@ -76,12 +82,16 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     SimplLocals), Cfrontend/CsyntaxOk.lean (a CompCert C checker carried to
     it by SimplExpr), Cfrontend/FrontendOk.lean (their composition),
     Cfrontend/ClightTy.lean (a Clight typing check under which Cminorgen
-    output is well typed), Cfrontend/SimplLocalsTy.lean (SimplLocals
-    establishes it), Cfrontend/FrontendFresh.lean (SimplLocals' name checks
-    pass on fresh SimplExpr temporaries), Cfrontend/FrontendForms.lean
-    (source-form, external-signature and stack-size premises) and
+    output is well typed) and Cfrontend/SimplLocalsTy.lean (SimplLocals
+    establishes it), Cfrontend/CsyntaxTy.lean (a CompCert C typing check
+    SimplExpr carries to it), Cfrontend/FrontendFresh.lean (SimplLocals'
+    name checks pass on fresh SimplExpr temporaries),
+    Cfrontend/FrontendForms.lean (source-form, external-signature and
+    stack-size premises) and
     Cfrontend/FrontendHelpers.lean (Selection's runtime-helper premises
-    from Csyntax);
+    from Csyntax), Cfrontend/FrontendComplete.lean (frontend premises
+    discharged from the source checks), Cfrontend/CminorgenReady.lean
+    (Cminorgen output is well formed for RTLgen);
   - Driver/CompilerTyping.lean, which composes those proofs along the RTL
     pipeline.
   The short round loops replaying the allocator's spill rounds in Demand.lean
@@ -92,9 +102,9 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   must live inside translated files carries that file's terms. The remaining
   glue: Backend/Allocation.lean is split into AllocationTransfer.lean (upstream
   equations and `transfer`, INRIA) and the INRIA checker, with the MIT
-  AllocationBounds.lean between them; a few helpers in AllocationTransfer.lean
-  and X86/Asmgen.lean are public rather than private so the MIT files can name
-  them; and `Kildall.allnodes_final_solution` restates upstream proof text
+  AllocationBounds.lean between them; a few helpers in AllocationTransfer.lean,
+  X86/Asmgen.lean and Common/Switch.lean are public rather than private so the
+  MIT files can name them; and `Kildall.allnodes_final_solution` restates upstream proof text
   and keeps the INRIA terms.
 
 * CompCert 3.17, choice of LGPL-2.1-or-later or the INRIA agreement. This

@@ -225,17 +225,17 @@ theorem pushSingles_get (blocks : Array XBlock) (out : Holds) :
         · simp [hj]
 
 /-- An invariant of the start/finish arrays kept by every visit is kept by `holdsTraversal`. -/
-theorem holdsTraversal_inv (blocks : Array XBlock) (origin : Array (List Nat))
-    (P : Array Holds → Array Holds → Prop)
+theorem holdsTraversal_inv (blocks : Array XBlock) (step : Holds → XInstruction → Holds)
+    (close : XBlock → Holds → Holds) (P : Array Holds → Array Holds → Prop)
     (hstep : ∀ st fi index block, blocks[index]? = some block → P st fi →
-      P (pushSingles blocks (block.instructions.foldl (holdsStep origin) (st[index]?.getD {}))
+      P (pushSingles blocks (blockHolds step close block (st[index]?.getD {}))
           block.successors st)
-        (fi.set! index (block.instructions.foldl (holdsStep origin) (st[index]?.getD {})))) :
+        (fi.set! index (blockHolds step close block (st[index]?.getD {})))) :
     ∀ pending visited st fi, P st fi →
-      P (holdsTraversal blocks origin pending visited st fi).1
-        (holdsTraversal blocks origin pending visited st fi).2 := by
+      P (holdsTraversal blocks step close pending visited st fi).1
+        (holdsTraversal blocks step close pending visited st fi).2 := by
   intro pending visited st fi h
-  fun_induction holdsTraversal blocks origin pending visited st fi with
+  fun_induction holdsTraversal blocks step close pending visited st fi with
   | case1 => exact h
   | case2 => rename_i ih; exact ih h
   | case3 => rename_i ih; exact ih h
@@ -243,15 +243,126 @@ theorem holdsTraversal_inv (blocks : Array XBlock) (origin : Array (List Nat))
       rename_i hblock ih
       exact ih (hstep _ _ _ _ hblock h)
 
+/-- `holdsTraversal_inv` for an invariant that also mentions the visited set. -/
+theorem holdsTraversal_inv_visited (blocks : Array XBlock) (step : Holds → XInstruction → Holds)
+    (close : XBlock → Holds → Holds) (P : IndexSet → Array Holds → Array Holds → Prop)
+    (hstep : ∀ visited st fi index block, visited.contains index = false →
+      blocks[index]? = some block → P visited st fi →
+      P (visited.insert index)
+        (pushSingles blocks (blockHolds step close block (st[index]?.getD {})) block.successors st)
+        (fi.set! index (blockHolds step close block (st[index]?.getD {})))) :
+    ∀ pending visited st fi, P visited st fi → ∃ visited',
+      P visited' (holdsTraversal blocks step close pending visited st fi).1
+        (holdsTraversal blocks step close pending visited st fi).2 := by
+  intro pending visited st fi h
+  fun_induction holdsTraversal blocks step close pending visited st fi with
+  | case1 => exact ⟨_, h⟩
+  | case2 => rename_i ih; exact ih h
+  | case3 => rename_i ih; exact ih h
+  | case4 =>
+      rename_i hblock ih
+      exact ih (hstep _ _ _ _ _ (Bool.eq_false_iff.mpr ‹_›) hblock h)
+
+/-- The end-of-block invariant: a single-predecessor block none of whose predecessors is visited
+starts empty, and every block ends with its run from its start, from empty, or with nothing. -/
+def CloseInv (f : XFunction) (run : XBlock → Holds → Holds) (visited : IndexSet)
+    (st fi : Array Holds) : Prop :=
+  (∀ j, single f j = true → (∀ p bp, f.blocks[p]? = some bp → j ∈ bp.successors →
+      visited.contains p = false) → st[j]?.getD {} = {}) ∧
+  ∀ (i : Nat) (b : XBlock), f.blocks[i]? = some b →
+    fi[i]?.getD {} = {} ∨ fi[i]?.getD {} = run b (st[i]?.getD {}) ∨ fi[i]?.getD {} = run b {}
+
+theorem closeInv_step {f : XFunction} (hpred : PredWF f) (step : Holds → XInstruction → Holds)
+    (close : XBlock → Holds → Holds) (visited : IndexSet) (st fi : Array Holds) (index : Nat)
+    (block : XBlock) (hnew : visited.contains index = false) (hblock : f.blocks[index]? = some block)
+    (h : CloseInv f (blockHolds step close) visited st fi) :
+    CloseInv f (blockHolds step close) (visited.insert index)
+      (pushSingles f.blocks (blockHolds step close block (st[index]?.getD {})) block.successors st)
+      (fi.set! index (blockHolds step close block (st[index]?.getD {}))) := by
+  obtain ⟨hA, hB⟩ := h
+  obtain ⟨_, hget⟩ := pushSingles_get f.blocks
+    (blockHolds step close block (st[index]?.getD {})) block.successors st
+  -- a single block that `index` pushes to has `index` as its only predecessor
+  have honly : ∀ j, j ∈ block.successors → single f j = true →
+      ∀ p bp, f.blocks[p]? = some bp → j ∈ bp.successors → p = index := by
+    intro j hj hsj p bp hbp hjp
+    simp only [single] at hsj
+    cases hb : f.blocks[j]? with
+    | none => rw [hb] at hsj; simp at hsj
+    | some bj =>
+        rw [hb] at hsj
+        simp at hsj
+        obtain ⟨q, hq⟩ := List.length_eq_one_iff.1 hsj
+        have h1 := hpred p bp hbp j hjp bj hb
+        have h2 := hpred index block hblock j hj bj hb
+        rw [hq] at h1 h2
+        simp at h1 h2
+        exact h1.trans h2.symm
+  refine ⟨fun j hsj hun => ?_, fun i b hb => ?_⟩
+  · refine (hget j).trans ?_
+    have hj : j ∉ block.successors := fun hj =>
+      absurd (hun index block hblock hj) (by simp)
+    rw [ite_eq_right_iff.2 (fun hc => absurd hc.1 hj)]
+    exact hA j hsj fun p bp hbp hjp => by
+      have := hun p bp hbp hjp
+      simp only [Measures.contains_insert, Bool.or_eq_false_iff] at this
+      exact this.2
+  · rw [hget i]
+    simp only [Array.set!_eq_setIfInBounds]
+    -- pushed: then `index` is `i`'s only predecessor, unvisited, so `i` started empty
+    have hempty : i ∈ block.successors → single f i = true → st[i]?.getD {} = {} := by
+      intro hi hsi
+      exact hA i hsi fun p bp hbp hip => by rw [honly i hi hsi p bp hbp hip]; exact hnew
+    by_cases hii : index = i
+    · subst hii
+      rw [hblock] at hb; cases hb
+      by_cases hlt : index < fi.size
+      · rw [Array.getElem?_setIfInBounds_self_of_lt hlt, Option.getD_some]
+        split
+        · next hc =>
+            rw [hempty hc.1 (by simpa [single] using hc.2.1)]
+            exact .inr (.inr rfl)
+        · exact .inr (.inl rfl)
+      · rw [Array.getElem?_setIfInBounds_self, if_neg hlt]
+        exact .inl rfl
+    · rw [Array.getElem?_setIfInBounds_ne hii]
+      split
+      · next hc =>
+          rcases hB i b hb with e | e | e
+          · exact .inl e
+          · rw [hempty hc.1 (by simpa [single] using hc.2.1)] at e; exact .inr (.inr e)
+          · exact .inr (.inr e)
+      · exact hB i b hb
+
+/-- Every block ends with its run (instructions, then the block-end step) from its start, from
+empty, or with nothing. -/
+theorem holdsAtBlocks_close (t : Trace) (origin : Array (List Nat)) (hpred : PredWF t.function)
+    (i : Nat) (b : XBlock) (hb : t.function.blocks[i]? = some b) :
+    (holdsAtBlocks t origin).2[i]?.getD {} = {} ∨
+      (holdsAtBlocks t origin).2[i]?.getD {} =
+        blockHolds (holdsStep origin) (holdsClose t origin) b
+          ((holdsAtBlocks t origin).1[i]?.getD {}) ∨
+      (holdsAtBlocks t origin).2[i]?.getD {} =
+        blockHolds (holdsStep origin) (holdsClose t origin) b {} := by
+  have h0 : ∀ n, CloseInv t.function (blockHolds (holdsStep origin) (holdsClose t origin)) {}
+      (Array.replicate n {}) (Array.replicate n {}) :=
+    fun n => ⟨fun j _ _ => by simp only [Array.getElem?_replicate]; split <;> rfl,
+      fun i b _ => .inl (by simp only [Array.getElem?_replicate]; split <;> rfl)⟩
+  unfold holdsAtBlocks
+  obtain ⟨_, h⟩ := holdsTraversal_inv_visited _ _ _
+    (CloseInv t.function (blockHolds (holdsStep origin) (holdsClose t origin)))
+    (fun visited st fi index block hnew hblock h =>
+      closeInv_step hpred _ _ visited st fi index block hnew hblock h) _ {} _ _ (h0 _)
+  exact h.2 i b hb
+
 /-- A block with one predecessor starts with what its predecessor ends with; other blocks start
 empty. -/
 theorem holdsAtBlocks_spec (t : Trace) (origin : Array (List Nat)) (hpred : PredWF t.function) :
     HoldsInv t.function (holdsAtBlocks t origin).1 (holdsAtBlocks t origin).2 := by
   unfold holdsAtBlocks
-  refine holdsTraversal_inv _ _ (HoldsInv t.function) ?_ _ _ _ _ ?_
+  refine holdsTraversal_inv _ _ _ (HoldsInv t.function) ?_ _ _ _ _ ?_
   · intro st fi index block hblock hs
-    obtain ⟨hsz, hget⟩ := pushSingles_get t.function.blocks
-      (List.foldl (holdsStep origin) (st[index]?.getD ∅) block.instructions) block.successors st
+    obtain ⟨hsz, hget⟩ := pushSingles_get t.function.blocks _ block.successors st
     obtain ⟨hs1, hs2, hsA, hsB⟩ := hs
     simp only [Array.set!_eq_setIfInBounds]
     refine ⟨hsz.trans hs1, by rw [Array.size_setIfInBounds, hs2], ?_, ?_⟩

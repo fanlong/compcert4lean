@@ -207,6 +207,8 @@ def requiredEdges (cfg : Config.CompilerConfig) : XInstruction → IndexSet → 
   | .store c a _ _, A => (destroyed_by_store c a).map fun m => (machineIndex m, A)
   | .call _ _ _ res, A =>
       (X86.Conventions1.destroyed_at_call cfg).map fun m => (machineIndex m, setRemove res A)
+  | .tailcall _ tgt _, _ =>
+      (.AX :: integerRemaining).map fun m => (machineIndex m, setOfList (targetUses tgt))
   | .builtin e _ res, A =>
       (params_of_builtin_res res).map (fun r => (r, setRemove (params_of_builtin_res res) A)) ++
       (destroyed_by_builtin e).map fun m => (machineIndex m, setRemove (params_of_builtin_res res) A)
@@ -284,7 +286,7 @@ theorem instr_sound (cfg : Config.CompilerConfig) (f : XFunction) (i : XInstruct
       exact chain0 (chain (start hc) (destroyed_sound _ _ _)) (destroyed_sound _ _ _).1
   | tailcall sg tgt args =>
       simp only [instructionInterference, Id.run, requiredEdges, bind, pure]
-      exact chain0 (start hc) (destroyed_sound _ _ _).1
+      exact chain (start hc) (destroyed_sound _ _ _)
   | builtin e args res =>
       simp only [instructionInterference, Id.run, requiredEdges, bind, pure, forIn_id_yield]
       have h1 := chain (start hc) (foldLive_sound (fun d => d)

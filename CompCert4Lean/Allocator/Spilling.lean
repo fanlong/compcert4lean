@@ -194,12 +194,22 @@ def spillInstruction (spilled : IndexSet) (maxAge : Nat) (instruction : XInstruc
       let source ← reloadValue spilled source
       emitSpill (.store chunk address arguments source)
   | .call sign target arguments results =>
+      -- The target is reloaded afresh: equations are cleared before it, as they are after the
+      -- call. A reused reload temporary would be live across the argument parallel move and
+      -- conflict with every argument register; reuse through branch arms could then build an
+      -- unspillable clique beyond the register file (the `jumpArms` regression).
+      modify fun state => { state with equations := [] }
       let target ← match target with
         | .inl value => Sum.inl <$> reloadValue spilled value
         | .inr symbol => pure (Sum.inr symbol)
       emitSpill (.call sign target arguments results)
       modify fun state => { state with equations := [] }
   | .tailcall sign target arguments =>
+      -- The target is reloaded afresh: equations are cleared before it, as they are after the
+      -- call. A reused reload temporary would be live across the argument parallel move and
+      -- conflict with every argument register; reuse through branch arms could then build an
+      -- unspillable clique beyond the register file (the `jumpArms` regression).
+      modify fun state => { state with equations := [] }
       let target ← match target with
         | .inl value => Sum.inl <$> reloadValue spilled value
         | .inr symbol => pure (Sum.inr symbol)

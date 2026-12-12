@@ -1,13 +1,23 @@
 import CompCert4Lean.Prototype.Main
 import CompCert4Lean.Cfrontend.CsyntaxOk
-import CompCert4Lean.Cfrontend.SimplLocalsTy
+import CompCert4Lean.Cfrontend.CsyntaxTy
+import CompCert4Lean.Cfrontend.FrontendFresh
+import CompCert4Lean.Cfrontend.FrontendForms
+import CompCert4Lean.Cfrontend.FrontendHelpers
+import CompCert4Lean.Backend.SelectionReady
+import CompCert4Lean.Allocator.BuiltinShapesSimplExpr
 
 /-!
-Runs `CsyntaxOk.programOk` on CompCert C interchange files (`csyntax.json`).
-For each rejected function it prints the innermost subexpressions that are
-neither a well-typed rvalue nor a well-typed lvalue. On accepted files it runs
-SimplExpr and checks `SimplLocalsTy.functionPre` and fresh temporaries on its
-output, then SimplLocals and checks `ClightTy.programTy` on the result,
+Runs `CsyntaxOk.programOk` and `CsyntaxTy.programTy` on CompCert C
+interchange files (`csyntax.json`). For each rejected function it prints the
+innermost subexpressions that are neither a well-typed rvalue nor a well-typed
+lvalue. On accepted files it checks `FrontendFresh.FreshIdents`,
+`FrontendForms.SourceForm`, `FrontendForms.StackFits`,
+`FrontendHelpers.HelpersDeclared`, `FrontendHelpers.HelperUnique` and the builtin premise
+`BuiltinShapesSimplExpr.CsyntaxReadyProgram`, runs SimplExpr and checks
+`SimplLocalsTy.functionPre` and the freshness hypothesis
+`CsyntaxTy.TempsFreshE` on its output, then SimplLocals and checks `ClightTy.programTy` on the result,
+then Cshmgen and Cminorgen and checks `SelectionReady.CmFunReady` on every Cminor function,
 printing the statements it rejects. The exit code is the number of rejected
 files.
 -/
@@ -41,6 +51,12 @@ partial def bad (ce : Ctypes.composite_env) (e : Csyntax.expr) : Option String :
   match (kids e).findSome? (bad ce) with
   | some s => some s
   | none => if CsyntaxOk.rOk ce e || CsyntaxOk.lOk ce e then none else some (tag e)
+
+partial def tyBad (ce : Ctypes.composite_env) (vty : Common.AST.ident → Ctypes.type → Bool)
+    (v : Bool) (e : Csyntax.expr) : Option String :=
+  match (kids e).findSome? (tyBad ce vty true) with
+  | some s => some s
+  | none => if CsyntaxTy.rTy ce vty v e || CsyntaxTy.lTy ce vty e then none else some (tag e)
 
 partial def stmtExprs : Csyntax.statement → List Csyntax.expr
   | .Sdo e | .Sreturn (some e) => [e]
@@ -81,7 +97,9 @@ partial def clStmts (ce : Ctypes.composite_env) (te : Common.AST.ident → Commo
       (if ClightTy.stmtTy ce te tyret (.Sifthenelse e .Sskip .Sskip) then [] else
         ["if " ++ ((clBad ce te e).getD "cond")]) ++
         clStmts ce te tyret a ++ clStmts ce te tyret b
-  | .Sswitch e ls => (if ClightTy.exprTy ce te e then [] else ["switch"]) ++ cases ls
+  | .Sswitch e ls => (if ClightTy.exprTy ce te e then [] else ["switch"]) ++
+      (if ClightTy.lblKeys (ClightTy.modOf (ClightTy.swLong (Clight.typeof e))) ls then [] else
+        ["switch labels"]) ++ cases ls
   | .Slabel _ s => clStmts ce te tyret s
   | s => if ClightTy.stmtTy ce te tyret s then [] else
       [match s with
@@ -103,15 +121,50 @@ def main (args : List String) : IO UInt32 := do
     let ce := p.prog_comp_env
     if CsyntaxOk.programOk p then
       IO.println s!"accepted {path}"
+      unless CsyntaxTy.programTy p do
+        rejected := rejected + 1
+        IO.println "  CompCert C typing rejected"
+        for (i, d) in p.prog_defs do
+          match d with
+          | .Gfun (.Internal f) =>
+              unless CsyntaxTy.functionTy ce f do
+                let vty := CsyntaxTy.localTyC f
+                let found := (stmtExprs f.fn_body).filter (fun e => !CsyntaxTy.rTy ce vty true e)
+                IO.println s!"  function {Foundation.Numbers.Rocq.Coq.posToNat i}: \
+                  body {CsyntaxTy.sTy ce vty f.fn_return f.fn_body} \
+                  {(found.filterMap (tyBad ce vty true)).eraseDups.take 6}"
+          | _ => pure ()
       let configuration ← IO.ofExcept (decodeConfiguration value)
       let (_, fresh) ← IO.ofExcept (decodeSource value)
+      unless FrontendFresh.freshIdentsB fresh p do
+        rejected := rejected + 1
+        IO.println "  FreshIdents rejected"
+      unless FrontendForms.sourceFormB p do
+        rejected := rejected + 1
+        IO.println "  SourceForm rejected"
+      unless FrontendForms.stackFitsB p do
+        rejected := rejected + 1
+        IO.println "  StackFits rejected"
+      unless FrontendHelpers.helpersDeclaredB p do
+        rejected := rejected + 1
+        IO.println "  HelpersDeclared rejected"
+      unless FrontendHelpers.helperUniqueB p do
+        rejected := rejected + 1
+        IO.println "  HelperUnique rejected"
+      unless Allocator.BuiltinShapesSimplExpr.csyntaxReadyB p do
+        rejected := rejected + 1
+        IO.println "  CsyntaxReadyProgram rejected"
       match SimplExpr.transl_program fresh p with
-      | .Error _ => IO.println "  SimplExpr failed"
+      | .Error _ =>
+        rejected := rejected + 1
+        IO.println "  SimplExpr failed"
       | .OK p1 =>
         for (i, d) in p1.prog_defs do
           match d with
           | .Gfun (.Internal f) =>
-              let fresh := f.fn_temps.all fun t => !(f.fn_vars.map Prod.fst).contains t.1
+              let tn := f.fn_temps.map Prod.fst
+              let fresh := tn.Nodup && tn.all fun t =>
+                !((f.fn_params ++ f.fn_vars).map Prod.fst).contains t
               unless SimplLocalsTy.functionPre p1.prog_comp_env f && fresh do
                 rejected := rejected + 1
                 IO.println s!"  SimplLocals input check rejected function \
@@ -120,6 +173,27 @@ def main (args : List String) : IO UInt32 := do
         match SimplLocals.transf_program configuration p1 with
         | .Error _ => IO.println "  SimplLocals failed"
         | .OK p2 =>
+          match Cshmgen.transl_program p2 with
+          | .Error _ => IO.println "  Cshmgen failed"
+          | .OK p3 =>
+            match Cminorgen.transl_program p3 with
+            | .Error _ => IO.println "  Cminorgen failed"
+            | .OK p4 =>
+              for (i, d) in p4.prog_defs do
+                match d with
+                | .Gfun (.Internal f) =>
+                    unless Backend.SelectionReady.cmFunReadyB f do
+                      rejected := rejected + 1
+                      let V := fun x => decide (x ∈ f.fn_params ++ f.fn_vars)
+                      let lb := Backend.SelectionReady.cmLabels f.fn_body
+                      let rv := decide (f.fn_sig.sig_res ≠ .Xvoid)
+                      let vars := Backend.SelectionReady.cmReadyB V true 100000 f.fn_body
+                      let body := Backend.SelectionReady.cmReadyB V rv 0 f.fn_body
+                      let gotos := (Backend.SelectionReady.cmGotos f.fn_body).all (· ∈ lb)
+                      IO.println s!"  CmFunReady rejected function \
+                        {Foundation.Numbers.Rocq.Coq.posToNat i}: vars {vars}, body {body}, \
+                        labels {decide lb.Nodup}, gotos {gotos}"
+                | _ => pure ()
           unless ClightTy.programTy p2 do
             rejected := rejected + 1
             IO.println s!"  Clight typing rejected"

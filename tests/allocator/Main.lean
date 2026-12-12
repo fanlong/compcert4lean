@@ -911,6 +911,45 @@ def testParallelSaveType : Except String Unit := do
     require (Allocation.track_moves env moves equations).isSome
       "parallel move save slot cannot hold a single-precision value"
 
+/-- A float cycle between two stack slots: breaking it saves the float temporary into a `Tany64`
+slot, and the copy out of that slot into a `Tfloat` slot must go through a float register (an
+integer one would give an `Lsetstack` Asmgen rejects). -/
+def testParallelSaveCopyClass : Except String Unit := do
+  let sources := [loc.S .Local (number 0) .Tfloat, .S .Local (number 2) .Tfloat]
+  let destinations := [loc.S .Local (number 2) .Tfloat, .S .Local (number 0) .Tfloat]
+  let (code, _) ← resolveParallelMoves sources destinations .R11 .X15 4
+  checkParallel sources destinations
+  require (code.any fun
+      | .Lsetstack _ _ _ .Tany64 => true
+      | _ => false) "parallel move float cycle no longer exercises the save slot"
+  for instruction in code do
+    match instruction with
+    | .Lsetstack register _ _ type | .Lgetstack _ _ type register =>
+        require (type == .Tany64 || machineClass register == registerClass type)
+          "parallel move copies a stack value through a register of the wrong class"
+    | _ => pure ()
+  let moves := (Allocation.extract_moves_ext [] code).1
+  let env : RTLtyping.regenv := fun _ => .Tfloat
+  for (destination, index) in destinations.zip [1, 2] do
+    let equations := Allocation.add_equation
+      { ekind := .Full, ereg := positiveOf index, eloc := destination } Allocation.empty_eqs
+    require (Allocation.track_moves env moves equations).isSome
+      "parallel move float cycle cannot be tracked"
+
+def testParallelCycleAnyClass : Except String Unit := do
+  -- A float value in a `Tany64` colour slot swapped with a float register: the cycle break must
+  -- route through the float temporary, never `Lop Omove` between register classes.
+  let sources := [loc.S .Local (number 0) .Tany64, .R .X0]
+  let destinations := [loc.R .X0, .S .Local (number 0) .Tany64]
+  let (code, _) ← resolveParallelMoves sources destinations .R11 .X15 4
+  checkParallel sources destinations
+  for instruction in code do
+    match instruction with
+    | .Lop .Omove [source] destination =>
+        require (machineClass source == machineClass destination)
+          "parallel move cycle copies a float through the integer temporary"
+    | _ => pure ()
+
 /-- `count` live `Olowlong` pairs. A two-address preference coalesces each `Tlong` source with its
 `Tint` result, so under register pressure a type-mixed class lands on a stack slot (in an
 intermediate round), which `classTypes` widens to `Tany64`. -/
@@ -929,6 +968,18 @@ def testMixedSlots : Except String Unit := do
       let (target, _) ← validate s!"type-mixed coalescing {count}" (linear (sign []) [] (mixedBody count)) context
       if count == 24 then
         require (stackOperations target > 0) s!"type-mixed coalescing {count} did not spill"
+
+def testCycleTempAnyFanout : Except String Unit := do
+  -- A `Tany64` slot breaking a cycle with a `Tany64`-slot and a float-register destination: the
+  -- temporary takes the float register's class, whichever pending move is listed first.
+  let any0 := loc.S .Local (number 0) .Tany64
+  let any2 := loc.S .Local (number 2) .Tany64
+  require (cycleTemp any0 [(any0, any2), (any0, .R .X0)] .R11 .X15 == .X15)
+    "cycle temporary follows a Tany64 destination instead of the float one"
+  require (cycleTemp any0 [(any0, any2)] .R11 .X15 == .R11)
+    "cycle temporary between Tany64 slots is not the integer one"
+  require (cycleTemp (.R .X0) [(.R .X0, any2)] .R11 .X15 == .X15)
+    "cycle temporary of a float register is not the float one"
 
 /-- `count` volatile stores whose `BR` results (well-typed, never produced by the pipeline) are
 live across a call. Upstream marks these results unspillable; with all callee-saved registers
@@ -986,10 +1037,191 @@ def testBuiltinFits : Except String Unit := do
         require ((message.splitOn expected).length > 1)
           s!"builtin {name}: unexpected error: {message}"
 
+/-- Allocate and validate `source`, and require an empty unspillable core in every round's
+initial interference graph (`Degenerate`), with no spill pick of an unspillable node. -/
+def validateEmptyCore (name : String) (source : RTL.function) (context : AllocationContext)
+    (asmgen : Bool := true) : Except String Unit := do
+  let _ ← validate name source context (asmgen := asmgen)
+  let rounds ← (Demand.measure Prototype.cfg context source).mapError (name ++ ": demand: " ++ ·)
+  for round in rounds do
+    for stat in round.classes do
+      require (stat.initialCore == 0)
+        s!"{name}: unspillable core {stat.initialCore} in round {round.round}"
+      require stat.spillPicksSpillable
+        s!"{name}: spill pick of an unspillable node in round {round.round}"
+
+/-- Two reload temporaries (of 1, 2) live into `arms` jumptable arms; arm `i` reloads function
+pointer `10 + i` next to them and calls it with `args` arguments. With call targets reused from an
+equation, the targets conflict with every argument register and with each other's propagated
+temporaries, building an unspillable clique beyond the register file. -/
+def jumpArms (arms args : Nat) : RTL.function := Id.run do
+  let longConst := fun (value : Nat) => RTL.instruction.Iop (.Olongconst (Int64.repr (number value))) []
+  let mut code : List (Nat × RTL.instruction) :=
+    [(1, longConst 1 (positiveOf 1) (positiveOf 2)), (2, longConst 2 (positiveOf 2) (positiveOf 3)),
+     (3, .Iop (.Ointconst (Lib.Integers.Int.repr (number 0))) [] (positiveOf 3) (positiveOf 4)),
+     (4, longConst 0 (positiveOf 20) (positiveOf 5))]
+  for index in [0:arms] do
+    code := (5 + index, .Iload .Mint64 (.Aindexed (number (8 * index))) [positiveOf 1]
+      (positiveOf (10 + index)) (positiveOf (6 + index))) :: code
+  let callH := 5 + arms
+  code := (callH, .Icall (sign [] .Xvoid) (.inr (positiveOf 77)) [] (positiveOf 99)
+    (positiveOf (callH + 1))) :: code
+  code := (callH + 1, .Istore .Mint64 (.Aindexed2 (number 0)) [positiveOf 1, positiveOf 2]
+    (positiveOf 1) (positiveOf (callH + 2))) :: code
+  let argumentTypes := (List.range args).map fun _ => xtype.Xlong
+  let arguments := (List.range args).map fun _ => positiveOf 20
+  code := (callH + 2, .Ijumptable (positiveOf 3)
+    ((List.range arms).map fun index => positiveOf (100 + 10 * index))) :: code
+  for index in [0:arms] do
+    let node := 100 + 10 * index
+    code := (node, .Istore .Mint64 (.Aindexed2 (number 0)) [positiveOf (10 + index), positiveOf 1]
+      (positiveOf 2) (positiveOf (node + 1))) :: code
+    code := (node + 1, .Icall (sign argumentTypes .Xvoid) (.inl (positiveOf (10 + index))) arguments
+      (positiveOf 98) (positiveOf 1000)) :: code
+  code := (1000, .Ireturn (some (positiveOf 20))) :: code
+  return { fn_sig := sign [] .Xlong, fn_params := [], fn_stacksize := number 0,
+           fn_entrypoint := positiveOf 1,
+           fn_code := code.foldl (fun code (node, instruction) =>
+             PTree.set (positiveOf node) instruction code) (PTree.empty RTL.instruction) }
+
+/-- A tiny assembler for the branch-tree regressions: statements get consecutive nodes, and
+`raw` statements resolve labels. -/
+inductive TreeStatement where
+  | plain (instruction : RTL.node → RTL.instruction)
+  | raw (instruction : (Nat → Nat) → RTL.instruction)
+  | label (name : Nat)
+
+def assembleTree (program : List TreeStatement) : RTL.function := Id.run do
+  let mut next := 1
+  let mut labels : List (Nat × Nat) := []
+  let mut nodes : List (Nat × TreeStatement) := []
+  for statement in program do
+    match statement with
+    | .label name => labels := (name, next) :: labels
+    | statement => nodes := (next, statement) :: nodes; next := next + 1
+  let resolve := fun name => ((labels.find? (·.1 == name)).map (·.2)).getD 1
+  let code := nodes.foldl (fun code (node, statement) => match statement with
+    | .plain instruction => PTree.set (positiveOf node) (instruction (positiveOf (node + 1))) code
+    | .raw instruction => PTree.set (positiveOf node) (instruction resolve) code
+    | .label _ => code) (PTree.empty RTL.instruction)
+  return { fn_sig := sign [] .Xlong, fn_params := [], fn_stacksize := number 0,
+           fn_entrypoint := positiveOf 1, fn_code := code }
+
+/-- Values 1..9 are loaded and then spilled by a call; 20 is zero, 40 an int selector. -/
+def treePrologue : List TreeStatement :=
+  [.plain (.Iop (.Olongconst (Int64.repr (number 0))) [] (positiveOf 20))] ++
+  (List.range 9).map (fun index => .plain (.Iload .Mint64 (.Aindexed (number (8 * index)))
+    [positiveOf 20] (positiveOf (index + 1)))) ++
+  [.plain (.Iop (.Ointconst (Lib.Integers.Int.repr (number 0))) [] (positiveOf 40)),
+   .plain (.Icall (sign [] .Xvoid) (.inr (positiveOf 77)) [] (positiveOf 99))]
+
+def treeStore (base index source : Nat) : TreeStatement :=
+  .plain (.Istore .Mint64 (.Aindexed2 (number 0)) [positiveOf base, positiveOf index]
+    (positiveOf source))
+
+def treeCall (target args : Nat) (tail : Bool) : List TreeStatement :=
+  let types := (List.range args).map fun _ => xtype.Xlong
+  let arguments := (List.range args).map fun _ => positiveOf 20
+  if tail then [.raw fun _ => .Itailcall (sign types .Xlong) (.inl (positiveOf target)) arguments]
+  else [.plain (.Icall (sign types .Xvoid) (.inl (positiveOf target)) arguments (positiveOf 98)),
+        .raw fun resolve => .Inop (positiveOf (resolve 9999))]
+
+/-- A depth-3 tree of conditions on the reloads of 1 and 2; each leaf stores next to a reload of
+its call target and calls (or tail-calls) it with 6 arguments. -/
+def condTree (tail : Bool) : RTL.function := Id.run do
+  let mut program := treePrologue
+  let leaves := 8
+  let child := fun (k : Nat) => if k < leaves then 1000 + k else 2000 + (k - leaves)
+  for k in [1:leaves] do
+    program := program ++ [.label (1000 + k), .raw fun resolve =>
+      .Icond (.Ccompl .Clt) [positiveOf 1, positiveOf 2] (positiveOf (resolve (child (2 * k))))
+        (positiveOf (resolve (child (2 * k + 1))))]
+  for leaf in [0:leaves] do
+    let target := 3 + leaf % 7
+    program := program ++ [.label (2000 + leaf), treeStore target 1 2] ++ treeCall target 6 tail
+  program := program ++ [.label 9999, .raw fun _ => .Ireturn (some (positiveOf 20))]
+  return assembleTree program
+
+/-- Jumptable arms on the selector 40, each a store next to a reloaded call target, then a call
+with 6 arguments. -/
+def jumpTree (arms : Nat) : RTL.function := Id.run do
+  let mut program := treePrologue ++ [treeStore 1 2 1, .raw fun resolve =>
+    .Ijumptable (positiveOf 40) ((List.range arms).map fun arm => positiveOf (resolve (3000 + arm)))]
+  for arm in [0:arms] do
+    let target := 3 + arm % 7
+    program := program ++ [.label (3000 + arm), treeStore target 1 2] ++ treeCall target 6 false
+  program := program ++ [.label 9999, .raw fun _ => .Ireturn (some (positiveOf 20))]
+  return assembleTree program
+
+/-- Call and tailcall targets are reloaded with no equations in scope. Before that, with 6
+registers reserved, reusing targets through branch arms built a non-empty unspillable core in
+the initial interference graph (`Degenerate` failed), and these functions only allocated because
+colouring happened to succeed. Every round must now have an empty unspillable core. -/
+def testFreshCallTargets : Except String Unit := do
+  let reserved : AllocationContext := { reserved := integerRemaining }
+  let cases : List (String × RTL.function) :=
+    [("jumpArms 6", jumpArms 6 6), ("jumpArms 8", jumpArms 8 6), ("jumpArms 12", jumpArms 12 6),
+     ("cond tree, call", condTree false), ("cond tree, tailcall", condTree true),
+     ("jumptable 8 arms", jumpTree 8), ("jumptable 12 arms", jumpTree 12)]
+  for (name, source) in cases do
+    validateEmptyCore s!"{name}, 6 reserved" source reserved
+
+/-- `count` long values (registers 10..) and a pointer 1 live across a call; then a store through
+the pointer (a reload of 1), a builtin taking all the values, and another store reusing the
+reload of 1, so its equation crosses the builtin. `extra` values (50..) are defined before the
+call and stored afterwards. -/
+def builtinCross (count extra : Nat) : RTL.function := Id.run do
+  let longConst := fun (value : Nat) => RTL.instruction.Iop (.Olongconst (Int64.repr (number value))) []
+  let mut code : List (Nat × RTL.instruction) :=
+    [(1, longConst 4096 (positiveOf 1) (positiveOf (if extra > 0 then 300 else 2)))]
+  for index in [0:extra] do
+    code := (300 + index, longConst (index + 100) (positiveOf (50 + index))
+      (positiveOf (if index + 1 == extra then 2 else 301 + index))) :: code
+  code := (2, longConst 0 (positiveOf 2) (positiveOf 3)) :: code
+  for index in [0:count] do
+    code := (3 + index, longConst (index + 7) (positiveOf (10 + index)) (positiveOf (4 + index))) :: code
+  code := (3 + count, .Icall (sign [] .Xvoid) (.inr (positiveOf 77)) [] (positiveOf 99)
+    (positiveOf 200)) :: code
+  code := (200, .Istore .Mint64 (.Aindexed (number 0)) [positiveOf 1] (positiveOf 2)
+    (positiveOf 201)) :: code
+  let builtin : external_function :=
+    .EF_builtin (text "__builtin_cross") (sign ((List.range count).map fun _ => .Xlong) .Xvoid)
+  code := (201, .Ibuiltin builtin ((List.range count).map fun index => .BA (positiveOf (10 + index)))
+    .BR_none (positiveOf 202)) :: code
+  code := (202, .Istore .Mint64 (.Aindexed (number 8)) [positiveOf 1] (positiveOf 2)
+    (positiveOf (if extra > 0 then 400 else 203))) :: code
+  for index in [0:extra] do
+    code := (400 + index, .Istore .Mint64 (.Aindexed (number (16 + 8 * index))) [positiveOf 2]
+      (positiveOf (50 + index)) (positiveOf (if index + 1 == extra then 203 else 401 + index))) :: code
+  code := (203, .Ireturn (some (positiveOf 2))) :: code
+  return { fn_sig := sign [] .Xlong, fn_params := [], fn_stacksize := number 0,
+           fn_entrypoint := positiveOf 1,
+           fn_code := code.foldl (fun code (node, instruction) =>
+             PTree.set (positiveOf node) instruction code) (PTree.empty RTL.instruction) }
+
+/-- A reload equation may cross a builtin whose spilled arguments fill the register file: the
+reloads for the builtin's arguments are pushed as fresh equations, and `trimEquations 3` at the
+next instruction keeps only the 3 newest, so the crossing temporary is not live alongside a
+full set of argument reloads. -/
+def testBuiltinCross : Except String Unit := do
+  let reserved : AllocationContext := { reserved := integerRemaining }
+  for extra in [0, 4, 8, 16] do
+    for count in [8, 9] do
+      validateEmptyCore s!"builtin cross {count} arguments, {extra} extra, 6 reserved"
+        (builtinCross count extra) reserved (asmgen := false)
+    for count in [14, 15] do
+      validateEmptyCore s!"builtin cross {count} arguments, {extra} extra"
+        (builtinCross count extra) {} (asmgen := false)
+
 def tests : Except String (List (String × AllocationStats)) := do
+  testBuiltinCross
+  testFreshCallTargets
   testBuiltinFits
   testVstoreResults
   testParallelSaveType
+  testParallelSaveCopyClass
+  testParallelCycleAnyClass
+  testCycleTempAnyFanout
   testMixedSlots
   testAnnotationResults
   testAsmgenReadyRejects

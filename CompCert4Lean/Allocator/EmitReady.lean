@@ -1,6 +1,7 @@
 import CompCert4Lean.Allocator.LTLReady
 import CompCert4Lean.Allocator.SlotBuild
-import CompCert4Lean.Allocator.RegallocComplete
+import CompCert4Lean.Allocator.RoundObligations
+import CompCert4Lean.Allocator.SpillShape
 
 /-!
 # The colouring facts hold for every spill round
@@ -11,8 +12,7 @@ dead-code elimination and spill insertion keep (`SlotShape.dce_slot`,
 `SlotShape.insertSpills_slot`). So `allocate_errors_colour` drops the premise from
 `LTLReady.allocate_errors_ready`: on well-typed input, `allocate` fails only with one of the
 select phase's colouring failures. For the same reason `emissionObligation` discharges
-`RegallocComplete.EmissionObligation`, and `obligations_of` builds `RegallocComplete.Obligations`
-from its colouring and budget fields alone.
+`RegallocComplete.EmissionObligation`.
 -/
 
 namespace CompCert4Lean.Allocator.EmitReady
@@ -98,19 +98,5 @@ theorem emissionObligation (cfg : Config.CompilerConfig) (context : AllocationCo
     hshape hready
   rw [herr] at hout
   simp [Outcome] at hout
-
-/-- `RegallocComplete.Obligations` from its colouring, budget and entry live-roots fields: the
-emission field is `emissionObligation`. -/
-theorem obligations_of (cfg : Config.CompilerConfig) (context : AllocationContext)
-    (f : RTL.function)
-    (color : ∀ env original dead, RTLtyping.type_function cfg f = .OK env →
-      RegallocComplete.IsOriginal cfg f env original dead →
-      RegallocComplete.ColorabilityObligation cfg context original)
-    (budget : ∀ env, RTLtyping.type_function cfg f = .OK env →
-      BudgetObligations.BudgetObligation cfg context f env)
-    (entryLiveRoots : EntryPremises.EntryLiveRootsFacts cfg context f) :
-    RegallocComplete.Obligations cfg context f :=
-  ⟨color, fun env original dead htype horig =>
-    emissionObligation cfg context f env original dead htype horig, budget, entryLiveRoots⟩
 
 end CompCert4Lean.Allocator.EmitReady
