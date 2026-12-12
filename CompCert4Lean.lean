@@ -33,6 +33,11 @@ import CompCert4Lean.Allocator.ColoringInvariants
 import CompCert4Lean.Allocator.ProvenanceProof
 import CompCert4Lean.Allocator.SpillProvenance
 import CompCert4Lean.Allocator.SpillLoop
+import CompCert4Lean.Allocator.Errors
+import CompCert4Lean.Allocator.WellFormed
+import CompCert4Lean.Allocator.SpillingWF
+import CompCert4Lean.Allocator.XTLWF
+import CompCert4Lean.Allocator.XTLBuildWF
 import CompCert4Lean.Prototype.AllocationReport
 import CompCert4Lean.Backend.Allocproof
 import CompCert4Lean.Backend.Asmgenproof0

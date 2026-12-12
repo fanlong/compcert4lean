@@ -1,0 +1,523 @@
+import CompCert4Lean.Allocator.XTLWF
+
+/-!
+# `buildXTL` succeeds and produces well-formed XTL
+
+The block builders (`makeBlock`, `parallel`, `fixed`, ...) only mention existing
+variables. On a well-typed function in the 64-bit System V profile, none of their
+arity, split-long or live-range checks can fail.
+-/
+
+namespace CompCert4Lean.Allocator
+
+open Common.AST Backend Backend.Locations Lib.Maps
+
+/-- Cached fixed-location indices name existing variables, and every machine register has
+its own variable. -/
+def BuildOK (state : BuildState) : Prop :=
+  (∀ locations, state.fixedLocations = some locations →
+    ∀ pair ∈ locations.toList, pair.2 < state.variables.size) ∧
+  X86.Machregs.all_mregs.length ≤ state.variables.size
+
+/-- `large` extends the variable table `small`. -/
+def Extends (small large : Array Variable) : Prop :=
+  small.size ≤ large.size ∧ ∀ x < small.size, large[x]? = small[x]?
+
+theorem Extends.refl (vars : Array Variable) : Extends vars vars := ⟨Nat.le_refl _, fun _ _ => rfl⟩
+
+theorem Extends.trans {a b c : Array Variable} (h1 : Extends a b) (h2 : Extends b c) : Extends a c :=
+  ⟨Nat.le_trans h1.1 h2.1, fun x hx => (h2.2 x (Nat.lt_of_lt_of_le hx h1.1)).trans (h1.2 x hx)⟩
+
+theorem Extends.push (vars : Array Variable) (info : Variable) : Extends vars (vars.push info) :=
+  ⟨by simp, fun x hx => by simp [Array.getElem?_push, Nat.ne_of_lt hx]⟩
+
+/-- `BuildOK`, with a variable table extending `prefix`. -/
+def BuildAt (pre : Array Variable) (state : BuildState) : Prop :=
+  BuildOK state ∧ Extends pre state.variables
+
+theorem BuildAt.mono {small large : Array Variable} {state : BuildState} (h : BuildAt large state)
+    (he : Extends small large) : BuildAt small state := ⟨h.1, he.trans h.2⟩
+
+theorem BuildAt.self {pre : Array Variable} {state : BuildState} (h : BuildAt pre state) :
+    BuildAt state.variables state := ⟨h.1, Extends.refl _⟩
+
+/-- `x` names a variable of `vars` that is not fixed to a stack slot. -/
+def GoodIn (vars : Array Variable) (x : Nat) : Prop :=
+  x < vars.size ∧ Provenance.NotStack (vars[x]?.getD { type := .Tint })
+
+theorem GoodIn.mono {a b : Array Variable} {x : Nat} (h : GoodIn a x) (he : Extends a b) : GoodIn b x :=
+  ⟨Nat.lt_of_lt_of_le h.1 he.1, by rw [he.2 x h.1]; exact h.2⟩
+
+/-- The spill-readiness conditions of one instruction, relative to the variable table `vars`. -/
+def Ready (vars : Array Variable) (instruction : XInstruction) : Prop :=
+  (∀ x ∈ Provenance.registerTemps instruction, GoodIn vars x) ∧
+    ∀ op args result, instruction = .op op args result → twoAddress op = true → GoodIn vars result
+
+theorem Ready.mono {a b : Array Variable} {i : XInstruction} (h : Ready a i) (he : Extends a b) :
+    Ready b i := ⟨fun x hx => (h.1 x hx).mono he, fun op args r hr ht => (h.2 op args r hr ht).mono he⟩
+
+theorem BuildOK.push {state : BuildState} (h : BuildOK state) (info : Variable)
+    (locations : Option (Array (loc × Nat)))
+    (hlocations : ∀ all, locations = some all → ∀ pair ∈ all.toList, pair.2 ≤ state.variables.size) :
+    BuildOK { variables := state.variables.push info, fixedLocations := locations } := by
+  refine ⟨fun all hall pair hpair => ?_, by simp; have := h.2; omega⟩
+  have := hlocations all hall pair hpair
+  simp; omega
+
+theorem fresh_spec (pre : Array Variable) (type : typ) :
+    SOutcome [] (BuildAt pre) (fun index state => BuildAt pre state ∧ GoodIn state.variables index)
+      (fresh type) := by
+  intro state hstate
+  simp only [fresh, StateT.run, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+    set, StateT.set, Except.bind, Except.pure, StateT.pure]
+  refine ⟨⟨BuildOK.push hstate.1 _ _ fun all hall pair hpair => ?_,
+    hstate.2.trans (Extends.push _ _)⟩, by simp, ?_⟩
+  · exact Nat.le_of_lt (hstate.1.1 all hall pair hpair)
+  · simp only [Array.getElem?_push, ↓reduceIte, Option.getD_some]
+    intro _ _ _ h; cases h
+
+theorem scanFixed_bound (variables : Array Variable) :
+    ∀ pair ∈ (Id.run do
+        let mut locations := #[]
+        for index in [:variables.size] do
+          if let some previous := (variables[index]?.getD { type := .Tint }).fixed then
+            locations := locations.push (previous, index)
+        return locations : Array (loc × Nat)).toList, pair.2 < variables.size := by
+  simp only [Std.Legacy.Range.forIn_eq_forIn_range', Id.run, bind_pure]
+  refine forIn_id_invariant (fun (locations : Array (loc × Nat)) =>
+      ∀ pair ∈ locations.toList, pair.2 < variables.size) _ _ _ (fun pair h => by simp at h) ?_
+  intro index hindex locations hlocations
+  have hlt : index < variables.size := by
+    simp only [List.mem_range', Std.Legacy.Range.size] at hindex; omega
+  split
+  · intro pair hpair
+    simp only [Id.run, pure, ForInStep.value, Array.toList_push, List.mem_append, List.mem_singleton] at hpair
+    rcases hpair with hpair | rfl
+    · exact hlocations pair hpair
+    · exact hlt
+  · exact hlocations
+
+theorem fixed_spec (pre : Array Variable) (location : loc) :
+    SOutcome [] (BuildAt pre) (fun index state => BuildAt pre state ∧ index < state.variables.size)
+      (fixed location) := by
+  unfold fixed
+  refine SOutcome.get_bind fun s hs => ?_
+  have key : ∀ L : Array (loc × Nat), (∀ pair ∈ L.toList, pair.2 < s.variables.size) →
+      SOutcome [] (fun s' => s' = s ∧ BuildAt pre s')
+        (fun index state => BuildAt pre state ∧ index < state.variables.size)
+        (do
+          for (previous, index) in L do
+            if locEqual previous location then
+              if s.fixedLocations.isNone then
+                set { s with fixedLocations := some L }
+              return index
+          let index := s.variables.size
+          set { s with
+            variables := s.variables.push { type := Loc.type location, fixed := some location }
+            fixedLocations := some (L.push (location, index)) }
+          return index : BuildM Nat) := by
+    intro L hL
+    have hLs : BuildAt pre { s with fixedLocations := some L } :=
+      ⟨⟨fun all hall pair hpair => by cases hall; exact hL pair hpair, hs.1.2⟩, hs.2⟩
+    refine SOutcome.bind (R := fun (r : Option Nat × PUnit) s' => BuildAt pre s' ∧
+        s'.variables = s.variables ∧ ∀ i, r.1 = some i → i < s.variables.size) ?_ fun r => ?_
+    · refine SOutcome.mono (SOutcome.forIn_array (fun (r : Option Nat × PUnit) s' => BuildAt pre s' ∧
+          s'.variables = s.variables ∧ ∀ i, r.1 = some i → i < s.variables.size) _ L (none, ()) ?_)
+        (fun s' h => ⟨h.2, h.1 ▸ rfl, by simp⟩) (fun _ h => h) (fun _ _ h => h)
+      intro value hvalue r
+      obtain ⟨previous, index⟩ := value
+      have hindex : index < s.variables.size := hL _ hvalue
+      dsimp only
+      refine SOutcome.ite (fun _ => ?_) (fun _ => SOutcome.pure fun s' h => ⟨h.1, h.2.1, by simp⟩)
+      refine SOutcome.ite (fun _ => ?_) (fun _ => SOutcome.pure fun s' h => ⟨h.1, h.2.1, by simp [hindex]⟩)
+      exact SOutcome.bind (SOutcome.set (Q := fun _ s' => s' = _) fun _ _ => rfl) fun _ =>
+        SOutcome.pure fun s' h => by subst h; exact ⟨hLs, rfl, by simp [hindex]⟩
+    · obtain ⟨result, _⟩ := r
+      cases result with
+      | some index => exact SOutcome.pure fun s' h => ⟨h.1, h.2.1 ▸ h.2.2 index rfl⟩
+      | none =>
+          refine SOutcome.bind (SOutcome.set (Q := fun _ s' => s' = _) fun _ _ => rfl) fun _ => SOutcome.pure fun s' h => ?_
+          subst h
+          refine ⟨⟨BuildOK.push hs.1 _ _ fun all hall pair hpair => ?_, ?_⟩, by simp⟩
+          · cases hall
+            simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hpair
+            rcases hpair with hpair | rfl
+            · exact Nat.le_of_lt (hL pair hpair)
+            · exact Nat.le_refl _
+          · exact hs.2.trans (Extends.push _ _)
+  refine key _ ?_
+  split
+  · exact hs.1.1 _ ‹_›
+  · exact scanFixed_bound _
+
+/-- Instructions that mention only variables of `vars`, contain no spill code, and are
+spill-ready. -/
+def CodeWF (vars : Array Variable) (code : List XInstruction) : Prop :=
+  ∀ instruction ∈ code, InstrWF vars.size instruction ∧ isSpillCode instruction = false ∧
+    Ready vars instruction
+
+theorem CodeWF.mono {a b : Array Variable} {code : List XInstruction} (h : CodeWF a code)
+    (he : Extends a b) : CodeWF b code := fun i hi =>
+  ⟨(h i hi).1.mono he.1, (h i hi).2.1, (h i hi).2.2.mono he⟩
+
+theorem CodeWF.append {vars : Array Variable} {left right : List XInstruction} (hl : CodeWF vars left)
+    (hr : CodeWF vars right) : CodeWF vars (left ++ right) := by
+  intro i hi
+  rcases List.mem_append.mp hi with hi | hi
+  · exact hl i hi
+  · exact hr i hi
+
+theorem CodeWF.nil (vars : Array Variable) : CodeWF vars [] := by simp [CodeWF]
+
+theorem CodeWF.singleton {vars : Array Variable} {instruction : XInstruction}
+    (h : InstrWF vars.size instruction) (hno : isSpillCode instruction = false)
+    (hready : Ready vars instruction) : CodeWF vars [instruction] := by
+  simp [CodeWF, h, hno, hready]
+
+/-- An instruction with no register temporaries that is not an operation is ready. -/
+theorem Ready.plain {vars : Array Variable} {instruction : XInstruction}
+    (htemps : Provenance.registerTemps instruction = [])
+    (hop : ∀ op args result, instruction ≠ .op op args result) : Ready vars instruction :=
+  ⟨by simp [htemps], fun op args result h => absurd h (hop op args result)⟩
+
+theorem moveList_spec (sources destinations : List Nat) (vars : Array Variable)
+    (hlen : sources.length = destinations.length) (hsources : ∀ v ∈ sources, v < vars.size)
+    (hdestinations : ∀ v ∈ destinations, v < vars.size) :
+    Outcome [] (CodeWF vars) (moveList sources destinations) := by
+  unfold moveList
+  simp only [hlen, beq_self_eq_true, ↓reduceIte]
+  show CodeWF vars _
+  intro i hi
+  obtain ⟨⟨source, destination⟩, hpair, hi⟩ := List.mem_filterMap.mp hi
+  have hs := hsources _ (List.of_mem_zip hpair).1
+  have hd := hdestinations _ (List.of_mem_zip hpair).2
+  split at hi
+  · cases hi
+  · cases hi
+    exact ⟨⟨by simp [instrVars, hs, hd], trivial⟩, rfl,
+      Ready.plain rfl fun _ _ _ h => XInstruction.noConfusion h⟩
+
+theorem parallel_spec (sources destinations : List Nat) (pre : Array Variable)
+    (hlen : sources.length = destinations.length) (hsources : ∀ v ∈ sources, v < pre.size)
+    (hdestinations : ∀ v ∈ destinations, v < pre.size) :
+    SOutcome [] (BuildAt pre) (fun code state => BuildAt pre state ∧ CodeWF state.variables code)
+      (parallel sources destinations) := by
+  unfold parallel
+  simp only [hlen, beq_self_eq_true, ↓reduceIte]
+  split
+  · exact SOutcome.pure fun s hs => ⟨hs, CodeWF.nil _⟩
+  · exact SOutcome.liftM (moveList_spec _ _ pre hlen hsources hdestinations)
+      fun s hs code hcode => ⟨hs, hcode.mono hs.2⟩
+  · refine SOutcome.of_forall fun s hs => ?_
+    refine SOutcome.bind (SOutcome.mono (fresh_spec s.variables .Tint) (fun _ h => h ▸ hs.self)
+      (fun _ h => h) fun _ _ h => h) fun integerTemp => ?_
+    refine SOutcome.of_forall fun s1 hs1 => ?_
+    refine SOutcome.bind (SOutcome.mono (fresh_spec s1.variables .Tfloat)
+      (fun _ h => h ▸ hs1.1.self) (fun _ h => h) fun _ _ h => h) fun floatTemp => ?_
+    refine SOutcome.pure fun s2 hs2 => ?_
+    have e1 := hs.2; have e2 := hs1.1.2; have e3 := hs2.1.2
+    have g1 := hs1.2.mono e3; have g2 := hs2.2
+    refine ⟨⟨hs2.1.1, e1.trans (e2.trans e3)⟩, CodeWF.singleton ⟨fun v hv => ?_, hlen⟩ rfl
+      ⟨fun x hx => ?_, fun _ _ _ h => XInstruction.noConfusion h⟩⟩
+    · have := e1.1; have := e2.1; have := e3.1; have := g1.1; have := g2.1
+      simp only [instrVars, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hv
+      rcases hv with (hv | hv) | rfl | rfl
+      · have := hsources v hv; omega
+      · have := hdestinations v hv; omega
+      · omega
+      · omega
+    · simp only [Provenance.registerTemps, List.mem_cons, List.not_mem_nil, or_false] at hx
+      rcases hx with rfl | rfl
+      · exact g1
+      · exact g2
+
+/-- Every location pair is a single location (true of the x86-64 conventions). -/
+def AllOne (locations : List (rpair loc)) : Prop := ∀ pair ∈ locations, ∃ location, pair = .One location
+
+theorem fixedPairs_spec :
+    ∀ (locations : List (rpair loc)) (pre : Array Variable), AllOne locations →
+      SOutcome [] (BuildAt pre) (fun results state => BuildAt pre state ∧
+        results.length = locations.length ∧ ∀ r ∈ results, r < state.variables.size)
+        (fixedPairs locations)
+  | [], pre, _ => SOutcome.pure fun s hs => ⟨hs, rfl, by simp⟩
+  | pair :: rest, pre, hone => by
+      obtain ⟨location, rfl⟩ := hone pair (by simp)
+      unfold fixedPairs
+      rw [List.mapM_cons]
+      refine SOutcome.of_forall fun s hs => ?_
+      refine SOutcome.bind (SOutcome.mono (fixed_spec s.variables location)
+        (fun _ h => h ▸ hs.self) (fun _ h => h) fun _ _ h => h) fun r => ?_
+      refine SOutcome.of_forall fun s1 hs1 => ?_
+      refine SOutcome.bind (SOutcome.mono (fixedPairs_spec rest s1.variables
+        fun other hother => hone other (by simp [hother]))
+        (fun _ h => h ▸ hs1.1.self) (fun _ h => h) fun _ _ h => h) fun rs => ?_
+      refine SOutcome.pure fun s2 hs2 => ?_
+      have e1 := hs.2; have e2 := hs1.1.2; have e3 := hs2.1.2; have h4 := hs1.2
+      refine ⟨⟨hs2.1.1, e1.trans (e2.trans e3)⟩, by simp [hs2.2.1], fun v hv => ?_⟩
+      rcases List.mem_cons.mp hv with rfl | hv
+      · have := e3.1; omega
+      · exact hs2.2.2 v hv
+
+theorem allOne_elf64 : ∀ (types : List typ) ir fr ofs,
+    AllOne (X86.Conventions1.loc_arguments_elf64 types ir fr ofs) ∧
+      (X86.Conventions1.loc_arguments_elf64 types ir fr ofs).length = types.length
+  | [], _, _, _ => ⟨by simp [AllOne, X86.Conventions1.loc_arguments_elf64], rfl⟩
+  | type :: types, ir, fr, ofs => by
+      simp only [X86.Conventions1.loc_arguments_elf64]
+      cases type <;> simp only <;> split <;>
+        exact ⟨fun pair hpair => by
+          rcases List.mem_cons.mp hpair with rfl | hpair
+          · exact ⟨_, rfl⟩
+          · exact (allOne_elf64 types _ _ _).1 pair hpair,
+          by simp [(allOne_elf64 types _ _ _).2]⟩
+
+theorem allOne_win64 : ∀ (types : List typ) r ofs,
+    AllOne (X86.Conventions1.loc_arguments_win64 types r ofs) ∧
+      (X86.Conventions1.loc_arguments_win64 types r ofs).length = types.length
+  | [], _, _ => ⟨by simp [AllOne, X86.Conventions1.loc_arguments_win64], rfl⟩
+  | type :: types, r, ofs => by
+      simp only [X86.Conventions1.loc_arguments_win64]
+      cases type <;> simp only <;> split <;>
+        exact ⟨fun pair hpair => by
+          rcases List.mem_cons.mp hpair with rfl | hpair
+          · exact ⟨_, rfl⟩
+          · exact (allOne_win64 types _ _).1 pair hpair,
+          by simp [(allOne_win64 types _ _).2]⟩
+
+theorem loc_arguments_allOne (configuration : Config.CompilerConfig) (sign : signature) :
+    AllOne (X86.Conventions1.loc_arguments configuration sign) ∧
+      (X86.Conventions1.loc_arguments configuration sign).length = (proj_sig_args sign).length := by
+  unfold X86.Conventions1.loc_arguments
+  simp only [X86_64.Archi.ptr64, ↓reduceIte]
+  split
+  · exact allOne_win64 _ _ _
+  · exact allOne_elf64 _ _ _ _
+
+theorem loc_parameters_allOne (configuration : Config.CompilerConfig) (sign : signature) :
+    AllOne (Conventions.loc_parameters configuration sign) ∧
+      (Conventions.loc_parameters configuration sign).length = (proj_sig_args sign).length := by
+  obtain ⟨h1, h2⟩ := loc_arguments_allOne configuration sign
+  refine ⟨fun pair hpair => ?_, by simp [Conventions.loc_parameters, ← h2]⟩
+  simp only [Conventions.loc_parameters, List.mem_map] at hpair
+  obtain ⟨original, horiginal, rfl⟩ := hpair
+  obtain ⟨location, rfl⟩ := h1 original horiginal
+  exact ⟨_, rfl⟩
+
+theorem RangeOK.good {ranges : RangeState} (h : RangeOK ranges) {x : Nat} (hx : x < ranges.variables.size) :
+    GoodIn ranges.variables x := by
+  refine ⟨hx, ?_⟩
+  rw [Array.getElem?_eq_getElem hx]
+  exact h.notStack _ (Array.getElem_mem_toList hx)
+
+theorem RangeOK.root_good {ranges : RangeState} (h : RangeOK ranges) {map : IndexMap}
+    (hmap : MapBound ranges.variables.size map) (key : Nat) :
+    GoodIn ranges.variables (rangeRoot ranges.parents ((map[key]?).getD 0)) := by
+  apply h.good
+  apply rangeRoot_lt h
+  cases hk : map[key]? with
+  | none => have := h.machine; simp [X86.Machregs.all_mregs] at this ⊢; omega
+  | some value => exact hmap key value hk
+
+theorem machineIndex_lt (register : X86.Machregs.mreg) :
+    machineIndex register < X86.Machregs.all_mregs.length := by
+  cases register <;> decide
+
+theorem RangeOK.machine_good {ranges : RangeState} (h : RangeOK ranges) (register : X86.Machregs.mreg) :
+    GoodIn ranges.variables (machineIndex register) :=
+  h.good (Nat.lt_of_lt_of_le (machineIndex_lt register) h.machine)
+
+theorem constrainRegisters_spec : ∀ (values : List Nat) (constraints : List (Option X86.Machregs.mreg)),
+    (constrainRegisters values constraints).length = values.length ∧
+      ∀ v ∈ constrainRegisters values constraints, v ∈ values ∨ ∃ m, v = machineIndex m
+  | [], _ => ⟨by simp [constrainRegisters], by simp [constrainRegisters]⟩
+  | value :: rest, [] => ⟨by simp [constrainRegisters], fun v hv => Or.inl (by simpa [constrainRegisters] using hv)⟩
+  | value :: rest, constraint :: tail => by
+      obtain ⟨h1, h2⟩ := constrainRegisters_spec rest tail
+      refine ⟨by simp [constrainRegisters, h1], fun v hv => ?_⟩
+      simp only [constrainRegisters, List.mem_cons] at hv
+      rcases hv with rfl | hv
+      · cases constraint with
+        | none => exact Or.inl (by simp)
+        | some m => exact Or.inr ⟨m, rfl⟩
+      · rcases h2 v hv with h | h
+        · exact Or.inl (List.mem_cons_of_mem _ h)
+        · exact Or.inr h
+
+/-- `v` is one of `values` or a machine register's variable. -/
+def FromOrMachine (values : List Nat) (v : Nat) : Prop := v ∈ values ∨ ∃ m, v = machineIndex m
+
+theorem FromOrMachine.append_left {a b : List Nat} {v : Nat} (h : FromOrMachine a v) :
+    FromOrMachine (a ++ b) v := h.imp (fun h => List.mem_append_left _ h) id
+
+theorem FromOrMachine.append_right {a b : List Nat} {v : Nat} (h : FromOrMachine b v) :
+    FromOrMachine (a ++ b) v := h.imp (fun h => List.mem_append_right _ h) id
+
+theorem constrainBuiltinArg_spec : ∀ (argument : builtin_arg Nat) (constraints : List (Option X86.Machregs.mreg)),
+    (params_of_builtin_arg (constrainBuiltinArg argument constraints).1).length =
+        (params_of_builtin_arg argument).length ∧
+      ∀ v ∈ params_of_builtin_arg (constrainBuiltinArg argument constraints).1,
+        FromOrMachine (params_of_builtin_arg argument) v
+  | .BA value, [] => ⟨by simp [constrainBuiltinArg], fun v hv => Or.inl (by simpa [constrainBuiltinArg] using hv)⟩
+  | .BA value, constraint :: rest => by
+      refine ⟨by simp [constrainBuiltinArg, params_of_builtin_arg], fun v hv => ?_⟩
+      simp only [constrainBuiltinArg, params_of_builtin_arg, List.mem_singleton] at hv
+      subst hv
+      cases constraint with
+      | none => exact Or.inl (by simp [params_of_builtin_arg])
+      | some m => exact Or.inr ⟨m, rfl⟩
+  | .BA_splitlong high low, constraints => by
+      obtain ⟨h1, h2⟩ := constrainBuiltinArg_spec high constraints
+      obtain ⟨l1, l2⟩ := constrainBuiltinArg_spec low (constrainBuiltinArg high constraints).2
+      refine ⟨by simp [constrainBuiltinArg, params_of_builtin_arg, h1, l1], fun v hv => ?_⟩
+      simp only [constrainBuiltinArg, params_of_builtin_arg, List.mem_append] at hv
+      rcases hv with hv | hv
+      · exact (h2 v hv).append_left
+      · exact (l2 v hv).append_right
+  | .BA_addptr left right, constraints => by
+      obtain ⟨h1, h2⟩ := constrainBuiltinArg_spec left constraints
+      obtain ⟨l1, l2⟩ := constrainBuiltinArg_spec right (constrainBuiltinArg left constraints).2
+      refine ⟨by simp [constrainBuiltinArg, params_of_builtin_arg, h1, l1], fun v hv => ?_⟩
+      simp only [constrainBuiltinArg, params_of_builtin_arg, List.mem_append] at hv
+      rcases hv with hv | hv
+      · exact (h2 v hv).append_left
+      · exact (l2 v hv).append_right
+  | .BA_int _, _ | .BA_long _, _ | .BA_float _, _ | .BA_single _, _ | .BA_loadstack _ _, _
+  | .BA_addrstack _, _ | .BA_loadglobal _ _ _, _ | .BA_addrglobal _ _, _ =>
+      ⟨by simp [constrainBuiltinArg], fun v hv => by simp [constrainBuiltinArg, params_of_builtin_arg] at hv⟩
+
+theorem constrainBuiltinArgs_spec : ∀ (arguments : List (builtin_arg Nat))
+    (constraints : List (Option X86.Machregs.mreg)),
+    (params_of_builtin_args (constrainBuiltinArgs arguments constraints).1).length =
+        (params_of_builtin_args arguments).length ∧
+      ∀ v ∈ params_of_builtin_args (constrainBuiltinArgs arguments constraints).1,
+        FromOrMachine (params_of_builtin_args arguments) v
+  | [], _ => ⟨by simp [constrainBuiltinArgs], fun v hv => by simp [constrainBuiltinArgs, params_of_builtin_args] at hv⟩
+  | argument :: rest, constraints => by
+      obtain ⟨h1, h2⟩ := constrainBuiltinArg_spec argument constraints
+      obtain ⟨r1, r2⟩ := constrainBuiltinArgs_spec rest (constrainBuiltinArg argument constraints).2
+      simp only [constrainBuiltinArgs, params_of_builtin_args_cons, List.length_append, List.mem_append]
+      refine ⟨by rw [h1, r1], fun v hv => ?_⟩
+      rcases hv with hv | hv
+      · exact (h2 v hv).append_left
+      · exact (r2 v hv).append_right
+
+theorem constrainBuiltinResult_spec : ∀ (result : builtin_res Nat) (constraints : List (Option X86.Machregs.mreg)),
+    (params_of_builtin_res (constrainBuiltinResult result constraints).1).length =
+        (params_of_builtin_res result).length ∧
+      ∀ v ∈ params_of_builtin_res (constrainBuiltinResult result constraints).1,
+        FromOrMachine (params_of_builtin_res result) v
+  | .BR value, [] => ⟨by simp [constrainBuiltinResult], fun v hv => Or.inl (by simpa [constrainBuiltinResult] using hv)⟩
+  | .BR value, constraint :: rest => by
+      refine ⟨by simp [constrainBuiltinResult, params_of_builtin_res], fun v hv => ?_⟩
+      simp only [constrainBuiltinResult, params_of_builtin_res, List.mem_singleton] at hv
+      subst hv
+      cases constraint with
+      | none => exact Or.inl (by simp [params_of_builtin_res])
+      | some m => exact Or.inr ⟨m, rfl⟩
+  | .BR_splitlong high low, constraints => by
+      obtain ⟨h1, h2⟩ := constrainBuiltinResult_spec high constraints
+      obtain ⟨l1, l2⟩ := constrainBuiltinResult_spec low (constrainBuiltinResult high constraints).2
+      refine ⟨by simp [constrainBuiltinResult, params_of_builtin_res, h1, l1], fun v hv => ?_⟩
+      simp only [constrainBuiltinResult, params_of_builtin_res, List.mem_append] at hv
+      rcases hv with hv | hv
+      · exact (h2 v hv).append_left
+      · exact (l2 v hv).append_right
+  | .BR_none, _ => ⟨by simp [constrainBuiltinResult], fun v hv => by simp [constrainBuiltinResult, params_of_builtin_res] at hv⟩
+
+theorem pure_code {pre : Array Variable} {code : List XInstruction} (h : CodeWF pre code) :
+    SOutcome [] (BuildAt pre) (fun code state => BuildAt pre state ∧ CodeWF state.variables code)
+      (pure code) := SOutcome.pure fun s hs => ⟨hs, h.mono hs.2⟩
+
+theorem pure_single {pre : Array Variable} {instruction : XInstruction} (hwf : InstrWF pre.size instruction)
+    (hno : isSpillCode instruction = false) (hready : Ready pre instruction) :
+    SOutcome [] (BuildAt pre) (fun code state => BuildAt pre state ∧ CodeWF state.variables code)
+      (pure [instruction]) := pure_code (CodeWF.singleton hwf hno hready)
+
+theorem lift_moves {pre : Array Variable} (sources destinations : List Nat)
+    (hlen : sources.length = destinations.length) (hsources : ∀ v ∈ sources, v < pre.size)
+    (hdestinations : ∀ v ∈ destinations, v < pre.size) :
+    SOutcome [] (BuildAt pre) (fun code state => BuildAt pre state ∧ CodeWF state.variables code)
+      (liftM (moveList sources destinations)) :=
+  SOutcome.liftT (moveList_spec _ _ pre hlen hsources hdestinations) fun _ hs _ hcode =>
+    ⟨hs, hcode.mono hs.2⟩
+
+/-- Sequencing a builder before a code builder. -/
+theorem code_bind {pre : Array Variable} {α : Type} {x : BuildM α} {Q : α → BuildState → Prop}
+    {f : α → BuildM (List XInstruction)}
+    (hx : ∀ pre', Extends pre pre' → SOutcome [] (BuildAt pre') (fun a s => BuildAt pre' s ∧ Q a s) x)
+    (hf : ∀ a s1, BuildAt pre s1 → Q a s1 → SOutcome [] (fun s => s = s1)
+      (fun code state => BuildAt s1.variables state ∧ CodeWF state.variables code) (f a)) :
+    SOutcome [] (BuildAt pre) (fun code state => BuildAt pre state ∧ CodeWF state.variables code)
+      (x >>= f) := by
+  refine SOutcome.of_forall fun s hs => ?_
+  refine SOutcome.bind (SOutcome.mono (hx s.variables hs.2) (fun _ h => h ▸ hs.self) (fun _ h => h)
+    fun _ _ h => h) fun a => ?_
+  refine SOutcome.of_forall fun s1 hs1 => ?_
+  exact SOutcome.mono (hf a s1 (hs1.1.mono hs.2) hs1.2) (fun _ h => h) (fun _ h => h)
+    fun _ _ h => ⟨h.1.mono (hs.2.trans hs1.1.2), h.2⟩
+
+/-- A builder run from a fixed state. -/
+theorem SOutcome.at {pre : Array Variable} {α : Type} {x : BuildM α} {Q : α → BuildState → Prop}
+    {s1 : BuildState} (hs1 : BuildAt pre s1) (hx : SOutcome [] (BuildAt s1.variables) Q x) :
+    SOutcome [] (fun s => s = s1) Q x :=
+  SOutcome.mono hx (fun _ h => h ▸ hs1.self) (fun _ h => h) fun _ _ h => h
+
+theorem params_of_map_builtin_arg {A B : Type} (f : A → B) :
+    ∀ argument : builtin_arg A,
+      params_of_builtin_arg (map_builtin_arg f argument) = (params_of_builtin_arg argument).map f
+  | .BA _ | .BA_int _ | .BA_long _ | .BA_float _ | .BA_single _ | .BA_loadstack _ _
+  | .BA_addrstack _ | .BA_loadglobal _ _ _ | .BA_addrglobal _ _ => rfl
+  | .BA_splitlong high low => by
+      simp [map_builtin_arg, params_of_builtin_arg, params_of_map_builtin_arg f high,
+        params_of_map_builtin_arg f low]
+  | .BA_addptr left right => by
+      simp [map_builtin_arg, params_of_builtin_arg, params_of_map_builtin_arg f left,
+        params_of_map_builtin_arg f right]
+
+theorem params_of_map_builtin_args {A B : Type} (f : A → B) :
+    ∀ arguments : List (builtin_arg A),
+      params_of_builtin_args (arguments.map (map_builtin_arg f)) =
+        (params_of_builtin_args arguments).map f
+  | [] => rfl
+  | argument :: rest => by
+      simp [params_of_builtin_args_cons, params_of_map_builtin_arg, params_of_map_builtin_args f rest]
+
+theorem params_of_map_builtin_res {A B : Type} (f : A → B) :
+    ∀ result : builtin_res A,
+      params_of_builtin_res (map_builtin_res f result) = (params_of_builtin_res result).map f
+  | .BR _ | .BR_none => rfl
+  | .BR_splitlong high low => by
+      simp [map_builtin_res, params_of_builtin_res, params_of_map_builtin_res f high,
+        params_of_map_builtin_res f low]
+
+theorem resultLocation_eq (sign : signature) :
+    ∃ register, resultLocation sign = pure (machineIndex register) := by
+  unfold resultLocation
+  simp only [X86.Conventions1.loc_result, X86_64.Archi.ptr64, ↓reduceIte,
+    X86.Conventions1.loc_result_64]
+  cases proj_sig_res sign <;> exact ⟨_, rfl⟩
+
+/-- Appending code produced by two well-formed builders. -/
+theorem code_append {pre : Array Variable} {x y : BuildM (List XInstruction)}
+    (hx : ∀ pre', Extends pre pre' →
+      SOutcome [] (BuildAt pre') (fun code s => BuildAt pre' s ∧ CodeWF s.variables code) x)
+    (hy : ∀ pre', Extends pre pre' →
+      SOutcome [] (BuildAt pre') (fun code s => BuildAt pre' s ∧ CodeWF s.variables code) y)
+    (g : List XInstruction → List XInstruction → List XInstruction)
+    (hg : ∀ vars a b, Extends pre vars → CodeWF vars a → CodeWF vars b → CodeWF vars (g a b)) :
+    SOutcome [] (BuildAt pre) (fun code state => BuildAt pre state ∧ CodeWF state.variables code)
+      (do let a ← x; let b ← y; pure (g a b)) := by
+  refine SOutcome.of_forall fun s hs => ?_
+  refine SOutcome.bind (SOutcome.mono (hx s.variables hs.2) (fun _ h => h ▸ hs.self) (fun _ h => h)
+    fun _ _ h => h) fun a => ?_
+  refine SOutcome.of_forall fun s1 hs1 => ?_
+  refine SOutcome.bind (SOutcome.mono (hy s1.variables (hs.2.trans hs1.1.2))
+    (fun _ h => h ▸ hs1.1.self) (fun _ h => h) fun _ _ h => h) fun b => ?_
+  refine SOutcome.pure fun s2 hs2 => ⟨hs2.1.mono (hs.2.trans hs1.1.2),
+    hg _ _ _ (hs.2.trans (hs1.1.2.trans hs2.1.2)) (hs1.2.mono hs2.1.2) hs2.2⟩
+
+theorem twoAddress_arguments (op : X86.Op.operation) (h : twoAddress op = true) :
+    (X86.Op.type_of_operation op).1 ≠ [] := by
+  cases op <;> simp_all [twoAddress, X86.Op.type_of_operation]
+
+end CompCert4Lean.Allocator
