@@ -31,6 +31,16 @@ def checkFn (cfg : Config.CompilerConfig) (ctx : AllocationContext) (f : RTL.fun
       let X := t.function
       let ety := fun (k : Nat) => env (PArith.BinPos.Pos.of_nat k)
       let mut out := []
+      for z in [:X.variables.size] do
+        if let some (.S sl o ty) := t.coloring.locations[z]? then
+          let shared := (List.range X.variables.size).any fun j =>
+            (variableInfo X j).fixed == some (.S sl o ty)
+          if shared then
+            let own := (variableInfo X z).type
+            let tag := if (variableInfo X z).fixed == some (.S sl o ty) then "self" else "coalesced"
+            out := out ++ [s!"SFTCOUNT {tag}"]
+            unless subtype own ty do
+              out := out ++ [s!"SLOTFIXED z={z} {tag} own={repr own} ty={repr ty}"]
       for i in [:X.blocks.size] do
         if i == X.entry then continue
         let b := X.blocks[i]!
@@ -81,7 +91,11 @@ def corpusFile (path : String) : IO (Nat × Nat × List String) := do
     for (_, d) in rtl.prog_defs do
       if let .Gfun (.Internal fn) := d then
         fns := fns + 1
-        let fails := checkFn cfg ctx fn
+        let all := checkFn cfg ctx fn
+        let fails := all.filter fun m => !m.startsWith "SFTCOUNT"
+        let co := (all.filter (· == "SFTCOUNT coalesced")).length
+        let se := (all.filter (· == "SFTCOUNT self")).length
+        if co + se > 0 then msgs := msgs ++ [s!"SFT self={se} coalesced={co}"]
         if !fails.isEmpty then
           bad := bad + 1
           msgs := msgs ++ [s!"{path}: {fails.take 3}"]
