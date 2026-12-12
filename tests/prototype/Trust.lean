@@ -145,6 +145,7 @@ import CompCert4Lean.Allocator.XTLEdgeProof
 import CompCert4Lean.Allocator.TempsDeadProof
 import CompCert4Lean.Allocator.DstsNodupProof
 import CompCert4Lean.Allocator.MoveBlockProof
+import CompCert4Lean.Allocator.OperandChainsProof
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -575,17 +576,19 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.XTLEdge.xtl_edge
 #print axioms CompCert4Lean.Allocator.DstsNodup.dstsNodupFacts
 #print axioms CompCert4Lean.Allocator.MoveBlock.move_ok
+#print axioms CompCert4Lean.Allocator.OperandChainsProof.block_chains
+#print axioms CompCert4Lean.Allocator.OperandChainsProof.writtenOperands
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
 #print axioms CompCert4Lean.Allocator.SplitStable.splitRanges_stable
+#print axioms CompCert4Lean.Allocator.ColourSlots.findColoring_aligned
+#print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs
 #print axioms CompCert4Lean.Allocator.EntryLiveRoots.live_roots
 #print axioms CompCert4Lean.Allocator.EntryLiveRoots.entryLiveRootsFacts
-#print axioms CompCert4Lean.Allocator.ColourSlots.findColoring_aligned
 #print axioms CompCert4Lean.Allocator.AsmgenSpill.insertSpills_cx
 #print axioms CompCert4Lean.Allocator.AsmgenRounds.allocate_final_cx
 #print axioms CompCert4Lean.Allocator.AsmgenFinalCF.findColoring_cf
 #print axioms CompCert4Lean.Allocator.AsmgenFinal.allocate_final
 #print axioms CompCert4Lean.Allocator.AsmgenFinal.regalloc_asmgenReady
-#print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs
 #print axioms CompCert4Lean.Allocator.TempsDead.buildXTL_fresh
 #print axioms CompCert4Lean.Allocator.TempsDead.insertSpills_tq
 #print axioms CompCert4Lean.Allocator.TempsDead.tempsDeadFacts

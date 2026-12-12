@@ -114,6 +114,7 @@ import CompCert4Lean.Allocator.TempsDeadProof
 import CompCert4Lean.Allocator.DstsNodupProof
 import CompCert4Lean.Allocator.MoveBlockProof
 import CompCert4Lean.Allocator.OperandChains
+import CompCert4Lean.Allocator.OperandChainsProof
 import CompCert4Lean.Allocator.RoundObligations
 import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.SpillShape
@@ -121,8 +122,6 @@ import CompCert4Lean.Allocator.LTLReady
 import CompCert4Lean.Allocator.ClassRespect
 import CompCert4Lean.Allocator.EmitEdges
 import CompCert4Lean.Allocator.EmitReady
-import CompCert4Lean.Allocator.AsmgenSpill
-import CompCert4Lean.Allocator.EntryLiveRoots
 import CompCert4Lean.Prototype.AllocationReport
 import CompCert4Lean.Backend.Allocproof
 import CompCert4Lean.Backend.Asmgenproof0
