@@ -24,6 +24,7 @@ import CompCert4Lean.Backend.RTLSupportedOpsPasses
 import CompCert4Lean.Backend.AllocationComplete
 import CompCert4Lean.Backend.AllocationMonotone
 import CompCert4Lean.Allocator.BudgetAnnotation
+import CompCert4Lean.Allocator.ShapeMatching
 import CompCert4Lean.Allocator.ColorabilityProof
 import CompCert4Lean.Backend.RTLgenSupportedOps
 import CompCert4Lean.Backend.RTLSupportedOpsPreserve
@@ -156,6 +157,12 @@ import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.holdsAtBlocks_spec
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.annotation_edge
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.trace_annotation_edge
+#print axioms CompCert4Lean.Allocator.ShapeMatching.pair_instr_block_of_shaped
+#print axioms CompCert4Lean.Allocator.ShapeMatching.tshaped_of_pieces
+#print axioms CompCert4Lean.Allocator.ShapeMatching.emitInstruction_faithful
+#print axioms CompCert4Lean.Allocator.ShapeMatching.emitLTL_spec
+#print axioms CompCert4Lean.Allocator.ShapeMatching.pair_codes_total
+#print axioms CompCert4Lean.Allocator.ShapeMatching.pair_entrypoints_total
 #print axioms CompCert4Lean.Allocator.AsmgenReady.transl_op_ok
 #print axioms CompCert4Lean.Allocator.AsmgenReady.transf_function_ok
 #print axioms CompCert4Lean.Allocator.AsmgenReady.stacking_ok
