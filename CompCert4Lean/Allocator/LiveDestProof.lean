@@ -863,4 +863,73 @@ theorem il_move (sp : IndexSet) (D g : XFunction) (N age a d : Nat) (ha : a < N)
         obtain ⟨hm, -, htd⟩ := mem_kill.1 he
         exact ⟨e, hm, hv, rfl, by simp [SpillLiveness.LKill, htd]⟩
 
+/-- The general operation or load: reload the arguments, save the result. -/
+theorem il_gen (sp : IndexSet) (D g : XFunction) (N : Nat) (mk : List Nat → Nat → XInstruction)
+    (hmk : ∀ (f : XFunction) as r L, liveBefore f (mk as r) L =
+      if L.contains r then addUses as (L.erase r) else L)
+    (hk : ∀ as r x, SpillLiveness.LKill (mk as r) x ↔ x = r)
+    (hol : ∀ as r, OpLoad (mk as r) ∧ KeyFinish.coreDest (mk as r) = some r)
+    (args : List Nat) (r : Nat) (hargs : ∀ a ∈ args, a < N) (hr : r < N) :
+    Run (do
+        let args' ← args.mapM (reloadValue sp)
+        let p ← saveValue sp r
+        emitSpill (mk args' p.1)
+        p.2.forM emitSpill) (fun s _ s' => ILc sp D g N (mk args r) s s') := by
+  refine (Run.bind (rl_mapM sp g N args) fun args' => Run.bind (sv sp r) fun p =>
+    Run.bind (run_emitSpill _) fun _ => run_forM_emit p.2).mono
+    fun s _ s' ⟨args', s1, h1, p, s2, h2, _, s3, h3, h4⟩ => ?_
+  subst h3 h4
+  intro hI hN
+  obtain ⟨hI1, hs1, R, hc1, hf1, he1, ho1, hu1⟩ := h1 hI hargs hN
+  rcases h2 with ⟨hsp, rfl, rfl⟩ | ⟨hsp, rfl, hc2, hsz2, he2⟩
+  · refine ⟨fun e he => hI1 e (mem_kill.1 he).1, hs1, R ++ [mk args' r], by simp [hc1], ?_,
+      fun L A hA hG w hw => ?_⟩
+    · intro pre z post hc hz
+      obtain ⟨rfl, rfl⟩ := opShape_mid (P := R) (T := []) (fresh_noOp hf1) (by simp) (by simpa using hc) hz
+      exact ⟨r, r, (hol args r).2, (hol args r).1, (hol args' r).2, .inl ⟨hsp, rfl, rfl⟩⟩
+    rw [hmk] at hw
+    rw [lb_append]
+    rcases mem_lb_def hw with ⟨hrA, hw⟩ | ⟨hw, hne⟩
+    · have hrL := good_killed (hG r hrA)
+      exact hu1 _ (fun a' ha' => by rw [lb_one, hmk]; exact lb_def_uses hrL ha') w hw
+    · refine rl_back hI hf1 he1 (by have := hA w hw; omega) ?_
+      refine good_keep [mk args' r] (by simp [hk, hne]) (fun e he hv ht => ?_) (hG w hw)
+      obtain ⟨hm, -, htd⟩ := mem_kill.1 he
+      exact ⟨e, hm, hv, rfl, by simp [hk, htd]⟩
+  · refine ⟨fun e he => ?_, by simp; omega, R ++ [mk args' s1.variables.size,
+      .spill s1.variables.size r], by simp [hc1, hc2], ?_, fun L A hA hG w hw => ?_⟩
+    · simp only [he2, List.mem_cons] at he
+      rcases he with rfl | he
+      · exact ⟨by simp; omega, hsp⟩
+      · exact ⟨by simp; have := (hI1 e (mem_kill.1 he).1).1; omega, (hI1 e (mem_kill.1 he).1).2⟩
+    · intro pre z post hc hz
+      obtain ⟨rfl, rfl⟩ := opShape_mid (P := R) (T := [.spill s1.variables.size r]) (fresh_noOp hf1)
+        (by simp [OpLoad]) (by simpa using hc) hz
+      exact ⟨r, _, (hol args r).2, (hol args r).1, (hol args' _).2, .inr rfl⟩
+    have hL2 : ∀ a' ∈ args', a' ∈ LB g [mk args' s1.variables.size, .spill s1.variables.size r] L :=
+      fun a' ha' => by
+        show a' ∈ liveBefore g _ (LB g [.spill s1.variables.size r] L)
+        rw [hmk]; exact lb_def_uses (lb_spill g) ha'
+    rw [hmk] at hw
+    rw [lb_append]
+    rcases mem_lb_def hw with ⟨-, hw⟩ | ⟨hw, hne⟩
+    · exact hu1 _ hL2 w hw
+    · have hwN := hA w hw
+      refine rl_back hI hf1 he1 (by omega) ?_
+      refine good_keep _ (fun y hy => ?_) (fun e he hv ht => ?_) (hG w hw)
+      · simp only [List.mem_cons, List.mem_nil_iff, or_false] at hy
+        rcases hy with rfl | rfl
+        · rw [hk]; omega
+        · simp [SpillLiveness.LKill, hne]
+      · simp only [he2, List.mem_cons] at he
+        rcases he with rfl | he
+        · exact absurd hv.symm hne
+        · obtain ⟨hm, -, htd⟩ := mem_kill.1 he
+          have := (hI1 e hm).1
+          refine ⟨e, hm, hv, rfl, fun y hy => ?_⟩
+          simp only [List.mem_cons, List.mem_nil_iff, or_false] at hy
+          rcases hy with rfl | rfl
+          · rw [hk]; omega
+          · simp [SpillLiveness.LKill, htd]
+
 end CompCert4Lean.Allocator.LiveDestProof
