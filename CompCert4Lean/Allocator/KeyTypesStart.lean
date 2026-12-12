@@ -358,6 +358,7 @@ block of the final round (`KeyFinish.Terminal` for every block). -/
 def TerminalAll (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) : Prop :=
   ∀ t, allocateTrace cfg context f = .ok t →
     ∀ (i : Nat) (b : XBlock), t.function.blocks[i]? = some b → i ≠ t.function.entry →
+    ∀ ins, PTree.get b.source f.fn_code = some ins →
     ∀ pre x post, b.instructions = pre ++ x :: post →
       ((∃ xs', x = .ret xs') ∨ ∃ sg tgt args, x = .tailcall sg tgt args) →
       ∀ z, z ∉ liveAt t i b.instructions (pre.length + 1)
@@ -381,7 +382,7 @@ theorem keysFit (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.fu
   have P : SlotTypePremises env t origin ins i b.instructions := {
     loc := fun _ _ z _ sl o ty hz => KeyTypesFacts.trace_slotType ht z sl o ty hz
     start := fun z _ k hk => start_typed t (trace_originTyped ht ho htype) (hE t origin ht ho) i z k hk
-    live := KeyTypesFacts.slot_live ht hb (hT t ht i b hb hi)
+    live := KeyTypesFacts.slot_live ht hb (hT t ht i b hb hi ins hget)
     flow := hF t ht i b hb hi ins hget
     res := fun p hp d r hs hd _ => by
       rw [KeyTypesFacts.keyDest_not_slot ht hb (List.getElem_mem hp) hd] at hs; cases hs }
