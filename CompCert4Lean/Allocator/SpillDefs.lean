@@ -17,6 +17,11 @@ namespace CompCert4Lean.Allocator.SpillDefs
 open CompCert4Lean.Allocator SpillExpansion BudgetAnnotation
 open Common.AST
 
+/-- A parallel move's scratch temporaries. -/
+def scratchOf : XInstruction → List Nat
+  | .parmove _ _ it ft => [it, ft]
+  | _ => []
+
 section
 variable (V0 W : Nat) (C : List XInstruction)
 
@@ -28,17 +33,18 @@ structure WB (P : List Nat) (s : SpillState) : Prop where
   eqs : ∀ e ∈ s.equations, V0 ≤ e.temporary → e.temporary < s.variables.size
   defs : ∀ x ∈ defsL (segOf C s), V0 ≤ x → W ≤ x ∧ x < s.variables.size
   pend : ∀ x ∈ P, V0 ≤ x → W ≤ x ∧ x < s.variables.size
+  scr : ∀ ins ∈ segOf C s, ∀ x ∈ scratchOf ins, x < V0
 
 variable {V0 W C}
 
 theorem WB.mono {P P' : List Nat} {s : SpillState} (h : WB V0 W C P s) (hP : ∀ x ∈ P', x ∈ P) :
     WB V0 W C P' s :=
-  ⟨h.code, h.size, h.eqs, h.defs, fun x hx => h.pend x (hP x hx)⟩
+  ⟨h.code, h.size, h.eqs, h.defs, fun x hx => h.pend x (hP x hx), h.scr⟩
 
 theorem WB.emit {P : List Nat} {s : SpillState} (h : WB V0 W C P s) (ins : XInstruction)
-    (hd : ∀ x ∈ xtlDefs ins, V0 ≤ x → x ∈ P ∨ x < V0) :
+    (hd : ∀ x ∈ xtlDefs ins, V0 ≤ x → x ∈ P ∨ x < V0) (hs : ∀ x ∈ scratchOf ins, x < V0) :
     WB V0 W C P { s with code := s.code.push ins } := by
-  refine ⟨?_, h.size, h.eqs, fun x hx hV => ?_, h.pend⟩
+  refine ⟨?_, h.size, h.eqs, fun x hx hV => ?_, h.pend, fun i hi x hx => ?_⟩
   · obtain ⟨t, ht⟩ := h.code; exact ⟨t ++ [ins], by simp [← ht]⟩
   · rw [segOf_push h.code] at hx
     simp only [defsL, List.flatMap_append, List.mem_append, List.flatMap_cons, List.flatMap_nil,
@@ -48,32 +54,36 @@ theorem WB.emit {P : List Nat} {s : SpillState} (h : WB V0 W C P s) (ins : XInst
     · rcases hd x hx hV with hp | hp
       · exact h.pend x hp hV
       · omega
+  · rw [segOf_push h.code] at hi
+    rcases List.mem_append.1 hi with hi | hi
+    · exact h.scr i hi x hx
+    · simp only [List.mem_singleton] at hi; subst hi; exact hs x hx
 
 theorem WB.kill {P : List Nat} {s : SpillState} (h : WB V0 W C P s) (v : Nat) :
     WB V0 W C P { s with equations := killEquation v s.equations } :=
-  ⟨h.code, h.size, fun e he => h.eqs e (List.mem_filter.1 he).1, h.defs, h.pend⟩
+  ⟨h.code, h.size, fun e he => h.eqs e (List.mem_filter.1 he).1, h.defs, h.pend, h.scr⟩
 
 theorem WB.clear {P : List Nat} {s : SpillState} (h : WB V0 W C P s) :
     WB V0 W C P { s with equations := [] } :=
-  ⟨h.code, h.size, by simp, h.defs, h.pend⟩
+  ⟨h.code, h.size, by simp, h.defs, h.pend, h.scr⟩
 
 theorem WB.trim {P : List Nat} {s : SpillState} (h : WB V0 W C P s) (n m : Nat) :
     WB V0 W C P { s with equations := trimEquations n m s.equations } := by
-  refine ⟨h.code, h.size, fun e he hV => ?_, h.defs, h.pend⟩
+  refine ⟨h.code, h.size, fun e he hV => ?_, h.defs, h.pend, h.scr⟩
   obtain ⟨o, ho, -, ht⟩ := trimEquations_sublist n m _ e he
   rw [ht] at hV ⊢; exact h.eqs o ho hV
 
 theorem WB.remember {P : List Nat} {s : SpillState} (h : WB V0 W C P s) (v t : Nat)
     (ht : V0 ≤ t → t < s.variables.size) :
     WB V0 W C P { s with equations := { value := v, temporary := t } :: s.equations } := by
-  refine ⟨h.code, h.size, fun e he => ?_, h.defs, h.pend⟩
+  refine ⟨h.code, h.size, fun e he => ?_, h.defs, h.pend, h.scr⟩
   rcases List.mem_cons.1 he with rfl | he
   · exact ht
   · exact h.eqs e he
 
 theorem WB.reused {P : List Nat} {s : SpillState} (h : WB V0 W C P s) :
     WB V0 W C P { s with reloadsReused := s.reloadsReused + 1 } :=
-  ⟨h.code, h.size, h.eqs, h.defs, h.pend⟩
+  ⟨h.code, h.size, h.eqs, h.defs, h.pend, h.scr⟩
 
 theorem WB.temp_lt {P : List Nat} {s : SpillState} (h : WB V0 W C P s) {x : Nat} (hx : x ∈ P)
     (hV : V0 ≤ x) : x < s.variables.size := (h.pend x hx hV).2
@@ -81,9 +91,10 @@ theorem WB.temp_lt {P : List Nat} {s : SpillState} (h : WB V0 W C P s) {x : Nat}
 /-! ### Hoare steps -/
 
 theorem emit_wb (P : List Nat) (ins : XInstruction)
-    (hd : ∀ x ∈ xtlDefs ins, V0 ≤ x → x ∈ P ∨ x < V0) :
+    (hd : ∀ x ∈ xtlDefs ins, V0 ≤ x → x ∈ P ∨ x < V0)
+    (hs : ∀ x ∈ scratchOf ins, x < V0 := by simp [scratchOf]) :
     Provenance.Hoare (WB V0 W C P) (emitSpill ins) (fun _ => WB V0 W C P) :=
-  Provenance.Hoare.modify _ fun _ h => h.emit ins hd
+  Provenance.Hoare.modify _ fun _ h => h.emit ins hd hs
 
 theorem kill_wb (P : List Nat) (v : Nat) :
     Provenance.Hoare (WB V0 W C P) (killValue v) (fun _ => WB V0 W C P) :=
@@ -98,12 +109,13 @@ theorem forM_kill_wb (P : List Nat) :
 
 theorem forM_emit_wb (P : List Nat) :
     ∀ code : List XInstruction, (∀ ins ∈ code, ∀ x ∈ xtlDefs ins, V0 ≤ x → x ∈ P ∨ x < V0) →
+      (∀ ins ∈ code, ∀ x ∈ scratchOf ins, x < V0) →
       Provenance.Hoare (WB V0 W C P) (code.forM emitSpill) (fun _ => WB V0 W C P)
-  | [], _ => Provenance.Hoare.pure _ fun _ h => h
-  | ins :: rest, hc => by
+  | [], _, _ => Provenance.Hoare.pure _ fun _ h => h
+  | ins :: rest, hc, hs => by
       simp only [List.forM]
-      exact Provenance.Hoare.bind (emit_wb P ins (hc ins (by simp))) fun _ =>
-        forM_emit_wb P rest fun i hi => hc i (by simp [hi])
+      exact Provenance.Hoare.bind (emit_wb P ins (hc ins (by simp)) (hs ins (by simp))) fun _ =>
+        forM_emit_wb P rest (fun i hi => hc i (by simp [hi])) (fun i hi => hs i (by simp [hi]))
 
 theorem clear_wb (P : List Nat) :
     Provenance.Hoare (WB V0 W C P) (modify fun state => { state with equations := [] } : SpillM Unit)
@@ -116,7 +128,7 @@ theorem spillTemporary_wb (P : List Nat) (v : Nat) :
   obtain ⟨info, _, rfl, rfl⟩ := Provenance.spillTemporary_run v s t s' hr
   have hs := h.size
   refine ⟨h.code, by simp; omega, fun e he hV => by have := h.eqs e he hV; simp; omega,
-    fun x hx hV => by have := h.defs x hx hV; simp; omega, fun x hx hV => ?_⟩
+    fun x hx hV => by have := h.defs x hx hV; simp; omega, fun x hx hV => ?_, h.scr⟩
   rcases List.mem_cons.1 hx with rfl | hx
   · simp; omega
   · have := h.pend x hx hV; simp; omega
@@ -178,7 +190,7 @@ theorem reloadBuiltins_wb (spilled : IndexSet) (P : List Nat) :
 
 /-- The save code defines only original variables. -/
 def AfterOK (V0 : Nat) (after : List XInstruction) : Prop :=
-  ∀ ins ∈ after, ∀ x ∈ xtlDefs ins, x < V0
+  ∀ ins ∈ after, (∀ x ∈ xtlDefs ins, x < V0) ∧ ∀ x ∈ scratchOf ins, x < V0
 
 theorem saveValue_wb (spilled : IndexSet) (P : List Nat) (v : Nat) (hv : v < V0) :
     Provenance.Hoare (WB V0 W C P) (saveValue spilled v)
@@ -189,11 +201,11 @@ theorem saveValue_wb (spilled : IndexSet) (P : List Nat) (v : Nat) (hv : v < V0)
   · exact Provenance.Hoare.pure _ fun s h => ⟨⟨h.code, h.size, h.eqs, h.defs, fun x hx hV => by
       rcases List.mem_cons.1 hx with rfl | hx
       · omega
-      · exact h.pend x hx hV⟩, by simp [AfterOK]⟩
+      · exact h.pend x hx hV, h.scr⟩, by simp [AfterOK]⟩
   · refine Provenance.Hoare.bind (spillTemporary_wb P v) fun t => ?_
     refine Provenance.Hoare.seq (Provenance.Hoare.modify _ fun s h =>
       h.remember v t fun hV => h.temp_lt (List.mem_cons_self ..) hV) ?_
-    exact Provenance.Hoare.pure _ fun s h => ⟨h, by simp [AfterOK, xtlDefs, hv]⟩
+    exact Provenance.Hoare.pure _ fun s h => ⟨h, by simp [AfterOK, xtlDefs, scratchOf, hv]⟩
 
 theorem saveBuiltin_wb (spilled : IndexSet) :
     ∀ (res : builtin_res Nat) (P : List Nat), (∀ x ∈ params_of_builtin_res res, x < V0) →
@@ -256,24 +268,28 @@ theorem WB.init (s : SpillState) (hc : C = s.code.toList) (hw : W ≤ s.variable
     (he : ∀ e ∈ s.equations, V0 ≤ e.temporary → e.temporary < s.variables.size) :
     WB V0 W C [] s := by
   have hseg : segOf C s = [] := by simp [segOf, hc]
-  exact ⟨⟨[], by simp [hc]⟩, hw, he, by rw [hseg]; simp [defsL], by simp⟩
+  exact ⟨⟨[], by simp [hc]⟩, hw, he, by rw [hseg]; simp [defsL], by simp, by rw [hseg]; simp⟩
 
 theorem save_tail0 (P : List Nat) (ins : XInstruction) (after : List XInstruction)
-    (hdef : ∀ x ∈ xtlDefs ins, V0 ≤ x → x ∈ P ∨ x < V0) :
+    (hdef : ∀ x ∈ xtlDefs ins, V0 ≤ x → x ∈ P ∨ x < V0)
+    (hs : ∀ x ∈ scratchOf ins, x < V0 := by simp [scratchOf]) :
     Provenance.Hoare (fun s => WB V0 W C P s ∧ AfterOK V0 after)
       (do emitSpill ins; after.forM emitSpill) (fun _ => WB V0 W C []) := by
   intro s ⟨h, ha⟩
-  exact Provenance.Hoare.seq (emit_wb P ins hdef) (Provenance.Hoare.mono (forM_emit_wb P after
-    (fun i hi x hx _ => .inr (ha i hi x hx))) (fun _ h => h) (fun _ _ h => h.mono (by simp))) s h
+  exact Provenance.Hoare.seq (emit_wb P ins hdef hs) (Provenance.Hoare.mono (forM_emit_wb P after
+    (fun i hi x hx _ => .inr ((ha i hi).1 x hx)) fun i hi => (ha i hi).2) (fun _ h => h)
+    (fun _ _ h => h.mono (by simp))) s h
 
 theorem save_tail (P : List Nat) (ins : XInstruction) (after : List XInstruction)
     (hdef : ∀ x ∈ xtlDefs ins, V0 ≤ x → x ∈ P ∨ x < V0) {k : SpillM Unit}
-    (hk : Provenance.Hoare (WB V0 W C []) k (fun _ => WB V0 W C [])) :
+    (hk : Provenance.Hoare (WB V0 W C []) k (fun _ => WB V0 W C []))
+    (hs : ∀ x ∈ scratchOf ins, x < V0 := by simp [scratchOf]) :
     Provenance.Hoare (fun s => WB V0 W C P s ∧ AfterOK V0 after)
       (do emitSpill ins; after.forM emitSpill; k) (fun _ => WB V0 W C []) := by
   intro s ⟨h, ha⟩
-  exact Provenance.Hoare.seq (emit_wb P ins hdef) (Provenance.Hoare.seq
-    (Provenance.Hoare.mono (forM_emit_wb P after (fun i hi x hx _ => .inr (ha i hi x hx)))
+  exact Provenance.Hoare.seq (emit_wb P ins hdef hs) (Provenance.Hoare.seq
+    (Provenance.Hoare.mono (forM_emit_wb P after (fun i hi x hx _ => .inr ((ha i hi).1 x hx))
+      fun i hi => (ha i hi).2)
       (fun _ h => h) (fun _ _ h => h.mono (by simp))) hk) s h
 
 /-- **The definitions of one expansion.** Every fresh variable that `J`'s expansion defines was
@@ -298,7 +314,8 @@ theorem spillInstruction_wb (spilled : IndexSet) (maxAge : Nat) (J : XInstructio
           fun t => ?_
         refine Provenance.Hoare.seq (Q := fun s => WB V0 W C [] s ∧ (V0 ≤ t → t < s.variables.size))
           (Provenance.Hoare.modify _ fun s ⟨h, ht⟩ =>
-            ⟨h.emit _ fun x hx _ => .inr (by simp [xtlDefs] at hx; subst hx; omega), ht⟩) ?_
+            ⟨h.emit _ (fun x hx _ => .inr (by simp [xtlDefs] at hx; subst hx; omega))
+              (by simp [scratchOf]), ht⟩) ?_
         refine Provenance.Hoare.seq (Q := fun s => WB V0 W C [] s ∧ (V0 ≤ t → t < s.variables.size))
           (Provenance.Hoare.modify _ fun s ⟨h, ht⟩ => ⟨h.kill dst, ht⟩) ?_
         exact Provenance.Hoare.modify _ fun s ⟨h, ht⟩ => h.remember dst t ht
@@ -308,8 +325,11 @@ theorem spillInstruction_wb (spilled : IndexSet) (maxAge : Nat) (J : XInstructio
   | spill _ _ => exact Provenance.Hoare.throw _
   | parmove srcs dsts it ft =>
       dsimp only
-      exact Provenance.Hoare.seq (emit_wb [] _ fun x hx _ => .inr (hv (by
-        simp [xtlDefs] at hx; simp [instrVars, hx]))) (forM_kill_wb [] dsts)
+      exact Provenance.Hoare.seq (emit_wb [] _ (fun x hx _ => .inr (hv (by
+        simp [xtlDefs] at hx; simp [instrVars, hx])))
+        (by simp only [scratchOf, List.mem_cons, List.not_mem_nil, or_false]
+            rintro x (rfl | rfl) <;> exact hv (by simp [instrVars])))
+        (forM_kill_wb [] dsts)
   | ret args =>
       dsimp only
       exact Provenance.Hoare.seq (emit_wb [] _ fun x hx _ => by simp [xtlDefs] at hx) (clear_wb [])
