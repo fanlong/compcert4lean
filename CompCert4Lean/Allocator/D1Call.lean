@@ -427,7 +427,10 @@ theorem d1_call : D1For IsCall := by
   obtain ⟨sg, tgt, args, res, rfl⟩ : ∃ sg tgt args res, J = .call sg tgt args res := by
     cases J <;> first | exact ⟨_, _, _, _, rfl⟩ | exact (hJ : False).elim
   have hx := h.win.exp
-  obtain ⟨heq, hsz⟩ := call_run hx.run
+  obtain ⟨s0, sE, hr, hv0, hc0, hvE, hcE, hEq⟩ := D1Ctx.step h
+  obtain ⟨heq0, hsz⟩ := call_run hr
+  have heq : s'.equations = [] := by rcases hEq with e | e <;> rw [e]; exact heq0
+  rw [hv0, ← hvE, hc0, ← hcE] at hsz
   have hu : s.variables.size ≤ u ∧ u < s'.variables.size := by
     rcases h.origin with h' | ⟨_, _, _, _, hp, _⟩
     · exact h'
@@ -483,7 +486,9 @@ theorem d1_tailcall : D1For IsTailcall := by
   obtain ⟨sg, tgt, args, rfl⟩ : ∃ sg tgt args, J = .tailcall sg tgt args := by
     cases J <;> first | exact ⟨_, _, _, rfl⟩ | exact (hJ : False).elim
   have hx := h.win.exp
-  obtain ⟨-, hsz⟩ := tailcall_run hx.run
+  obtain ⟨s0, sE, hr, hv0, hc0, hvE, hcE, -⟩ := D1Ctx.step h
+  obtain ⟨-, hsz⟩ := tailcall_run hr
+  rw [hv0, ← hvE, hc0, ← hcE] at hsz
   have hu : s.variables.size ≤ u ∧ u < s'.variables.size := by
     rcases h.origin with h' | ⟨_, _, _, _, hp, _⟩
     · exact h'

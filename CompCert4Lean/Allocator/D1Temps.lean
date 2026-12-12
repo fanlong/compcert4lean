@@ -121,7 +121,7 @@ theorem temps_part
       obtain ⟨e, he, rfl⟩ := List.mem_map.1 hmem
       obtain ⟨o, ho, -, ht⟩ := trimEquations_sublist 3 _ _ e he
       rcases hft.eqs o ho (ht ▸ hV) with hv | hd | hal
-      · exact .inl (ht ▸ hv)
+      · exact .inl (SpillExpansion.temps_vis_clearIf _ _ _ _ (ht ▸ hv))
       · exact .inr (ht ▸ hwb.defs _ hd (ht ▸ hV))
       · simp at hal
   · exfalso
@@ -143,9 +143,10 @@ theorem temps_part
           | parmove => exact absurd rfl (hJ _ _ _ _)
           | _ => rfl)
       rw [XTLFixed.pres_unfold] at hnp0
-      have hnp := hnp0 s (by intro y hy; rw [h.win.exp.code.1] at hy; simp at hy)
-        () s' h.win.exp.run
-      have hkt : TempsDead.temps k = [] := hnp k (by rw [h.win.exp.code.2]; simpa using hk)
+      obtain ⟨s0, s1, hr, -, hc0, -, hcE, -⟩ := D1Kinds.D1Ctx.step h
+      have hnp := hnp0 s0 (by intro y hy; rw [hc0, h.win.exp.code.1] at hy; simp at hy)
+        () s1 hr
+      have hkt : TempsDead.temps k = [] := hnp k (by rw [← hcE, h.win.exp.code.2]; simpa using hk)
       have hok : w ∈ TempsDead.others k := by
         cases k <;> simp_all [TempsDead.temps, TempsDead.others]
       exact hoth j bj hbj k (hinblock k hk) hok

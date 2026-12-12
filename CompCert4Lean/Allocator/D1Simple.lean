@@ -24,7 +24,9 @@ theorem d1_other : D1For IsOther := by
   intro cfg context source types initial L0 spilled round n F L rec j pre J rest Fpre seg Fpost
     s s' u h hJ
   exfalso
-  have hrun := h.win.exp.run
+  obtain ⟨s0, sE, hrun, hv0, -, hvE, -, -⟩ := D1Ctx.step h
+  have ho := h.origin
+  rw [← hv0, hvE] at ho
   unfold spillInstruction at hrun
   obtain ⟨_, s1, h1, hrun⟩ := SpillWindows.run_bind hrun
   have e1 := run_modify' h1
@@ -37,12 +39,12 @@ theorem d1_other : D1For IsOther := by
       obtain ⟨_, s2, h2, hrun⟩ := SpillWindows.run_bind hrun
       have e2 : s2 = { s1 with code := s1.code.push _ } := run_modify' h2
       have e3 := run_modify' hrun
-      rcases h.origin with ⟨h0, h1'⟩ | ⟨_, _, _, _, hp, _⟩
+      rcases ho with ⟨h0, h1'⟩ | ⟨_, _, _, _, hp, _⟩
       · subst e1 e2 e3; simp at h1'; omega
       · cases hp
   | branch =>
-      have e2 : s' = { s1 with code := s1.code.push _ } := run_modify' hrun
-      rcases h.origin with ⟨h0, h1'⟩ | ⟨_, _, _, _, hp, _⟩
+      have e2 : sE = { s1 with code := s1.code.push _ } := run_modify' hrun
+      rcases ho with ⟨h0, h1'⟩ | ⟨_, _, _, _, hp, _⟩
       · subst e1 e2; simp at h1'; omega
       · cases hp
   | _ => exact hJ
