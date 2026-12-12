@@ -2331,4 +2331,154 @@ theorem split_code (sp : IndexSet) (D g : XFunction) (N age : Nat)
 
 end Gap
 
+/-! ## Assembly -/
+
+section Assembly
+
+open EntryLiveRoots EntryBlockProof
+
+/-- What round 0 has live after a non-entry block is live after it in `D`. -/
+theorem liveA_D (I : XFunction) (L0 : Liveness) (hpf : PostFixpoint I L0)
+    (hbelow : LiveLeast.BelowP L0 (LiveLeast.LiveB I) (LiveLeast.LiveA I)) (hpred : PredWF I)
+    (hentry : ∀ b, I.blocks[I.entry]? = some b → b.predecessors = [])
+    (hpc : ∀ j b, I.blocks[j]? = some b → j ≠ I.entry → ParmCall b.instructions) {i v : Nat}
+    (hv : v ∈ L0.after[i]?.getD {}) : LiveLeast.LiveA (eliminateDeadCode I L0).1 i v := by
+  obtain ⟨bI, hbI, s, hs, hl⟩ := (hbelow i v).2 hv
+  have hse : s ≠ I.entry := by
+    intro he
+    obtain ⟨bk, hbk⟩ := liveB_block hl
+    have := hpred i bI hbI s hs bk hbk
+    rw [he] at hbk
+    rw [hentry bk hbk] at this
+    cases this
+  exact ⟨eliminatedBlock I L0 i bI, by rw [eliminateDeadCode_blocks, hbI]; rfl, s, hs,
+    gap I L0 hpf hpred hentry hpc s v hl hse⟩
+
+/-- A kept operation or load of a non-entry block of `D` has its destination live after it,
+towards round 0's live-out set. -/
+theorem dce_dest (I : XFunction) (L0 : Liveness)
+    (hpc : ∀ j b, I.blocks[j]? = some b → j ≠ I.entry → ParmCall b.instructions) {i : Nat}
+    (hi : i ≠ I.entry) {b0 : XBlock} (hb0 : (eliminateDeadCode I L0).1.blocks[i]? = some b0)
+    {P Q : List XInstruction} {y : XInstruction} (hsplit : b0.instructions = P ++ y :: Q)
+    (hol : OpLoad y) {d : Nat} (hd : KeyFinish.coreDest y = some d) :
+    d ∈ LB (eliminateDeadCode I L0).1 Q (L0.after[i]?.getD {}) := by
+  rw [eliminateDeadCode_blocks] at hb0
+  cases hbI : I.blocks[i]? with
+  | none => rw [hbI] at hb0; cases hb0
+  | some bI =>
+      rw [hbI] at hb0
+      simp only [Option.map_some, Option.some.injEq] at hb0
+      subst hb0
+      obtain ⟨preI, sufI, h1, h2, d', hd', hl⟩ := elim_split I _ hol bI.instructions P Q hsplit
+      rw [hd] at hd'
+      cases hd'
+      have hpcs : ParmCall sufI := by
+        have := hpc i bI hbI hi
+        rw [h1, ← List.singleton_append, ← List.append_assoc] at this
+        exact parmCall_suffix this
+      have := gap_block I _ sufI hpcs _ (Sub.refl _) d hl
+      rw [← h2] at this
+      unfold LB
+      rw [lb_elim]
+      exact this
+
+open SpillLiveness in
+/-- **`LiveDest`.** -/
+theorem liveDest (cfg : Config.CompilerConfig) (context : AllocationContext) (f : RTL.function) :
+    CoreFactsProof.LiveDest cfg context f := by
+  intro t origin ht _ i b hb hi ins _ _ _ pre x post hxs d hd hx
+  have hol : OpLoad x := by
+    rcases hx with ⟨op, xa, rfl⟩ | ⟨c, a, xa, rfl⟩ <;> trivial
+  unfold ShapeKeys.liveAt
+  rw [hxs, show (pre ++ x :: post).drop (pre.length + 1) = post by simp]
+  obtain ⟨types, htypes, hinit, hL0, instrs, hsplitT⟩ := trace_initial ht
+  have hwt := RTLtyping.type_function_correct cfg f _ htypes
+  obtain ⟨hwf0, hno0, hpred0, -, hsh0⟩ := Outcome.of_ok (buildXTL_spec cfg f _ hwt) hinit
+  obtain ⟨hpf0, hpfF, hcfgF⟩ := trace_liveness cfg context f t ht hpred0
+  have hbelow := LiveLeast.analyzeLiveness_live hL0
+  obtain ⟨hwfD, -, -, hentryD, -⟩ := eliminateDeadCode_wf _ _ hwf0 hno0
+  have hshD := LTLReady.eliminateDeadCode_emitShape _ t.initialLiveness hsh0
+  have hcfgD := sameCFG_eliminateDeadCode t.initial t.initialLiveness
+  have hpredD := predWF_of_sameCFG hcfgD hpred0
+  obtain ⟨R, P, Iarr, entry, locs, code0, hsplit0, -, -, hentry0, -, hlast0, -⟩ := buildXTL_entry hinit
+  have hentry : ∀ b, t.initial.blocks[t.initial.entry]? = some b → b.predecessors = [] := by
+    intro b hb
+    rw [hentry0, hlast0] at hb
+    cases hb
+    rfl
+  have hpc : ∀ j b, t.initial.blocks[j]? = some b → j ≠ t.initial.entry →
+      ParmCall b.instructions := by
+    intro j bj hbj hj
+    obtain ⟨R', P', I', hs', hsize', hblk⟩ := buildXTL_blocks hinit
+    rw [hsplit0] at hs'
+    simp only [Except.ok.injEq, Prod.mk.injEq] at hs'
+    obtain ⟨rfl, rfl, rfl⟩ := hs'
+    have hjlt : j < Iarr.size := by
+      have := (Array.getElem?_eq_some_iff.1 hbj).1
+      rw [hentry0] at hj
+      omega
+    obtain ⟨b', ts, code, ts', hb', -, hcode, -, -, -, hmk, -⟩ := hblk j hjlt
+    rw [hbj] at hb'
+    cases hb'
+    rw [hcode]
+    exact makeBlock_parmCall hmk
+  have hfin := TraceConflicts.trace_final ht
+  have hiI : i ≠ t.initial.entry := by
+    rcases hfin.1 with hg | ⟨sp, rd, n, hs⟩
+    · rw [hg, hentryD] at hi; exact hi
+    · rw [(ShapeMatching.insertSpills_rel _ _ _ hs).entry, hentryD] at hi; exact hi
+  have hA0 := fun v (hv : v ∈ t.initialLiveness.after[i]?.getD {}) =>
+    liveA_D t.initial t.initialLiveness hpf0 hbelow hpred0 hentry hpc hv
+  rcases hfin.1 with hg | ⟨sp, rd, n, hs⟩
+  · rw [hg] at hb hpfF ⊢
+    have hsub : Sub (t.initialLiveness.after[i]?.getD {}) (t.liveness.after[i]?.getD {}) := by
+      intro v hv
+      obtain ⟨b', hb', s, hs, hl⟩ := hA0 v hv
+      exact (hpfF i b' hb').1 s hs v (liveB_post hpfF hl)
+    exact lb_mono _ post hsub d (dce_dest _ _ hpc hiI hb hxs hol hd)
+  · have hfs := fixedStack_ext (XTLFixed.insertSpills_ext hs)
+    have hcfg : SameCFG t.function.blocks (eliminateDeadCode t.initial t.initialLiveness).1.blocks :=
+      fun k => (hcfgF k).trans (hcfgD k).symm
+    obtain ⟨rec, hsize, hr⟩ := runs_exist hs hpredD hwfD hshD
+    have hiD : i < (eliminateDeadCode t.initial t.initialLiveness).1.blocks.size := by
+      rw [← hsize]; exact (Array.getElem?_eq_some_iff.1 hb).1
+    obtain ⟨⟨b0, bF, hb0, hbF, hc0, hrun, hins, hs0, -, -⟩, -, hP⟩ := hr i hiD
+    rw [hb] at hbF
+    cases hbF
+    have hmem : b0 ∈ (eliminateDeadCode t.initial t.initialLiveness).1.blocks.toList :=
+      Array.mem_toList_iff.mpr (Array.mem_of_getElem? hb0)
+    have hv : ∀ x ∈ b0.instructions, ∀ v ∈ instrVars x,
+        v < (eliminateDeadCode t.initial t.initialLiveness).1.variables.size :=
+      fun x hx => ((hwfD.2 b0 hmem).2 x hx).1
+    have hsh : ∀ x ∈ b0.instructions, ∀ op first rest r, x = .op op (first :: rest) r →
+        twoAddress op = true → first = r ∨ r ∉ rest := fun x hx op first rest r hxe ht => by
+      have := hshD b0 hmem x hx
+      subst hxe
+      exact this ht
+    obtain ⟨preD, y, sufD, sB, cpost, csuf, hxsD, hr1, hr2, hc3, hp, dy, dz, hdy, holy, hdz, hcase⟩ :=
+      split_code sp _ t.function _ _ hfs b0.instructions hv hsh (rec i).1 (rec i).2 hP hs0 hrun
+        pre x post (by rw [hc0, ← hins, hxs]; rfl) hol
+    rw [hd] at hdz
+    cases hdz
+    rcases hcase with ⟨hspd, rfl, rfl⟩ | rfl
+    · simp only [List.nil_append] at hp
+      rw [hp]
+      obtain ⟨s1, bF, hbF, h1, -, -, c, hc, hg⟩ := transfer_at hr hpredD hwfD hshD hfs hpfF hcfg hb0
+        (pre := preD ++ [y]) (suf := sufD) (by rw [hxsD]; simp)
+      rw [hr1] at h1
+      simp only [Except.ok.injEq, Prod.mk.injEq, true_and] at h1
+      subst h1
+      rw [hb] at hbF
+      cases hbF
+      have hcc : c = csuf := by
+        rw [hins, hc3] at hc
+        exact (List.append_cancel_left hc).symm
+      subst hcc
+      have hdl := dce_dest _ _ hpc hiI hb0 hxsD holy hdy
+      exact good_direct (hg _ (fun v hv => hA0 v hv) d hdl) (.inl hspd)
+    · rw [hp]
+      exact lb_spill _
+
+end Assembly
+
 end CompCert4Lean.Allocator.LiveDestProof
