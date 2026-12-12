@@ -1145,7 +1145,7 @@ theorem insertSpills_cx {original g : XFunction} {spilled : IndexSet} {round n :
     (hx : ∀ blk ∈ original.blocks.toList, ∀ x ∈ blk.instructions, CX cfg original.variables x)
     (h : insertSpills original spilled round = .ok (g, n)) :
     ∀ blk ∈ g.blocks.toList, ∀ x ∈ blk.instructions, CX cfg g.variables x := by
-  obtain ⟨fin, hfin, hall⟩ := insertSpills_runs (original := original) (spilled := spilled)
+  obtain ⟨fin, hfin, -, hall⟩ := insertSpills_runs (original := original) (spilled := spilled)
     (step := fun H _ => H) (close := fun _ H => H)
     (I := fun E _ vs => ∀ e ∈ E, EqOK vs e)
     (S := fun s => XTLFixed.Ext original.variables s.variables ∧ ∀ x ∈ s.code.toList, CX cfg s.variables x)
