@@ -189,4 +189,115 @@ theorem insertSpills_incomingN {O F : XFunction} {spilled : IndexSet} {round n :
     exact .inr ⟨hs, p, bp, hbp, hjp, ⟨b', hb'⟩, hE⟩
 
 
+/-! ## Inductive liveness is below every post-fixpoint -/
+
+open LiveLeast in
+theorem liveB_post {f : XFunction} {L : Liveness} (hpf : PostFixpoint f L) {i v : Nat}
+    (h : LiveB f i v) : v ∈ L.before[i]?.getD {} := by
+  induction h with
+  | step i b hb S succ hsucc _ v hv ih =>
+      have hS : Sub S (L.after[i]?.getD {}) := fun w hw =>
+        (hpf i b hb).1 (succ w) (hsucc w hw) w (ih w hw)
+      exact (hpf i b hb).2 v (foldr_liveBefore_mono f b.instructions hS v hv)
+
+open LiveLeast in
+/-- Inductive liveness only names variables some instruction uses. -/
+theorem liveB_lt {f : XFunction} (hwf : XWellFormed f) {i v : Nat} (h : LiveB f i v) :
+    v < f.variables.size := by
+  induction h with
+  | step i b hb S succ hsucc _ v hv ih =>
+      have hmem : b ∈ f.blocks.toList := Array.mem_toList_iff.mpr (Array.mem_of_getElem? hb)
+      have key : ∀ (xs : List XInstruction), (∀ x ∈ xs, InstrWF f.variables.size x) →
+          ∀ v ∈ xs.foldr (liveBefore f) S, v < f.variables.size := by
+        intro xs
+        induction xs with
+        | nil => exact fun _ v hv => ih v hv
+        | cons x xs ihx =>
+            intro hx v hv
+            rcases liveBefore_contains f x _ v (contains_iff.2 hv) with h | h
+            · exact ihx (fun y hy => hx y (List.mem_cons_of_mem _ hy)) v (contains_iff.1 h)
+            · exact (hx x List.mem_cons_self).1 v (TraceConflicts.uses_instrVars h)
+      exact key b.instructions ((hwf.2 b hmem).2) v hv
+
+/-! ## Liveness through rewritten code -/
+
+/-- `v` is live in `L`, or `v` is spilled and an equation's temporary for it is. -/
+def Good (sp : IndexSet) (E : List Equation) (L : IndexSet) (v : Nat) : Prop :=
+  v ∈ L ∨ (sp.contains v = true ∧ ∃ e ∈ E, e.value = v ∧ e.temporary ∈ L)
+
+theorem Good.mono {sp : IndexSet} {E E' : List Equation} {L L' : IndexSet} {v : Nat}
+    (hE : ∀ e ∈ E, ∃ e' ∈ E', e'.value = e.value ∧ e'.temporary = e.temporary) (hL : Sub L L')
+    (h : Good sp E L v) : Good sp E' L' v := by
+  rcases h with h | ⟨hs, e, he, hv, ht⟩
+  · exact .inl (hL v h)
+  · obtain ⟨e', he', h1, h2⟩ := hE e he
+    exact .inr ⟨hs, e', he', h1.trans hv, h2 ▸ hL _ ht⟩
+
+/-- The live set before code `c`. -/
+abbrev LB (g : XFunction) (c : List XInstruction) (L : IndexSet) : IndexSet := c.foldr (liveBefore g) L
+
+theorem lb_append (g : XFunction) (c d : List XInstruction) (L : IndexSet) :
+    LB g (c ++ d) L = LB g c (LB g d L) := List.foldr_append
+
+/-- An instruction keeps what it does not kill. -/
+theorem liveBefore_keep (g : XFunction) (y : XInstruction) {L : IndexSet} {w : Nat} (hw : w ∈ L)
+    (hk : ¬ SpillLiveness.LKill y w) : w ∈ liveBefore g y L := by
+  cases y with
+  | move s d | reload s d | spill s d =>
+      simp only [SpillLiveness.LKill] at hk
+      simp only [liveBefore]
+      split
+      · exact mem_insert'.2 (.inr (mem_erase'.2 ⟨hk, hw⟩))
+      · exact hw
+  | op _ args d | load _ _ args d =>
+      simp only [SpillLiveness.LKill] at hk
+      simp only [liveBefore]
+      split
+      · exact (mem_addUses _ _ _).2 (.inl (mem_erase'.2 ⟨hk, hw⟩))
+      · exact hw
+  | parmove ss ds _ _ =>
+      simp only [SpillLiveness.LKill] at hk
+      exact (mem_addUses _ _ _).2 (.inl ((mem_setRemove _ _ _).2 ⟨hw, hk⟩))
+  | store _ _ args s => exact (mem_addUses _ _ _).2 (.inl (mem_insert'.2 (.inr hw)))
+  | call _ tgt args rs =>
+      simp only [SpillLiveness.LKill] at hk
+      exact (mem_addUses _ _ _).2 (.inl ((mem_setRemove _ _ _).2 ⟨hw, hk⟩))
+  | tailcall | ret => exact absurd trivial hk
+  | builtin ef args res =>
+      simp only [SpillLiveness.LKill] at hk
+      cases ef <;> simp only [liveBefore] <;>
+        first
+        | exact (mem_setRemove _ _ _).2 ⟨hw, hk⟩
+        | exact (mem_addUses _ _ _).2 (.inl ((mem_setRemove _ _ _).2 ⟨hw, hk⟩))
+  | branch | cond | jumptable =>
+      simp only [liveBefore]
+      first
+      | exact hw
+      | exact (mem_addUses _ _ _).2 (.inl hw)
+      | exact mem_insert'.2 (.inr hw)
+
+theorem lb_keep (g : XFunction) : ∀ (c : List XInstruction) {L : IndexSet} {w : Nat}, w ∈ L →
+    (∀ y ∈ c, ¬ SpillLiveness.LKill y w) → w ∈ LB g c L
+  | [], _, _, hw, _ => hw
+  | y :: c, _, _, hw, hk => liveBefore_keep g y (lb_keep g c hw fun z hz => hk z (List.mem_cons_of_mem _ hz))
+      (hk y List.mem_cons_self)
+
+theorem lb_mono (g : XFunction) (c : List XInstruction) {L L' : IndexSet} (h : Sub L L') :
+    Sub (LB g c L) (LB g c L') := foldr_liveBefore_mono g c h
+
+/-! ## Trimming keeps equations -/
+
+theorem mem_trim : ∀ (n a : Nat) (E : List Equation), ∀ e ∈ trimEquations n a E,
+    ∃ e' ∈ E, e'.value = e.value ∧ e'.temporary = e.temporary
+  | 0, _, _, e, he => by simp [trimEquations] at he
+  | _ + 1, _, [], e, he => by simp [trimEquations] at he
+  | n + 1, a, x :: E, e, he => by
+      simp only [trimEquations] at he
+      split at he
+      · rcases List.mem_cons.1 he with rfl | he
+        · exact ⟨x, List.mem_cons_self, rfl, rfl⟩
+        · obtain ⟨e', h1, h2⟩ := mem_trim n a E e he
+          exact ⟨e', List.mem_cons_of_mem _ h1, h2⟩
+      · cases he
+
 end CompCert4Lean.Allocator.LiveDestProof
