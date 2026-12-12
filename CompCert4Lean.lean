@@ -63,6 +63,7 @@ import CompCert4Lean.Backend.AllocationComplete
 import CompCert4Lean.Backend.AllocationMonotone
 import CompCert4Lean.Allocator.LivenessSound
 import CompCert4Lean.Allocator.BudgetAnnotation
+import CompCert4Lean.Allocator.LivenessRounds
 import CompCert4Lean.Backend.LTL
 import CompCert4Lean.Backend.Linear
 import CompCert4Lean.Backend.Linearize

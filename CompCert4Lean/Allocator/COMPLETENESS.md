@@ -313,11 +313,15 @@ Dead-code elimination never enlarges an instruction's or a block's liveness
 (`eliminate_sub`, `eliminateBlock_sub`; parallel moves need matching arities),
 so a liveness post-fixpoint stays one after elimination
 (`postFixpoint_eliminate`). Only moves, operations, loads and parallel moves
-are ever deleted (`eliminate_nil`). Still open: the worklist in
-`analyzeLiveness` returns a post-fixpoint, `eliminateDeadCode`'s loop is
-`eliminateBlock` on every block, and spilling keeps liveness sound. In the
-meantime `livenessProblems` checks the post-fixpoint property on the initial
-and final rounds in `allocatorTests` and in `--allocator-report`.
+are ever deleted (`eliminate_nil`). The worklist returns a post-fixpoint
+(`analyzeLiveness_post`, given `PredWF`: successors are mirrored in
+predecessors). `eliminateDeadCode` is `eliminatedBlock` on every block
+(`eliminateDeadCode_blocks`). Dead-code elimination and spilling keep the CFG
+(`SameCFG`), so the final round's liveness is a post-fixpoint
+(`Allocator/LivenessRounds.lean`: `roundsTrace_liveness`, `trace_liveness`).
+The one remaining premise, `PredWF` of `buildXTL`'s output, is checked by
+`predWFProblems`. `livenessProblems` still checks the post-fixpoint property in
+`allocatorTests` and in `--allocator-report`.
 
 **Strictness hazards** (places where the checker demands more than semantic
 correctness):

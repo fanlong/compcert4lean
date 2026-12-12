@@ -12,8 +12,12 @@ one after its blocks are eliminated against it (`PostFixpoint`,
 components with dead destinations are removed (`eliminate_removes`), which is
 why only `BSopdead`/`BSloaddead` shapes arise on the validator side.
 
-`livenessProblems` checks `PostFixpoint` executably; the allocator tests and
-`--allocator-report` run it on the final round's liveness.
+`analyzeLiveness_post`: the worklist returns a post-fixpoint whenever
+successors are mirrored in predecessors (`PredWF`). `eliminateDeadCode_blocks`:
+the elimination loop is `eliminatedBlock` on every block.
+
+`livenessProblems` and `predWFProblems` check `PostFixpoint` and `PredWF`
+executably; the allocator tests and `--allocator-report` run them.
 -/
 
 namespace CompCert4Lean.Allocator.LivenessSound
@@ -315,6 +319,283 @@ def livenessProblems (f : XFunction) (L : Liveness) : List String := Id.run do
         problems := s!"liveness: block {index} live-out misses successor {successor}" :: problems
     unless (block.instructions.foldr (liveBefore f) after).toList.all before.contains do
       problems := s!"liveness: block {index} live-in misses its transfer" :: problems
+  return problems.reverse
+
+
+/-! ## The liveness worklist returns a post-fixpoint -/
+
+/-- Successor lists are mirrored by predecessor lists (true of `buildXTL`, and
+kept by dead-code elimination and spilling). -/
+def PredWF (f : XFunction) : Prop :=
+  ∀ (j : Nat) (b : XBlock), f.blocks[j]? = some b → ∀ s ∈ b.successors,
+    ∀ bs : XBlock, f.blocks[s]? = some bs → j ∈ bs.predecessors
+
+/-- Block `j` satisfies the post-fixpoint inequalities in `L`. -/
+def Good (f : XFunction) (L : Liveness) (j : Nat) (b : XBlock) : Prop :=
+  (∀ (s : Nat), s ∈ b.successors → Sub (L.before[s]?.getD {}) (L.after[j]?.getD {})) ∧
+  Sub (b.instructions.foldr (liveBefore f) (L.after[j]?.getD {})) (L.before[j]?.getD {})
+
+/-- Worklist invariant: every queued block is pending, and every block not
+queued satisfies its inequalities. -/
+def WorkInv (f : XFunction) (pending : List Nat) (queued : IndexSet) (L : Liveness) : Prop :=
+  L.after.size = f.blocks.size ∧ (∀ j, j ∈ queued → j ∈ pending) ∧
+  ∀ (j : Nat) (b : XBlock), f.blocks[j]? = some b → j ∉ queued → Good f L j b
+
+theorem mem_of_sameIndexSet {l r : IndexSet} (h : sameIndexSet l r = true) (x : Nat) :
+    x ∈ l ↔ x ∈ r := by
+  unfold sameIndexSet withPtrEq at h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  rw [← Std.TreeSet.mem_toList, h.2, Std.TreeSet.mem_toList]
+
+theorem mem_setUnion {l r : IndexSet} {x : Nat} : x ∈ setUnion l r ↔ x ∈ l ∨ x ∈ r := by
+  rw [← contains_iff, contains_setUnion, Bool.or_eq_true, contains_iff, contains_iff]
+
+theorem sub_successorsLive (b : XBlock) (before : Array IndexSet) (s : Nat)
+    (hs : s ∈ b.successors) : Sub (before[s]?.getD {}) (successorsLive b before) := by
+  unfold successorsLive
+  have gen : ∀ (l : List Nat) (r : IndexSet),
+      Sub r (l.foldl (fun result successor => setUnion result (before[successor]?.getD {})) r) ∧
+      (s ∈ l → Sub (before[s]?.getD {})
+        (l.foldl (fun result successor => setUnion result (before[successor]?.getD {})) r)) := by
+    intro l
+    induction l with
+    | nil => intro r; exact ⟨Sub.refl r, fun h => by cases h⟩
+    | cons t l ih =>
+        intro r
+        have h1 := (ih (setUnion r (before[t]?.getD {}))).1
+        refine ⟨fun x hx => h1 x (mem_setUnion.2 (Or.inl hx)), fun hm => ?_⟩
+        rcases List.mem_cons.1 hm with rfl | hm
+        · exact fun x hx => h1 x (mem_setUnion.2 (Or.inr hx))
+        · exact (ih _).2 hm
+  exact (gen _ _).2 hs
+
+/-- The predecessor-queueing fold of `livenessWorklist`. -/
+theorem queue_fold (F : List Nat × IndexSet → Nat → List Nat × IndexSet)
+    (hF : ∀ p q x, F (p, q) x = if q.contains x = true then (p, q) else (x :: p, q.insert x)) :
+    ∀ (preds p0 : List Nat) (q0 : IndexSet),
+      (∀ j, j ∈ (preds.foldl F (p0, q0)).2 → j ∈ q0 ∨ j ∈ (preds.foldl F (p0, q0)).1) ∧
+      (∀ j, j ∈ p0 → j ∈ (preds.foldl F (p0, q0)).1) ∧
+      (∀ j, j ∈ q0 → j ∈ (preds.foldl F (p0, q0)).2) ∧
+      (∀ x, x ∈ preds → x ∈ (preds.foldl F (p0, q0)).2)
+  | [], p0, q0 => ⟨fun j h => Or.inl h, fun _ h => h, fun _ h => h, fun _ h => by cases h⟩
+  | x :: preds, p0, q0 => by
+      simp only [List.foldl_cons, hF]
+      by_cases hx : q0.contains x = true
+      · rw [if_pos hx]
+        obtain ⟨a, b, c, d⟩ := queue_fold F hF preds p0 q0
+        refine ⟨a, b, c, fun y hy => ?_⟩
+        rcases List.mem_cons.1 hy with rfl | hy
+        · exact c _ (contains_iff.1 hx)
+        · exact d y hy
+      · rw [if_neg hx]
+        obtain ⟨a, b, c, d⟩ := queue_fold F hF preds (x :: p0) (q0.insert x)
+        refine ⟨fun j hj => ?_, fun j hj => b j (List.mem_cons_of_mem _ hj),
+          fun j hj => c j (mem_insert'.2 (Or.inr hj)), fun y hy => ?_⟩
+        · rcases a j hj with hj | hj
+          · rcases mem_insert'.1 hj with rfl | hj
+            · exact Or.inr (b _ (by simp))
+            · exact Or.inl hj
+          · exact Or.inr hj
+        · rcases List.mem_cons.1 hy with rfl | hy
+          · exact c _ (mem_insert'.2 (Or.inl rfl))
+          · exact d y hy
+
+theorem step_inv (f : XFunction) (hpred : PredWF f) (state : Liveness) (hinv : LiveInv f state)
+    (index : Nat) (pend : List Nat) (queued : IndexSet) (block : XBlock)
+    (hblock : f.blocks[index]? = some block)
+    (hw : WorkInv f (index :: pend) queued state) (p' : List Nat) (q' : IndexSet)
+    (H1 : ∀ j, j ∈ q' → j ∈ queued.erase index ∨ j ∈ p')
+    (H2 : ∀ j, j ∈ pend → j ∈ p')
+    (H3 : ∀ j, j ∈ queued.erase index → j ∈ q')
+    (H4 : (∀ x, x ∈ setUnion (state.before[index]?.getD {})
+            (block.instructions.foldr (liveBefore f) (successorsLive block state.before)) ↔
+          x ∈ state.before[index]?.getD {}) ∨ (∀ x, x ∈ block.predecessors → x ∈ q')) :
+    WorkInv f p' q' (liveUpdate state index (setUnion (state.before[index]?.getD {})
+      (block.instructions.foldr (liveBefore f) (successorsLive block state.before)))
+      (successorsLive block state.before)) := by
+  have hlt : index < f.blocks.size := (Array.getElem?_eq_some_iff.mp hblock).1
+  have hb := liveUpdate_getD f state hinv index block hblock
+    (setUnion (state.before[index]?.getD {})
+      (block.instructions.foldr (liveBefore f) (successorsLive block state.before)))
+    (successorsLive block state.before)
+  have ha : ∀ q, (liveUpdate state index (setUnion (state.before[index]?.getD {})
+      (block.instructions.foldr (liveBefore f) (successorsLive block state.before)))
+      (successorsLive block state.before)).after[q]?.getD {} =
+        if index = q then successorsLive block state.before else state.after[q]?.getD {} :=
+    fun q => Measures.getD_setIfInBounds _ _ _ _ _ (hw.1 ▸ hlt)
+  refine ⟨by simp [liveUpdate, hw.1], fun j hj => ?_, fun j bj hbj hjq => ?_⟩
+  · rcases H1 j hj with hj | hj
+    · obtain ⟨hne, hj⟩ := mem_erase'.1 hj
+      rcases List.mem_cons.1 (hw.2.1 j hj) with rfl | hj
+      · exact absurd rfl hne
+      · exact H2 j hj
+    · exact hj
+  have hjq1 : j ∉ queued.erase index := fun h => hjq (H3 j h)
+  by_cases hji : j = index
+  · subst hji
+    have hbe : bj = block := Option.some.inj (hbj.symm.trans hblock)
+    subst hbe
+    refine ⟨fun s hs => ?_, ?_⟩
+    · rw [hb, ha, if_pos rfl]
+      by_cases hsi : j = s
+      · subst hsi
+        rw [if_pos rfl]
+        rcases H4 with H4 | H4
+        · exact fun x hx => sub_successorsLive _ _ _ hs x ((H4 x).1 hx)
+        · exact absurd (H4 j (hpred j bj hbj j hs bj hbj)) hjq
+      · rw [if_neg hsi]; exact sub_successorsLive _ _ _ hs
+    · rw [hb, ha, if_pos rfl, if_pos rfl]
+      exact fun x hx => mem_setUnion.2 (Or.inr hx)
+  · have hjq0 : j ∉ queued := fun h => hjq1 (mem_erase'.2 ⟨hji, h⟩)
+    obtain ⟨hsucc, htr⟩ := hw.2.2 j bj hbj hjq0
+    have hij : index ≠ j := fun h => hji h.symm
+    refine ⟨fun s hs => ?_, ?_⟩
+    · rw [hb, ha, if_neg hij]
+      by_cases hsi : index = s
+      · subst hsi
+        rw [if_pos rfl]
+        rcases H4 with H4 | H4
+        · exact fun x hx => hsucc index hs x ((H4 x).1 hx)
+        · exact absurd (H4 j (hpred j bj hbj index hs block hblock)) hjq
+      · rw [if_neg hsi]; exact hsucc s hs
+    · rw [hb, ha, if_neg hij, if_neg hij]; exact htr
+
+theorem queue_fold' (F : List Nat × IndexSet → Nat → List Nat × IndexSet)
+    (hF : ∀ p q x, F (p, q) x = if q.contains x = true then (p, q) else (x :: p, q.insert x))
+    (preds p0 : List Nat) (q0 : IndexSet) (p1 : List Nat) (q1 : IndexSet)
+    (h : preds.foldl F (p0, q0) = (p1, q1)) :
+    (∀ j, j ∈ q1 → j ∈ q0 ∨ j ∈ p1) ∧ (∀ j, j ∈ p0 → j ∈ p1) ∧
+      (∀ j, j ∈ q0 → j ∈ q1) ∧ (∀ x, x ∈ preds → x ∈ q1) := by
+  have := queue_fold F hF preds p0 q0
+  rw [h] at this
+  exact this
+
+theorem livenessWorklist_post (f : XFunction) (hpred : PredWF f) (pending : List Nat)
+    (queued : IndexSet) (L : Liveness) (hinv : LiveInv f L) (L' : Liveness)
+    (hw : WorkInv f pending queued L) (hr : livenessWorklist f pending queued L hinv = .ok L') :
+    PostFixpoint f L' := by
+  fun_induction livenessWorklist f pending queued L hinv generalizing L'
+  case case1 =>
+    cases hr
+    intro j b hb
+    exact hw.2.2 j b hb fun hq => by cases hw.2.1 j hq
+  case case2 => cases hr
+  case case3 queued state hinvS index pend block hblock after previous before next hnext q1 hsame ih =>
+    exact ih L' (step_inv f hpred state hinvS index pend queued block hblock hw pend q1
+      (fun j h => Or.inl h) (fun _ h => h) (fun _ h => h)
+      (Or.inl (mem_of_sameIndexSet hsame))) hr
+  case case4 queued state hinvS index pend block hblock after previous before next hnext q1 hsame
+      p' q' hfold ih =>
+    obtain ⟨a, b, c, d⟩ := queue_fold' _ (fun _ _ _ => by dsimp only; split <;> rfl) _ _ _ _ _ hfold
+    exact ih L' (step_inv f hpred state hinvS index pend queued block hblock hw p' q'
+      a b c (Or.inr d)) hr
+
+theorem analyzeLiveness_post (f : XFunction) (hpred : PredWF f) (L : Liveness)
+    (hr : analyzeLiveness f = .ok L) : PostFixpoint f L := by
+  unfold analyzeLiveness at hr
+  refine livenessWorklist_post f hpred _ _ _ _ L ⟨by simp, fun j hj => ?_, fun j b hb hj => ?_⟩ hr
+  · exact (mem_setOfList _ j).1 hj
+  · exfalso; apply hj
+    rw [mem_setOfList]
+    simp [(Array.getElem?_eq_some_iff.mp hb).1]
+
+
+
+/-- Block `i` after dead-code elimination against `L`. -/
+def eliminatedBlock (f : XFunction) (L : Liveness) (i : Nat) (b : XBlock) : XBlock :=
+  { b with instructions := eliminateBlock f b.instructions (L.after[i]?.getD {}) }
+
+theorem getElem?_setIfInBounds_eq {α : Type} (a : Array α) (k i : Nat) (v : α) :
+    (a.setIfInBounds k v)[i]? = if k = i then (if k < a.size then some v else none) else a[i]? := by
+  rw [Array.getElem?_setIfInBounds]
+
+theorem forIn_eq_foldl_of {β : Type} (l : List Nat) (init : β) (body : Nat → β → Id (ForInStep β))
+    (step : Nat → β → β) (h : ∀ i s, body i s = pure (.yield (step i s))) :
+    forIn l init body = pure (l.foldl (fun s i => step i s) init) := by
+  have : body = fun i s => pure (.yield (step i s)) := funext fun i => funext fun s => h i s
+  subst this
+  exact List.forIn_pure_yield_eq_foldl _ _
+
+/-- `eliminateDeadCode` is `eliminatedBlock` on every block. -/
+theorem eliminateDeadCode_blocks (f : XFunction) (L : Liveness) (i : Nat) :
+    (eliminateDeadCode f L).1.blocks[i]? = (f.blocks[i]?).map (eliminatedBlock f L i) := by
+  let I : Nat → Array XBlock → Prop := fun k arr => arr.size = f.blocks.size ∧
+    ∀ i, arr[i]? = if i < k then (f.blocks[i]?).map (eliminatedBlock f L i) else f.blocks[i]?
+  let step : Nat → Array XBlock × Nat → Array XBlock × Nat := fun index s =>
+    match s.1[index]? with
+    | some block =>
+        (s.1.set! index (eliminatedBlock f L index block),
+          s.2 + block.instructions.length - (eliminatedBlock f L index block).instructions.length)
+    | none => (s.1, s.2)
+  have hstep : ∀ k s, I k s.1 → I (k + 1) (step k s).1 := by
+    intro k s ⟨hsize, hget⟩
+    have hk := hget k
+    rw [if_neg (Nat.lt_irrefl k)] at hk
+    simp only [step]
+    split
+    · rename_i block hb
+      rw [hb] at hk
+      refine ⟨by simp [hsize], fun i => ?_⟩
+      show (s.1.setIfInBounds k _)[i]? = _
+      rw [getElem?_setIfInBounds_eq, hget i]
+      by_cases hki : k = i
+      · subst hki
+        have hlt : k < s.1.size := by
+          rw [hsize]; exact (Array.getElem?_eq_some_iff.mp hk.symm).1
+        simp [hlt, ← hk]
+      · rw [if_neg hki]
+        by_cases hik : i < k
+        · rw [if_pos hik, if_pos (by omega)]
+        · rw [if_neg hik, if_neg (by omega)]
+    · rename_i hb
+      refine ⟨hsize, fun i => ?_⟩
+      rw [hget i]
+      by_cases hik : i < k
+      · rw [if_pos hik, if_pos (by omega)]
+      · by_cases hki : k = i
+        · subst hki
+          rw [if_neg hik, if_pos (Nat.lt_succ_self k), ← hk, hb]; rfl
+        · rw [if_neg hik, if_neg (by omega)]
+  have hfold : ∀ n k s, I k s.1 → I (k + n) ((List.range' k n).foldl (fun s index => step index s) s).1 := by
+    intro n
+    induction n with
+    | zero => intro k s h; simpa using h
+    | succ n ih =>
+        intro k s h
+        rw [List.range'_succ, List.foldl_cons]
+        have := ih (k + 1) _ (hstep k s h)
+        rwa [Nat.add_assoc, Nat.add_comm 1 n] at this
+  have hinit : I 0 f.blocks := ⟨rfl, fun i => by simp⟩
+  have := hfold f.blocks.size 0 (f.blocks, 0) hinit
+  unfold eliminateDeadCode
+  simp only [Id.run]
+  rw [Std.Legacy.Range.forIn_eq_forIn_range', forIn_eq_foldl_of _ _ _ step (fun index s => by
+    rcases s with ⟨arr, n⟩
+    simp only [step]
+    cases h : arr[index]? <;> simp only [h] <;> rfl)]
+  have hr : [:f.blocks.size].start = 0 ∧ [:f.blocks.size].size = f.blocks.size ∧
+      [:f.blocks.size].step = 1 := by simp [Std.Legacy.Range.size]
+  rw [hr.1, hr.2.1, hr.2.2]
+  have h := (this.2 i)
+  simp only [Nat.zero_add] at h
+  show ((List.range' 0 f.blocks.size).foldl (fun s index => step index s) (f.blocks, 0)).1[i]? = _
+  rw [h]
+  split
+  · rfl
+  · rename_i hi
+    have : f.blocks[i]? = none := Array.getElem?_eq_none (by omega)
+    rw [this]; rfl
+
+
+/-- Executable check of `PredWF`. -/
+def predWFProblems (f : XFunction) : List String := Id.run do
+  let mut problems := []
+  for index in [:f.blocks.size] do
+    let some block := f.blocks[index]? | continue
+    for successor in block.successors do
+      if let some next := f.blocks[successor]? then
+        unless next.predecessors.contains index do
+          problems := s!"cfg: block {index} is not a predecessor of its successor {successor}" :: problems
   return problems.reverse
 
 end CompCert4Lean.Allocator.LivenessSound

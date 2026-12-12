@@ -303,7 +303,8 @@ def checkAllocation (cfg : CompilerConfig) (context : AllocationContext) (source
   let problems := annotationProblems cfg source t.target types (get before) (get after)
   if problems.isEmpty != annotationOk cfg source t.target types (get before) (get after) then
     throw "annotationProblems and annotationOk disagree"
-  return LivenessSound.livenessProblems t.initial t.initialLiveness ++
+  return LivenessSound.predWFProblems t.initial ++
+    LivenessSound.livenessProblems t.initial t.initialLiveness ++
     LivenessSound.livenessProblems t.function t.liveness ++ problems
 
 end CompCert4Lean.Allocator.BudgetAnnotation
