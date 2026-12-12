@@ -62,6 +62,8 @@ import CompCert4Lean.Allocator.EntryBlockProof
 import CompCert4Lean.Allocator.ColourTypes
 import CompCert4Lean.Allocator.FixedKinds
 import CompCert4Lean.Allocator.EntryLayoutProof
+import CompCert4Lean.Allocator.SplitStable
+import CompCert4Lean.Allocator.EntryLiveRoots
 import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.EntryLayout
 import CompCert4Lean.Allocator.EntryShapes
@@ -125,6 +127,7 @@ import CompCert4Lean.Allocator.SlotSeparation
 import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.SpillTraversal
 import CompCert4Lean.Allocator.SpillReuse
+import CompCert4Lean.Allocator.SpillReuseTrace
 import CompCert4Lean.Allocator.SlotShape
 import CompCert4Lean.Allocator.SlotBuild
 import CompCert4Lean.Allocator.ConventionsFacts

@@ -1,8 +1,11 @@
 import CompCert4Lean.Allocator.SpillTraversal
 import CompCert4Lean.Allocator.SpillReuse
+import CompCert4Lean.Allocator.SpillReuseTrace
 import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.EntryBlockProof
 import CompCert4Lean.Allocator.EntryLayoutProof
+import CompCert4Lean.Allocator.SplitStable
+import CompCert4Lean.Allocator.EntryLiveRoots
 import CompCert4Lean.Allocator.EntryShapes
 import CompCert4Lean.Allocator.AnnotationEdges
 import CompCert4Lean.Allocator.XTLFixed
@@ -390,5 +393,9 @@ import CompCert4Lean.Allocator.XTLEdgeProof
 #print axioms CompCert4Lean.Allocator.IncomingProof.mentionAvoidFacts'
 #print axioms CompCert4Lean.Allocator.XTLEdge.xtl_edge
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
+#print axioms CompCert4Lean.Allocator.SplitStable.splitRanges_stable
+#print axioms CompCert4Lean.Allocator.EntryLiveRoots.live_roots
+#print axioms CompCert4Lean.Allocator.EntryLiveRoots.entryLiveRootsFacts
 #print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs
 #print axioms CompCert4Lean.Allocator.SpillReuse.insertSpills_reuse
+#print axioms CompCert4Lean.Allocator.SpillReuseTrace.trace_reuse

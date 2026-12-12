@@ -5,6 +5,8 @@ import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.BudgetObligations
 import CompCert4Lean.Allocator.BudgetAssembly
 import CompCert4Lean.Allocator.EntryShapes
+import CompCert4Lean.Allocator.EntryLayoutProof
+import CompCert4Lean.Allocator.EntryLiveRoots
 import CompCert4Lean.Allocator.SlotBuild
 import CompCert4Lean.Allocator.AsmgenProgram
 import CompCert4Lean.Allocator.AsmgenSupport
@@ -31,9 +33,11 @@ named `Prop` structures whose field docstrings name the track expected to discha
 * `EmissionObligation`: `emitLTL` raises none of `ltlMessages` in the final round;
 * `BudgetAssembly.OpenBudget`: what remains of the per-shape emission obligations
   (`BudgetObligations.BudgetObligation`, assembled by `BudgetAssembly.budget_of_open`), from which
-  `BudgetObligations.budget_of_obligations` builds the checker's `AllocationBudget`;
-* the entry premises E1, E4, E7 (`EntryPremises`, `EntryLayout`), from which (with
-  `SlotSeparation.trace_slotBlocks`) `EntryShapes.entry_obligation` proves the entry condition (`BudgetObligations.EntryCondition`).
+  `BudgetObligations.budget_of_obligations` builds the checker's `AllocationBudget`.
+
+The entry condition (`BudgetObligations.EntryCondition`) is proved: `EntryShapes.entry_obligation`
+derives it from E1 `EntryBlockProof.entryBlockFacts`, E4 `EntryLiveRoots.entryLiveRootsFacts`,
+E7 `EntryLayoutProof.entryLayoutFacts` and `SlotSeparation.trace_slotBlocks`.
 
 These match `allocate_errors_only` (`ErrorsOnly.lean`): the colouring and LTL-emitter messages
 are the only failures left. `regalloc_complete_driver` instantiates the theorem at the
@@ -114,16 +118,6 @@ structure Obligations (cfg : CompilerConfig) (context : AllocationContext) (f : 
   `BSmove` field. -/
   budget : ∀ env, RTLtyping.type_function cfg f = .OK env →
     BudgetAssembly.OpenBudget cfg context f env
-  /-- E1: the final round's XTL entry block is the emitted entry moves and a branch to the
-  RTL entry (`EntryPremises.EntryBlockFacts`, entry track). -/
-  entryBlock : EntryPremises.EntryBlockFacts cfg context f
-  /-- E4: parameter live ranges at the start of the RTL entry are rooted at the parameters
-  (`EntryPremises.EntryLiveRootsFacts`, entry track). -/
-  entryLiveRoots : EntryPremises.EntryLiveRootsFacts cfg context f
-  /-- E7: the layout facts about the final round's variables and coloring
-  (`EntryLayout.EntryLayoutFacts`, entry track). -/
-  entryLayout : ∀ env, RTLtyping.type_function cfg f = .OK env →
-    EntryLayout.EntryLayoutFacts cfg context f env
 
 /-! ## The spill loop terminates successfully -/
 
@@ -250,7 +244,8 @@ theorem regalloc_complete (cfg : CompilerConfig) (context : AllocationContext) (
   have hreg : regalloc cfg context f = .OK tf := by simp [regalloc, ha]
   have hentry : BudgetObligations.EntryCondition cfg context f env :=
     EntryShapes.entry_obligation hwin (RTLtyping.type_function_correct cfg f env htype)
-      O.entryBlock O.entryLiveRoots (O.entryLayout env htype)
+      (EntryBlockProof.entryBlockFacts cfg context f) (EntryLiveRoots.entryLiveRootsFacts cfg context f)
+      (EntryLayoutProof.entryLayoutFacts cfg context f env htype)
       fun _ ht => SlotSeparation.trace_slotBlocks ht
   obtain ⟨B⟩ := BudgetObligations.budget_of_obligations
     (BudgetAssembly.budget_of_open hwin htype (O.budget env htype)) hentry htype hreg
