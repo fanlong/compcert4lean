@@ -72,16 +72,23 @@ def operandClobbers (f : XFunction) : XInstruction → List mreg
   | .builtin (.EF_inline_asm _ _ clobbers) _ _ => destroyed_by_clobber clobbers
   | _ => []
 
+/-- What an instruction defines that its live clobbers spare. -/
+def spared : XInstruction → List Nat
+  | .op _ _ r | .load _ _ _ r => [r]
+  | .call _ _ _ res => res
+  | .builtin _ _ res => params_of_builtin_res res
+  | _ => []
+
 /-- The precise sides of a footprint edge: between operands (or an operand and what is live
 after), a live-clobbered register and what is live after, or an operand-clobbered register and
 an operand. -/
 theorem foot_cases (cfg : Config.CompilerConfig) (f : XFunction) (ins : XInstruction)
     (A : IndexSet) {x y : Nat} (h : Foot cfg f ins A x y) :
     (x ∈ instrVars ins ∧ (y ∈ A ∨ y ∈ instrVars ins)) ∨
-      (∃ m ∈ liveClobbers cfg f ins, x = machineIndex m ∧ y ∈ A) ∨
+      (∃ m ∈ liveClobbers cfg f ins, x = machineIndex m ∧ y ∈ A ∧ y ∉ spared ins) ∨
       (∃ m ∈ operandClobbers f ins, x = machineIndex m ∧ y ∈ instrVars ins) := by
   cases ins <;> simp only [Foot] at h <;>
-    simp only [liveClobbers, operandClobbers, instrVars, List.mem_append, List.mem_cons,
+    simp only [liveClobbers, operandClobbers, instrVars, spared, List.mem_append, List.mem_cons,
       List.not_mem_nil, mem_erase', mem_setRemove, mem_setOfList, mem_addUses] at h ⊢
   all_goals grind
 
@@ -246,29 +253,42 @@ theorem local_neighbours (cfg : Config.CompilerConfig) (hr : analyzeLiveness f =
   · exact later a c ins hseg w (foot_sides cfg f ins _ hf).2
   · exact .inl ⟨ins, by rw [hseg]; simp, (foot_sides cfg f ins _ hf).1⟩
 
-/-- **D1, positional cases.** A neighbour of a local variable `u` meets it at one instruction
-`ins` of the segment, with `A` live after `ins`, in one of four ways. -/
+/-- **D1, positional cases.** A neighbour `w` of a local variable `u` meets it at one instruction
+`ins` of the segment, followed in the segment by `c`: both are mentioned by `ins` or read in `c`
+(and `w` may instead be live at the segment's end); or `w` is a live clobber of `ins` and `u` is
+read in `c`; or `w` is an operand clobber of `ins` and `u` an operand. -/
 theorem local_cases (cfg : Config.CompilerConfig) (hr : analyzeLiveness f = .ok L)
     (hpost : PostFixpoint f L) (hl : Local f L u j Fpre seg Fpost) {w : Nat}
     (hadj : Adj (buildInterference cfg f L) u w) :
     ∃ a ins c, seg = a ++ ins :: c ∧
-      let A := (c ++ Fpost).foldr (liveBefore f) (L.after[j]?.getD {})
-      (w ∈ instrVars ins ∧ (u ∈ A ∨ u ∈ instrVars ins)) ∨
-      (u ∈ instrVars ins ∧ w ∈ A) ∨
-      (∃ m ∈ liveClobbers cfg f ins, w = machineIndex m ∧ u ∈ A) ∨
-      (∃ m ∈ operandClobbers f ins, w = machineIndex m ∧ u ∈ instrVars ins) := by
+      (((w ∈ instrVars ins ∨ w ∈ Fpost.foldr (liveBefore f) (L.after[j]?.getD {}) ∨
+          ∃ k ∈ c, LUse k w) ∧ (u ∈ instrVars ins ∨ ∃ k ∈ c, LUse k u)) ∨
+      (∃ m ∈ liveClobbers cfg f ins, w = machineIndex m ∧ (∃ k ∈ c, LUse k u) ∧ u ∉ spared ins) ∨
+      (∃ m ∈ operandClobbers f ins, w = machineIndex m ∧ u ∈ instrVars ins)) := by
+  have hA : ∀ (c : List XInstruction) y,
+      y ∈ (c ++ Fpost).foldr (liveBefore f) (L.after[j]?.getD {}) →
+      y ∈ Fpost.foldr (liveBefore f) (L.after[j]?.getD {}) ∨ ∃ k ∈ c, LUse k y := by
+    intro c y hy
+    rw [List.foldr_append] at hy
+    rcases foldr_upper f c _ y hy with ⟨h, _⟩ | h
+    · exact .inl h
+    · exact .inr h
+  have hU : ∀ (c : List XInstruction),
+      u ∈ (c ++ Fpost).foldr (liveBefore f) (L.after[j]?.getD {}) → ∃ k ∈ c, LUse k u :=
+    fun c h => (hA c u h).resolve_left hl.dead_end
   obtain ⟨a, ins, c, hseg, hf | hf⟩ := local_foot cfg hr hpost hl hadj
   · refine ⟨a, ins, c, hseg, ?_⟩
     rcases foot_cases cfg f ins _ hf with ⟨hu, hw | hw⟩ | ⟨m, -, hm, -⟩ | ⟨m, -, hm, -⟩
-    · exact .inr (.inl ⟨hu, hw⟩)
-    · exact .inl ⟨hw, .inr hu⟩
+    · exact .inl ⟨(hA c w hw).elim (fun h => .inr (.inl h)) (fun h => .inr (.inr h)), .inl hu⟩
+    · exact .inl ⟨.inl hw, .inl hu⟩
     · exact absurd hm (hl.not_machine m)
     · exact absurd hm (hl.not_machine m)
   · refine ⟨a, ins, c, hseg, ?_⟩
-    rcases foot_cases cfg f ins _ hf with h | h | h
-    · exact .inl h
-    · exact .inr (.inr (.inl h))
-    · exact .inr (.inr (.inr h))
+    rcases foot_cases cfg f ins _ hf with ⟨hw, hu | hu⟩ | ⟨m, hm, rfl, hu, hs⟩ | h
+    · exact .inl ⟨.inl hw, .inr (hU c hu)⟩
+    · exact .inl ⟨.inl hw, .inl hu⟩
+    · exact .inr (.inl ⟨m, hm, rfl, hU c hu, hs⟩)
+    · exact .inr (.inr h)
 
 end
 
