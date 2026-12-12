@@ -37,7 +37,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     ShapeObligations.lean, ShapeKeys.lean, ShapeProof.lean, ShapeWebs.lean, CallPremises.lean,
     CallSitesProof.lean, TailTargetsProof.lean, EmissionObligations.lean, MoveStep.lean,
     MoveSideProof.lean, SpillPreserve.lean, IncomingProof.lean, XTLEdgeProof.lean,
-    BudgetAssembly.lean,
+    BudgetAssembly.lean, KeyTraceProof.lean,
     the allocator README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
     step; the solver it iterates keeps the INRIA terms), AllocationBounds.lean
