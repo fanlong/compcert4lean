@@ -112,4 +112,111 @@ theorem push_spec {p : Array Nat} (hd : DownP p) :
   have hF := forest_of_down hd
   exact hF'.rangeRoot_eq (by rw [hstep]; exact hF.step_root x) (k := k) (by rw [hiter]; exact hk)
 
+/-! ## Merging range maps -/
+
+def mergeStep (a : IndexMap × RangeState) (b : Nat × Nat) : IndexMap × RangeState :=
+  match a.1[b.1]? with
+  | none => (a.1.insert b.1 b.2, a.2)
+  | some previous => (a.1, unifyRanges previous b.2 a.2)
+
+theorem mergeRanges_eq (left right : IndexMap) (st : RangeState) :
+    mergeRanges left right st = right.toList.foldl mergeStep (left, st) := by
+  unfold mergeRanges
+  rw [Std.TreeMap.foldl_eq_foldl_toList]
+  rfl
+
+def Bounded (n : Nat) (m : IndexMap) : Prop := ∀ (k v : Nat), m[k]? = some v → v < n
+
+theorem mergeFold_spec : ∀ (L : List (Nat × Nat)) (acc : IndexMap) (st : RangeState),
+    DownP st.parents → Bounded st.parents.size acc → (∀ p ∈ L, p.2 < st.parents.size) →
+    DownP (L.foldl mergeStep (acc, st)).2.parents ∧
+      Coarser st.parents (L.foldl mergeStep (acc, st)).2.parents ∧
+      (L.foldl mergeStep (acc, st)).2.parents.size = st.parents.size ∧
+      (L.foldl mergeStep (acc, st)).2.variables = st.variables ∧
+      (L.foldl mergeStep (acc, st)).2.entries = st.entries ∧
+      (∀ (k v : Nat), acc[k]? = some v → (L.foldl mergeStep (acc, st)).1[k]? = some v) ∧
+      (∀ p ∈ L, ∃ v, (L.foldl mergeStep (acc, st)).1[p.1]? = some v ∧
+        rangeRoot (L.foldl mergeStep (acc, st)).2.parents v =
+          rangeRoot (L.foldl mergeStep (acc, st)).2.parents p.2) ∧
+      (∀ (k v : Nat), (L.foldl mergeStep (acc, st)).1[k]? = some v → acc[k]? = some v ∨ (k, v) ∈ L)
+  | [], acc, st, hd, _, _ => by
+      exact ⟨hd, Coarser.refl _, rfl, rfl, rfl, fun _ _ h => h, fun p hp => absurd hp (List.not_mem_nil),
+        fun _ _ h => Or.inl h⟩
+  | (k, w) :: L, acc, st, hd, hacc, hL => by
+      simp only [List.foldl_cons]
+      have hw : w < st.parents.size := hL _ (.head _)
+      have hL' : ∀ p ∈ L, p.2 < st.parents.size := fun p hp => hL p (.tail _ hp)
+      cases hk : acc[k]? with
+      | none =>
+          have hstep : mergeStep (acc, st) (k, w) = (acc.insert k w, st) := by
+            simp [mergeStep, hk]
+          rw [hstep]
+          have hacc' : Bounded st.parents.size (acc.insert k w) := by
+            intro k' v hv
+            rw [Std.TreeMap.getElem?_insert] at hv
+            split at hv
+            · cases hv; exact hw
+            · exact hacc _ _ hv
+          obtain ⟨i1, i2, i3, i4, i5, i6, i7, i8⟩ := mergeFold_spec L (acc.insert k w) st hd hacc' hL'
+          refine ⟨i1, i2, i3, i4, i5, fun k' v hv => i6 _ _ ?_, ?_, fun k' v hv => ?_⟩
+          · rw [Std.TreeMap.getElem?_insert]
+            split
+            · rename_i he; simp at he; subst he; rw [hk] at hv; cases hv
+            · exact hv
+          · intro p hp
+            rcases List.mem_cons.1 hp with rfl | hp
+            · exact ⟨w, i6 _ _ (by simp), rfl⟩
+            · exact i7 p hp
+          · rcases i8 k' v hv with h | h
+            · rw [Std.TreeMap.getElem?_insert] at h
+              split at h
+              · rename_i he; simp at he; subst he; cases h; exact .inr (.head _)
+              · exact .inl h
+            · exact .inr (.tail _ h)
+      | some prev =>
+          have hstep : mergeStep (acc, st) (k, w) = (acc, unifyRanges prev w st) := by
+            simp [mergeStep, hk]
+          rw [hstep]
+          have hp : prev < st.parents.size := hacc _ _ hk
+          obtain ⟨u1, u2, u3, u4, u5, u6⟩ := unify_spec hd hp hw
+          obtain ⟨i1, i2, i3, i4, i5, i6, i7, i8⟩ := mergeFold_spec L acc _ u1 (u4 ▸ hacc)
+            (fun p hp => u4 ▸ hL' p hp)
+          refine ⟨i1, u2.trans i2, i3.trans u4, i4.trans u5, i5.trans u6, i6, ?_,
+            fun k' v hv => (i8 k' v hv).imp id (List.Mem.tail _)⟩
+          intro p hp
+          rcases List.mem_cons.1 hp with rfl | hp
+          · exact ⟨prev, i6 _ _ hk, i2 _ _ u3⟩
+          · exact i7 p hp
+
+theorem merge_spec (left right : IndexMap) (st : RangeState) (hd : DownP st.parents)
+    (hl : Bounded st.parents.size left) (hr : Bounded st.parents.size right) :
+    DownP (mergeRanges left right st).2.parents ∧
+      Coarser st.parents (mergeRanges left right st).2.parents ∧
+      (mergeRanges left right st).2.parents.size = st.parents.size ∧
+      (mergeRanges left right st).2.variables = st.variables ∧
+      (mergeRanges left right st).2.entries = st.entries ∧
+      (∀ (k v : Nat), left[k]? = some v → (mergeRanges left right st).1[k]? = some v) ∧
+      (∀ (k w : Nat), right[k]? = some w → ∃ v, (mergeRanges left right st).1[k]? = some v ∧
+        rangeRoot (mergeRanges left right st).2.parents v =
+          rangeRoot (mergeRanges left right st).2.parents w) ∧
+      (∀ (k v : Nat), (mergeRanges left right st).1[k]? = some v → left[k]? = some v ∨ right[k]? = some v) := by
+  rw [mergeRanges_eq]
+  have hmem : ∀ p ∈ right.toList, right[p.1]? = some p.2 := fun p hp =>
+    Std.TreeMap.mem_toList_iff_getElem?_eq_some.mp hp
+  obtain ⟨i1, i2, i3, i4, i5, i6, i7, i8⟩ := mergeFold_spec right.toList left st hd hl
+    (fun p hp => hr _ _ (hmem p hp))
+  refine ⟨i1, i2, i3, i4, i5, i6, fun k w hk => i7 (k, w)
+    (Std.TreeMap.mem_toList_iff_getElem?_eq_some.mpr hk), fun k v hv => ?_⟩
+  rcases i8 k v hv with h | h
+  · exact .inl h
+  · exact .inr (hmem _ h)
+
+theorem bounded_merge {left right : IndexMap} {st : RangeState} {n : Nat} (hl : Bounded n left)
+    (hr : Bounded n right)
+    (h8 : ∀ (k v : Nat), (mergeRanges left right st).1[k]? = some v → left[k]? = some v ∨ right[k]? = some v) :
+    Bounded n (mergeRanges left right st).1 := fun k v hv => by
+  rcases h8 k v hv with h | h
+  · exact hl _ _ h
+  · exact hr _ _ h
+
 end CompCert4Lean.Allocator.SplitStable
