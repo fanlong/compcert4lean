@@ -1,0 +1,455 @@
+import CompCert4Lean.Allocator.EntryLiveRoots
+import CompCert4Lean.Allocator.IncomingProof
+import CompCert4Lean.Allocator.SlotBuild
+import CompCert4Lean.Allocator.LiveLeast
+
+/-!
+# Parallel-move temporaries are dead (I-c, `MoveSideProof.TempsDeadFacts`)
+
+The temporaries of a parallel move are made by `fresh` inside `parallel`. No other position of
+any instruction ever names them:
+
+* in `buildXTL`, every non-temporary variable of a block is a range root, a fixed variable, or
+  (only in blocks without parallel moves) an operation temporary made by the same block; blocks
+  are built one after another, so their fresh variables are disjoint (`buildXTL_fresh`);
+* dead-code elimination keeps a parallel move's temporaries and a subset of its other variables;
+* spill rounds copy parallel moves unchanged and add only new variables (`insertSpills_tq`).
+
+So the temporaries are in no instruction's uses, hence in no live set (`tempsDeadFacts`).
+-/
+
+set_option linter.unusedSimpArgs false
+
+namespace CompCert4Lean.Allocator.TempsDead
+
+open CompCert4Lean.Backend CompCert4Lean.Backend.Registers CompCert4Lean.Backend.Locations
+open CompCert4Lean.Common.AST
+open CompCert4Lean.Allocator BudgetAnnotation XTLFixed EntryPremises EntryBlockProof EntryLiveRoots
+
+/-! ## Temporaries and the other variables of an instruction -/
+
+/-- The temporaries of a parallel move. -/
+def temps : XInstruction → List Nat
+  | .parmove _ _ it ft => [it, ft]
+  | _ => []
+
+/-- Every variable of an instruction except parallel-move temporaries. -/
+def others : XInstruction → List Nat
+  | .parmove ss ds _ _ => ss ++ ds
+  | y => instrVars y
+
+theorem uses_others (y : XInstruction) : ∀ v ∈ instructionUses y, v ∈ others y := by
+  intro v hv
+  cases y <;> simp only [instructionUses, others, instrVars, List.mem_append, List.mem_cons] at hv ⊢ <;>
+    grind
+
+theorem vars_split (y : XInstruction) : ∀ v ∈ instrVars y, v ∈ others y ∨ v ∈ temps y := by
+  intro v hv
+  cases y <;> simp only [others, temps, instrVars, List.mem_append, List.mem_cons] at hv ⊢ <;> grind
+
+theorem others_vars (y : XInstruction) : ∀ v ∈ others y, v ∈ instrVars y := by
+  intro v hv
+  cases y <;> simp only [others, temps, instrVars, List.mem_append, List.mem_cons] at hv ⊢ <;> grind
+
+theorem temps_vars (y : XInstruction) : ∀ v ∈ temps y, v ∈ instrVars y := by
+  intro v hv
+  cases y <;> simp_all [temps, instrVars]
+
+theorem others_of_temps {y : XInstruction} (h : temps y = []) : others y = instrVars y := by
+  cases y <;> simp_all [temps, others]
+
+/-! ## One block of `buildXTL` -/
+
+/-- A range root (below `N`) or a fixed variable. -/
+def W (N : Nat) (V : Array Variable) (w : Nat) : Prop := w < N ∨ ∃ l, fixedAt V w = some l
+
+/-- A variable made in `[lo, hi)` and unfixed. -/
+def TOK (lo hi : Nat) (V : Array Variable) (v : Nat) : Prop :=
+  lo ≤ v ∧ v < hi ∧ fixedAt V v = none
+
+/-- Strong block facts: fresh temporaries, every other variable `W`. -/
+def SF (N lo hi : Nat) (V : Array Variable) (code : List XInstruction) : Prop :=
+  ∀ y ∈ code, (∀ v ∈ temps y, TOK lo hi V v) ∧ ∀ w ∈ others y, W N V w
+
+def NoPar (code : List XInstruction) : Prop := ∀ y ∈ code, temps y = []
+
+/-- Block facts: fresh temporaries; every other variable is `W`, or made by the block when the
+block has no parallel move. -/
+def BF (N lo hi : Nat) (V : Array Variable) (code : List XInstruction) : Prop :=
+  ∀ y ∈ code, (∀ v ∈ temps y, TOK lo hi V v) ∧
+    ∀ w ∈ others y, W N V w ∨ (lo ≤ w ∧ w < hi ∧ NoPar code)
+
+section
+variable {N lo hi : Nat} {V V' : Array Variable}
+
+theorem SF.bf {code : List XInstruction} (h : SF N lo hi V code) : BF N lo hi V code :=
+  fun y hy => ⟨(h y hy).1, fun w hw => .inl ((h y hy).2 w hw)⟩
+
+theorem SF.append {c1 c2 : List XInstruction} (h1 : SF N lo hi V c1) (h2 : SF N lo hi V c2) :
+    SF N lo hi V (c1 ++ c2) := by
+  intro y hy
+  rcases List.mem_append.mp hy with hy | hy
+  · exact h1 y hy
+  · exact h2 y hy
+
+theorem fixedAt_none_prefix (h : Prefix V V') {v : Nat} (hv : v < V.size)
+    (hn : fixedAt V v = none) : fixedAt V' v = none := by
+  unfold fixedAt at hn ⊢
+  rw [h.2 v hv]; exact hn
+
+theorem W.mono {w : Nat} (h : Prefix V V') (hw : W N V w) : W N V' w :=
+  hw.imp id fun ⟨l, hl⟩ => ⟨l, h.fixedAt hl⟩
+
+theorem TOK.mono {v : Nat} (h : Prefix V V') (hhi : hi ≤ V.size) (hv : TOK lo hi V v) :
+    TOK lo hi V' v :=
+  ⟨hv.1, hv.2.1, fixedAt_none_prefix h (by have := hv.2.1; omega) hv.2.2⟩
+
+theorem TOK.widen {lo' hi' v : Nat} (h : TOK lo hi V v) (hl : lo' ≤ lo) (hh : hi ≤ hi') :
+    TOK lo' hi' V v :=
+  ⟨Nat.le_trans hl h.1, Nat.lt_of_lt_of_le h.2.1 hh, h.2.2⟩
+
+theorem SF.mono {code : List XInstruction} (h : SF N lo hi V code) (hp : Prefix V V')
+    (hhi : hi ≤ V.size) : SF N lo hi V' code :=
+  fun y hy => ⟨fun v hv => ((h y hy).1 v hv).mono hp hhi, fun w hw => ((h y hy).2 w hw).mono hp⟩
+
+theorem SF.widen {lo' hi' : Nat} {code : List XInstruction} (h : SF N lo hi V code) (hl : lo' ≤ lo)
+    (hh : hi ≤ hi') : SF N lo' hi' V code :=
+  fun y hy => ⟨fun v hv => ((h y hy).1 v hv).widen hl hh, (h y hy).2⟩
+
+theorem sf_single {y : XInstruction} (ht : temps y = []) (hw : ∀ w ∈ instrVars y, W N V w) :
+    SF N lo hi V [y] := by
+  intro y' hy'
+  simp only [List.mem_singleton] at hy'
+  subst hy'
+  refine ⟨fun v hv => by simp [ht] at hv, fun w hw' => hw w ?_⟩
+  rwa [others_of_temps ht] at hw'
+
+theorem sf_moves {a b : List Nat} {c : List XInstruction} (h : moveList a b = .ok c)
+    (ha : ∀ w ∈ a, W N V w) (hb : ∀ w ∈ b, W N V w) : SF N lo hi V c := by
+  obtain ⟨-, m, -⟩ := moveList_mem h
+  intro y hy
+  obtain ⟨x, z, hxz, -, rfl⟩ := m y hy
+  refine ⟨fun v hv => by simp [temps] at hv, fun w hw => ?_⟩
+  simp only [others, instrVars, List.mem_cons, List.not_mem_nil, or_false] at hw
+  rcases hw with rfl | rfl
+  · exact ha _ (List.of_mem_zip hxz).1
+  · exact hb _ (List.of_mem_zip hxz).2
+
+theorem nopar_moves {a b : List Nat} {c : List XInstruction} (h : moveList a b = .ok c) :
+    NoPar c := by
+  obtain ⟨-, m, -⟩ := moveList_mem h
+  intro y hy
+  obtain ⟨x, z, -, -, rfl⟩ := m y hy
+  rfl
+
+theorem sf_parallel {a b : List Nat} {s s' : BuildState} {c : List XInstruction}
+    (h : (parallel a b).run s = .ok (c, s')) (ha : ∀ w ∈ a, W N s'.variables w)
+    (hb : ∀ w ∈ b, W N s'.variables w) (hlo : lo ≤ s.variables.size)
+    (hhi : s'.variables.size ≤ hi) : SF N lo hi s'.variables c := by
+  obtain ⟨-, -, hshape⟩ := run_parallel a b h
+  rcases hshape with ⟨-, rfl⟩ | ⟨x, z, rfl, rfl, rfl⟩ | ⟨-, it, ft, rfl⟩
+  · intro y hy; cases hy
+  · split
+    · intro y hy; cases hy
+    · exact sf_single rfl fun w hw => by
+        simp only [instrVars, List.mem_cons, List.not_mem_nil, or_false] at hw
+        rcases hw with rfl | rfl
+        · exact ha _ (List.mem_singleton_self _)
+        · exact hb _ (List.mem_singleton_self _)
+  · obtain ⟨h1, h2, h3, h4, h5, h6⟩ := run_parallel_temps a b h it ft rfl
+    intro y hy
+    simp only [List.mem_singleton] at hy
+    subst hy
+    refine ⟨fun v hv => ?_, fun w hw => ?_⟩
+    · simp only [temps, List.mem_cons, List.not_mem_nil, or_false] at hv
+      rcases hv with rfl | rfl
+      · exact ⟨by omega, by omega, h5⟩
+      · exact ⟨by omega, by omega, h6⟩
+    · simp only [others, List.mem_append] at hw
+      rcases hw with hw | hw
+      · exact ha w hw
+      · exact hb w hw
+
+theorem bf_of_nopar {code : List XInstruction} (hnp : NoPar code)
+    (hv : ∀ y ∈ code, ∀ w ∈ instrVars y, W N V w ∨ (lo ≤ w ∧ w < hi)) : BF N lo hi V code := by
+  intro y hy
+  refine ⟨fun v hv' => by simp [hnp y hy] at hv', fun w hw => ?_⟩
+  rw [others_of_temps (hnp y hy)] at hw
+  rcases hv y hy w hw with h | h
+  · exact .inl h
+  · exact .inr ⟨h.1, h.2, hnp⟩
+
+end
+
+
+theorem sf_plain {N lo hi : Nat} {V : Array Variable} {code : List XInstruction}
+    (h : ∀ y ∈ code, temps y = [] ∧ ∀ w ∈ instrVars y, W N V w) : SF N lo hi V code := by
+  intro y hy
+  obtain ⟨ht, hw⟩ := h y hy
+  refine ⟨fun v hv => by simp [ht] at hv, fun w hw' => hw w ?_⟩
+  rwa [others_of_temps ht] at hw'
+
+/-- **One block.** -/
+theorem makeBlock_fresh {cfg : Config.CompilerConfig} {sg : signature} {types : RTLtyping.regenv}
+    {R : RangeState} {info : RangeInfo} {ins : RTL.instruction} {s s' : BuildState}
+    {code : List XInstruction} {N : Nat} (hs : BInv s)
+    (hu : ∀ r, useV R info r < N) (hd : ∀ r, defV R info r < N) (hm : ∀ m, machineIndex m < N)
+    (h : (makeBlock cfg sg types R info ins).run s = .ok (code, s')) :
+    BF N s.variables.size s'.variables.size s'.variables code := by
+  have hP : Prefix s.variables s'.variables := by
+    have := g_makeBlock s.variables cfg sg types R info ins
+    unfold Pres at this
+    exact (this s ⟨hs, Prefix.refl _⟩ code s' h).2
+  have wu : ∀ {V : Array Variable} r, W N V (useV R info r) := fun r => .inl (hu r)
+  have wd : ∀ {V : Array Variable} r, W N V (defV R info r) := fun r => .inl (hd r)
+  have wm : ∀ {V : Array Variable} m, W N V (machineIndex m) := fun m => .inl (hm m)
+  have wus : ∀ {V : Array Variable} (rs : List reg), ∀ w ∈ rs.map (useV R info), W N V w := by
+    intro V rs w hw; obtain ⟨r, -, rfl⟩ := List.mem_map.mp hw; exact wu r
+  have wbr : ∀ {V : Array Variable} (x : RTL.node), temps (XInstruction.branch x) = [] ∧
+      ∀ w ∈ instrVars (XInstruction.branch x), W N V w :=
+    fun x => ⟨rfl, fun w hw => by simp [instrVars] at hw⟩
+  unfold makeBlock at h
+  dsimp only at h
+  split at h
+  rotate_left
+  · exfalso
+    obtain ⟨_, _, h1, _⟩ := run_bind h
+    exact run_throw h1
+  rename_i hchk
+  clear hchk
+  cases ins
+  all_goals try dsimp only at h
+  case Inop =>
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    exact (sf_plain fun y hy => by simp at hy; subst hy; exact wbr _).bf
+  case Iload chunk addr args dst succ =>
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    refine (sf_plain fun y hy => ?_).bf
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+    rcases hy with rfl | rfl
+    · refine ⟨rfl, fun w hw => ?_⟩
+      simp only [instrVars, List.mem_cons] at hw
+      rcases hw with rfl | hw
+      · exact wd dst
+      · exact wus args w hw
+    · exact wbr _
+  case Istore chunk addr args src succ =>
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    refine (sf_plain fun y hy => ?_).bf
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+    rcases hy with rfl | rfl
+    · refine ⟨rfl, fun w hw => ?_⟩
+      simp only [instrVars, List.mem_cons] at hw
+      rcases hw with rfl | hw
+      · exact wu src
+      · exact wus args w hw
+    · exact wbr _
+  case Icond cond args s1 s2 =>
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    refine (sf_plain fun y hy => ?_).bf
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+    subst hy
+    exact ⟨rfl, fun w hw => wus args w hw⟩
+  case Ijumptable arg tbl =>
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    refine (sf_plain fun y hy => ?_).bf
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+    subst hy
+    exact ⟨rfl, fun w hw => by simp [instrVars] at hw; subst hw; exact wu arg⟩
+  case Ireturn res =>
+    cases res with
+    | none =>
+        obtain ⟨rfl, rfl⟩ := run_pure h
+        refine (sf_plain fun y hy => ?_).bf
+        simp at hy; subst hy
+        exact ⟨rfl, fun w hw => by simp [instrVars] at hw⟩
+    | some arg =>
+        dsimp only at h
+        obtain ⟨m, hm'⟩ := resultLocation_eq sg
+        rw [hm', pure_bind] at h
+        obtain ⟨c1, s1, h1, h⟩ := run_bind h
+        obtain ⟨rfl, rfl⟩ := run_pure h
+        refine ((sf_parallel h1 (fun w hw => ?_) (fun w hw => ?_) (Nat.le_refl _) (Nat.le_refl _)).append
+          (sf_plain fun y hy => ?_)).bf
+        · simp at hw; subst hw; exact wu arg
+        · simp at hw; subst hw; exact wm m
+        · simp at hy; subst hy
+          exact ⟨rfl, fun w hw => by simp [instrVars] at hw; subst hw; exact wm m⟩
+  case Icall csg callee args dst succ =>
+    obtain ⟨locs, s1, h1, h⟩ := run_bind h
+    obtain ⟨m, hm'⟩ := resultLocation_eq csg
+    rw [hm', pure_bind] at h
+    obtain ⟨c1, s2, h2, h⟩ := run_bind h
+    obtain ⟨c2, s3, h3, h⟩ := run_bind h
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    obtain ⟨-, p1, -, -⟩ := run_fixedPairs _ hs h1
+    have hf1 := mem_fixed_of_fixedPairs hs h1
+    obtain ⟨-, p2, -⟩ := run_parallel _ _ h2
+    obtain ⟨-, p3, -⟩ := run_parallel _ _ h3
+    have wl : ∀ w ∈ locs, W N s2.variables w := fun w hw =>
+      let ⟨l, hl⟩ := hf1 w hw; .inr ⟨l, p2.fixedAt hl⟩
+    have sf1 := ((sf_parallel (lo := s.variables.size) (hi := s2.variables.size) h2 (wus args) wl p1.1
+      (Nat.le_refl _)).mono p3 (Nat.le_refl _)).widen (Nat.le_refl _) p3.1
+    have sf2 := sf_parallel (N := N) (lo := s.variables.size) (hi := s'.variables.size) h3
+      (fun w hw => by simp at hw; subst hw; exact wm m) (fun w hw => by simp at hw; subst hw; exact wd dst)
+      (Nat.le_trans p1.1 p2.1) (Nat.le_refl _)
+    refine (((sf1.append (sf_plain fun y hy => ?_)).append sf2).append (sf_plain fun y hy => ?_)).bf
+    · simp only [List.mem_singleton] at hy; subst hy
+      refine ⟨rfl, fun w hw => ?_⟩
+      simp only [instrVars, List.mem_append, List.mem_singleton] at hw
+      rcases hw with (hw | hw) | hw
+      · cases callee with
+        | inl r => simp [targetUses] at hw; subst hw; exact wu r
+        | inr _ => simp [targetUses] at hw
+      · exact (wl w hw).mono p3
+      · subst hw; exact wm m
+    · simp only [List.mem_singleton] at hy; subst hy; exact wbr _
+  case Itailcall csg callee args =>
+    obtain ⟨locs, s1, h1, h⟩ := run_bind h
+    obtain ⟨c1, s2, h2, h⟩ := run_bind h
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    obtain ⟨-, p1, -, -⟩ := run_fixedPairs _ hs h1
+    have hf1 := mem_fixed_of_fixedPairs hs h1
+    obtain ⟨-, p2, -⟩ := run_parallel _ _ h2
+    have wl : ∀ w ∈ locs, W N s'.variables w := fun w hw =>
+      let ⟨l, hl⟩ := hf1 w hw; .inr ⟨l, p2.fixedAt hl⟩
+    have sf1 := sf_parallel (lo := s.variables.size) (hi := s'.variables.size) h2 (wus args) wl p1.1
+      (Nat.le_refl _)
+    refine (sf1.append (sf_plain fun y hy => ?_)).bf
+    simp only [List.mem_singleton] at hy; subst hy
+    refine ⟨rfl, fun w hw => ?_⟩
+    simp only [instrVars, List.mem_append] at hw
+    rcases hw with hw | hw
+    · cases callee with
+      | inl r => simp [targetUses] at hw; subst hw; exact wu r
+      | inr _ => simp [targetUses] at hw
+    · exact wl w hw
+  case Ibuiltin ef ra rr succ =>
+    obtain ⟨c1, s1, h1, h2⟩ := run_bind h
+    obtain ⟨hm1, rfl⟩ := run_liftM' h1
+    obtain ⟨c2, s2, h3, h4⟩ := run_bind h2
+    obtain ⟨hm2, rfl⟩ := run_liftM' h3
+    obtain ⟨rfl, rfl⟩ := run_pure h4
+    have hAm := (BuiltinFacts.argsMatch_map (useV R info) ra).params
+    have hCA := (BuiltinFacts.constrainBuiltinArgs_pin (ra.map (map_builtin_arg (useV R info)))
+      (builtinConstraints ef).1).1.params
+    have hRm := (BuiltinFacts.resMatch_map (defV R info) rr).params
+    have hCR := (BuiltinFacts.constrainBuiltinResult_pin (map_builtin_res (defV R info) rr)
+      (builtinConstraints ef).2).1.params
+    have wa : ∀ {V : Array Variable}, ∀ w ∈ params_of_builtin_args (ra.map (map_builtin_arg (useV R info))),
+        W N V w := by
+      intro V w hw
+      obtain ⟨r, -, rfl⟩ := hAm.mem w hw
+      exact wu r
+    have wca : ∀ {V : Array Variable}, ∀ w ∈ params_of_builtin_args (constrainBuiltinArgs
+        (ra.map (map_builtin_arg (useV R info))) (builtinConstraints ef).1).1, W N V w := by
+      intro V w hw
+      obtain ⟨y, hy, hp⟩ := hCA.mem w hw
+      rcases hp with rfl | ⟨m, -, rfl⟩
+      · exact wa w hy
+      · exact wm m
+    have wr : ∀ {V : Array Variable}, ∀ w ∈ params_of_builtin_res (map_builtin_res (defV R info) rr),
+        W N V w := by
+      intro V w hw
+      obtain ⟨r, -, rfl⟩ := hRm.mem w hw
+      exact wd r
+    have wcr : ∀ {V : Array Variable}, ∀ w ∈ params_of_builtin_res (constrainBuiltinResult
+        (map_builtin_res (defV R info) rr) (builtinConstraints ef).2).1, W N V w := by
+      intro V w hw
+      obtain ⟨y, hy, hp⟩ := hCR.mem w hw
+      rcases hp with rfl | ⟨m, -, rfl⟩
+      · exact wr w hy
+      · exact wm m
+    refine ((((sf_moves hm1 wa wca).append (sf_plain fun y hy => ?_)).append
+      (sf_moves hm2 wcr wr)).append (sf_plain fun y hy => ?_)).bf
+    · simp only [List.mem_singleton] at hy; subst hy
+      refine ⟨rfl, fun w hw => ?_⟩
+      simp only [instrVars, List.mem_append] at hw
+      rcases hw with hw | hw
+      · exact wca w hw
+      · exact wcr w hw
+    · simp only [List.mem_singleton] at hy; subst hy; exact wbr _
+  case Iop op args dst succ =>
+    split at h
+    case h_2 _ a dst' succ' heq =>
+      cases heq
+      obtain ⟨c1, s1, h1, hrest⟩ := run_bind h
+      obtain ⟨hm1, rfl⟩ := run_liftM' h1
+      obtain ⟨rfl, rfl⟩ := run_pure hrest
+      refine ((sf_moves hm1 (fun w hw => ?_) (fun w hw => ?_)).append (sf_plain fun y hy => ?_)).bf
+      · simp at hw; subst hw; exact wu a
+      · simp at hw; subst hw; exact wd dst
+      · simp only [List.mem_singleton] at hy; subst hy; exact wbr _
+    case h_3 _ op' args' dst' succ' hnot heq =>
+      cases heq
+      have hcr : ∀ {V : Array Variable},
+          ∀ z ∈ constrainRegisters (args.map (useV R info)) (operationConstraints op).1, W N V z := by
+        intro V z hz
+        rcases constrainRegisters_mem _ _ z hz with hz | ⟨m, rfl⟩
+        · exact wus args z hz
+        · exact wm m
+      have hfin : ∀ (aa : List Nat) (ar : Nat) (c1 c2 : List XInstruction),
+          moveList (args.map (useV R info)) aa = .ok c1 → moveList [ar] [defV R info dst] = .ok c2 →
+          (∀ z ∈ aa, W N s'.variables z ∨ (s.variables.size ≤ z ∧ z < s'.variables.size)) →
+          (W N s'.variables ar ∨ (s.variables.size ≤ ar ∧ ar < s'.variables.size)) →
+          BF N s.variables.size s'.variables.size s'.variables
+            (c1 ++ [XInstruction.op op aa ar] ++ c2 ++ [.branch succ]) := by
+        intro aa ar c1 c2 hm1 hm2 haa har
+        obtain ⟨-, m1, -⟩ := moveList_mem hm1
+        obtain ⟨-, m2, -⟩ := moveList_mem hm2
+        refine bf_of_nopar (fun y hy => ?_) (fun y hy w hw => ?_)
+        · simp only [List.mem_append, List.mem_singleton] at hy
+          rcases hy with ((hy | rfl) | hy) | rfl
+          · obtain ⟨_, _, _, _, rfl⟩ := m1 y hy; rfl
+          · rfl
+          · obtain ⟨_, _, _, _, rfl⟩ := m2 y hy; rfl
+          · rfl
+        · simp only [List.mem_append, List.mem_singleton] at hy
+          rcases hy with ((hy | rfl) | hy) | rfl
+          · obtain ⟨x, z, hxz, -, rfl⟩ := m1 y hy
+            simp only [instrVars, List.mem_cons, List.not_mem_nil, or_false] at hw
+            rcases hw with rfl | rfl
+            · exact .inl (wus args _ (List.of_mem_zip hxz).1)
+            · exact haa _ (List.of_mem_zip hxz).2
+          · simp only [instrVars, List.mem_cons] at hw
+            rcases hw with rfl | hw
+            · exact har
+            · exact haa w hw
+          · obtain ⟨x, z, hxz, -, rfl⟩ := m2 y hy
+            simp at hxz
+            obtain ⟨rfl, rfl⟩ := hxz
+            simp only [instrVars, List.mem_cons, List.not_mem_nil, or_false] at hw
+            rcases hw with rfl | rfl
+            · exact har
+            · exact .inl (wd dst)
+          · simp [instrVars] at hw
+      split at h
+      · obtain ⟨t, s1, h1, h2⟩ := run_bind h
+        obtain ⟨ht, hv1⟩ := run_fresh_eq _ h1
+        have hts : s.variables.size ≤ t ∧ t < s1.variables.size := by
+          rw [hv1, ht]; simp
+        obtain ⟨x, s2, h3, h4⟩ := run_bind h2
+        obtain ⟨rfl, rfl⟩ := run_pure h3
+        obtain ⟨c1, s3, h5, h6⟩ := run_bind h4
+        obtain ⟨hm1, rfl⟩ := run_liftM' h5
+        obtain ⟨c2, s4, h7, h8⟩ := run_bind h6
+        obtain ⟨hm2, rfl⟩ := run_liftM' h7
+        obtain ⟨rfl, rfl⟩ := run_pure h8
+        exact hfin _ _ c1 c2 hm1 hm2 (fun z hz => by
+          rcases List.mem_cons.mp hz with rfl | hz
+          · exact .inr hts
+          · exact .inl (hcr z (List.mem_of_mem_tail hz))) (.inr hts)
+      · obtain ⟨x, s2, h3, h4⟩ := run_bind h
+        obtain ⟨rfl, rfl⟩ := run_pure h3
+        obtain ⟨c1, s3, h5, h6⟩ := run_bind h4
+        obtain ⟨hm1, rfl⟩ := run_liftM' h5
+        obtain ⟨c2, s4, h7, h8⟩ := run_bind h6
+        obtain ⟨hm2, rfl⟩ := run_liftM' h7
+        obtain ⟨rfl, rfl⟩ := run_pure h8
+        refine hfin _ _ c1 c2 hm1 hm2 (fun z hz => .inl (hcr z hz)) (.inl ?_)
+        cases (operationConstraints op).2 with
+        | none => exact wd dst
+        | some m => exact wm m
+    all_goals (rename_i heq; cases heq)
+
+end CompCert4Lean.Allocator.TempsDead
