@@ -37,6 +37,76 @@ def showI : XInstruction → String
   | .store _ _ a s => s!"store {a} {s}" | .branch _ => "branch" | .cond _ a _ _ => s!"cond {a}"
   | .ret a => s!"ret {a}" | _ => "other"
 
+/-! ## Fix (a): filter the RTL instruction's definitions at the end of each block -/
+
+/-- The RTL definition keys no instruction of the block realises as a root definition. -/
+def lostDefs (origin : Array (List Nat)) (xs : List XInstruction) (keys : List Nat) : List Nat :=
+  let rootKeys := (xs.flatMap SlotSeparation.instrDefs).flatMap fun z => origin[z]?.getD []
+  keys.filter fun k => !rootKeys.contains k
+
+/-- Fix (a): at the end of a block, remove from every non-root variable the keys its RTL
+instruction defines whose definition did not survive as a root definition in the block (dead,
+DCE'd definitions, where no `setHolds` on a root filters them). -/
+def endFilter (f : RTL.function) (origin : Array (List Nat)) (block : XBlock) (h : Holds) : Holds :=
+  match PTree.get block.source f.fn_code with
+  | none => h
+  | some ins =>
+      let keys := lostDefs origin block.instructions ((RTL.instr_defs ins).toList.map regKey)
+      if keys.isEmpty then h else
+      h.filterMap fun z ks =>
+        if !(origin[z]?.getD []).isEmpty then some ks
+        else some (ks.filter fun k => !keys.contains k)
+
+def blockHoldsF (f : RTL.function) (origin : Array (List Nat)) (block : XBlock) (start : Holds) : Holds :=
+  endFilter f origin block (blockHolds origin block start)
+
+def holdsTraversalF (f : RTL.function) (blocks : Array XBlock) (origin : Array (List Nat))
+    (fuel : Nat) (pending : List Nat) (visited : IndexSet) (start finish : Array Holds) :
+    Array Holds × Array Holds :=
+  match fuel, pending with
+  | 0, _ | _, [] => (start, finish)
+  | fuel + 1, index :: rest =>
+      if visited.contains index then holdsTraversalF f blocks origin fuel rest visited start finish
+      else match blocks[index]? with
+        | none => holdsTraversalF f blocks origin fuel rest visited start finish
+        | some block =>
+            let out := blockHoldsF f origin block (start[index]?.getD {})
+            holdsTraversalF f blocks origin fuel (singleSuccessors blocks block ++ rest) (visited.insert index)
+              (pushSingles blocks out block.successors start) (finish.set! index out)
+
+/-- `holdsAtBlocks` with fix (a). -/
+def holdsF (f : RTL.function) (t : Trace) (origin : Array (List Nat)) : Array Holds × Array Holds :=
+  let blocks := t.function.blocks
+  let roots := t.function.entry :: (List.range blocks.size).filter fun index =>
+    (blocks[index]?.map (fun block => block.predecessors.length != 1)).getD false
+  let pending := roots ++ List.range blocks.size
+  holdsTraversalF f blocks origin (blocks.size * (pending.length + 2) + pending.length + 1) pending {}
+    (Array.replicate blocks.size {}) (Array.replicate blocks.size {})
+
+/-- `annotation` and `annotationOk` with fix (a): the problems found (`[]` = passes). -/
+def annotationF (cfg : Config.CompilerConfig) (ctx : AllocationContext) (f : RTL.function) : List String :=
+  match allocateTrace cfg ctx f, RTLtyping.type_function cfg f with
+  | .ok t, .OK env =>
+    match rangeOrigins t with
+    | .error e => [e]
+    | .ok origin => Id.run do
+      let (start, finish) := holdsF f t origin
+      let mut before := PTree.empty Allocation.eqs
+      let mut after := PTree.empty Allocation.eqs
+      for index in [:t.function.blocks.size] do
+        if index == t.function.entry then continue
+        let some block := t.function.blocks[index]? | return ["invalid block"]
+        match equationsOf t origin (start[index]?.getD {}) (t.liveness.before[index]?.getD {}) "",
+          equationsOf t origin (finish[index]?.getD {}) (t.liveness.after[index]?.getD {}) "" with
+        | .ok b, .ok a =>
+            before := PTree.set block.source b before
+            after := PTree.set block.source a after
+        | _, _ => return ["equations error"]
+      let get := fun (m : PTree.t Allocation.eqs) n => (PTree.get n m).getD Allocation.empty_eqs
+      return annotationProblems cfg f t.target env (get before) (get after)
+  | .error e, _ => [e]
+  | _, .Error _ => ["ill-typed"]
+
 def check (f : RTL.function) : String := Id.run do
   match allocateTrace Prototype.cfg {} f with
   | .error e => return s!"alloc error {e}"
@@ -44,7 +114,7 @@ def check (f : RTL.function) : String := Id.run do
     match rangeOrigins t with
     | .error e => return s!"origin error {e}"
     | .ok origin =>
-      let st := (holdsAtBlocks t origin).1
+      let st := (holdsF f t origin).1
       let mut out := ""
       for i in [:t.function.blocks.size] do
         let b := t.function.blocks[i]!
@@ -79,7 +149,7 @@ def dump (f : RTL.function) (nodes : List Nat) : String := Id.run do
   | .error e => return e
   | .ok t =>
     let origin := (rangeOrigins t).toOption.getD #[]
-    let st := (holdsAtBlocks t origin).1
+    let st := (holdsF f t origin).1
     let mut out := ""
     for i in [:t.function.blocks.size] do
       let b := t.function.blocks[i]!
@@ -139,7 +209,14 @@ def candidate (origin : Array (List Nat)) (start : Holds) (ins : RTL.instruction
         | _, _ => k := k.insert d []
     | _ => pure ()
     out := out ++ [k]
-  return out
+  -- fix (a) on K: at the last instruction, drop the RTL definitions from variables the block
+  -- does not define (roots included: K does not distinguish them).
+  let keys := lostDefs origin xs ((RTL.instr_defs ins).toList.map regKey)
+  if keys.isEmpty || xs.isEmpty then return out
+  let last := k.filterMap fun z ks =>
+    if !(origin[z]?.getD []).isEmpty then some ks
+    else some (ks.filter fun k => !keys.contains k)
+  return out.dropLast ++ [last]
 
 def flowSrc : XInstruction → Nat → Nat
   | .move s d, z | .reload s d, z | .spill s d, z => if z = d then s else z
@@ -157,7 +234,7 @@ def checkKeys (f : RTL.function) (restrict : Bool) (modify : Bool := true)
     match rangeOrigins t with
     | .error e => return s!"origin error {e}"
     | .ok origin =>
-      let (st, fi) := holdsAtBlocks t origin
+      let (st, fi) := holdsF f t origin
       let rlive := rtlLiveIn f
       let mut out := ""
       for i in [:t.function.blocks.size] do
@@ -241,7 +318,7 @@ def checkStartArgs (f : RTL.function) (cfg : Config.CompilerConfig := Prototype.
     match rangeOrigins t with
     | .error e => return s!"origin error {e}"
     | .ok origin =>
-      let st := (holdsAtBlocks t origin).1
+      let st := (holdsF f t origin).1
       let mut out := ""
       for i in [:t.function.blocks.size] do
         if i == t.function.entry then continue
@@ -270,7 +347,7 @@ def checkNewWebs (f : RTL.function) (cfg : Config.CompilerConfig := Prototype.cf
     match rangeOrigins t with
     | .error e => return s!"origin error {e}"
     | .ok origin =>
-      let fi := (holdsAtBlocks t origin).2
+      let fi := (holdsF f t origin).2
       let mut out := ""
       for i in [:t.function.blocks.size] do
         if i == t.function.entry then continue
@@ -307,8 +384,8 @@ def corpusFile (path : String) : IO (Nat × Nat × List String) := do
     for (_, d) in rtl.prog_defs do
       if let .Gfun (.Internal fn) := d then
         fns := fns + 1
-        let out := checkKeys fn false true cfg ctx ++ "\n" ++ checkNewWebs fn cfg ctx ++ "\n" ++ checkStartArgs fn cfg ctx
-        let fails := (out.splitOn "\n").filter fun l => l.startsWith "FINISH" || l.startsWith "START" || l.startsWith "STEP" || l.startsWith "DEAD" || l.startsWith "NEWWEBS" || l.startsWith "STARTARGS"
+        let out := checkKeys fn false true cfg ctx ++ "\n" ++ checkNewWebs fn cfg ctx ++ "\n" ++ checkStartArgs fn cfg ctx ++ "\n" ++ String.join ((annotationF cfg ctx fn).map (fun e => "ANNOT " ++ e ++ "\n"))
+        let fails := (out.splitOn "\n").filter fun l => l.startsWith "FINISH" || l.startsWith "START" || l.startsWith "STEP" || l.startsWith "DEAD" || l.startsWith "NEWWEBS" || l.startsWith "STARTARGS" || l.startsWith "ANNOT"
         if !fails.isEmpty || out.startsWith "origin" then
           bad := bad + 1
           msgs := msgs ++ [s!"{path}: {fails.take 2} {if out.startsWith "origin" then out else ""}"]
