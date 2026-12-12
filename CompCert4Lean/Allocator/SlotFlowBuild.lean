@@ -27,7 +27,8 @@ open KeyTypesProof ShapeKeys BudgetAnnotation KeyFinish
 
 /-- An instruction reading no flows and defining nothing. -/
 def PlainX (y : XInstruction) : Prop :=
-  keyDest y = none ∧ (∀ w, flowSrc y w = w) ∧ xtlDefs y = []
+  keyDest y = none ∧ (∀ w, flowSrc y w = w) ∧ xtlDefs y = [] ∧
+    ∀ e a r, y = .builtin e a r → r = .BR_none
 
 /-- A move or parallel move from unfixed variables, or a plain instruction. -/
 def SrcOK (V : Array Variable) (y : XInstruction) : Prop :=
@@ -73,7 +74,7 @@ theorem parallel_src {V : Array Variable} {S D : List Nat} {s s' : BuildState}
     simp only [List.mem_singleton] at hy; subst hy
     exact .inr (.inl ⟨S, D, it, ft, rfl, hS⟩)
 
-theorem plain_branch (n : RTL.node) : PlainX (.branch n) := ⟨rfl, fun _ => rfl, rfl⟩
+theorem plain_branch (n : RTL.node) : PlainX (.branch n) := ⟨rfl, fun _ => rfl, rfl, fun _ _ _ h => by cases h <;> rfl⟩
 
 theorem srcOK_plain {V : Array Variable} {y : XInstruction} (h : PlainX y) : SrcOK V y :=
   .inr (.inr h)
@@ -207,7 +208,7 @@ theorem makeBlock_bshape {cfg : CompCert4Lean.Config.CompilerConfig} {f : RTL.fu
     obtain ⟨rfl, hs3⟩ := run_pure h
     subst hs3
     refine ⟨_, [], (List.append_nil _).symm,
-      mem_two (parallel_src h3 (srcs_map fun r hr => U0 r ?_)) (srcOK_plain ⟨rfl, fun _ => rfl, rfl⟩),
+      mem_two (parallel_src h3 (srcs_map fun r hr => U0 r ?_)) (srcOK_plain ⟨rfl, fun _ => rfl, rfl, fun _ _ _ h => by cases h <;> rfl⟩),
       .inl rfl⟩
     cases ros <;> simp [RTL.instr_uses, hr]
   case h_8 ef args res sc =>
@@ -251,7 +252,7 @@ theorem makeBlock_bshape {cfg : CompCert4Lean.Config.CompilerConfig} {f : RTL.fu
         simp only [List.append_nil, List.mem_append, List.mem_singleton] at hy
         rcases hy with (hy | rfl) | rfl
         · exact hA1 y hy
-        · exact srcOK_plain ⟨rfl, fun _ => rfl, rfl⟩
+        · exact srcOK_plain ⟨rfl, fun _ => rfl, rfl, fun _ _ _ h => by cases h <;> rfl⟩
         · exact srcOK_plain (plain_branch _)
     | BR_splitlong _ _ => exact hsr'.elim
   case h_12 a =>
@@ -260,7 +261,7 @@ theorem makeBlock_bshape {cfg : CompCert4Lean.Config.CompilerConfig} {f : RTL.fu
     obtain ⟨c, s2, h2, h⟩ := run_bind h
     obtain ⟨rfl, rfl⟩ := run_pure h
     refine ⟨_, [], (List.append_nil _).symm,
-      mem_two (parallel_src h2 ?_) (srcOK_plain ⟨rfl, fun _ => rfl, rfl⟩), .inl rfl⟩
+      mem_two (parallel_src h2 ?_) (srcOK_plain ⟨rfl, fun _ => rfl, rfl, fun _ _ _ h => by cases h <;> rfl⟩), .inl rfl⟩
     intro x hx
     simp only [List.mem_singleton] at hx; subst hx
     exact ⟨_, U0 a (by simp [RTL.instr_uses])⟩
@@ -270,19 +271,19 @@ theorem makeBlock_bshape {cfg : CompCert4Lean.Config.CompilerConfig} {f : RTL.fu
     intro y hy
     simp only [List.mem_cons, List.mem_nil_iff, or_false] at hy
     first
-      | (subst hy; exact srcOK_plain ⟨rfl, fun _ => rfl, rfl⟩)
-      | (rcases hy with rfl | rfl <;> exact srcOK_plain ⟨rfl, fun _ => rfl, rfl⟩)
+      | (subst hy; exact srcOK_plain ⟨rfl, fun _ => rfl, rfl, fun _ _ _ h => by cases h <;> rfl⟩)
+      | (rcases hy with rfl | rfl <;> exact srcOK_plain ⟨rfl, fun _ => rfl, rfl, fun _ _ _ h => by cases h <;> rfl⟩)
 
 /-! ## Dead-code elimination keeps the shape -/
 
 theorem plain_elim (F : XFunction) {y y' : XInstruction} (L : IndexSet) (hy : PlainX y)
     (h : y' ∈ eliminateInstruction F y L) : PlainX y' := by
   cases y with
-  | move a d => exact absurd hy.2.2 (by simp [xtlDefs])
+  | move a d => exact absurd hy.2.2.1 (by simp [xtlDefs])
   | op o a d => exact absurd hy.1 (by simp [keyDest])
   | load c a as d => exact absurd hy.1 (by simp [keyDest])
   | parmove ss ds it ft =>
-      have hds : ds = [] := hy.2.2
+      have hds : ds = [] := hy.2.2.1
       subst hds
       simp [eliminateInstruction] at h
   | builtin ef args r =>
@@ -290,7 +291,8 @@ theorem plain_elim (F : XFunction) {y y' : XInstruction} (L : IndexSet) (hy : Pl
       all_goals simp only [eliminateInstruction, List.mem_singleton] at h
       all_goals subst h
       all_goals cases r
-      all_goals exact hy
+      all_goals exact ⟨hy.1, hy.2.1, hy.2.2.1, fun e a r' h => by
+        cases h; exact hy.2.2.2 _ _ _ rfl⟩
   | _ => simp only [eliminateInstruction, List.mem_singleton] at h; subst h; exact hy
 
 theorem srcOK_elim (F : XFunction) {V : Array Variable} {y y' : XInstruction} (L : IndexSet)
@@ -344,7 +346,7 @@ theorem lt_plain {y : XInstruction} (hy : PlainX y) : LT env X ins y := by
   intro M hM
   refine ⟨fun w hw => ?_, fun w _ => ?_⟩
   · rw [tgt_none hy.1, hy.2.1, hM w hw]; exact KeyTypesProof.subtype_refl _
-  · unfold otherDef; rw [hy.2.2]; simp
+  · unfold otherDef; rw [hy.2.2.1]; simp
 
 theorem lt_move {a d : Nat} (ha : mach X a = false)
     (hd : mach X d = false → subtype (own X a) (own X d) = true) : LT env X ins (.move a d) := by
@@ -555,6 +557,43 @@ theorem dce_typedL {V : Array Variable} {types : RTLtyping.regenv} {origin : Arr
       rcases ha with h | h
       · exact .inl (mr_X hP h)
       · exact .inr (un_X hP h).1
+
+theorem simpleR_core {e : external_function} {a : List (builtin_arg Nat)} {r : builtin_res Nat}
+    {a0 : Nat} (h : coreDest (.builtin e a r) = some a0) : SlotFlowProof.SimpleR r := by
+  cases r with
+  | BR v => exact .inl ⟨v, rfl⟩
+  | _ => simp [coreDest] at h
+
+/-- The builtins of a block after dead-code elimination have a register result or none. -/
+theorem dce_simple {V : Array Variable} {types : RTLtyping.regenv} (F : XFunction) (L : IndexSet)
+    {code : List XInstruction} (hsh : BShape V types ins code) :
+    ∀ y ∈ eliminateBlock F code L, ∀ e a r, y = .builtin e a r → SlotFlowProof.SimpleR r := by
+  obtain ⟨A, T, rfl, hA, hT⟩ := hsh
+  rw [KeyFinishProof.elimBlock_append]
+  intro y hy e a r hyb
+  subst hyb
+  rcases List.mem_append.1 hy with hy | hy
+  · obtain ⟨x, hx, A', hy'⟩ := SpillPreserve.mem_eliminateBlock F _ A _ hy
+    rcases srcOK_elim F A' (hA x hx) hy' with ⟨_, _, _, h, -⟩ | ⟨_, _, _, _, h, -⟩ | hp
+    · cases h
+    · cases h
+    · exact .inr (hp.2.2.2 e a r rfl)
+  · rcases hT with rfl | ⟨dst, x0, a0, v, n, hk, hc, ha, hv, rfl⟩
+    · simp [eliminateBlock] at hy
+    · obtain ⟨n', h1 | ⟨x0', a0', hc', ⟨h2, -⟩ | ⟨h2, -⟩⟩⟩ :=
+        dce_tail (NR := fun _ => True) F hc (.inr trivial) L
+      · rw [h1] at hy; simp at hy
+      · rw [h2] at hy
+        simp only [List.mem_cons, List.mem_nil_iff, or_false] at hy
+        rcases hy with hy | hy
+        · rw [← hy] at hc'; exact simpleR_core hc'
+        · cases hy
+      · rw [h2] at hy
+        simp only [List.mem_cons, List.mem_nil_iff, or_false] at hy
+        rcases hy with hy | hy | hy
+        · rw [← hy] at hc'; exact simpleR_core hc'
+        · cases hy
+        · cases hy
 
 end Tail
 
