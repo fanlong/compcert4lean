@@ -103,6 +103,12 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
       let ready := Allocator.AsmgenReady.AsmgenReady configuration target
       let supported := Allocator.AsmgenReady.RTLSupported function
       let enumerateOK := Allocator.AsmgenReady.enumerateB enumeration target
+      let frameFits := Allocator.AsmgenReady.frameB configuration enumeration target
+      let frameSize := match Allocator.AsmgenReady.stackingInput configuration enumeration target with
+        | some linear => toJson (Foundation.Numbers.Rocq.Coq.intOfZ
+            (X86.Stacklayout.make_env configuration
+              (Bounds.function_bounds configuration linear)).fe_size)
+        | none => Json.null
       let builtinsOK := Allocator.BridgeLTL.LTLBuiltinsOK target
       let builtinsReady := Allocator.BridgeAllocation.rtlBuiltinsReadyB function types
       let shapesReady := Allocator.BuiltinReadiness.shapesReadyB function
@@ -132,7 +138,8 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
         ("coalesced", toJson stats.coalesced), ("movesRemoved", toJson stats.movesRemoved),
         ("monotonicityProblems", toJson probe), ("budgetProblems", toJson budget),
         ("asmgenReady", toJson ready), ("rtlSupported", toJson supported), ("firstUnready", unready), ("downstream", downstream),
-        ("enumerateOK", toJson enumerateOK),
+        ("enumerateOK", toJson enumerateOK), ("frameFits", toJson frameFits),
+        ("frameSize", frameSize),
         ("bridgeCompatible", bridge), ("ltlBuiltinsOK", toJson builtinsOK),
         ("rtlBuiltinsReady", toJson builtinsReady),
         ("builtinShapesReady", toJson shapesReady), ("builtinBasesOK", toJson basesReady)] ++ front))

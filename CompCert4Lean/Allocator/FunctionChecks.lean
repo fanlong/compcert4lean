@@ -13,6 +13,12 @@ outright:
   is `Prototype.enumerateBlocks`, a fuel-bounded traversal over hash sets.
   The premise is about that oracle, so it stays a hypothesis, checked here
   (`enumerateB`).
+* `frame`: Stacking's frame size must not exceed `Ptrofs.max_unsigned`.
+  Cminorgen bounds the locals' block by the same limit (`StackFits`), and the
+  frame adds the spill slots, outgoing arguments and callee-save area on top,
+  so valid C can exceed it and Stacking must reject the function. It is a
+  resource-limit hypothesis, checked on the Linear function the pipeline hands
+  to Stacking (`frameB`).
 
 Each check is a `Bool` that the allocation report runs on every allocated
 function (`tests/allocator/asmgen_ready.py`), with a soundness theorem.
@@ -38,5 +44,54 @@ theorem enumerateB_sound {service : CompCert4Lean.Backend.Linearize.EnumerationS
   split at h
   · exact ⟨_, ‹_›⟩
   · cases h
+
+/-- The Linear function the pipeline hands to Stacking, if Linearize and (under `-g`)
+Debugvar succeed. -/
+def stackingInput (cfg : Cfg) (service : CompCert4Lean.Backend.Linearize.EnumerationService)
+    (tf : LTLFunction) : Option LinearFunction :=
+  match linearOf service tf with
+  | .OK lf =>
+      match debugStage cfg lf with
+      | .OK lf' => some lf'
+      | .Error _ => none
+  | .Error _ => none
+
+theorem stackingInput_of_reaches {cfg : Cfg}
+    {service : CompCert4Lean.Backend.Linearize.EnumerationService} {tf : LTLFunction}
+    {lf' : LinearFunction} (h : ReachesStacking cfg service tf lf') :
+    stackingInput cfg service tf = some lf' := by
+  obtain ⟨lf, hl, hd⟩ := h
+  simp only [stackingInput, hl, hd]
+
+/-- Stacking's frame size test, as `Stacking.transf_function` runs it. -/
+def frameFitsB (cfg : Cfg) (lf : LinearFunction) : Bool :=
+  match CompCert4Lean.Lib.Coqlib.zlt CompCert4Lean.Lib.Integers.Ptrofs.max_unsigned
+      (CompCert4Lean.X86.Stacklayout.make_env cfg
+        (CompCert4Lean.Backend.Bounds.function_bounds cfg lf)).fe_size with
+  | .left _ => false
+  | .right _ => true
+
+theorem frameFitsB_sound {cfg : Cfg} {lf : LinearFunction} (h : frameFitsB cfg lf = true) :
+    FrameFits cfg lf := by
+  unfold frameFitsB at h
+  split at h
+  · cases h
+  · rename_i hge _
+    exact fun hlt => Int.not_le.mpr hlt hge
+
+/-- `FunctionPremises.frame`, checked on the function's Stacking input. -/
+def frameB (cfg : Cfg) (service : CompCert4Lean.Backend.Linearize.EnumerationService)
+    (tf : LTLFunction) : Bool :=
+  match stackingInput cfg service tf with
+  | some lf' => frameFitsB cfg lf'
+  | none => true
+
+theorem frameB_sound {cfg : Cfg} {service : CompCert4Lean.Backend.Linearize.EnumerationService}
+    {tf : LTLFunction} (h : frameB cfg service tf = true) :
+    ∀ lf', ReachesStacking cfg service tf lf' → FrameFits cfg lf' := by
+  intro lf' hr
+  unfold frameB at h
+  rw [stackingInput_of_reaches hr] at h
+  exact frameFitsB_sound h
 
 end CompCert4Lean.Allocator.AsmgenReady
