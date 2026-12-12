@@ -535,3 +535,4 @@ import CompCert4Lean.Allocator.DstsNodupProof
 #print axioms CompCert4Lean.Allocator.TempsDead.tempsDeadFacts
 #print axioms CompCert4Lean.Allocator.SpillReuse.insertSpills_reuse
 #print axioms CompCert4Lean.Allocator.SpillReuseTrace.trace_reuse
+#print axioms CompCert4Lean.Allocator.BudgetAssembly.moveSideFacts
