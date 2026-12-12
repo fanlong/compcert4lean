@@ -20,7 +20,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   terms. The following are independently written and MIT:
   - in Allocator/: IndexSetCache.lean, Measures.lean, Demand.lean,
     ColorabilityProof.lean, ColoringInvariants.lean, ProvenanceProof.lean,
-    SelectBoundProof.lean, ColorCoverProof.lean,
+    SelectBoundProof.lean, ColorCoverProof.lean, Degenerate.lean,
     SpillProvenance.lean, SpillLoop.lean, RegallocComplete.lean,
     BudgetObligations.lean, RangeOrigins.lean, EntryMoves.lean,
     EntryPremises.lean, EntryObligation.lean, EntryConflicts.lean,
