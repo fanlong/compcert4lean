@@ -373,8 +373,8 @@ theorem move_like (env : regenv) (t : Trace) (s d : Nat) (slot c slot')
   exact move_core env t s d ls ld (allocatedLocation_some' hls).1 (allocatedLocation_some' hld).1 mv
     (hmv env) L' L hLz hLs K K' hflow hfit' hfit hside e he
 
-theorem liveBefore_move_mem (f : XFunction) (s d : Nat) (L' : IndexSet)
-    (L : IndexSet) (hL : L = if L'.contains d || fixedStack f s then (L'.erase d).insert s else L') :
+theorem liveBefore_move_mem (_f : XFunction) (s d : Nat) (L' : IndexSet) {c : Bool}
+    (L : IndexSet) (hL : L = if L'.contains d || c then (L'.erase d).insert s else L') :
     (∀ z ∈ L', z ≠ d → z ∈ L) ∧ (d ∈ L' → s ∈ L) := by
   subst hL
   split
