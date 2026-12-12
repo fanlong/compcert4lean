@@ -86,6 +86,7 @@ import CompCert4Lean.Allocator.ShapeKeys
 import CompCert4Lean.Allocator.ShapeWebs
 import CompCert4Lean.Allocator.ShapeWebsProof
 import CompCert4Lean.Allocator.ElimOperandsProof
+import CompCert4Lean.Allocator.KeyFinishLive
 import CompCert4Lean.Allocator.ShapeProof
 import CompCert4Lean.Allocator.CallPremises
 import CompCert4Lean.Allocator.CallSitesProof

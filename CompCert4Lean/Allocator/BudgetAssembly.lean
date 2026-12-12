@@ -9,6 +9,7 @@ import CompCert4Lean.Allocator.MoveBlockProof
 import CompCert4Lean.Allocator.CallKeysProof
 import CompCert4Lean.Allocator.KeyFinishProof
 import CompCert4Lean.Allocator.StartChainsProof
+import CompCert4Lean.Allocator.KeyFinishLive
 
 /-!
 # `BudgetObligation` from the proved fields and the remaining premises
@@ -32,17 +33,11 @@ open CompCert4Lean.Config (CompilerConfig)
 /-- The premises `BudgetObligation` still rests on. -/
 structure OpenBudget (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
     (env : regenv) : Prop where
-  /-- Call clobbers kill dead keys only (`KeyFinish.ClobberDead`). Owner: alloc-shapes
-  (aad2534). -/
-  clobberDead : KeyFinish.ClobberDead cfg context f
-  /-- Block-end terminal facts (`KeyFinish.Terminal`). Owner: alloc-webs (af511b, 84fa81b, not
-  merged here). -/
-  terminal : KeyFinish.Terminal cfg context f
-  /-- Killed keys are dead (`KeyFinish.KilledDead`). Owner: alloc-shapes (aad2534). -/
+  /-- Killed keys are dead (`KeyFinish.KilledDead`). Owner: af511b. -/
   killedDead : KeyFinish.KilledDead cfg context f
-  /-- Core-instruction step facts (`KeyFinish.CoreFacts`). Owner: alloc-shapes (aad2534). -/
+  /-- Core-instruction step facts (`KeyFinish.CoreFacts`). Owner: aa078b6. -/
   coreFacts : KeyFinish.CoreFacts cfg context f
-  /-- Keys fit their variable types (`KeyFinish.KeysFit`). Owner: alloc-shapes (aad2534). -/
+  /-- Keys fit their variable types (`KeyFinish.KeysFit`). Owner: ac1c75 (alloc-keytypes). -/
   keysFit : KeyFinish.KeysFit cfg context f env
   /-- Call-like block shapes (`KeyFinish.CallShapes`). Owner: alloc-shapes (aad2534). -/
   callShapes : KeyFinish.CallShapes cfg context f
@@ -55,13 +50,15 @@ structure OpenBudget (cfg : CompilerConfig) (context : AllocationContext) (f : R
 
 /-- `ShapeKeys` from the open premises (`KeyFinish.shapeKeys_of`) and the proved ones:
 `KeyFinishProof.rootDefs`, `defChains`, `ShapeWebsProof.defWebs`,
-`OperandChainsProof.writtenOperands'` and `StartChainsProof.startChains`. -/
+`OperandChainsProof.writtenOperands'`, `StartChainsProof.startChains`,
+`KeyFinishLive.clobberDead` and `KeyFinishLive.terminal`. -/
 theorem shapeKeys {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
     {env : regenv} (htype : RTLtyping.type_function cfg f = .OK env)
     (hsimple : KeyFinish.SimpleBuiltins f) (O : OpenBudget cfg context f env) :
     ShapeKeys.ShapeKeys cfg context f env :=
   KeyFinish.shapeKeys_of htype hsimple (KeyFinishProof.rootDefs cfg context f)
-    (KeyFinishProof.defChains cfg context f) O.clobberDead O.terminal
+    (KeyFinishProof.defChains cfg context f) (KeyFinishLive.clobberDead cfg context f)
+    (KeyFinishLive.terminal cfg context f)
     (ShapeWebsProof.defWebs cfg context f) (OperandChainsProof.writtenOperands' cfg context f)
     (StartChainsProof.startChains cfg context f) O.killedDead O.coreFacts O.keysFit
 
@@ -71,7 +68,8 @@ theorem callKeys {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.f
     (hsimple : KeyFinish.SimpleBuiltins f) (O : OpenBudget cfg context f env) :
     CallPremises.CallKeys cfg context f env :=
   KeyFinish.callKeys_of htype hsimple (KeyFinishProof.rootDefs cfg context f)
-    (KeyFinishProof.defChains cfg context f) O.clobberDead O.terminal
+    (KeyFinishProof.defChains cfg context f) (KeyFinishLive.clobberDead cfg context f)
+    (KeyFinishLive.terminal cfg context f)
     (ShapeWebsProof.defWebs cfg context f) (OperandChainsProof.writtenOperands' cfg context f)
     (StartChainsProof.startChains cfg context f) O.callShapes O.debugKeys O.keysFit
 
