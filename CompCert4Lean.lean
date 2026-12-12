@@ -49,9 +49,11 @@ import CompCert4Lean.Allocator.BudgetObligations
 import CompCert4Lean.Allocator.EntryMoves
 import CompCert4Lean.Allocator.ShapeObligations
 import CompCert4Lean.Allocator.ShapeKeys
+import CompCert4Lean.Allocator.ShapeProof
 import CompCert4Lean.Allocator.EntryPremises
 import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.EntryLayout
+import CompCert4Lean.Allocator.EntryShapes
 import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.EmissionObligations

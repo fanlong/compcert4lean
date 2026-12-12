@@ -1,0 +1,344 @@
+import CompCert4Lean.Allocator.ShapeKeys
+import CompCert4Lean.Allocator.ParMoves
+import CompCert4Lean.Allocator.EntryObligation
+import CompCert4Lean.Allocator.SlotBuild
+import CompCert4Lean.Allocator.EntryBlockProof
+
+/-!
+# The per-shape budget fields from key traces (completeness plan §5.7)
+
+From `MoveStepFacts` (emission) and `ShapeKeys` (allocator), the validator's block transfer
+succeeds on the annotation of every nop, operation, load, store, condition, jump table and
+return block and lands below the start annotation (`TransferOK`), so the corresponding
+`BudgetObligation` fields hold (`ShapeObligations.shapeObligation_of_transfer`).
+
+The proof follows the equations backwards through the block. Below the key map after each XTL
+instruction, the validator's step for that instruction succeeds and lands below the key map
+before it: moves by `MoveStepFacts`; the use/def step of an operation or load, the argument
+equations and the clobber checks by the key conditions (`LocalKeys`) and the coloring's
+conflicts (`TraceConflicts.trace_conflicts`, `trace_killed`).
+-/
+
+namespace CompCert4Lean.Allocator.ShapeProof
+
+open CompCert4Lean.Backend CompCert4Lean.Backend.Allocation CompCert4Lean.Backend.AllocationComplete
+open CompCert4Lean.Backend.Registers CompCert4Lean.Backend.Locations
+open CompCert4Lean.Lib.Maps CompCert4Lean.Common.AST CompCert4Lean.X86.Machregs
+open CompCert4Lean.Allocator.BudgetAnnotation CompCert4Lean.Allocator.AnnotationEdges
+open CompCert4Lean.Allocator.ShapeKeys CompCert4Lean.Allocator.LivenessSound
+open CompCert4Lean.Foundation.Numbers.Rocq.Coq
+open CompCert4Lean.Backend.RTLtyping (regenv)
+open CompCert4Lean.Config (CompilerConfig)
+
+/-! ## Bounds at the block boundaries -/
+
+theorem below_of_equationsOf {t : Trace} {origin : Array (List Nat)} {H : Holds} {live : IndexSet}
+    {w : String} {e : eqs} (h : equationsOf t origin H live w = .ok e) {K : Nat → List Nat}
+    (hk : ∀ x ∈ live, ∀ k ∈ holdsOf origin H x, k ∈ K x) : Below t K live e := by
+  intro q hq
+  obtain ⟨x, hx, l, hl, key, hkey, rfl⟩ := (equationsOf_spec t origin H live w e h q).1 hq
+  exact ⟨x, hx, l, hl, key, hk x hx key hkey, rfl⟩
+
+theorem le_of_below {t : Trace} {origin : Array (List Nat)} {H : Holds} {live : IndexSet}
+    {w : String} {e' : eqs} (h : equationsOf t origin H live w = .ok e') {K : Nat → List Nat}
+    {L : IndexSet} (hL : Sub L live) (hk : ∀ x ∈ L, ∀ k ∈ K x, k ∈ holdsOf origin H x) {e : eqs}
+    (hb : Below t K L e) : EqsLe e e' := by
+  intro q hq
+  obtain ⟨x, hx, l, hl, key, hkey, rfl⟩ := hb q hq
+  exact (equationsOf_spec t origin H live w e' h _).2 ⟨x, hL x hx, l, hl, key, hk x hx key hkey, rfl⟩
+
+theorem below_mono {t : Trace} {K K' : Nat → List Nat} {L L' : IndexSet} {e : eqs}
+    (hb : Below t K' L' e) (hL : ∀ z ∈ L', ∀ l, t.coloring.locations[z]? = some l →
+      ∀ k ∈ K' z, z ∈ L ∧ k ∈ K z) : Below t K L e := by
+  intro q hq
+  obtain ⟨z, hz, l, hl, key, hkey, rfl⟩ := hb q hq
+  obtain ⟨h1, h2⟩ := hL z hz l hl key hkey
+  exact ⟨z, h1, l, hl, key, h2, rfl⟩
+
+theorem below_empty (t : Trace) (K : Nat → List Nat) (L : IndexSet) : Below t K L empty_eqs :=
+  fun q hq => False.elim (EqSet.empty_1 q hq)
+
+/-! ## The validator's primitives on a bound -/
+
+theorem reg_unconstrained_ok (r : reg) (e : eqs) (h : ∀ q, EqSet.In q e.eqs1 → q.ereg ≠ r) :
+    reg_unconstrained r e = true := by
+  unfold reg_unconstrained
+  cases hm : EqSet.mem_between (select_reg_l r) (select_reg_h r) e.eqs1
+  · rfl
+  · obtain ⟨q, hq, hl, hh⟩ := Lib.FSetAVLplus.Make.mem_between_1 _ _ _ _ hm
+    exact absurd ((Allocproof.select_reg_charact r q).1 ⟨hl, hh⟩) (h q hq)
+
+theorem can_undef_ok (e : eqs) : ∀ ml : List mreg,
+    (∀ m ∈ ml, ∀ q, EqSet.In q e.eqs1 → Loc.diff (.R m) q.eloc) → can_undef ml e = true
+  | [], _ => rfl
+  | m :: ms, h => by
+      simp only [can_undef, Bool.and_eq_true]
+      exact ⟨ParMoves.loc_unconstrained_ok _ e (h m List.mem_cons_self),
+        can_undef_ok e ms fun m' hm' => h m' (List.mem_cons_of_mem _ hm')⟩
+
+/-- `add_equations` succeeds on equal lengths and adds one equation per pair. -/
+theorem add_equations_spec : ∀ (rs : List reg) (ms : List mreg) (e : eqs), rs.length = ms.length →
+    ∃ e', add_equations rs ms e = some e' ∧ ∀ q, EqSet.In q e'.eqs1 →
+      EqSet.In q e.eqs1 ∨ ∃ j, ∃ (h1 : j < rs.length) (h2 : j < ms.length),
+        q = { ekind := .Full, ereg := rs[j], eloc := .R ms[j] }
+  | [], [], e, _ => ⟨e, rfl, fun q hq => .inl hq⟩
+  | [], _ :: _, _, h => by cases h
+  | _ :: _, [], _, h => by cases h
+  | r :: rs, m :: ms, e, h => by
+      obtain ⟨e', he', hq⟩ := add_equations_spec rs ms
+        (add_equation { ekind := .Full, ereg := r, eloc := .R m } e) (by simpa using h)
+      refine ⟨e', he', fun q hq' => ?_⟩
+      rcases hq q hq' with hq1 | ⟨j, h1, h2, rfl⟩
+      · rcases (mem_add_equation _ q e).1 hq1 with rfl | hq1
+        · exact .inr ⟨0, by simp, by simp, rfl⟩
+        · exact .inl hq1
+      · exact .inr ⟨j + 1, by simp [h1], by simp [h2], rfl⟩
+
+theorem locOf_some {c : Coloring} {z : Nat} {l : loc} (h : c.locations[z]? = some l) :
+    ColoringSound.locOf c z = l := by
+  simp [ColoringSound.locOf, h]
+
+theorem eqOf_regKey (r : reg) (l : loc) : eqOf (regKey r) l = { ekind := .Full, ereg := r, eloc := l } := by
+  simp only [eqOf, regKey]; exact congrArg (fun x => ({ ekind := .Full, ereg := x, eloc := l } : equation)) (PArith.Pnat.Pos2Nat.id (r : positive))
+
+/-- The argument equations of an instruction are below the key map before it. -/
+theorem add_args_below {t : Trace} {K : Nat → List Nat} {L : IndexSet} {args : List reg}
+    {xargs : List Nat} {args' : List mreg} (hk : ArgKeys args xargs K L)
+    (hlen : args'.length = xargs.length)
+    (hloc : ∀ j (h1 : j < xargs.length) (h2 : j < args'.length),
+      t.coloring.locations[xargs[j]]? = some (.R args'[j]))
+    {e e' : eqs} (hb : ∀ q, EqSet.In q e.eqs1 → InB t K L q)
+    (he' : ∀ q, EqSet.In q e'.eqs1 →
+      EqSet.In q e.eqs1 ∨ ∃ j, ∃ (h1 : j < args.length) (h2 : j < args'.length),
+        q = { ekind := .Full, ereg := args[j], eloc := .R args'[j] }) :
+    Below t K L e' := by
+  intro q hq
+  rcases he' q hq with hq | ⟨j, h1, h2, rfl⟩
+  · exact hb q hq
+  · have hj : j < xargs.length := hk.1 ▸ h1
+    obtain ⟨hmem, hkey⟩ := hk.2 j hj h1
+    exact ⟨xargs[j], hmem, _, hloc j hj h2, _, hkey, (eqOf_regKey _ _).symm⟩
+
+/-- **The use/def step** of an operation or load defining `res` in `d` (located at `res'`):
+below the key map after the instruction, `transfer_use_def` succeeds and lands below the key map
+before it. -/
+theorem useDef_step {t : Trace} {K K' : Nat → List Nat} {L' L : IndexSet} {args : List reg}
+    {res : reg} {xargs : List Nat} {d : Nat} {ms : List mreg} {args' : List mreg} {res' : mreg}
+    (hk : DefKeys args res xargs d ms K K' L' L)
+    (hd : t.coloring.locations[d]? = some (.R res'))
+    (hconf : ∀ y ∈ L', d ≠ y → Loc.diff (ColoringSound.locOf t.coloring d)
+      (ColoringSound.locOf t.coloring y))
+    (hkill : ∀ m ∈ ms, ∀ y ∈ L', y ≠ d → machineIndex m ≠ y →
+      Loc.diff (.R m) (ColoringSound.locOf t.coloring y))
+    (hlive : ∀ z ∈ L', z ≠ d → z ∈ L)
+    (hlen : args'.length = xargs.length)
+    (hloc : ∀ j (h1 : j < xargs.length) (h2 : j < args'.length),
+      t.coloring.locations[xargs[j]]? = some (.R args'[j]))
+    {e : eqs} (hb : Below t K' L' e) :
+    ∃ e', transfer_use_def args res args' res' ms e = some e' ∧ Below t K L e' := by
+  obtain ⟨hdk, hother, hargs, hkilled⟩ := hk
+  let qd : equation := { ekind := .Full, ereg := res, eloc := .R res' }
+  -- every remaining equation belongs to a variable other than `d`
+  have hrest : ∀ q, EqSet.In q (remove_equation qd e).eqs1 → ∃ z ∈ L', z ≠ d ∧ ∃ l,
+      t.coloring.locations[z]? = some l ∧ ∃ key ∈ K' z, q = eqOf key l := by
+    intro q hq
+    obtain ⟨hne, hq⟩ := (mem_remove_equation qd q e).1 hq
+    obtain ⟨z, hz, l, hl, key, hkey, rfl⟩ := hb q hq
+    by_cases hzd : z = d
+    · subst hzd
+      rw [hd] at hl; cases hl
+      exact absurd (by simp only [eqOf, hdk key hkey, qd]) hne
+    · exact ⟨z, hz, hzd, l, hl, key, hkey, rfl⟩
+  have hcheck : (reg_loc_unconstrained res (.R res') (remove_equation qd e) &&
+      can_undef ms (remove_equation qd e)) = true := by
+    simp only [reg_loc_unconstrained, Bool.and_eq_true]
+    refine ⟨⟨reg_unconstrained_ok _ _ fun q hq => ?_, ParMoves.loc_unconstrained_ok _ _ fun q hq => ?_⟩,
+      can_undef_ok _ _ fun m hm q hq => ?_⟩
+    · obtain ⟨z, hz, hzd, l, hl, key, hkey, rfl⟩ := hrest q hq
+      exact (hother z hz hzd key hkey).1
+    · obtain ⟨z, hz, hzd, l, hl, key, hkey, rfl⟩ := hrest q hq
+      have := hconf z hz (Ne.symm hzd)
+      rwa [locOf_some hd, locOf_some hl] at this
+    · obtain ⟨z, hz, hzd, l, hl, key, hkey, rfl⟩ := hrest q hq
+      by_cases hmz : machineIndex m = z
+      · subst hmz
+        rw [hkilled m hm hz (by simpa using hzd)] at hkey
+        cases hkey
+      · have := hkill m hm z hz hzd hmz
+        rwa [locOf_some hl] at this
+  obtain ⟨e', he', hspec⟩ := add_equations_spec args args' (remove_equation qd e)
+    (by rw [hlen, hargs.1])
+  refine ⟨e', ?_, add_args_below hargs hlen hloc (fun q hq => ?_) hspec⟩
+  · simp only [transfer_use_def]
+    rw [if_pos hcheck]
+    exact he'
+  · obtain ⟨z, hz, hzd, l, hl, key, hkey, rfl⟩ := hrest q hq
+    exact ⟨z, hlive z hz hzd, l, hl, key, (hother z hz hzd key hkey).2, rfl⟩
+
+theorem below_pass {t : Trace} {K K' : Nat → List Nat} {L' L : IndexSet} (hp : Pass K K' L')
+    (hlive : ∀ z ∈ L', z ∈ L) {e : eqs} (hb : Below t K' L' e) : Below t K L e :=
+  below_mono hb fun z hz _ _ k hk => ⟨hlive z hz, hp z hz k hk⟩
+
+/-- Nothing in a bound sits in a register the instruction destroys. -/
+theorem can_undef_below {t : Trace} {K' : Nat → List Nat} {L' : IndexSet} {ms : List mreg}
+    (hkilled : Killed ms none K' L')
+    (hkill : ∀ m ∈ ms, ∀ y ∈ L', machineIndex m ≠ y →
+      Loc.diff (.R m) (ColoringSound.locOf t.coloring y))
+    {e : eqs} (hb : Below t K' L' e) : can_undef ms e = true := by
+  refine can_undef_ok _ _ fun m hm q hq => ?_
+  obtain ⟨z, hz, l, hl, key, hkey, rfl⟩ := hb q hq
+  by_cases hmz : machineIndex m = z
+  · subst hmz
+    rw [hkilled m hm hz (by simp)] at hkey
+    cases hkey
+  · have := hkill m hm z hz hmz
+    rwa [locOf_some hl] at this
+
+/-- **Argument equations** of a store, condition or jump table: below the key map after the
+instruction, the clobber check passes and `add_equations` lands below the key map before it. -/
+theorem args_step {t : Trace} {K K' : Nat → List Nat} {L' L : IndexSet} {args : List reg}
+    {xargs : List Nat} {ms : List mreg} {args' : List mreg} (hp : Pass K K' L')
+    (hlive : ∀ z ∈ L', z ∈ L) (hk : ArgKeys args xargs K L) (hkilled : Killed ms none K' L')
+    (hkill : ∀ m ∈ ms, ∀ y ∈ L', machineIndex m ≠ y →
+      Loc.diff (.R m) (ColoringSound.locOf t.coloring y))
+    (hlen : args'.length = xargs.length)
+    (hloc : ∀ j (h1 : j < xargs.length) (h2 : j < args'.length),
+      t.coloring.locations[xargs[j]]? = some (.R args'[j]))
+    {e : eqs} (hb : Below t K' L' e) :
+    can_undef ms e = true ∧ ∃ e', add_equations args args' e = some e' ∧ Below t K L e' := by
+  refine ⟨can_undef_below hkilled hkill hb, ?_⟩
+  obtain ⟨e', he', hspec⟩ := add_equations_spec args args' e (by rw [hlen, hk.1])
+  exact ⟨e', he', add_args_below hk hlen hloc (fun q hq => below_pass hp hlive hb q hq) hspec⟩
+
+/-! ## The final round's blocks and their emitted code -/
+
+open ShapeMatching EntryPremises EntryBlockProof in
+/-- The final XTL function is the built one rewritten block-wise. -/
+theorem trace_rel {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
+    {t : Trace} (h : allocateTrace cfg context f = .ok t) : BlockRel t.initial t.function := by
+  rcases (TraceConflicts.trace_final h).1 with he | ⟨sp, rd, n, hs⟩
+  · rw [he]; exact eliminateDeadCode_rel _ _
+  · exact (eliminateDeadCode_rel _ _).trans (insertSpills_rel _ _ _ hs)
+
+open ShapeMatching in
+theorem trace_xshaped {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
+    {t : Trace} (h : allocateTrace cfg context f = .ok t) : XShapedFn f t.function := by
+  obtain ⟨types, hb⟩ := SlotBuild.trace_initial h
+  exact (buildXTL_shaped cfg f types hb).of_rel (trace_rel h)
+
+open ShapeMatching EntryBlockProof in
+/-- Distinct blocks of the final round have distinct sources. -/
+theorem trace_sources_unique {cfg : CompilerConfig} {context : AllocationContext}
+    {f : RTL.function} {t : Trace} (h : allocateTrace cfg context f = .ok t) :
+    ∀ (i i' : Nat) (b b' : XBlock), t.function.blocks[i]? = some b →
+      t.function.blocks[i']? = some b' → b.source = b'.source → i = i' := by
+  obtain ⟨types, hb⟩ := SlotBuild.trace_initial h
+  have hr := trace_rel h
+  intro i i' b b' hi hi' hs
+  have back : ∀ (k : Nat) (c : XBlock), t.function.blocks[k]? = some c →
+      ∃ c0 : XBlock, t.initial.blocks[k]? = some c0 ∧ c0.source = c.source := by
+    intro k c hk
+    have hlt : k < t.initial.blocks.size := hr.size ▸ (Array.getElem?_eq_some_iff.1 hk).1
+    obtain ⟨c', hc', hsrc, -⟩ := hr.block k _ (Array.getElem?_eq_getElem hlt)
+    rw [hk] at hc'; cases hc'
+    exact ⟨_, Array.getElem?_eq_getElem hlt, hsrc.symm⟩
+  obtain ⟨c, hc, hcs⟩ := back i b hi
+  obtain ⟨c', hc', hcs'⟩ := back i' b' hi'
+  exact buildXTL_sources_unique hb i i' c c' hc hc' (by rw [hcs, hcs', hs])
+
+open EntryPremises in
+/-- The block loop of `emitLTL` leaves the code of `B` at its source when no later block has that
+source. -/
+theorem outer_mid (c : Coloring)
+    (body : XBlock → PTree.t (List LTL.instruction) × Nat × Nat →
+      Except String (ForInStep (PTree.t (List LTL.instruction) × Nat × Nat)))
+    (hbody : ∀ block st step, body block st = .ok step → ∃ codeAll slot' rem,
+      EmitsAll c block.instructions st.2.1 codeAll slot' ∧
+        step = .yield (PTree.set block.source codeAll st.1, slot', rem)) :
+    ∀ (blocks : List XBlock) (st r : PTree.t (List LTL.instruction) × Nat × Nat),
+      forIn blocks st body = .ok r →
+        (∀ s, (∀ B ∈ blocks, B.source ≠ s) → PTree.get s r.1 = PTree.get s st.1) ∧
+        ∀ L B R, blocks = L ++ B :: R → (∀ B' ∈ R, B'.source ≠ B.source) →
+          ∃ slot codeB slot', st.2.1 ≤ slot ∧ EmitsAll c B.instructions slot codeB slot' ∧
+            PTree.get B.source r.1 = some codeB
+  | [], st, r, h => by
+      simp only [List.forIn_nil, pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      exact ⟨fun _ _ => rfl, fun L B R hL => by cases L <;> simp at hL⟩
+  | b :: rest, st, r, h => by
+      rw [List.forIn_cons] at h
+      obtain ⟨step, hs, h⟩ := XTLFixed.ex_bind_eq_ok h
+      obtain ⟨codeAll, slot', rem, hemit, rfl⟩ := hbody b st step hs
+      have hmono := EntryBlockProof.emitsAll_slot hemit
+      obtain ⟨hget, hmid⟩ := outer_mid c body hbody rest _ r h
+      refine ⟨fun s hs' => ?_, fun L B R hL hR => ?_⟩
+      · rw [hget s fun B hB => hs' B (List.mem_cons_of_mem _ hB)]
+        exact PTree.gso _ _ (Ne.symm (hs' b List.mem_cons_self))
+      · cases L with
+        | nil =>
+            simp only [List.nil_append, List.cons.injEq] at hL
+            obtain ⟨rfl, rfl⟩ := hL
+            refine ⟨_, codeAll, _, Nat.le_refl _, hemit, ?_⟩
+            rw [hget _ hR]; exact PTree.gss _ _ _
+        | cons l L =>
+            simp only [List.cons_append, List.cons.injEq] at hL
+            obtain ⟨slot, codeB, slot'', h1, h2, h3⟩ := hmid L B R hL.2 hR
+            exact ⟨slot, codeB, slot'', Nat.le_trans hmono h1, h2, h3⟩
+
+open EntryPremises EntryBlockProof in
+/-- The LTL code at the source of a block with a unique source is the block's emitted code. -/
+theorem emitLTL_block {g : XFunction} {c : Coloring} {tg : LTL.function} {a b : Nat}
+    (h : emitLTL g c = .ok (tg, a, b))
+    (huniq : ∀ (i i' : Nat) (b b' : XBlock), g.blocks[i]? = some b → g.blocks[i']? = some b' →
+      b.source = b'.source → i = i')
+    {i : Nat} {B : XBlock} (hB : g.blocks[i]? = some B) :
+    ∃ slot codeB slot', allocatedStackWords c ≤ slot ∧
+      EmitsAll c B.instructions slot codeB slot' ∧ PTree.get B.source tg.fn_code = some codeB := by
+  unfold emitLTL at h
+  simp only [← Array.forIn_toList] at h
+  obtain ⟨r, hr, h⟩ := XTLFixed.ex_bind_eq_ok h
+  have hcode : r.1 = tg.fn_code := by
+    split at h
+    · simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      exact h.1 ▸ rfl
+    · cases h
+  have key := outer_mid c _ ?hbody _ _ _ hr
+  · obtain ⟨hlt, he⟩ := Array.getElem?_eq_some_iff.1 hB
+    have hsplit : g.blocks.toList = g.blocks.toList.take i ++ B :: g.blocks.toList.drop (i + 1) := by
+      conv => lhs; rw [← List.take_append_drop i g.blocks.toList]
+      rw [List.drop_eq_getElem_cons (by simpa using hlt)]
+      simp [he]
+    obtain ⟨slot, codeB, slot', h1, h2, h3⟩ := key.2 _ B _ hsplit fun B' hB' hs => by
+      obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hB'
+      have hk' : g.blocks[i + 1 + k]? = some (g.blocks.toList.drop (i + 1))[k] := by
+        rw [← Array.getElem?_toList, ← List.getElem?_drop]; exact List.getElem?_eq_getElem hk
+      have := huniq _ _ _ _ hk' hB hs
+      omega
+    exact ⟨slot, codeB, slot', h1, h2, hcode ▸ h3⟩
+  case hbody =>
+    intro block st step hs
+    obtain ⟨x, hx, hs⟩ := XTLFixed.ex_bind_eq_ok hs
+    simp only [pure, Except.pure, Except.ok.injEq] at hs
+    have key2 := EntryBlockProof.inner_loop c _ ?hin _ _ _ hx
+    · obtain ⟨codeAll, h1, h2⟩ := key2
+      refine ⟨codeAll, x.1, x.2.1, h2, ?_⟩
+      rw [← hs]; simp only at h1; rw [h1]; rfl
+    case hin =>
+      intro src st step hs
+      obtain ⟨x, hx, hs⟩ := XTLFixed.ex_bind_eq_ok hs
+      refine ⟨x.1, x.2, ?_⟩
+      split at hs <;> (try split at hs) <;>
+        (simp only [pure, Except.pure, Except.ok.injEq] at hs; exact ⟨_, hx, hs.symm⟩)
+
+open EntryPremises in
+/-- The LTL code at the source of a final-round block is that block's emitted code. -/
+theorem trace_block_code {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
+    {t : Trace} (h : allocateTrace cfg context f = .ok t) {i : Nat} {b : XBlock}
+    (hb : t.function.blocks[i]? = some b) :
+    ∃ slot code slot', allocatedStackWords t.coloring ≤ slot ∧
+      EmitsAll t.coloring b.instructions slot code slot' ∧
+      PTree.get b.source t.target.fn_code = some code := by
+  obtain ⟨a, c, he⟩ := (TraceConflicts.trace_final h).2.2.2
+  exact emitLTL_block he (trace_sources_unique h) hb
+
+end CompCert4Lean.Allocator.ShapeProof
