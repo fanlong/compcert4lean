@@ -265,38 +265,38 @@ theorem inv_pushLoop {σ β γ : Type} {Inv : σ → Prop} :
 /-! ## The build only grows the variable table -/
 
 /-- The build invariant, with a variable table of at least `k` entries. -/
-def GrowInv (k : Nat) (s : BuildState) : Prop := BInv s ∧ k ≤ s.variables.size
+def GrowInv (k : Array Variable) (s : BuildState) : Prop := BInv s ∧ Prefix k s.variables
 
-theorem g_fresh (k : Nat) (t : typ) : Pres (GrowInv k) (fresh t) := by
+theorem g_fresh (k : Array Variable) (t : typ) : Pres (GrowInv k) (fresh t) := by
   have hp := pres_fresh t
   unfold Pres at hp ⊢
   intro s hs a s' h
-  exact ⟨hp s hs.1 a s' h, Nat.le_trans hs.2 (run_fresh t h).1⟩
+  exact ⟨hp s hs.1 a s' h, hs.2.trans (run_fresh t h)⟩
 
-theorem g_fixed (k : Nat) (l : loc) : Pres (GrowInv k) (fixed l) := by
+theorem g_fixed (k : Array Variable) (l : loc) : Pres (GrowInv k) (fixed l) := by
   unfold Pres
   intro s hs a s' h
   obtain ⟨-, hp, hb⟩ := run_fixed l hs.1 h
-  exact ⟨hb, Nat.le_trans hs.2 hp.1⟩
+  exact ⟨hb, hs.2.trans hp⟩
 
-theorem g_fixedPairs (k : Nat) (L : List (rpair loc)) : Pres (GrowInv k) (fixedPairs L) := by
+theorem g_fixedPairs (k : Array Variable) (L : List (rpair loc)) : Pres (GrowInv k) (fixedPairs L) := by
   unfold fixedPairs
   refine pres_mapM _ (fun p => ?_) L
   split
   · exact g_fixed k _
   · exact pres_throw _ _
 
-theorem g_resultLocation (k : Nat) (sg : signature) : Pres (GrowInv k) (resultLocation sg) := by
+theorem g_resultLocation (k : Array Variable) (sg : signature) : Pres (GrowInv k) (resultLocation sg) := by
   unfold resultLocation; split
   · exact pres_pure _ _
   · exact pres_throw _ _
 
-theorem g_parallel (k : Nat) (a b : List Nat) : Pres (GrowInv k) (parallel a b) := by
+theorem g_parallel (k : Array Variable) (a b : List Nat) : Pres (GrowInv k) (parallel a b) := by
   unfold Pres
   intro s hs code s' h
   have hp := pres_parallel a b
   unfold Pres at hp
-  exact ⟨hp s hs.1 code s' h, Nat.le_trans hs.2 (run_parallel a b h).2.1.1⟩
+  exact ⟨hp s hs.1 code s' h, hs.2.trans (run_parallel a b h).2.1⟩
 
 macro "grow_tac" : tactic => `(tactic| repeat (first
   | (intro _)
@@ -314,7 +314,7 @@ macro "grow_tac" : tactic => `(tactic| repeat (first
   | with_reducible apply pres_ite
   | split))
 
-theorem g_makeBlock (k : Nat) cfg sg types ranges info ins :
+theorem g_makeBlock (k : Array Variable) cfg sg types ranges info ins :
     Pres (GrowInv k) (makeBlock cfg sg types ranges info ins) := by
   unfold makeBlock
   grow_tac
@@ -343,10 +343,11 @@ theorem buildXTL_entry {cfg : Config.CompilerConfig} {src : RTL.function} {types
       ((locations = [] ∧ code = []) ∨
         (∃ x y, locations = [x] ∧ destinations = [y] ∧ code = if x = y then [] else [.move x y]) ∨
         (2 ≤ locations.length ∧ ∃ it ft, code = [.parmove locations destinations it ft])) ∧
-      ∀ it ft, code = [.parmove locations destinations it ft] →
+      (∀ it ft, code = [.parmove locations destinations it ft] →
         ranges.variables.size ≤ it ∧ ranges.variables.size ≤ ft ∧ it < f.variables.size ∧
           ft < f.variables.size ∧ XTLFixed.fixedAt f.variables it = none ∧
-          XTLFixed.fixedAt f.variables ft = none := by
+          XTLFixed.fixedAt f.variables ft = none) ∧
+      Prefix ranges.variables f.variables := by
   unfold buildXTL at h
   obtain ⟨r, hr, h⟩ := ex_bind_eq_ok h
   obtain ⟨R, P, I⟩ := r
@@ -359,8 +360,8 @@ theorem buildXTL_entry {cfg : Config.CompilerConfig} {src : RTL.function} {types
   rw [Std.Legacy.Range.forIn'_eq_forIn'_range'] at hx
   obtain ⟨loopBlocks, s1, h1, hx⟩ := run_bind hx
   have hloop := run_pushLoop _ _ _ _ _ _ _ h1
-  have hg1 : GrowInv R.variables.size s1 :=
-    inv_pushLoop _ _ _ _ _ _ _ (fun _ _ => g_makeBlock ..) h1 ⟨binv_init hV, Nat.le_refl _⟩
+  have hg1 : GrowInv R.variables s1 :=
+    inv_pushLoop _ _ _ _ _ _ _ (fun _ _ => g_makeBlock ..) h1 ⟨binv_init hV, Prefix.refl _⟩
   have hb1 := hg1.1
   obtain ⟨hlsize, -, hlnew⟩ := hloop
   simp only [List.length_range', Std.Legacy.Range.size, Array.size_empty, Nat.zero_add, Nat.sub_zero,
@@ -374,8 +375,8 @@ theorem buildXTL_entry {cfg : Config.CompilerConfig} {src : RTL.function} {types
     obtain ⟨hl3, hp3, hl4⟩ := run_parallel _ _ h3
     have htemps := run_parallel_temps _ _ h3
     refine ⟨R, P, I, entry, locations, code, hr, hentry, ?_, ?_, ?_, ?_,
-      Nat.le_trans hg1.2 (Nat.le_trans hp2.1 hp3.1), hl1, fun i hi => ?_, hl3, hl4,
-      fun it ft hc => ?_⟩
+      Nat.le_trans hg1.2.1 (Nat.le_trans hp2.1 hp3.1), hl1, fun i hi => ?_, hl3, hl4,
+      fun it ft hc => ?_, hg1.2.trans (hp2.trans hp3)⟩
     · simp [hlsize]
     · simp [hlsize]
     · intro k hk
@@ -388,7 +389,7 @@ theorem buildXTL_entry {cfg : Config.CompilerConfig} {src : RTL.function} {types
     · obtain ⟨l, v, h1, h2, h3⟩ := hl2 i hi
       exact ⟨l, v, h1, h2, hp3.fixedAt h3⟩
     · obtain ⟨a1, a2, a3, a4, a5, a6⟩ := htemps it ft hc
-      have := Nat.le_trans hg1.2 hp2.1
+      have := Nat.le_trans hg1.2.1 hp2.1
       exact ⟨by omega, by omega, a3, a4, a5, a6⟩
   · exact (run_throw hx).elim
 
