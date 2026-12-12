@@ -77,6 +77,8 @@ import CompCert4Lean.Backend.CminorSeltyping
 import CompCert4Lean.Backend.RTLgentyping
 import CompCert4Lean.Backend.RTLSupportedOps
 import CompCert4Lean.Backend.RTLSupportedOpsPasses
+import CompCert4Lean.Backend.SelectionSupportedOps
+import CompCert4Lean.Backend.RTLgenSupportedOps
 import CompCert4Lean.Backend.RTLtypingDeadcode
 import CompCert4Lean.Backend.RTLtypingConstprop
 import CompCert4Lean.Backend.Registers
