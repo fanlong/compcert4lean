@@ -51,6 +51,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     BuiltinEmission.lean, KeyTraceProof.lean, KeyFinish.lean, KeyFinishPremises.lean,
     KeyFinishField.lean, KeyStep.lean, KeyAssembly.lean, CallKeysProof.lean,
     KeyTypesProof.lean, KeyTypesFacts.lean, KeyTypesStart.lean, KeyTypesShapes.lean,
+    KeyTypesMoves.lean,
     SpillShape.lean, LTLReady.lean, ClassRespect.lean,
     EmitEdges.lean, EmitReady.lean, CSECondOrSel.lean, SupportedOpsPipeline.lean,
     ElimOperandsProof.lean, KeyFinishLive.lean,

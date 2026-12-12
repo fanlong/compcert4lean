@@ -29,8 +29,10 @@ open CompCert4Lean.Config (CompilerConfig)
 /-- `z` is a range root: `holdsOf` reports its origin keys. -/
 def isRoot (origin : Array (List Nat)) (z : Nat) : Bool := !(origin[z]?.getD []).isEmpty
 
-/-- The smallest common supertype of two types, or `Tany64`. -/
-def joinT (a b : typ) : typ := if a = b then a else .Tany64
+/-- A common supertype of two types: the larger if they are ordered, else `Tany64`. -/
+def joinT (a b : typ) : typ :=
+  if subtype a b then b else if subtype b a then a
+  else if subtype a .Tany32 && subtype b .Tany32 then .Tany32 else .Tany64
 
 /-- The value type `holdsOf` gives a move source. -/
 def srcT (origin : Array (List Nat)) (X : XFunction) (vh : Nat → typ) (s : Nat) : typ :=
@@ -81,13 +83,30 @@ theorem isRoot_false {z : Nat} : isRoot origin z = false ↔ origin[z]?.getD [] 
 
 theorem subtype_joinT_left (a b : typ) : subtype a (joinT a b) = true := by
   unfold joinT; split
-  · exact subtype_refl _
-  · exact subtype_any64 _
+  · assumption
+  · split
+    · exact subtype_refl _
+    · split
+      · rename_i h; exact (Bool.and_eq_true _ _ ▸ h).1
+      · exact subtype_any64 _
 
 theorem subtype_joinT_right (a b : typ) : subtype b (joinT a b) = true := by
   unfold joinT; split
-  · rename_i h; subst h; exact subtype_refl _
-  · exact subtype_any64 _
+  · exact subtype_refl _
+  · split
+    · assumption
+    · split
+      · rename_i h; exact (Bool.and_eq_true _ _ ▸ h).2
+      · exact subtype_any64 _
+
+/-- `joinT` is a least upper bound. -/
+theorem joinT_le {a b c : typ} (ha : subtype a c = true) (hb : subtype b c = true) :
+    subtype (joinT a b) c = true := by
+  unfold joinT; split
+  · exact hb
+  · split
+    · exact ha
+    · split <;> cases a <;> cases b <;> cases c <;> simp_all [subtype]
 
 theorem srcT_fit {vh : Nat → typ} {H : Holds} (hH : HFit env origin vh H)
     (hO : OriginTyped env origin X) (s : Nat) :
