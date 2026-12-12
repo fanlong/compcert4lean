@@ -997,4 +997,135 @@ theorem insertSpills_segs {original g : XFunction} {spilled : IndexSet} {round n
   rw [h1] at hT
   exact hT
 
+
+/-! ## The final round's liveness -/
+
+open BudgetAnnotation XTLFixed in
+/-- The trace's first round: the inferred types, the built XTL and its liveness. -/
+theorem trace_initial {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {source : Backend.RTL.function} {t : Trace} (h : allocateTrace cfg context source = .ok t) :
+    ∃ types, Backend.RTLtyping.type_function cfg source = .OK types ∧
+      buildXTL cfg source types = .ok t.initial ∧ analyzeLiveness t.initial = .ok t.initialLiveness := by
+  unfold allocateTrace at h
+  dsimp only at h
+  split at h
+  · rename_i types htypes
+    obtain ⟨_, hty, h⟩ := ex_bind_eq_ok h
+    simp only [pure, Except.pure, Except.ok.injEq] at hty
+    subst hty
+    obtain ⟨_, _, h⟩ := ex_bind_eq_ok h
+    obtain ⟨initial, hinit, h⟩ := ex_bind_eq_ok h
+    obtain ⟨L0, hL0, h⟩ := ex_bind_eq_ok h
+    obtain ⟨r, hr, h⟩ := ex_bind_eq_ok h
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    exact ⟨types, htypes, hinit, hL0⟩
+  · obtain ⟨_, h, _⟩ := ex_bind_eq_ok h; cases h
+
+theorem parmoveWF_of_wf {n : Nat} {i : XInstruction} (h : InstrWF n i) : ParmoveWF i := by
+  cases i <;> first | trivial | exact h.2
+
+/-- The first liveness plus the fresh variables `[V, N)`, on every block. -/
+def padded (L : Liveness) (n V N : Nat) : Liveness :=
+  { before := Array.ofFn (n := n) fun i => setUnion (L.before[i.1]?.getD {}) (setOfList (List.range' V (N - V)))
+    after := Array.ofFn (n := n) fun i => setUnion (L.after[i.1]?.getD {}) (setOfList (List.range' V (N - V))) }
+
+theorem padded_before {L : Liveness} {n V N i x : Nat} :
+    x ∈ (padded L n V N).before[i]?.getD {} ↔ i < n ∧ (x ∈ L.before[i]?.getD {} ∨ (V ≤ x ∧ x < N)) := by
+  simp only [padded, Array.getElem?_ofFn]
+  by_cases hi : i < n
+  · simp [hi, mem_setUnion, mem_setOfList, List.mem_range']
+    constructor
+    · rintro (h | ⟨k, hk, rfl⟩)
+      · exact .inl h
+      · exact .inr ⟨by omega, by omega⟩
+    · rintro (h | ⟨h1, h2⟩)
+      · exact .inl h
+      · exact .inr ⟨x - V, by omega, by omega⟩
+  · simp only [hi, ↓reduceDIte]; simp [hi]
+
+theorem padded_after {L : Liveness} {n V N i x : Nat} :
+    x ∈ (padded L n V N).after[i]?.getD {} ↔ i < n ∧ (x ∈ L.after[i]?.getD {} ∨ (V ≤ x ∧ x < N)) := by
+  simp only [padded, Array.getElem?_ofFn]
+  by_cases hi : i < n
+  · simp [hi, mem_setUnion, mem_setOfList, List.mem_range']
+    constructor
+    · rintro (h | ⟨k, hk, rfl⟩)
+      · exact .inl h
+      · exact .inr ⟨by omega, by omega⟩
+    · rintro (h | ⟨h1, h2⟩)
+      · exact .inl h
+      · exact .inr ⟨x - V, by omega, by omega⟩
+  · simp only [hi, ↓reduceDIte]; simp [hi]
+
+open BudgetAnnotation XTLFixed TraceConflicts in
+/-- **Original variables live in the final round were live in the first round.** -/
+theorem trace_live_original {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {source : Backend.RTL.function} {t : Trace} (h : allocateTrace cfg context source = .ok t)
+    (i x : Nat) (hx : x < t.initial.variables.size) :
+    (x ∈ t.liveness.before[i]?.getD {} → x ∈ t.initialLiveness.before[i]?.getD {}) ∧
+      (x ∈ t.liveness.after[i]?.getD {} → x ∈ t.initialLiveness.after[i]?.getD {}) := by
+  obtain ⟨types, htypes, hinit, hL0⟩ := trace_initial h
+  have hwt := Backend.RTLtyping.type_function_correct cfg source _ htypes
+  obtain ⟨hwf0, hno0, hpred0, -⟩ := Outcome.of_ok (buildXTL_spec cfg source _ hwt) hinit
+  obtain ⟨-, -, hvars1, -⟩ := eliminateDeadCode_wf t.initial t.initialLiveness hwf0 hno0
+  obtain ⟨hpost0, -, hcfg⟩ := trace_liveness cfg context source t h hpred0
+  have hfin := trace_final h
+  have hwfg := trace_wf h
+  have hseg : BlocksSeg (eliminateDeadCode t.initial t.initialLiveness).1 t.function.blocks ∧
+      t.initial.variables.size ≤ t.function.variables.size := by
+    rcases hfin.1 with e | ⟨sp, rd, n, hs⟩
+    · rw [e]; exact ⟨fun j b hb => ⟨b, hb, Segs.refl _ _⟩, by rw [hvars1]; exact Nat.le_refl _⟩
+    · refine ⟨insertSpills_segs hs, ?_⟩
+      have := (insertSpills_ext hs).1
+      rw [hvars1] at this; exact this
+  obtain ⟨hseg, hVN⟩ := hseg
+  have hbnd0 : ∀ j y, y ∈ t.initialLiveness.after[j]?.getD {} → y < t.initial.variables.size :=
+    fun j y hy =>
+    universe_lt hwf0 ((analyzeLiveness_bound hL0).2 j y hy)
+  let P := padded t.initialLiveness t.function.blocks.size t.initial.variables.size
+    t.function.variables.size
+  have hP : PostFixpoint t.function P := by
+    intro j b hb
+    obtain ⟨b0', hb0', hsegb⟩ := hseg j b hb
+    rw [eliminateDeadCode_blocks] at hb0'
+    obtain ⟨b0, hb0, rfl⟩ := Option.map_eq_some_iff.1 hb0'
+    have hj : j < t.function.blocks.size := (Array.getElem?_eq_some_iff.1 hb).1
+    have hsucc : b.successors = b0.successors := by
+      have := hcfg j
+      rw [hb, hb0] at this
+      simp only [Option.map_some, Option.some.injEq, blockShape, Prod.mk.injEq] at this
+      exact this.2.1
+    obtain ⟨hedge0, hbody0⟩ := hpost0 j b0 hb0
+    refine ⟨fun s hs y hy => ?_, fun y hy => ?_⟩
+    · rw [padded_before] at hy
+      rw [padded_after]
+      refine ⟨hj, hy.2.imp (fun hy => hedge0 s (hsucc ▸ hs) y hy) id⟩
+    · rw [padded_before]
+      refine ⟨hj, ?_⟩
+      by_cases hyV : y < t.initial.variables.size
+      · have hmem : b0 ∈ t.initial.blocks.toList := by
+          rw [Array.mem_toList_iff]; exact Array.mem_of_getElem? hb0
+        have hins : ∀ k ∈ b0.instructions, ParmoveWF k ∧ isSpillCode k = false := fun k hk =>
+          ⟨parmoveWF_of_wf ((hwf0.2 b0 hmem).2 k hk), hno0 b0 hmem k hk⟩
+        refine .inl (hbody0 y (block_lo t.initial t.function _ b0.instructions _ b.instructions _
+          hins (by rw [hvars1] at hsegb; exact hsegb) (fun z hz hzV => ?_) y hy hyV))
+        rw [padded_after] at hz
+        exact hz.2.elim id fun h => absurd hzV (by omega)
+      · have hbm : b ∈ t.function.blocks.toList := by
+          rw [Array.mem_toList_iff]; exact Array.mem_of_getElem? hb
+        have hb := foldr_bnd t.function b.instructions (fun k hk => (hwfg.2 b hbm).2 k hk)
+          (S := P.after[j]?.getD {}) (fun z hz => by
+            rw [padded_after] at hz
+            rcases hz.2 with hz | hz
+            · exact Nat.lt_of_lt_of_le (hbnd0 j z hz) hVN
+            · exact hz.2)
+        exact .inr ⟨by omega, hb y hy⟩
+  have hbelow := SlotSeparation.analyzeLiveness_least hfin.2.1 hP i
+  refine ⟨fun hy => ?_, fun hy => ?_⟩
+  · have := (padded_before).1 (hbelow.1 x hy)
+    exact this.2.elim id fun h => absurd hx (by omega)
+  · have := (padded_after).1 (hbelow.2 x hy)
+    exact this.2.elim id fun h => absurd hx (by omega)
+
 end CompCert4Lean.Allocator.SpillLiveness
