@@ -19,7 +19,7 @@ Three allocator statements:
   it; `ShapeProof` derives the colouring facts (`ArgLocs`, the result register) from it with
   `FixedKept`/`FixedColored`.
 * `TailTargets` (structural): a tail call's register target is not the machine variable of a
-  callee-save integer register.
+  callee-save integer register. `TailTargetsProof.tailTargets` proves it.
 * `CallKeys` (keys): every non-entry call, tail-call or builtin block of the final round has a
   trail whose core instruction satisfies `CallCore`.
 -/
