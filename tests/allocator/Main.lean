@@ -942,10 +942,23 @@ def testMixedSlots : Except String Unit := do
       if count == 24 then
         require (stackOperations target > 0) s!"type-mixed coalescing {count} did not spill"
 
+def testCycleTempAnyFanout : Except String Unit := do
+  -- A `Tany64` slot breaking a cycle with a `Tany64`-slot and a float-register destination: the
+  -- temporary takes the float register's class, whichever pending move is listed first.
+  let any0 := loc.S .Local (number 0) .Tany64
+  let any2 := loc.S .Local (number 2) .Tany64
+  require (cycleTemp any0 [(any0, any2), (any0, .R .X0)] .R11 .X15 == .X15)
+    "cycle temporary follows a Tany64 destination instead of the float one"
+  require (cycleTemp any0 [(any0, any2)] .R11 .X15 == .R11)
+    "cycle temporary between Tany64 slots is not the integer one"
+  require (cycleTemp (.R .X0) [(.R .X0, any2)] .R11 .X15 == .X15)
+    "cycle temporary of a float register is not the float one"
+
 def tests : Except String (List (String × AllocationStats)) := do
   testParallelSaveType
   testParallelSaveCopyClass
   testParallelCycleAnyClass
+  testCycleTempAnyFanout
   testMixedSlots
   testAnnotationResults
   testAsmgenReadyRejects
