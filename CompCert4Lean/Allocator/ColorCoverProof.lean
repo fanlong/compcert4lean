@@ -286,7 +286,7 @@ theorem cInv_coalesceMove {context : AllocationContext} {function : XFunction} {
     (hmin : s.workMoves.min? = some move) :
     CInv function (coalesceMove context function move s) := by
   rcases coalesceMove_sel context function move s (Std.TreeSet.contains_min? hmin) with
-    ⟨t, ht, hr⟩ | ⟨a, b, left, right, hm, hcase, hne, hpre, _, he⟩
+    ⟨t, ht, hr⟩ | ⟨a, b, left, right, hm, hcase, hne, hpre, _, _, he⟩
   · exact hc.shrink ht hr
   rw [he]
   have hmove := Std.TreeSet.contains_min? hmin
