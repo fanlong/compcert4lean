@@ -511,6 +511,13 @@ theorem spill_dok {sp : IndexSet} {age : Nat} {s s' : SpillState} {x : XInstruct
       dsimp only at h
       have hd : D d := hx d (by simp [instrDefs])
       split at h
+      · obtain ⟨_, s2, h2, h⟩ := run_bind h
+        have := run_modify h2; subst this
+        obtain ⟨_, s3, h3, h⟩ := run_bind h
+        have := run_emit h3; subst this
+        have := run_modify h; subst this
+        exact hI1.push fun z hz => by simp [instrDefs] at hz; subst hz; exact d1 hd
+      split at h
       · obtain ⟨u, s2, h2, h⟩ := run_bind h
         have i2 := reload_dok hI1 h2
         obtain ⟨_, s3, h3, h⟩ := run_bind h

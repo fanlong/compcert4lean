@@ -479,6 +479,9 @@ theorem spillInstruction_spec (maxAge : Nat) (ins : XInstruction) (hins : OrigRe
   · -- move
     next src dst =>
     split
+    · exact Hoare.seq (clearEquations_spec orig cov hW [])
+        (Hoare.seq (plain [] _ rfl) (clearEquations_spec orig cov hW []))
+    split
     · next hc =>
       have hs : spilled.contains src = true := by simp at hc; exact hc.1
       refine Hoare.bind (Q := fun t st => (SInv orig cov [] st ∧ W st) ∧ Good st t)
@@ -596,6 +599,7 @@ theorem spillInstruction_spec (maxAge : Nat) (ins : XInstruction) (hins : OrigRe
         (fun st h => ⟨by simpa using h.1, h.2⟩) (fun _ _ h => h)) ?_
       first
         | exact clearEquations_spec orig cov hW []
+        | exact Hoare.pure _ fun s h => h
         | split <;> first | exact clearEquations_spec orig cov hW [] | exact Hoare.pure _ fun s h => h
     · refine Hoare.bind (mapM_spec orig cov hW [] _ (reloadBuiltin_spec orig cov spilled hW []) _)
         fun _ => ?_
@@ -606,6 +610,7 @@ theorem spillInstruction_spec (maxAge : Nat) (ins : XInstruction) (hins : OrigRe
         (fun st h => ⟨by simpa using h.1, h.2⟩) (fun _ _ h => h)) ?_
       first
         | exact clearEquations_spec orig cov hW []
+        | exact Hoare.pure _ fun s h => h
         | split <;> first | exact clearEquations_spec orig cov hW [] | exact Hoare.pure _ fun s h => h
   · refine Hoare.bind (reloads_spec orig cov spilled hW [] _) fun _ => plain [] _ rfl
   · exact Hoare.bind (reload_spec orig cov spilled hW [] _) fun _ => plain [] _ rfl

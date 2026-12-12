@@ -897,6 +897,14 @@ theorem spillInstruction_invF (hroot : ∀ x, V ≤ x → NonRoot origin x) (spi
       have hd : destination < V := hdefs _ (by simp [xtlDefs])
       refine SOutcome.mono (P := InvF origin V H B D m [] [destination] []) ?_
         (fun _ h => h.pk_mono (by simp)) (fun _ h => h) fun _ _ h => h
+      refine SOutcome.ite (fun _ => ?_) fun _ => ?_
+      · -- a move into a machine register other than AX, CX and DX: no equation survives it
+        refine SOutcome.bind (SOutcome.mono (clearF [destination] [] (fun _ _ => True))
+          (fun _ h => ⟨h, trivial⟩) (fun _ h => h) fun _ _ h => h.1) fun _ => ?_
+        refine SOutcome.bind (emit_okF hroot _ (by hD_tac) low fun d hd => .inr (by
+          simp only [hitVars, xtlDefs, List.mem_singleton] at hd; simp [hd])) fun _ => ?_
+        exact SOutcome.mono (clearF [] [] (fun _ _ => True)) (fun _ h => ⟨h, trivial⟩)
+          (fun _ h => h) fun _ _ h => h.1
       refine SOutcome.ite (fun hboth => ?_) fun _ => ?_
       · simp only [Bool.and_eq_true] at hboth
         refine SOutcome.bind (reloadValueF hroot spilled source) fun temporary => ?_

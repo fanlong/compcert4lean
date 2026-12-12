@@ -893,15 +893,21 @@ theorem run_spill_builtin (sp : IndexSet) (age : Nat) (ef : external_function)
       refine ⟨s1, a, p.1, p.2, h1, ?_, h2⟩
       rw [h5, h4, h3]
       simp [c2]
+    have hclr : Run (modify fun state : SpillState => { state with equations := [] } : SpillM Unit)
+        (fun s _ s' => s'.code = s.code) := (Run.modify _).mono fun s _ s' h => by subst h; rfl
+    have hnil : Run (pure () : SpillM Unit) (fun s _ s' => s'.code = s.code) :=
+      (Run.pure _).mono fun s _ s' ⟨_, h⟩ => by subst h; rfl
     split
-    · -- inline assembly: the equations are cleared before the reloads, and after
-      exact (Run.bind (Run.modify (fun state : SpillState => { state with equations := [] }))
-        fun _ => fin _ ((Run.modify _).mono fun s _ s' h => by subst h; rfl)).mono
+    · -- inline assembly and memcpy: the equations are cleared before the reloads, and after
+      refine (Run.bind (Run.modify (fun state : SpillState => { state with equations := [] }))
+        fun _ => fin _ ?_).mono
         fun s _ s' ⟨_, s0, h0, s1, a, r, af, h1, h2⟩ =>
           ⟨s1, a, r, af, (h0 ▸ MvApp.trim s _ : MvApp s s0).trans h1, h2⟩
-    · split
-      · exact fin _ ((Run.modify _).mono fun s _ s' h => by subst h; rfl)
-      · exact fin _ ((Run.pure _).mono fun s _ s' ⟨_, h⟩ => by subst h; rfl)
+      first | exact hclr | (split <;> first | exact hclr | exact hnil)
+    · first
+        | exact fin _ hnil
+        | exact fin _ hclr
+        | (refine fin _ ?_; split <;> first | exact hclr | exact hnil)
 
 /-- What the spill rewriting of a call or builtin `x0` emits: the rewritten `y`, then `T`. -/
 def SpillCore (V : Nat) : XInstruction → XInstruction → List XInstruction → Prop

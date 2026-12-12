@@ -508,6 +508,14 @@ theorem spillInstruction_track (spilled : IndexSet) (maxAge : Nat) (ins : XInstr
   refine SOutcome.bind (trim_track maxAge) fun _ => ?_
   cases ins with
   | move source destination =>
+      refine SOutcome.ite (fun _ => ?_) fun _ => ?_
+      · refine SOutcome.bind clear_track fun _ => ?_
+        refine SOutcome.bind (emit_track _) fun _ => ?_
+        refine SOutcome.mono clear_track (fun _ h => h) (fun _ h => h) fun _ _ h => ?_
+        refine h.mono (fun _ h => h) (fun x _ hx => .inr hx) (fun x hV hx => ?_)
+        rcases hx with hx | ⟨hx, _⟩
+        · exact hx.elim
+        · exact hx
       refine SOutcome.ite (fun hboth => ?_) fun _ => ?_
       · simp only [Bool.and_eq_true] at hboth
         refine SOutcome.bind (reloadValue_track spilled source) fun temporary => ?_
