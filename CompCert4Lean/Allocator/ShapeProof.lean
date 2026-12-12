@@ -1489,6 +1489,106 @@ theorem op_ok (P : Premises cfg context f env) {op : X86.Op.operation} {args : L
   simp only [transfer_aux, he1, he2, track_moves_append, he3]
   exact he4
 
+theorem pair_load {ins : RTL.instruction} {b : List LTL.instruction} {chunk : memory_chunk}
+    {addr : X86.Op.addressing} {args : List reg} {dst : reg} {mv1 : moves} {args' : List mreg}
+    {dst' : mreg} {mv2 : moves} {s : RTL.node}
+    (h : pair_instr_block ins b = some (.BSload chunk addr args dst mv1 args' dst' mv2 s)) :
+    ins = .Iload chunk addr args dst s := by
+  cases ins <;> simp only [pair_instr_block, pair_Iop_block] at h <;> (repeat' split at h) <;>
+    simp_all
+
+theorem xtok_load {x : XInstruction} {chunk : memory_chunk} {addr : X86.Op.addressing}
+    (h : ShapeMatching.xtok x = .load chunk addr) : ∃ xs d, x = .load chunk addr xs d := by
+  cases x <;> simp_all [ShapeMatching.xtok]
+
+theorem allocatedRegister_loc {c : Coloring} {d : Nat} {r : mreg}
+    (h : allocatedRegister c d = .ok r) : c.locations[d]? = some (.R r) := by
+  have h1 : [d].mapM (allocatedRegister c) = .ok [r] := by
+    simp [List.mapM_cons, h, bind, Except.bind, pure, Except.pure]
+  simpa using (mapM_allocatedRegister h1).2 0 (by simp) (by simp)
+
+/-- **Load blocks.** -/
+theorem load_ok (P : Premises cfg context f env) {chunk : memory_chunk} {addr : X86.Op.addressing}
+    {args : List reg} {dst : reg} {mv1 : moves} {args' : List mreg} {dst' : mreg} {mv2 : moves}
+    {s : RTL.node} (hsh : A.code n = some (.BSload chunk addr args dst mv1 args' dst' mv2 s)) :
+    ShapeObligations.TransferOK cfg f env (.BSload chunk addr args dst mv1 args' dst' mv2 s)
+      (A.after n) (A.before n) := by
+  obtain ⟨N⟩ := nodeBlock A hsh
+  have hins : N.ins = .Iload chunk addr args dst s := pair_load N.pair
+  have hpair := N.pair
+  rw [hins] at hpair
+  obtain ⟨K, hK⟩ := keyTrace P N (by rw [hins]; trivial)
+  have ht := block_tshaped N
+  rw [hins] at ht
+  obtain ⟨ms, ms', hms, hms', htok | htok⟩ := ht
+  · exfalso
+    obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, -⟩ :=
+      prefix_moves P N hK (ShapeMatching.allMv_append.2 ⟨hms, hms'⟩) htok
+    obtain ⟨y, rfl, hy⟩ := single_of_map hbtok
+    rw [xtok_branch hy] at heb
+    rw [emits_branch heb] at hext
+    simp only [pair_instr_block, (hext []).1, List.append_nil, extract_branch] at hpair
+    split at hpair <;> cases hpair
+  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, hmid, heb, hext, htr⟩ := prefix_moves P N hK hms
+    (Q := .load chunk addr :: (ms' ++ [.branch s])) (by simpa using htok)
+  obtain ⟨core, xr, rfl, hcore, hxr⟩ : ∃ core xr, xb = core :: xr ∧
+      ShapeMatching.xtok core = .load chunk addr ∧ xr.map ShapeMatching.xtok = ms' ++ [.branch s] := by
+    rcases xb with _ | ⟨core, xr⟩
+    · simp at hbtok
+    · simp only [List.map_cons, List.cons.injEq] at hbtok
+      exact ⟨core, xr, rfl, hbtok.1, hbtok.2⟩
+  obtain ⟨xc, xbr, rfl, hxc, hbr⟩ := map_xtok_split hxr
+  obtain ⟨y, rfl, hy⟩ := single_of_map hbr
+  rw [xtok_branch hy] at hsplit heb
+  obtain ⟨xargs, d, rfl⟩ := xtok_load hcore
+  cases heb with
+  | cons _ _ _ m2 _ ccore crest hecore herest =>
+  obtain ⟨m3, cc, cbr, hcc, hcbr, hcrest⟩ := EntryBlockProof.emitsAll_append herest
+  rw [emits_branch hcbr] at hcrest
+  subst hcrest
+  have hm2 : allocatedStackWords A.trace.coloring ≤ m2 :=
+    Nat.le_trans hmid (EntryBlockProof.emitInstruction_slot _ _ _ _ hecore)
+  have he := hecore
+  simp only [emitInstruction, bind, Except.bind] at he
+  split at he
+  · cases he
+  rename_i a' ha'
+  split at he
+  · cases he
+  rename_i r hr
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+  obtain ⟨rfl, -⟩ := he
+  obtain ⟨hlen, hloc⟩ := mapM_allocatedRegister ha'
+  obtain ⟨hl0, hl1, hstep⟩ := pos_step hK hsplit
+  rw [hins] at hstep
+  simp only [LocalKeys] at hstep
+  obtain ⟨hconf, hkill⟩ := def_conflicts N.block_get hsplit (ms := destroyed_by_load chunk addr)
+    (d := d) (fun L => ⟨by simp [InterferenceSound.requiredEdges], fun m hm => by
+      simp [InterferenceSound.requiredEdges]; exact .inr ⟨m, hm, rfl⟩⟩)
+  obtain ⟨mvc, hexc, e1, he1, hb1⟩ := def_tail P N hK hsplit
+    (allMv_of_map hxc hms') hm2 hcc
+  -- the pairing
+  simp only [pair_instr_block, (hext []).1, List.append_nil, List.cons_append, extract_moves,
+    List.reverse_reverse, ShapeMatching.splitlong_false, Bool.and_false, Bool.false_eq_true,
+    ↓reduceIte] at hpair
+  obtain ⟨_, hc⟩ := ShapeMatching.sumbool_refl (chunk_eq chunk chunk) rfl
+  obtain ⟨_, ha⟩ := ShapeMatching.sumbool_refl (X86.Op.eq_addressing addr addr) rfl
+  simp only [hc, ha] at hpair
+  simp only [List.nil_append, (hexc [] _).1, List.append_nil, extract_branch, check_succ_self] at hpair
+  split at hpair
+  case isFalse hne => exact absurd rfl hne
+  simp only [Option.some.injEq] at hpair
+  injection hpair with _ _ _ _ hmv1 hargs' hres' hmv2
+  subst hargs' hres'
+  simp only [List.append_nil, List.reverse_reverse] at hmv1 hmv2
+  subst hmv1 hmv2
+  obtain ⟨e2, he2, hb2⟩ := useDef_step hstep (allocatedRegister_loc hr) hconf hkill
+    (fun z hz hzd => live_load hz hzd) hlen hloc (by rw [← hl1]; exact hb1)
+  obtain ⟨e4, he4, hle⟩ := htr e2 (by rw [hl0]; exact hb2)
+  refine ⟨e4, ?_, hle⟩
+  simp only [transfer_aux, he1, he2]
+  exact he4
+
 end Shapes
 
 end CompCert4Lean.Allocator.ShapeProof
