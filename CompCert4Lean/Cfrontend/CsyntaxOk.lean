@@ -73,7 +73,10 @@ def incrOp : incr_or_decr → binary_operation
 mutual
   /-- `e` is a well-typed rvalue. -/
   def rOk (ce : composite_env) : cexpr → Bool
-    | .Eval _ _ => true
+    | .Eval v _ =>
+        match v with
+        | .Vint _ | .Vlong _ | .Vfloat _ | .Vsingle _ => true
+        | _ => false
     | .Esizeof t _ | .Ealignof t _ => complete_type ce t
     | .Evalof l ty => lOk ce l && tyEq ty (ctypeof l) && loadOk (ctypeof l) (csBf ce l)
     | .Eaddrof l _ => lOk ce l && isFull (csBf ce l)

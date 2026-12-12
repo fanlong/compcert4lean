@@ -63,7 +63,9 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     RTLSupportedOps.lean (the operations and chunks Asmgen supports),
     RTLSupportedOpsPasses.lean (their preservation by Constprop, CSE and
     Deadcode), CminortypingComplete.lean (completeness of Cminor type
-    inference),
+    inference), RTLgenSucceeds.lean (RTLgen succeeds on well-formed
+    CminorSel), SelectionReady.lean (Selection's output is well formed for
+    RTLgen),
     SelectionSupportedOps.lean, RTLgenSupportedOps.lean,
     RTLSupportedOpsPreserve.lean and InliningSupportedOps.lean (Selection and
     RTLgen establish them, and the remaining RTL passes keep them), and
@@ -77,12 +79,16 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     SimplLocals), Cfrontend/CsyntaxOk.lean (a CompCert C checker carried to
     it by SimplExpr), Cfrontend/FrontendOk.lean (their composition),
     Cfrontend/ClightTy.lean (a Clight typing check under which Cminorgen
-    output is well typed), Cfrontend/SimplLocalsTy.lean (SimplLocals
-    establishes it), Cfrontend/FrontendFresh.lean (SimplLocals' name checks
-    pass on fresh SimplExpr temporaries), Cfrontend/FrontendForms.lean
-    (source-form, external-signature and stack-size premises) and
+    output is well typed) and Cfrontend/SimplLocalsTy.lean (SimplLocals
+    establishes it), Cfrontend/CsyntaxTy.lean (a CompCert C typing check
+    SimplExpr carries to it), Cfrontend/FrontendFresh.lean (SimplLocals'
+    name checks pass on fresh SimplExpr temporaries),
+    Cfrontend/FrontendForms.lean (source-form, external-signature and
+    stack-size premises) and
     Cfrontend/FrontendHelpers.lean (Selection's runtime-helper premises
-    from Csyntax);
+    from Csyntax), Cfrontend/FrontendComplete.lean (frontend premises
+    discharged from the source checks), Cfrontend/CminorgenReady.lean
+    (Cminorgen output is well formed for RTLgen);
   - Driver/CompilerTyping.lean, which composes those proofs along the RTL
     pipeline.
   The short round loops replaying the allocator's spill rounds in Demand.lean
@@ -93,9 +99,9 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   must live inside translated files carries that file's terms. The remaining
   glue: Backend/Allocation.lean is split into AllocationTransfer.lean (upstream
   equations and `transfer`, INRIA) and the INRIA checker, with the MIT
-  AllocationBounds.lean between them; a few helpers in AllocationTransfer.lean
-  and X86/Asmgen.lean are public rather than private so the MIT files can name
-  them; and `Kildall.allnodes_final_solution` restates upstream proof text
+  AllocationBounds.lean between them; a few helpers in AllocationTransfer.lean,
+  X86/Asmgen.lean and Common/Switch.lean are public rather than private so the
+  MIT files can name them; and `Kildall.allnodes_final_solution` restates upstream proof text
   and keeps the INRIA terms.
 
 * CompCert 3.17, choice of LGPL-2.1-or-later or the INRIA agreement. This

@@ -44,7 +44,15 @@ import CompCert4Lean.Cfrontend.FrontendOk
 import CompCert4Lean.Backend.CminortypingComplete
 import CompCert4Lean.Cfrontend.ClightTy
 import CompCert4Lean.Cfrontend.SimplLocalsTy
+import CompCert4Lean.Cfrontend.CsyntaxTy
+import CompCert4Lean.Cfrontend.FrontendComplete
+import CompCert4Lean.Cfrontend.CminorgenReady
 import CompCert4Lean.Prototype.SwitchBound
+import CompCert4Lean.Prototype.SwitchValid
+import CompCert4Lean.Prototype.FrontendSuccess
+import CompCert4Lean.Prototype.FrontendInputs
+import CompCert4Lean.Backend.RTLgenSucceeds
+import CompCert4Lean.Backend.SelectionReady
 import CompCert4Lean.Cfrontend.FrontendFresh
 import CompCert4Lean.Cfrontend.FrontendForms
 import CompCert4Lean.Cfrontend.FrontendHelpers
@@ -203,6 +211,7 @@ import CompCert4Lean.Allocator.DstsNodupProof
 #print axioms CompCert4Lean.Cfrontend.FrontendForms.cminorgen_succeeds
 #print axioms CompCert4Lean.Cfrontend.FrontendForms.stackFitsB_sound
 #print axioms CompCert4Lean.Cfrontend.FrontendHelpers.selectionPremises_of_source
+#print axioms CompCert4Lean.Cfrontend.FrontendHelpers.selectionPremises_of_source_prototype
 #print axioms CompCert4Lean.Cfrontend.FrontendHelpers.get_helpers_succeeds
 #print axioms CompCert4Lean.Cfrontend.FrontendHelpers.noHelperRefsB_sound
 #print axioms CompCert4Lean.Cfrontend.FrontendHelpers.helperUniqueB_sound
@@ -489,6 +498,24 @@ import CompCert4Lean.Allocator.DstsNodupProof
 #print axioms CompCert4Lean.Allocator.ColourTypes.findColoring_nonneg
 #print axioms CompCert4Lean.Allocator.FixedKinds.trace_noLocal
 #print axioms CompCert4Lean.Allocator.EntryLayoutProof.entryLayoutFacts
+#print axioms CompCert4Lean.Cfrontend.CsyntaxTy.cminor_type_function
+#print axioms CompCert4Lean.Cfrontend.CsyntaxTy.transl_program_tempsFresh
+#print axioms CompCert4Lean.Prototype.SwitchValid.selectionFor_validates
+#print axioms CompCert4Lean.Cfrontend.CsyntaxTy.cminor_switch_keys
+#print axioms CompCert4Lean.Prototype.SwitchValid.sel_switch_ok
+#print axioms CompCert4Lean.Prototype.SwitchValid.frontend_switches_valid
+#print axioms CompCert4Lean.Cfrontend.FrontendComplete.extSigs_of_programOk
+#print axioms CompCert4Lean.Cfrontend.FrontendComplete.sourceForm_of_programOk
+#print axioms CompCert4Lean.Prototype.SwitchValid.sel_stmt_succeeds
+#print axioms CompCert4Lean.Prototype.FrontendSuccess.sel_program_succeeds
+#print axioms CompCert4Lean.Prototype.FrontendSuccess.frontend_succeeds
+#print axioms CompCert4Lean.Cfrontend.FrontendComplete.simplExpr_succeeds
+#print axioms CompCert4Lean.Cfrontend.CminorgenReady.transl_program_ready
+#print axioms CompCert4Lean.Prototype.FrontendSuccess.frontend_succeeds_source
+#print axioms CompCert4Lean.Prototype.FrontendInputs.frontend_inputs
+#print axioms CompCert4Lean.Prototype.FrontendInputs.pipeline_complete_source
+#print axioms CompCert4Lean.Backend.RTLgenSucceeds.transl_program_succeeds
+#print axioms CompCert4Lean.Backend.SelectionReady.rtlgen_succeeds
 #print axioms CompCert4Lean.Allocator.ParMoves.parallelMoves_ok
 #print axioms CompCert4Lean.Allocator.ParMoves.parmoveTrack
 #print axioms CompCert4Lean.Allocator.EmissionObligations.pairs

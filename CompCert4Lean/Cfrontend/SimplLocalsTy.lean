@@ -164,19 +164,27 @@ theorem exprTy_simpl
       simp only [simpl_expr]
       rw [exprTy_addrof]
       simp only [Bool.and_eq_true]
-      refine ⟨h.1, ?_⟩
-      cases b with
-      | Ederef c _ =>
-          simp only [lvTy, Bool.and_eq_true, exprVars] at h hv ⊢
-          simp only [simpl_expr, Bool.and_eq_true, typeof_simpl]
-          exact ⟨exprTy_simpl H1 H2 c h.2.1 hv, h.2.2⟩
-      | Efield c _ _ =>
-          simp only [lvTy, Bool.and_eq_true, exprVars] at h hv ⊢
-          simp only [simpl_expr, Bool.and_eq_true, typeof_simpl]
-          exact ⟨exprTy_simpl H1 H2 c h.2.1 hv, h.2.2⟩
-      | Evar x _ =>
-          simp only [simpl_expr]; split <;> rfl
-      | _ => simp only [simpl_expr, lvTy]
+      refine ⟨⟨h.1.1, ?_⟩, ?_⟩
+      · cases b with
+        | Ederef c _ =>
+            simp only [lvTy, Bool.and_eq_true, exprVars] at h hv ⊢
+            simp only [simpl_expr, Bool.and_eq_true, typeof_simpl]
+            exact ⟨exprTy_simpl H1 H2 c h.1.2.1 hv, h.1.2.2⟩
+        | Efield c _ _ =>
+            simp only [lvTy, Bool.and_eq_true, exprVars] at h hv ⊢
+            simp only [simpl_expr, Bool.and_eq_true, typeof_simpl]
+            exact ⟨exprTy_simpl H1 H2 c h.1.2.1 hv, h.1.2.2⟩
+        | Evar x _ =>
+            simp only [simpl_expr]; split <;> rfl
+        | _ => simp only [simpl_expr, lvTy]
+      · cases b with
+        | Efield c _ _ =>
+            simp only [bfOkTy] at h ⊢
+            simp only [simpl_expr, typeof_simpl]
+            exact h.2
+        | Evar x _ =>
+            simp only [simpl_expr]; split <;> rfl
+        | _ => simp only [simpl_expr, bfOkTy]
   | .Eunop op b ty, h, hv => by
       simp only [exprTy, exprVars, Bool.and_eq_true] at h hv
       simp only [simpl_expr, exprTy, Bool.and_eq_true, typeof_simpl]
@@ -282,6 +290,22 @@ theorem optTyB_simpl (H3 : ∀ x, VSet.mem x cenv = false → te' x = te x)
       · rename_i hm
         simp only [optTyB, tEq_iff] at h ⊢
         rw [H3 id (by simpa using hm), h]
+
+/-- SimplLocals copies case labels. -/
+theorem simpl_lblstmt_keys {cfg m} :
+    ∀ (sl : labeled_statements) {sl'}, simpl_lblstmt cfg cenv sl = .OK sl' →
+      lblKeys m sl = true → lblKeys m sl' = true
+  | .LSnil, sl', e, _ => by simp only [simpl_lblstmt] at e; cases e; rfl
+  | .LScons c s sl, sl', e, h => by
+      simp only [lblKeys, Bool.and_eq_true] at h
+      simp only [simpl_lblstmt] at e
+      split at e
+      · cases e
+      · split at e
+        · cases e
+        · rename_i t2 h2; cases e
+          simp only [lblKeys, Bool.and_eq_true]
+          exact ⟨h.1, simpl_lblstmt_keys sl h2 h.2⟩
 
 mutual
   theorem simpl_stmt_ty {cfg tyret}
@@ -411,8 +435,9 @@ mutual
         split at e
         · cases e
         · rename_i t1 h1; cases e
-          simp only [stmtTy, Bool.and_eq_true]
-          exact ⟨exprTy_simpl H1 H2 a h.1 hv.1, simpl_lblstmt_ty H1 H2 H3 sl h1 h.2 hv.2⟩
+          simp only [stmtTy, Bool.and_eq_true, typeof_simpl]
+          exact ⟨⟨exprTy_simpl H1 H2 a h.1.1 hv.1, simpl_lblstmt_ty H1 H2 H3 sl h1 h.1.2 hv.2⟩,
+            simpl_lblstmt_keys sl h1 h.2⟩
     | .Slabel l s, s', e, h, hv => by
         simp only [stmtTy, stmtVars] at h hv
         simp only [simpl_stmt] at e
@@ -604,5 +629,14 @@ theorem cminor_type_function {cfg} {p p' : program} {q : Csharpminor.program}
     ∀ i g, (i, Gfun (Common.AST.Internal g)) ∈ r.prog_defs →
       ∃ env, Backend.Cminortyping.type_function g = .OK env :=
   ClightTy.cminor_type_function (transf_program_ty h e0) e1 e2
+
+/-- From SimplLocals input that passes `ProgramPre`, every switch of the Cminor
+program has its case keys in `[0, modulus)`. -/
+theorem cminor_keys {cfg} {p p' : program} {q : Csharpminor.program}
+    {r : Backend.Cminor.program} (h : ProgramPre p)
+    (e0 : SimplLocals.transf_program cfg p = .OK p')
+    (e1 : Cshmgen.transl_program p' = .OK q) (e2 : Cminorgen.transl_program q = .OK r) :
+    ∀ i g, (i, Gfun (Common.AST.Internal g)) ∈ r.prog_defs → ClightTy.SwKeys g.fn_body :=
+  ClightTy.cminor_keys (transf_program_ty h e0) e1 e2
 
 end CompCert4Lean.Cfrontend.SimplLocalsTy

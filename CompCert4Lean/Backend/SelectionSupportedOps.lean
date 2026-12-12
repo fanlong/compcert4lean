@@ -1212,7 +1212,11 @@ theorem sel_stmt_ok (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : Select
       split
       · simp [sel_expr_ok cfg fn hs.1, sel_exprlist_ok cfg args hs.2]
       · simp [sel_exprlist_ok cfg args hs.2]
-      · exact sel_builtin_ok cfg _ _ _ hs.2
+      · split
+        · exact sel_builtin_ok cfg _ _ _ hs.2
+        · split
+          · simp [sel_exprlist_ok cfg args hs.2]
+          · simp [sel_expr_ok cfg fn hs.1, sel_exprlist_ok cfg args hs.2]
   | .Stailcall sg fn args, _, _, hs, h => by
       simp only [cminorStmtOK, Bool.and_eq_true] at hs
       simp only [sel_stmt, CompCert4Lean.Common.Errors.res.OK.injEq] at h; subst h
