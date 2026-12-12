@@ -168,12 +168,14 @@ theorem Ctx.pair_types (C : Ctx cfg context f env t eb) {s x key : Nat} (hp : (s
   rw [henv] at hty; cases hty
   refine ⟨?_, hls ▸ hsub⟩
   obtain ⟨_, hxs, hfix, _⟩ := C.range hR
-  rcases C.lay.colour x hxs hfix with ⟨m, hm, _⟩ | ⟨ofs, _, hm⟩
+  rcases C.lay.colour x hxs hfix with ⟨m, hm, _⟩ | ⟨ofs, ty, _, hm, hty⟩
   · rw [hm, type_reg]; exact subtype_any64 _
   · rw [hm]
-    show subtype _ (variableInfo t.function x).type = true
-    rw [(C.lay.range_type x _ hR).2.2 _ rfl]
-    exact subtype_refl _
+    show subtype _ ty = true
+    rcases hty with rfl | rfl
+    · rw [(C.lay.range_type x _ hR).2.2 _ rfl]
+      exact subtype_refl _
+    · exact subtype_any64 _
 
 end
 
@@ -223,12 +225,12 @@ theorem Ctx.colour_avoids (C : Ctx cfg context f env t eb) {x : Nat}
     (hx : x < t.function.variables.size) (hfix : fixedAt t.function.variables x = none) :
     Loc.diff (locOf t.coloring x) (.R FP0) ∧
       ∀ ofs ty, (eb.slot : Int) ≤ intOfZ ofs → Loc.diff (locOf t.coloring x) (.S .Local ofs ty) := by
-  rcases C.lay.colour x hx hfix with ⟨m, hm, hne⟩ | ⟨ofs, hofs, hm⟩
+  rcases C.lay.colour x hx hfix with ⟨m, hm, hne⟩ | ⟨ofs, ty, hofs, hm, -⟩
   · rw [hm]; exact ⟨hne, fun _ _ _ => trivial⟩
   · rw [hm]
     refine ⟨trivial, fun ofs' ty' h => local_diff hofs ?_ h⟩
     have hsz := C.coloring.1
-    have hget : t.coloring.locations[x]? = some (.S .Local ofs (variableInfo t.function x).type) := by
+    have hget : t.coloring.locations[x]? = some (.S .Local ofs ty) := by
       have : x < t.coloring.locations.size := hsz ▸ hx
       rw [Array.getElem?_eq_getElem this]
       unfold locOf at hm
@@ -780,9 +782,9 @@ theorem Ctx.case_parmove {A : Annotated cfg context f} {eb : EntryBlock cfg f A.
         have hmi := ((trace_fixedV C.ok).2 temp_for_parent_frame).1
         rw [hfc _ (hsz ▸ hmi)] at hmem
         exact Loc.diff_sym _ _ hmem
-      · rcases C.lay.colour d h1 h2 with ⟨m, hm, _⟩ | ⟨ofs, _, hm⟩
+      · rcases C.lay.colour d h1 h2 with ⟨m, hm, _⟩ | ⟨ofs, ty, _, hm, -⟩
         · exact .inl ⟨m, hm⟩
-        · exact .inr ⟨ofs, _, hm⟩
+        · exact .inr ⟨ofs, ty, hm⟩
   -- the other live range variables
   have hnotds : ∀ x, (∀ s, (s, x) ∉ eb.pairs) → x ∉ eb.pairs.map Prod.snd := by
     intro x hnot hx

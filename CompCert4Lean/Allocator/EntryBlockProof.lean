@@ -1001,6 +1001,24 @@ theorem mem_zip_iff {a b : List Nat} {p : Nat × Nat} :
 
 /-- Dead-code elimination keeps exactly the entry moves into a live destination or out of a stack
 slot. -/
+theorem nodup_map_on {α β : Type} {g : α → β} : ∀ {l : List α},
+    (∀ x ∈ l, ∀ y ∈ l, g x = g y → x = y) → l.Nodup → (l.map g).Nodup
+  | [], _, _ => by simp
+  | a :: l, hi, hn => by
+      rw [List.nodup_cons] at hn
+      rw [List.map_cons, List.nodup_cons]
+      refine ⟨fun hm => ?_, nodup_map_on (fun x hx y hy => hi x (.tail _ hx) y (.tail _ hy)) hn.2⟩
+      obtain ⟨b, hb, he⟩ := List.mem_map.1 hm
+      exact hn.1 (hi b (.tail _ hb) a (.head _) he ▸ hb)
+
+theorem map_snd_zip_sublist {α β : Type} : ∀ (l : List α) (d : List β),
+    ((l.zip d).map Prod.snd).Sublist d
+  | [], d => by simp
+  | _ :: _, [] => by simp
+  | _ :: l, b :: d => by
+      simp only [List.zip_cons_cons, List.map_cons]
+      exact (map_snd_zip_sublist l d).cons_cons b
+
 theorem dce_entry (f : XFunction) (A : IndexSet) (locations destinations : List Nat)
     (code : List XInstruction)
     (hcode : (locations = [] ∧ code = []) ∨
@@ -1009,29 +1027,43 @@ theorem dce_entry (f : XFunction) (A : IndexSet) (locations destinations : List 
     ∃ pairs it ft, eliminateBlock f code A = entryCode pairs it ft ∧
       (2 ≤ pairs.length → code = [.parmove locations destinations it ft]) ∧
       (∀ p ∈ pairs, ∃ i : Nat, locations[i]? = some p.1 ∧ destinations[i]? = some p.2) ∧
-      ∀ (i : Nat) x y, locations[i]? = some x → destinations[i]? = some y → x ≠ y →
-        (A.contains y || fixedStack f x) = true → (x, y) ∈ pairs := by
+      (∀ (i : Nat) x y, locations[i]? = some x → destinations[i]? = some y → x ≠ y →
+        (A.contains y || fixedStack f x) = true → (x, y) ∈ pairs) ∧
+      (destinations.Nodup → (pairs.map Prod.snd).Nodup) := by
+  suffices h : ∃ pairs it ft, eliminateBlock f code A = entryCode pairs it ft ∧
+      (2 ≤ pairs.length → code = [.parmove locations destinations it ft]) ∧
+      (∀ p ∈ pairs, ∃ i : Nat, locations[i]? = some p.1 ∧ destinations[i]? = some p.2) ∧
+      (∀ (i : Nat) x y, locations[i]? = some x → destinations[i]? = some y → x ≠ y →
+        (A.contains y || fixedStack f x) = true → (x, y) ∈ pairs) ∧
+      (pairs.length ≤ 1 ∨ (pairs.map Prod.snd).Sublist destinations) by
+    obtain ⟨pairs, it, ft, h1, h2, h3, h4, h5⟩ := h
+    refine ⟨pairs, it, ft, h1, h2, h3, h4, fun hd => ?_⟩
+    rcases h5 with h5 | h5
+    · match pairs, h5 with
+      | [], _ => simp
+      | [_], _ => simp
+    · exact hd.sublist h5
   rcases hcode with ⟨rfl, rfl⟩ | ⟨x, y, rfl, rfl, rfl⟩ | ⟨-, it, ft, rfl⟩
   · exact ⟨[], 0, 0, rfl, fun h => by simp at h, fun p hp => (by cases hp),
-      fun i x y hx => by simp at hx⟩
+      fun i x y hx => by simp at hx, .inl (by simp)⟩
   · by_cases hxy : x = y
     · subst hxy
       refine ⟨[], 0, 0, by simp [eliminateBlock, entryCode], fun h => by simp at h,
-        fun p hp => (by cases hp), ?_⟩
+        fun p hp => (by cases hp), ?_, .inl (by simp)⟩
       intro i a b ha hb hne
       cases i with
       | zero => simp at ha hb; subst ha; subst hb; exact (hne rfl).elim
       | succ i => simp at ha
     · by_cases hk : (A.contains y || fixedStack f x) = true
       · have hk2 : y ∈ A ∨ fixedStack f x = true := by simpa using hk
-        refine ⟨[(x, y)], 0, 0, ?_, fun h => by simp at h, fun p hp => ⟨0, ?_⟩, ?_⟩
+        refine ⟨[(x, y)], 0, 0, ?_, fun h => by simp at h, fun p hp => ⟨0, ?_⟩, ?_, .inl (by simp)⟩
         · simp [eliminateBlock, eliminateInstruction, entryCode, hxy, hk2]
         · simp at hp; subst hp; simp
         intro i a b ha hb _ _
         cases i with
         | zero => simp at ha hb; subst ha; subst hb; simp
         | succ i => simp at ha
-      · refine ⟨[], 0, 0, ?_, fun h => by simp at h, fun p hp => (by cases hp), ?_⟩
+      · refine ⟨[], 0, 0, ?_, fun h => by simp at h, fun p hp => (by cases hp), ?_, .inl (by simp)⟩
         · have hk2 : ¬(y ∈ A ∨ fixedStack f x = true) := by simpa using hk
           simp only [eliminateBlock, eliminateInstruction, entryCode, hxy, ite_false,
             List.foldr_cons, List.foldr_nil]
@@ -1041,7 +1073,8 @@ theorem dce_entry (f : XFunction) (A : IndexSet) (locations destinations : List 
           | zero => simp at ha hb; subst ha; subst hb; exact absurd hk' (by simpa using hk)
           | succ i => simp at ha
   · refine ⟨(locations.zip destinations).filter fun p => A.contains p.2 || fixedStack f p.1, it, ft,
-      ?_, fun _ => rfl, fun p hp => mem_zip_iff.1 (List.mem_filter.1 hp).1, ?_⟩
+      ?_, fun _ => rfl, fun p hp => mem_zip_iff.1 (List.mem_filter.1 hp).1, ?_,
+      .inr ((List.filter_sublist.map _).trans (map_snd_zip_sublist _ _))⟩
     · simp only [eliminateBlock, List.foldr_cons, List.foldr_nil, List.append_nil, eliminateInstruction,
         entryCode]
       rfl
@@ -1190,9 +1223,10 @@ theorem entryCode_short (pairs : List (Nat × Nat)) (h : ¬ 2 ≤ pairs.length) 
 
 open SpillLiveness LivenessSound TraceConflicts in
 /-- **E1.** -/
-theorem entryBlockFacts (cfg : Config.CompilerConfig) (context : AllocationContext)
-    (f : RTL.function) : EntryBlockFacts cfg context f := by
-  intro t ht
+theorem entryBlock_ext (cfg : Config.CompilerConfig) (context : AllocationContext)
+    (f : RTL.function) (t : Trace) (ht : allocateTrace cfg context f = .ok t) :
+    ∃ eb : EntryBlock cfg f t, (eb.pairs.map Prod.snd).Nodup ∧
+      ∀ s d tmp, eb.moves = [.reload s tmp, .spill tmp d] → t.initial.variables.size ≤ tmp := by
   obtain ⟨types, htypes, hinit, hL0, instrs, hsplitT⟩ := trace_initial ht
   have hwt := RTLtyping.type_function_correct cfg f _ htypes
   obtain ⟨hwf0, hno0, hpred0, -⟩ := Outcome.of_ok (buildXTL_spec cfg f _ hwt) hinit
@@ -1250,7 +1284,7 @@ theorem entryBlockFacts (cfg : Config.CompilerConfig) (context : AllocationConte
     rw [hx] at h2; cases h2
     exact ⟨l, h1, h3⟩
   -- dead-code elimination keeps the live parameter moves
-  obtain ⟨pairs, it0, ft0, helim, hpar2, hpidx, hkeep⟩ :=
+  obtain ⟨pairs, it0, ft0, helim, hpar2, hpidx, hkeep, hnodup⟩ :=
     dce_entry t.initial (t.initialLiveness.after[I.size]?.getD {}) locations _ code0 hshape
   have htmp : ∃ it ft, entryCode pairs it0 ft0 = entryCode pairs it ft ∧
       t.ranges.parents.size ≤ it ∧ t.ranges.parents.size ≤ ft ∧
@@ -1278,7 +1312,7 @@ theorem entryBlockFacts (cfg : Config.CompilerConfig) (context : AllocationConte
   have hfinal : ∃ block moves, t.function.entry = I.size ∧ t.function.blocks[I.size]? = some block ∧
       block.instructions = moves ++ [.branch f.fn_entrypoint] ∧
       (moves = entryCode pairs it ft ∨ ∃ s d tmp, pairs = [(s, d)] ∧
-        moves = [.reload s tmp, .spill tmp d] ∧ t.ranges.parents.size ≤ tmp ∧ tmp ≠ s ∧ tmp ≠ d) := by
+        moves = [.reload s tmp, .spill tmp d] ∧ t.initial.variables.size ≤ tmp ∧ tmp ≠ s ∧ tmp ≠ d) := by
     rcases hfin.1 with hg | ⟨sp, rd, n, hs⟩
     · refine ⟨B0, _, by rw [hg, hentry1, hentry0], by rw [hg]; exact hB0, hB0i, .inl rfl⟩
     · have hb : (eliminateDeadCode t.initial t.initialLiveness).1.blocks[
@@ -1302,7 +1336,12 @@ theorem entryBlockFacts (cfg : Config.CompilerConfig) (context : AllocationConte
       · exact .inl h
       · rw [hvars1] at h3
         exact .inr ⟨s, d, tmp, h1, h2, by omega, h4, h5⟩
-  obtain ⟨block, moves, hTentry, hblock, hbinstr, hmoves⟩ := hfinal
+  obtain ⟨block, moves, hTentry, hblock, hbinstr, hmoves0⟩ := hfinal
+  have hmoves : moves = entryCode pairs it ft ∨ ∃ s d tmp, pairs = [(s, d)] ∧
+      moves = [.reload s tmp, .spill tmp d] ∧ t.ranges.parents.size ≤ tmp ∧ tmp ≠ s ∧ tmp ≠ d := by
+    rcases hmoves0 with h | ⟨s, d, tmp, h1, h2, h3, h4, h5⟩
+    · exact .inl h
+    · exact .inr ⟨s, d, tmp, h1, h2, Nat.le_trans hpsize h3, h4, h5⟩
   -- the successor
   obtain ⟨hentryL, hentryP, -⟩ := List.findIdx?_eq_some_iff_getElem.1 hfind
   have hentryI : entry < I.size := by simpa using hentryL
@@ -1352,7 +1391,7 @@ theorem entryBlockFacts (cfg : Config.CompilerConfig) (context : AllocationConte
     target_code := ?_
     slot_above := hslot
     emitted := hP
-    sources_unique := ?_ }⟩
+    sources_unique := ?_ }, ?_, ?_⟩
   · intro p hp
     obtain ⟨i, h1, h2⟩ := hpidx p hp
     obtain ⟨hi, hy, -, -⟩ := hdest i _ h2
@@ -1378,5 +1417,29 @@ theorem entryBlockFacts (cfg : Config.CompilerConfig) (context : AllocationConte
     obtain ⟨y, hy, hys, -⟩ := sameCFG_get' hcfg hb
     obtain ⟨y', hy', hys', -⟩ := sameCFG_get' hcfg hb'
     exact buildXTL_sources_unique hinit i i' y y' hy hy' (by rw [← hys, ← hys', hs])
+  · refine hnodup (nodup_map_on ?_ (nodup_of_norepet hwt.wt_norepet))
+    intro r1 h1 r2 h2 he
+    obtain ⟨i1, hi1⟩ := hparams r1 h1
+    obtain ⟨i2, hi2⟩ := hparams r2 h2
+    rw [hi1, hi2, Option.getD_some, Option.getD_some] at he
+    have o1 := RangeOrigins.owner_rangeRoot hown i1
+    have o2 := RangeOrigins.owner_rangeRoot hown i2
+    rw [hgood _ _ hi1] at o1
+    rw [hgood _ _ hi2, ← he, o1] at o2
+    exact regKey_inj (Option.some.inj o2)
+  · intro s d tmp hm
+    change moves = _ at hm
+    rcases hmoves0 with h | ⟨s', d', tmp', -, h2, h3, -⟩
+    · rw [h] at hm
+      unfold entryCode at hm
+      split at hm <;> simp at hm
+    · rw [h2] at hm
+      simp only [List.cons.injEq, XInstruction.reload.injEq] at hm
+      rw [← hm.1.2]; exact h3
+
+/-- **E1.** -/
+theorem entryBlockFacts (cfg : Config.CompilerConfig) (context : AllocationContext)
+    (f : RTL.function) : EntryBlockFacts cfg context f := fun t ht =>
+  ⟨(entryBlock_ext cfg context f t ht).choose⟩
 
 end CompCert4Lean.Allocator.EntryBlockProof
