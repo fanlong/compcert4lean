@@ -12,12 +12,14 @@ different core instruction, so their key traces are stated here, in two parts:
   Every `ShapeKeys.KeyTrace` is a `Trail` (`KeyTrace.trail`).
 * `CallCore`: the key relation at the core instruction.
 
-Two allocator statements:
+Three allocator statements:
 
 * `CallSites` (structural, no keys): calls and tail calls of the final round have their result
-  and arguments fixed to the calling convention's locations, and a tail call's register target
-  is not a machine variable. `ShapeProof` derives the colouring facts (`ArgLocs`, the result
-  register) from it with `FixedKept`/`FixedColored`.
+  and arguments fixed to the calling convention's locations. `CallSitesProof.callSites` proves
+  it; `ShapeProof` derives the colouring facts (`ArgLocs`, the result register) from it with
+  `FixedKept`/`FixedColored`.
+* `TailTargets` (structural): a tail call's register target is not the machine variable of a
+  callee-save integer register.
 * `CallKeys` (keys): every non-entry call, tail-call or builtin block of the final round has a
   trail whose core instruction satisfies `CallCore`.
 -/
@@ -192,12 +194,11 @@ def ArgsFixed (cfg : CompilerConfig) (f : XFunction) (sg : signature) (locs : Li
         (variableInfo f locs[j]).fixed = some l
 
 /-- The structural facts about the fixed operands of a call or tail call (no keys involved): the
-result is the machine variable of `loc_result`, the arguments are fixed to `loc_arguments`, and a
-tail call's register target is not a machine variable. -/
+result is the machine variable of `loc_result` and the arguments are fixed to `loc_arguments`. -/
 def CallFixed (cfg : CompilerConfig) (f : XFunction) : XInstruction → Prop
   | .call sg _ locs results => (∃ m, X86.Conventions1.loc_result sg = .One m ∧
       results = [machineIndex m]) ∧ ArgsFixed cfg f sg locs
-  | .tailcall sg tgt locs => ArgsFixed cfg f sg locs ∧ ∀ v, tgt = .inl v → ∀ m, v ≠ machineIndex m
+  | .tailcall sg _ locs => ArgsFixed cfg f sg locs
   | _ => True
 
 /-- **Allocator statement (structural).** The calls and tail calls of the final round have their
@@ -205,6 +206,13 @@ operands fixed as `buildXTL` placed them (dead-code elimination and spilling kee
 def CallSites (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) : Prop :=
   ∀ t, allocateTrace cfg context f = .ok t → ∀ b ∈ t.function.blocks.toList,
     ∀ x ∈ b.instructions, CallFixed cfg t.function x
+
+/-- **Allocator statement (tail-call targets).** A register tail-call target of the final round is
+not the machine variable of a callee-save integer register. -/
+def TailTargets (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) : Prop :=
+  ∀ t, allocateTrace cfg context f = .ok t → ∀ b ∈ t.function.blocks.toList,
+    ∀ sg v locs, .tailcall sg (.inl v) locs ∈ b.instructions →
+      ∀ m ∈ integerRemaining, v ≠ machineIndex m
 
 /-- The RTL instructions whose blocks this file covers. -/
 def CallLike : RTL.instruction → Prop

@@ -1,5 +1,6 @@
 import CompCert4Lean.Allocator.ShapeKeys
 import CompCert4Lean.Allocator.CallPremises
+import CompCert4Lean.Allocator.CallSitesProof
 import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.SlotBuild
@@ -2269,9 +2270,9 @@ theorem loaddead_ok (P : Premises cfg context f env) {chunk : memory_chunk}
 
 /-! ## Calls and tail calls -/
 
-theorem callSites (S : CallPremises.CallSites cfg context f) (N : NodeBlock A n sh) :
+theorem callSites (N : NodeBlock A n sh) :
     ∀ x ∈ N.block.instructions, CallPremises.CallFixed cfg A.trace.function x :=
-  S A.trace A.trace_ok N.block (mem_of_get N.block_get)
+  CallSitesProof.callSites cfg context f A.trace A.trace_ok N.block (mem_of_get N.block_get)
 
 /-- A fixed variable of the final round is colored with its fixed location. -/
 theorem fixed_loc {t : Trace} (ht : allocateTrace cfg context f = .ok t) {x : Nat} {l : loc}
@@ -2348,7 +2349,7 @@ theorem callee_cases {cfg : CompilerConfig} {m : mreg}
 
 /-- **Tail-call blocks.** -/
 theorem tailcall_ok (P : Premises cfg context f env) (C : CallPremises.CallKeys cfg context f env)
-    (S : CallPremises.CallSites cfg context f) (hwt : RTLtyping.wt_function cfg f env)
+    (T : CallPremises.TailTargets cfg context f) (hwt : RTLtyping.wt_function cfg f env)
     (hwin : X86_64.Archi.win64 cfg = false)
     {sg : signature} {ros : Sum reg ident} {args : List reg} {mv1 : moves}
     {ros' : Sum mreg ident} (hsh : A.code n = some (.BStailcall sg ros args mv1 ros')) :
@@ -2374,8 +2375,8 @@ theorem tailcall_ok (P : Premises cfg context f env) (C : CallPremises.CallKeys 
   rw [hins] at hc
   simp only [CallPremises.CallCore] at hc
   obtain ⟨hak, htk⟩ := hc
-  obtain ⟨haf, hnf0⟩ : CallPremises.CallFixed cfg A.trace.function (.tailcall sg tgt locs) :=
-    callSites S N _ (by rw [hsplit]; simp)
+  have haf : CallPremises.CallFixed cfg A.trace.function (.tailcall sg tgt locs) :=
+    callSites N _ (by rw [hsplit]; simp)
   have hal := argLocs_of A.trace_ok haf
   have hwi := hwt.wt_instrs _ _ N.ins_get
   rw [hins] at hwi
@@ -2402,7 +2403,8 @@ theorem tailcall_ok (P : Premises cfg context f env) (C : CallPremises.CallKeys 
         rename_i r' hr'
         cases htgt
         have hl := allocatedRegister_loc' hr'
-        have hnf := hnf0 v rfl
+        have hnf := T A.trace A.trace_ok N.block (mem_of_get N.block_get) sg v locs
+          (by rw [hsplit]; simp)
         simp only [ros_compatible_tailcall, Bool.not_eq_true']
         cases hcs : X86.Conventions1.is_callee_save cfg r' with
         | false => rfl
@@ -2413,7 +2415,7 @@ theorem tailcall_ok (P : Premises cfg context f env) (C : CallPremises.CallKeys 
               (setOfList [v]) (by
                 simp only [InterferenceSound.requiredEdges, targetUses]
                 exact List.mem_map.2 ⟨r', List.mem_cons_of_mem _ hrem, rfl⟩) v
-              ((mem_setOfList _ _).2 (by simp)) (Ne.symm (hnf r'))
+              ((mem_setOfList _ _).2 (by simp)) (Ne.symm (hnf r' hrem))
             rw [locOf_some hl] at this
             exact this rfl
           · rw [hwin] at hw; cases hw
@@ -2449,7 +2451,6 @@ theorem result_destroyed {cfg : CompilerConfig} {sg : signature} {m : mreg}
 
 /-- **Call blocks.** -/
 theorem call_ok (P : Premises cfg context f env) (C : CallPremises.CallKeys cfg context f env)
-    (S : CallPremises.CallSites cfg context f)
     {sg : signature} {ros : Sum reg ident} {args : List reg} {res : reg} {mv1 : moves}
     {ros' : Sum mreg ident} {mv2 : moves} {s : RTL.node}
     (hsh : A.code n = some (.BScall sg ros args res mv1 ros' mv2 s)) :
@@ -2493,7 +2494,7 @@ theorem call_ok (P : Premises cfg context f env) (C : CallPremises.CallKeys cfg 
   simp only [CallPremises.CallCore] at hc
   obtain ⟨r, rfl, hdk, hout, htk⟩ := hc
   obtain ⟨⟨m, hres, hrm0⟩, haf⟩ : CallPremises.CallFixed cfg A.trace.function
-      (.call sg tgt locs [r]) := callSites S N _ (by rw [hsplit]; simp)
+      (.call sg tgt locs [r]) := callSites N _ (by rw [hsplit]; simp)
   have hrm : r = machineIndex m := by simpa using hrm0
   have hloc : A.trace.coloring.locations[r]? = some (.R m) := hrm ▸ machine_loc A.trace_ok m
   have hal := argLocs_of A.trace_ok haf
@@ -2724,7 +2725,7 @@ theorem return_some_field : ∀ (A : BudgetObligations.Annotated cfg context f) 
   fun _ _ _ _ h => ShapeObligations.shapeObligation_of_transfer rfl (return_ok P h)
 
 theorem tailcall_field (C : CallPremises.CallKeys cfg context f env)
-    (S : CallPremises.CallSites cfg context f) (hwt : RTLtyping.wt_function cfg f env)
+    (T : CallPremises.TailTargets cfg context f) (hwt : RTLtyping.wt_function cfg f env)
     (hwin : X86_64.Archi.win64 cfg = false) :
     ∀ (A : BudgetObligations.Annotated cfg context f) n sg ros args mv1 ros',
     A.code n = some (.BStailcall sg ros args mv1 ros') →
@@ -2734,10 +2735,9 @@ theorem tailcall_field (C : CallPremises.CallKeys cfg context f env)
         add_equations_args args (proj_sig_args sg) (X86.Conventions1.loc_arguments cfg sg) e1 =
           some e2 ∧
         MovesWithin env mv1 e2 (A.before n) :=
-  fun _ _ _ _ _ _ _ h => ShapeObligations.tailcallObligation_of_transfer (tailcall_ok P C S hwt hwin h)
+  fun _ _ _ _ _ _ _ h => ShapeObligations.tailcallObligation_of_transfer (tailcall_ok P C T hwt hwin h)
 
-theorem call_field (C : CallPremises.CallKeys cfg context f env)
-    (S : CallPremises.CallSites cfg context f) :
+theorem call_field (C : CallPremises.CallKeys cfg context f env) :
     ∀ (A : BudgetObligations.Annotated cfg context f) n sg ros args res mv1 ros' mv2 s,
     A.code n = some (.BScall sg ros args res mv1 ros' mv2 s) →
     ∃ M1 M2 M3 M4, MovesWithin env mv2 (A.after n) M1 ∧
@@ -2747,7 +2747,7 @@ theorem call_field (C : CallPremises.CallKeys cfg context f env)
       Within (add_equations_args args (proj_sig_args sg) (X86.Conventions1.loc_arguments cfg sg))
         M3 M4 ∧
       MovesWithin env mv1 M4 (A.before n) :=
-  fun _ _ _ _ _ _ _ _ _ _ h => ShapeObligations.callObligation_of_transfer (call_ok P C S h)
+  fun _ _ _ _ _ _ _ _ _ _ h => ShapeObligations.callObligation_of_transfer (call_ok P C h)
 
 theorem builtin_field (C : CallPremises.CallKeys cfg context f env) :
     ∀ (A : BudgetObligations.Annotated cfg context f) n ef args res mv1 args' res' mv2 s,
