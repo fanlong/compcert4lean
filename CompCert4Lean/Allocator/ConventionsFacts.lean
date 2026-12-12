@@ -209,4 +209,29 @@ theorem loc_arguments_disjoint (cfg : CompCert4Lean.Config.CompilerConfig) (s : 
   · exact win64_disjoint _ _ _
   · exact elf64_disjoint _ _ _ _
 
+/-- A register or an outgoing stack slot: where `loc_arguments` places arguments. -/
+def ArgLoc : loc → Prop
+  | .R _ => True
+  | .S .Outgoing _ _ => True
+  | _ => False
+
+theorem above_argLoc {ints floats : List mreg} {i f o : Int} {l : loc} (h : Above ints floats i f o l) :
+    ArgLoc l := by
+  cases l with
+  | R r => trivial
+  | S sl ofs t => cases sl <;> first | trivial | exact h.elim
+
+/-- On x86-64 every argument location is a register or an outgoing slot. -/
+theorem loc_arguments_argLoc (cfg : CompCert4Lean.Config.CompilerConfig) (s : signature) :
+    ∀ p ∈ loc_arguments cfg s, ∃ l, p = .One l ∧ ArgLoc l := by
+  unfold loc_arguments
+  simp only [CompCert4Lean.X86_64.Archi.ptr64, ite_true]
+  split
+  · intro p hp
+    obtain ⟨l, rfl, hl⟩ := win64_above _ _ _ p hp
+    exact ⟨l, rfl, above_argLoc hl⟩
+  · intro p hp
+    obtain ⟨l, rfl, hl⟩ := elf64_above _ _ _ _ p hp
+    exact ⟨l, rfl, above_argLoc hl⟩
+
 end CompCert4Lean.Allocator.ConventionsFacts

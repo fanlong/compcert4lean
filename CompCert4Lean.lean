@@ -111,6 +111,7 @@ import CompCert4Lean.Allocator.XTLFixed
 import CompCert4Lean.Allocator.TraceConflicts
 import CompCert4Lean.Allocator.SlotSeparation
 import CompCert4Lean.Allocator.SlotShape
+import CompCert4Lean.Allocator.SlotBuild
 import CompCert4Lean.Allocator.ConventionsFacts
 import CompCert4Lean.Backend.LTL
 import CompCert4Lean.Backend.Linear

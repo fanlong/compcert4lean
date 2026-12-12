@@ -5,18 +5,19 @@ import CompCert4Lean.Allocator.ConventionsFacts
 # Allocated XTL meets `SlotList`
 
 `SlotSeparation.slotBlocks_of` reduces the slot half of the interference proof to `SlotList`, a
-backwards discipline on each block's outgoing-slot variables. This file proves `SlotList` for every
-block of the final round's function, in three stages.
+backwards discipline on each block's outgoing-slot variables. `SlotList` holds for every block of
+the final round's function, in three stages; this file does the last two.
 
-* `buildXTL` emits blocks of a fixed shape (`BlockOK`): only a call or tail call uses an
-  outgoing-slot variable, and the parallel move before it defines exactly the call's argument
+* `buildXTL` emits blocks of a fixed shape (`SlotBuild.BlockOK`): only a call or tail call uses
+  an outgoing-slot variable, and the parallel move before it defines exactly the call's argument
   variables, which are fixed to the pairwise disjoint `loc_arguments` locations.
-* Dead-code elimination only drops definitions nothing pending needs (`Rel`, `dce_rel`).
+* Dead-code elimination only drops definitions nothing pending needs (`Rel`, `dce_rel`,
+  `dce_slot`).
 * A spill round rewrites each instruction into code with the same pending effect, whose new
-  variables are unfixed (`spill_rel`).
+  variables are unfixed (`em_block`, `insertSpills_slot`).
 
-Each stage relates source and target blocks by `Rel`, which carries `SlotList` from source to
-target (`slotList_rel`).
+Both relate source and target blocks by `Rel`, which carries `SlotList` from source to target
+(`slotList_rel`).
 -/
 
 namespace CompCert4Lean.Allocator.SlotShape
@@ -1102,12 +1103,16 @@ theorem em_spill_builtin (sp : IndexSet) (age : Nat) (e : external_function)
   cases e
   case EF_annot | EF_debug =>
     dsimp only
-    refine em_bind (em_saveBuiltin sp res) fun p d2 h2 => ?_
-    obtain ⟨rfl, hres, haft⟩ := h2
-    refine em_bind (em_emit _) fun _ d3 h3 => ?_; subst h3
-    refine em_mono (em_forM_emit _) fun _ d4 h4 => ?_; subst d4
-    have fin := core args [] p.1 p.2 ⟨by simp, fun r hr => .inl hr⟩ hres haft
-    intro rs rs'; exact stepOK_of_eq (by simp) (fin rs rs')
+    -- Emitted as is, or (when their results must be registers) with the results saved.
+    first
+      | exact em_mono (em_emit _) fun _ d h => by subst h; exact stepOK_asis (by simp)
+      | refine em_bind (em_saveBuiltin sp res) fun p d2 h2 => ?_
+        obtain ⟨rfl, hres, haft⟩ := h2
+        refine em_bind (em_emit _) fun _ d3 h3 => ?_; subst h3
+        refine em_mono (em_forM_emit _) fun _ d4 h4 => ?_; subst d4
+        intro rs rs'
+        exact stepOK_of_eq (by simp)
+          (core args [] p.1 p.2 ⟨by simp, fun r hr => .inl hr⟩ hres haft rs rs')
   all_goals
     dsimp only
     refine em_bind (em_reloadBuiltins sp args) fun args' d1 h1 => ?_

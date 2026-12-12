@@ -13,15 +13,15 @@ reduces it to block structure:
   block boundary.
 * `buildInterference_R`: every edge of the interference graph satisfies a symmetric relation
   that holds for machine nodes and for the edges each instruction adds (`InstrR`).
-* `slotEdgesSeparated_of`, `trace_slotEdgesSeparated`: hence `SlotEdgesSeparated` follows from
+* `slotEdgesSeparated_of`, `trace_slotEdgesSeparated_of`: hence `SlotEdgesSeparated` follows from
   `SlotBlocks`, a property of each block on its own.
 
 `slotBlocks_of` further reduces `SlotBlocks` to `SlotList`, which does not mention liveness. It
 tracks, backwards through a block, the outgoing-slot variables still to be defined (`Pend`). It
 asks that none is pending at the block's start, and that every definition meets `DefOK`: a
 stack-fixed destination is an outgoing slot, nothing else is pending there, and a parallel move's
-destinations have pairwise disjoint slots. Proving `SlotList` for every block of allocated XTL is
-still open.
+destinations have pairwise disjoint slots. `SlotShape` and `SlotBuild` prove `SlotList` for every
+block of the final round, and `SlotBuild` states `trace_slotEdgesSeparated` without premises.
 -/
 
 namespace CompCert4Lean.Allocator.SlotSeparation
@@ -523,8 +523,9 @@ theorem trace_predWF {cfg : Config.CompilerConfig} {context : AllocationContext}
   · obtain ⟨_, h, _⟩ := ex_bind_eq_ok h; cases h
 
 open BudgetAnnotation TraceConflicts in
-/-- `SlotEdgesSeparated` holds for the final round, given the block structure `SlotBlocks`. -/
-theorem trace_slotEdgesSeparated {cfg : Config.CompilerConfig} {context : AllocationContext}
+/-- `SlotEdgesSeparated` holds for the final round, given the block structure `SlotBlocks`
+(discharged by `trace_slotEdgesSeparated` in `SlotBuild`). -/
+theorem trace_slotEdgesSeparated_of {cfg : Config.CompilerConfig} {context : AllocationContext}
     {source : Backend.RTL.function} {t : Trace} (h : allocateTrace cfg context source = .ok t)
     (hb : SlotBlocks t.function) :
     SlotEdgesSeparated (buildInterference cfg t.function t.liveness) t.function :=
