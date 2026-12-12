@@ -371,8 +371,39 @@ annotation's edge condition at the XTL level (`annotation_edge`,
 `trace_annotation_edge`). Along each XTL edge, the successor's start
 equations are among the predecessor's end equations: liveness is a
 post-fixpoint, and holds flow only into single-predecessor blocks
-(`holdsAtBlocks_spec`). Also open: carrying the instruction-level facts through the emitted
-moves to the block-boundary annotation (§5.6–§5.7). `coloringProblems`
+(`holdsAtBlocks_spec`).
+
+`Allocator/TraceConflicts.lean` puts §5.2–§5.4 together on the final round of
+`allocateTrace`. `trace_final` records that the round's coloring comes from
+`findColoring` and its target from `emitLTL`. `trace_coloring` shows the
+coloring is `Proper` and `FixedColored`. `trace_conflicts`, `trace_killed` and
+`trace_entry` give, for every XTL instruction class, the register conflicts
+that `ShapeObligation` and `EntryObligation` check: the defined location
+avoids what is live across, and destroyed registers avoid what is live across
+or live at entry. The file's table lists them. Their premises are
+`SlotEdgesSeparated` and that instructions only name variables of the
+function.
+
+The rest of each `ShapeObligation` depends on emission and is left to the
+emission track (§5.5–§5.8):
+- `pair_codes`: each RTL node pairs with the emitted block, and
+  `successors_block_shape` matches the XTL edges, so `annotation_edge`
+  applies;
+- the intermediate bounds (`M1`, `M2`, ...) must be equation sets of the XTL
+  live sets inside the block, with each location being `locOf` of its
+  variable;
+- `MovesWithin` for every emitted move list, including sequentialised
+  parallel moves and their temporaries;
+- `add_equations*`, `add_equation_ros` and `remove_equations_*`: argument and
+  result locations are the colored ones. Call arguments and results must sit
+  at `loc_arguments`/`loc_result`, which needs stack-fixed variables colored
+  to their slot (`FixedColored` covers registers only);
+- `callResultGuard`, `builtinResultGuard`, the tailcall checks, and the
+  dead-op/dead-load `reg_unconstrained` guards;
+- `EntryObligation`: `pair_entrypoints`, `compat_entry` with
+  `loc_parameters`, and the stack size and signature.
+
+`coloringProblems`
 checks the coloring premises and the three allocator-weaker §1.4 cases in
 `allocatorTests` and `--allocator-report`. The small-test corpus (7,849
 functions, O0 and O2) has no violations.

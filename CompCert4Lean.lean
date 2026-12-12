@@ -77,6 +77,7 @@ import CompCert4Lean.Allocator.ColoringProper
 import CompCert4Lean.Allocator.AnnotationEdges
 import CompCert4Lean.Allocator.ShapeMatching
 import CompCert4Lean.Allocator.XTLFixed
+import CompCert4Lean.Allocator.TraceConflicts
 import CompCert4Lean.Backend.LTL
 import CompCert4Lean.Backend.Linear
 import CompCert4Lean.Backend.Linearize
