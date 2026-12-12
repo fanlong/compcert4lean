@@ -173,6 +173,7 @@ import CompCert4Lean.Allocator.SlotSeparation
 import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.SpillTraversal
 import CompCert4Lean.Allocator.SpillIncoming
+import CompCert4Lean.Allocator.SpillWindows
 import CompCert4Lean.Allocator.SpillReuse
 import CompCert4Lean.Allocator.SpillReuseTrace
 import CompCert4Lean.Allocator.SlotShape
