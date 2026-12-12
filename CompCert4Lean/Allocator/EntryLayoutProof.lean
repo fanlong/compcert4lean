@@ -2,6 +2,8 @@ import CompCert4Lean.Allocator.EntryLayout
 import CompCert4Lean.Allocator.EntryBlockProof
 import CompCert4Lean.Allocator.BuiltinFacts
 import CompCert4Lean.Allocator.SpillProvenance
+import CompCert4Lean.Allocator.ColourTypes
+import CompCert4Lean.Allocator.FixedKinds
 
 /-!
 # Variable-layout facts of a successful allocation (E7)
@@ -306,7 +308,38 @@ theorem entryLayoutFacts (cfg : Config.CompilerConfig) (context : AllocationCont
     have := RangeTypes.TI.root hTI (rangeOf_mapT hTI hPT hm) r i hi
     unfold variableInfo
     rw [h3, this]; rfl
-  · sorry
+  · intro x hx hfix
+    have hcol := hfin.2.2.1
+    have hsz := Provenance.findColoring_size cfg context _ _ _ hcol
+    have hlt : x < t.coloring.locations.size := hsz ▸ hx
+    have hunf : (variableInfo t.function x).fixed = none := by
+      unfold variableInfo
+      unfold fixedAt at hfix
+      rw [Array.getElem?_eq_getElem hx] at hfix ⊢
+      simpa using hfix
+    have hget := Array.getElem?_eq_getElem hlt
+    have hloc : ColoringSound.locOf t.coloring x = t.coloring.locations[x] := by
+      unfold ColoringSound.locOf; rw [hget]; rfl
+    generalize hl : t.coloring.locations[x] = l at hget hloc
+    have hnl := FixedKinds.trace_noLocal ht
+    cases l with
+    | R m =>
+        refine .inl ⟨m, hloc, fun he => ?_⟩
+        subst he
+        exact NoFP0.findColoring_good cfg context _ _ _ hcol x _ hget
+          (by unfold NoFP0.Good; rw [hunf]; exact fun h => nomatch h) rfl
+    | S sl o ty =>
+        have hsl := BuiltinFacts.findColoring_local cfg context _ _ _ hcol x sl o ty hget
+          (fun sl' d t' h => by rw [hunf] at h; cases h)
+        subst hsl
+        refine .inr ⟨o, ty, ?_, hloc, ?_⟩
+        · exact ColourTypes.findColoring_nonneg cfg context _ _ _ hcol
+            (fun i o' ty' h => hnl i o' ty' (fixedAt_of_variableInfo h)) x o ty hget
+        · rcases ColourTypes.findColoring_slotType cfg context _ _ _ hcol x _ o ty hget with
+            ⟨j, hj⟩ | h | h
+          · exact absurd (fixedAt_of_variableInfo hj) (hnl j o ty)
+          · exact .inl h
+          · exact .inr h
   · intro b s tmp rest hb hbi
     obtain ⟨eb, -, htmp⟩ := entryBlock_ext cfg context f t ht
     have hbl : eb.block = b := Option.some.inj (eb.block_get.symm.trans hb)

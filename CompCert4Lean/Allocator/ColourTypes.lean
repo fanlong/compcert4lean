@@ -226,4 +226,129 @@ theorem findColoring_slotType (cfg : Config.CompilerConfig) (ctx : AllocationCon
     subst h2
     exact .inr hh
 
+/-! ## Local-slot offsets are nonnegative -/
+
+theorem intOfZ_ofNat' (n : Nat) : Foundation.Numbers.Rocq.Coq.intOfZ
+    (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat n) = (n : Int) := by
+  simp only [Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat,
+    Foundation.Numbers.Rocq.Coq.intOfZ_zOfInt]; rfl
+
+theorem lowestSlot_nat (conflicts : List loc) (type : typ) :
+    ∃ n, lowestSlot conflicts type = .S .Local (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat n) type := by
+  unfold lowestSlot
+  simp only [Id.run_bind]
+  generalize List.filterMap _ conflicts = FL
+  have hsorted : (FL.mergeSort (fun left right => decide (left.1 ≤ right.1))).Pairwise
+      (fun p q => p.1 ≤ q.1) := by
+    have := List.pairwise_mergeSort (le := fun (left right : Nat × Nat) => decide (left.1 ≤ right.1))
+      (fun a b c h1 h2 => by simp at h1 h2 ⊢; omega) (fun a b => by simp; omega) FL
+    exact this.imp (fun h => by simpa using h)
+  obtain ⟨cur, hcur, _⟩ := lowest_loop type (slotAlignment_pos type) _ 0 [] hsorted (by simp)
+  split
+  · next heq => rw [heq] at hcur; exact ⟨_, hcur⟩
+  · next heq => rw [heq] at hcur; exact ⟨_, hcur⟩
+
+def CInvO (colors : Array (Option loc)) : Prop :=
+  ∀ (i : Nat) (o : Foundation.Numbers.Rocq.Coq.Z) (ty : typ),
+    colors[i]? = some (some (loc.S .Local o ty)) → 0 ≤ Foundation.Numbers.Rocq.Coq.intOfZ o
+
+theorem assignColors_nonneg (ctx : AllocationContext) (X : XFunction) (s : ColoringState)
+    (c : Coloring) (h : assignColors ctx X s = .ok c)
+    (hfx : ∀ (i : Nat) (o : Foundation.Numbers.Rocq.Coq.Z) (ty : typ), (variableInfo X i).fixed ≠ some (loc.S .Local o ty)) :
+    ∀ (x : Nat) (o : Foundation.Numbers.Rocq.Coq.Z) (ty : typ), c.locations[x]? = some (loc.S .Local o ty) → 0 ≤ Foundation.Numbers.Rocq.Coq.intOfZ o := by
+  have hset : ∀ colors x L, CInvO colors →
+      (∀ o ty, L = .S .Local o ty → 0 ≤ Foundation.Numbers.Rocq.Coq.intOfZ o) →
+      CInvO (colors.setIfInBounds x (some L)) := by
+    intro colors x L hI hL
+    unfold CInvO
+    intro i o ty hi
+    rw [Array.getElem?_setIfInBounds] at hi
+    split at hi
+    · split at hi
+      · cases hi; exact hL _ _ rfl
+      · cases hi
+    · exact hI i o ty hi
+  have hinit : CInvO (X.variables.map Variable.fixed) := by
+    unfold CInvO
+    intro i o ty hi
+    rw [Array.getElem?_map] at hi
+    exfalso
+    refine hfx i o ty ?_
+    unfold variableInfo
+    cases hv : X.variables[i]? with
+    | none => rw [hv] at hi; cases hi
+    | some var => rw [hv] at hi; simp at hi; simpa using hi
+  unfold assignColors at h
+  obtain ⟨s1, h1, h2⟩ := Colorability.except_bind_ok h
+  have hinv : CInvO s1.1 := by
+    refine forIn_except_ok_inv_mem (fun st => CInvO st.1) _ ?_ s.stack ?_ _ s1 hinit h1
+    · intro x st st' hstep
+      revert hstep
+      dsimp only
+      repeat' split
+      all_goals simp [pure, Except.pure, bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
+    · intro x hx st st' hst hstep
+      obtain ⟨colors, starts⟩ := st
+      revert hstep
+      dsimp only
+      repeat' split
+      all_goals
+        simp [pure, Except.pure, bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
+      all_goals
+        intro hs'
+        subst hs'
+      all_goals first
+        | exact hset colors x _ hst (fun o ty he => by cases he)
+        | (refine hset colors x _ hst ?_
+           intro o ty he
+           generalize hre : List.findSome? _ _ = reused at he
+           cases reused with
+           | none =>
+               obtain ⟨d, hd⟩ := lowestSlot_nat
+                 (List.filterMap (fun neighbor => colors[rangeRoot s.parents neighbor]?.join)
+                   (Std.TreeSet.toList (s.graph.adjacency[x]?.getD ∅)))
+                 (classSlotType (classTypes X s.parents) X x)
+               simp only [Option.getD_none] at he
+               rw [hd] at he; cases he; rw [intOfZ_ofNat']; omega
+           | some l =>
+               obtain ⟨a, _, ha⟩ := List.exists_of_findSome?_eq_some hre
+               simp only [Option.getD_some] at he
+               subst he
+               split at ha
+               · split at ha
+                 · cases ha
+                   exact hst _ _ _ (Option.join_eq_some_iff.1 ‹_›)
+                 · cases ha
+               · cases ha)
+  dsimp only at h2
+  obtain ⟨locs, h3, h4⟩ := Colorability.except_bind_ok h2
+  simp [pure, Except.pure] at h4
+  subst h4
+  rw [Std.Legacy.Range.forIn_eq_forIn_range'] at h3
+  have hfin := push_loop (Q := fun _ l => ∀ o ty, l = .S .Local o ty →
+      0 ≤ Foundation.Numbers.Rocq.Coq.intOfZ o) _ ?_ _ 0 #[] locs rfl (by simp) h3
+  · intro x o ty hx
+    exact hfin.2 x _ hx o ty rfl
+  · intro i locs' step hstep
+    revert hstep
+    repeat' split
+    all_goals simp [pure, Except.pure, bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
+    all_goals
+      intro hs
+      subst hs
+    all_goals first
+      | (refine ⟨_, rfl, ?_⟩
+         intro o ty he
+         subst he
+         exact hinv _ o ty (Option.join_eq_some_iff.1 ‹_›))
+      | exact ⟨_, rfl, fun o ty he => by cases he⟩
+
+theorem findColoring_nonneg (cfg : Config.CompilerConfig) (ctx : AllocationContext) (X : XFunction)
+    (L : Liveness) (col : Coloring) (h : findColoring cfg ctx X L = .ok col)
+    (hfx : ∀ (i : Nat) (o : Foundation.Numbers.Rocq.Coq.Z) (ty : typ), (variableInfo X i).fixed ≠ some (loc.S .Local o ty)) :
+    ∀ (x : Nat) (o : Foundation.Numbers.Rocq.Coq.Z) (ty : typ), col.locations[x]? = some (loc.S .Local o ty) → 0 ≤ Foundation.Numbers.Rocq.Coq.intOfZ o := by
+  unfold findColoring at h
+  dsimp only at h
+  exact assignColors_nonneg ctx X _ col h hfx
+
 end CompCert4Lean.Allocator.ColourTypes
