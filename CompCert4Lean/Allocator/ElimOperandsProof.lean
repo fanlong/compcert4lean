@@ -1,6 +1,9 @@
 import CompCert4Lean.Allocator.ShapeWebsProof
 import CompCert4Lean.Allocator.OperandChains
 import CompCert4Lean.Allocator.SpillReuseTrace
+import CompCert4Lean.Allocator.SpillPreserve
+import CompCert4Lean.Allocator.MoveStep
+import CompCert4Lean.Allocator.DstsNodupProof
 
 set_option autoImplicit false
 
@@ -221,5 +224,214 @@ theorem origin_key {cfg : Config.CompilerConfig} {context : AllocationContext}
   · exact absurd h0 hne
   · rw [hl, Option.getD_some, hk', EntryObligation.rangeOf_functional h hR hRk]
     exact List.mem_singleton_self _
+
+
+/-! ## Move chains and dead-code elimination -/
+
+section Chains
+
+open ShapeKeys OperandChains LivenessSound
+
+/-- The moves `moveList` emits for the pairs `Z`. -/
+def movesOf (Z : List (Nat × Nat)) : List XInstruction :=
+  Z.filterMap fun (s, d) => if s == d then none else some (.move s d)
+
+theorem moveList_eq {S D : List Nat} {M : List XInstruction} (h : moveList S D = .ok M) :
+    S.length = D.length ∧ M = movesOf (S.zip D) := by
+  unfold moveList at h
+  by_cases hl : S.length = D.length
+  · simp only [hl, beq_self_eq_true, ↓reduceIte] at h
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    exact ⟨hl, h.symm⟩
+  · simp [hl, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+
+theorem movesOf_cons (s d : Nat) (Z : List (Nat × Nat)) :
+    movesOf ((s, d) :: Z) = if s = d then movesOf Z else .move s d :: movesOf Z := by
+  by_cases h : s = d <;> simp [movesOf, h]
+
+theorem chain_cons (y : XInstruction) (M : List XInstruction) (v : Nat) :
+    chain (y :: M) v = flowSrc y (chain M v) := rfl
+
+theorem chain_nil (v : Nat) : chain [] v = v := rfl
+
+theorem chain_append (A B : List XInstruction) (v : Nat) :
+    chain (A ++ B) v = chain A (chain B v) := by
+  simp [chain, List.foldr_append]
+
+theorem flowSrc_move (s d z : Nat) : flowSrc (.move s d) z = if z = d then s else z := rfl
+
+theorem chain_movesOf_not : ∀ (Z : List (Nat × Nat)) (v : Nat), (∀ p ∈ Z, p.2 ≠ v) →
+    chain (movesOf Z) v = v
+  | [], _, _ => rfl
+  | (s, d) :: Z, v, h => by
+      have hq : d ≠ v := h (s, d) List.mem_cons_self
+      have ih := chain_movesOf_not Z v fun p hp => h p (List.mem_cons_of_mem _ hp)
+      rw [movesOf_cons]
+      split
+      · exact ih
+      · rw [chain_cons, ih, flowSrc_move, if_neg (fun e => hq e.symm)]
+
+/-- **Chains through `moveList`.** If equal destinations have equal sources, and no written
+destination is a source, every destination's chain ends at its source. -/
+theorem chain_movesOf : ∀ (Z : List (Nat × Nat)),
+    (∀ p ∈ Z, ∀ q ∈ Z, p.2 = q.2 → p.1 = q.1) →
+    (∀ p ∈ Z, p.1 ≠ p.2 → ∀ q ∈ Z, p.2 ≠ q.1) →
+    ∀ p ∈ Z, chain (movesOf Z) p.2 = p.1
+  | [], _, _, p, hp => nomatch hp
+  | (s, d) :: Z, hA, hB, p, hp => by
+      have hA' : ∀ p ∈ Z, ∀ q ∈ Z, p.2 = q.2 → p.1 = q.1 := fun p hp q hq =>
+        hA p (List.mem_cons_of_mem _ hp) q (List.mem_cons_of_mem _ hq)
+      have hB' : ∀ p ∈ Z, p.1 ≠ p.2 → ∀ q ∈ Z, p.2 ≠ q.1 := fun p hp hne q hq =>
+        hB p (List.mem_cons_of_mem _ hp) hne q (List.mem_cons_of_mem _ hq)
+      have ih := chain_movesOf Z hA' hB'
+      have key : chain (movesOf Z) d = s ∨ chain (movesOf Z) d = d := by
+        by_cases hex : ∃ q ∈ Z, q.2 = d
+        · obtain ⟨q, hq, hqd⟩ := hex
+          have := ih q hq
+          rw [hqd] at this
+          rw [this]
+          exact .inl (hA q (List.mem_cons_of_mem _ hq) (s, d) List.mem_cons_self hqd)
+        · exact .inr (chain_movesOf_not Z d fun q hq e => hex ⟨q, hq, e⟩)
+      rcases List.mem_cons.1 hp with rfl | hp
+      · rw [movesOf_cons]
+        dsimp only
+        split
+        · rename_i hsd
+          rcases key with h | h
+          · exact h
+          · rw [h, hsd]
+        · rw [chain_cons, flowSrc_move]
+          rcases key with h | h <;> rw [h] <;> simp
+      · have h1 := ih p hp
+        rw [movesOf_cons]
+        split
+        · exact h1
+        · rename_i hsd
+          rw [chain_cons, h1, flowSrc_move]
+          have := hB (s, d) List.mem_cons_self hsd p (List.mem_cons_of_mem _ hp)
+          rw [if_neg (fun e => this e.symm)]
+
+theorem zip_self : ∀ (l : List Nat) (p : Nat × Nat), p ∈ l.zip l → p.2 = p.1
+  | [], _, h => nomatch h
+  | a :: l, p, h => by
+      simp only [List.zip_cons_cons, List.mem_cons] at h
+      rcases h with rfl | h
+      · rfl
+      · exact zip_self l p h
+
+/-- The code of a parallel move (`parallel`, or its dead-code elimination). -/
+def PS (S D : List Nat) (c : List XInstruction) : Prop :=
+  (c = [] ∧ S = D) ∨ (∃ s d, c = [.move s d] ∧ S = [s] ∧ D = [d]) ∨
+    ∃ it ft, c = [.parmove S D it ft] ∧ S.length = D.length
+
+theorem chain_PS {S D : List Nat} {c : List XInstruction} (h : PS S D c) (hD : D.Nodup) :
+    (∀ p ∈ S.zip D, chain c p.2 = p.1) ∧ ∀ v, v ∉ D → chain c v = v := by
+  rcases h with ⟨rfl, rfl⟩ | ⟨s, d, rfl, rfl, rfl⟩ | ⟨it, ft, rfl, hl⟩
+  · exact ⟨fun p hp => zip_self S p hp, fun v _ => rfl⟩
+  · refine ⟨fun p hp => ?_, fun v hv => ?_⟩
+    · simp only [List.zip_cons_cons, List.zip_nil_right, List.mem_singleton] at hp
+      subst hp
+      simp [chain_cons, chain_nil, flowSrc_move]
+    · simp only [List.mem_singleton] at hv
+      simp [chain_cons, chain_nil, flowSrc_move, hv]
+  · refine ⟨fun p hp => ?_, fun v hv => ?_⟩
+    · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hp
+      rw [List.length_zip] at hj
+      have hj1 : j < S.length := by omega
+      have hj2 : j < D.length := by omega
+      simp only [List.getElem_zip]
+      obtain ⟨j', hj', hf, hd⟩ := MoveStep.findIdx_mem (List.getElem_mem hj2 : D[j] ∈ D)
+      have : j' = j := (List.Nodup.getElem_inj hD).1 hd
+      subst this
+      simp only [chain_cons, chain_nil, flowSrc, hf]
+      rw [List.getElem?_eq_getElem hj1]; rfl
+    · simp only [chain_cons, chain_nil, flowSrc, MoveStep.findIdx_not_mem hv]
+
+theorem eliminateBlock_nil (f : XFunction) (A : IndexSet) : eliminateBlock f [] A = [] := rfl
+
+theorem eliminateBlock_single (f : XFunction) (y : XInstruction) (A : IndexSet) :
+    eliminateBlock f [y] A = eliminateInstruction f y A := by
+  rw [SlotShape.eliminateBlock_cons, eliminateBlock_nil, List.append_nil]; rfl
+
+theorem eliminateBlock_append (f : XFunction) (A : IndexSet) :
+    ∀ (P Q : List XInstruction), eliminateBlock f (P ++ Q) A =
+      eliminateBlock f P (Q.foldr (liveBefore f) A) ++ eliminateBlock f Q A
+  | [], Q => rfl
+  | y :: P, Q => by
+      rw [List.cons_append, SlotShape.eliminateBlock_cons, SlotShape.eliminateBlock_cons,
+        eliminateBlock_append f A P Q, List.foldr_append, List.append_assoc]
+
+/-- Dead-code elimination keeps a parallel move whose destinations are all live. -/
+theorem elim_PS (f : XFunction) {S D : List Nat} {c : List XInstruction} (h : PS S D c)
+    (L : IndexSet) (hL : ∀ d ∈ D, d ∈ L) : PS S D (eliminateBlock f c L) := by
+  rcases h with ⟨rfl, rfl⟩ | ⟨s, d, rfl, rfl, rfl⟩ | ⟨it, ft, rfl, hl⟩
+  · exact .inl ⟨rfl, rfl⟩
+  · rw [eliminateBlock_single]
+    have : L.contains d = true := contains_iff.2 (hL d (List.mem_singleton_self _))
+    simp only [eliminateInstruction, this, Bool.true_or, ↓reduceIte]
+    exact .inr (.inl ⟨s, d, rfl, rfl, rfl⟩)
+  · rw [eliminateBlock_single]
+    unfold eliminateInstruction
+    dsimp only
+    generalize hp : List.filter _ (S.zip D) = pairs
+    have hpz : pairs = S.zip D := by
+      rw [← hp]
+      apply List.filter_eq_self.2
+      intro q hq
+      have := hL q.2 (List.of_mem_zip hq).2
+      simp [contains_iff.2 this]
+    subst hpz
+    split
+    · rename_i heq
+      have h1 := congrArg List.length heq
+      simp only [List.length_zip, List.length_nil] at h1
+      have hS : S = [] := List.eq_nil_of_length_eq_zero (by omega)
+      have hD : D = [] := List.eq_nil_of_length_eq_zero (by omega)
+      subst hS; subst hD
+      exact .inl ⟨rfl, rfl⟩
+    · rename_i s d heq
+      cases S with
+      | nil => simp at heq
+      | cons a S =>
+          cases D with
+          | nil => simp at heq
+          | cons b D =>
+              simp only [List.zip_cons_cons, List.cons.injEq, Prod.mk.injEq] at heq
+              obtain ⟨⟨rfl, rfl⟩, h2⟩ := heq
+              simp only [List.length_cons, Nat.add_right_cancel_iff] at hl
+              have h1 := congrArg List.length h2
+              simp only [List.length_zip, List.length_nil] at h1
+              have hS : S = [] := List.eq_nil_of_length_eq_zero (by omega)
+              have hD : D = [] := List.eq_nil_of_length_eq_zero (by omega)
+              subst hS; subst hD
+              exact .inr (.inl ⟨_, _, rfl, rfl, rfl⟩)
+    · refine .inr (.inr ⟨it, ft, ?_, hl⟩)
+      rw [List.map_fst_zip (by omega), List.map_snd_zip (by omega)]
+
+/-- **Dead-code elimination keeps move chains of live variables.** -/
+theorem elim_moves (f : XFunction) : ∀ (M : List XInstruction), (∀ y ∈ M, ∃ s d, y = .move s d) →
+    ∀ (L : IndexSet) (v : Nat), v ∈ L →
+      chain (eliminateBlock f M L) v = chain M v ∧ chain M v ∈ M.foldr (liveBefore f) L
+  | [], _, L, v, hv => ⟨rfl, hv⟩
+  | y :: M, hM, L, v, hv => by
+      obtain ⟨s, d, rfl⟩ := hM y List.mem_cons_self
+      obtain ⟨ih1, ih2⟩ := elim_moves f M (fun y hy => hM y (List.mem_cons_of_mem _ hy)) L v hv
+      rw [SlotShape.eliminateBlock_cons, chain_append, ih1, chain_cons, List.foldr_cons]
+      generalize chain M v = w at ih2
+      generalize M.foldr (liveBefore f) L = L1 at ih2
+      simp only [eliminateInstruction, liveBefore, flowSrc_move]
+      by_cases hc : (L1.contains d || fixedStack f s) = true
+      · simp only [hc, ↓reduceIte, chain_cons, chain_nil, flowSrc_move]
+        refine ⟨by first | rfl | trivial, ?_⟩
+        by_cases hw : w = d
+        · simp only [hw, ↓reduceIte]; exact mem_insert'.2 (.inl rfl)
+        · simp only [hw, ↓reduceIte]; exact mem_insert'.2 (.inr (mem_erase'.2 ⟨hw, ih2⟩))
+      · simp only [hc, Bool.false_eq_true, ↓reduceIte, chain_nil]
+        have hw : w ≠ d := fun e => by
+          subst e; apply hc; simp [contains_iff.2 ih2]
+        simp only [hw, ↓reduceIte]
+        exact ⟨by first | rfl | trivial, ih2⟩
+
+end Chains
 
 end CompCert4Lean.Allocator.ElimOperandsProof
