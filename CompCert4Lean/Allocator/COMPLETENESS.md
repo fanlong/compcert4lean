@@ -13,12 +13,12 @@ configurations; `pipeline_complete` for `transf_rtl_program`;
 open is exactly its hypothesis structures. `Obligations` has two fields:
 `degenerate` (every spill round's interference graph has an empty unspillable
 K-core; colourability follows, `SpillPickProof.findColoring_ok_of_degenerate`)
-and `budget` (`BudgetAssembly.OpenBudget`: `keys`, `callKeys`, `keysFit` and the other
-`KeyFinish` premises; the rest of `BudgetObligation` and the entry condition are proved). Emission is
+and `budget` (`BudgetAssembly.OpenBudget`: `liveDest`, `keysFit`, `debugKeys`; the
+rest of `BudgetObligation`, the key trace and the entry condition are proved). Emission is
 proved (`EmitReady.emissionObligation`). For the pipeline, `AsmgenObligation`
 is built by `asmgenObligation_of` from `ReadyPremises` (`RTLSupported` and
 `NoAny32`, both proved on the Csyntax path) and `FunctionPremises` (executable
-checks). That file is the machine-checked gap list; the integration-7 section
+checks). That file is the machine-checked gap list; the integration-8 section
 below lists every hypothesis with its owner.
 `BudgetObligation` is in `BudgetObligations.lean`: one field per block shape
 the validator pairs (the cases of `ShapeObligation`), the XTL edge
@@ -638,7 +638,7 @@ builtins-aarch64.c, builtins-powerpc.c, extasm.c and funct1.c.
 | `builtinFits context env f` | both | `builtinOverflow`, run by `allocate` (`allocate_requires_builtinFits`) | 7,849/7,849 | hypothesis (necessary) |
 | `Obligations.degenerate` | both | `tests/allocator/demand.py` (`initialCore`) | max `initialCore` 0 over 9,259 rounds (small tests O0+O2, track (B) on `2084017`) | open (owner a241bcc, track (B)); colourability proved from it (`SpillPickProof.findColoring_ok_of_degenerate`); the `Jump.lean` counterexample is fixed (`d98d688`, `testFreshCallTargets`) |
 | `EmissionObligation` | both | — | — | proved (`EmitReady.emissionObligation`; no longer an `Obligations` field) |
-| `Obligations.budget` (`OpenBudget`) | both | `checkAllocation` (`budgetProblems`), `monotonicityProbe` (`monotonicityProblems`) | 0/7,849 problems each | `BudgetAssembly.budget_of_open` proves every `BudgetObligation` field: `pairs`, `split_long`, `xtl_edge` (`XTLEdge.xtl_edge`), the shape fields from `ShapeProof.Premises` with `MoveSideFacts` proved (`IncomingProof`, `TempsDeadProof`, `DstsNodupProof`), `move` (`MoveBlock.move_ok`). Open, as stated in `RegallocComplete.Obligations`: `keys` (`ShapeKeys`) and `callKeys` (`CallKeys`), owner alloc-shapes (aad2534, `KeyTraceProof`); `keysFit` (`KeysFit`); `MoveKeys` is `MoveKeysProof.moveKeys_of` with `MoveRootsProof.moveRoots` and `MoveChainProof.moveChain` proved |
+| `Obligations.budget` (`OpenBudget`) | both | `checkAllocation` (`budgetProblems`), `monotonicityProbe` (`monotonicityProblems`) | 0/7,849 problems each | `BudgetAssembly.budget_of_open` proves every `BudgetObligation` field: `pairs`, `split_long`, `xtl_edge` (`XTLEdge.xtl_edge`), the shape fields from `ShapeProof.Premises` with `MoveSideFacts` proved (`IncomingProof`, `TempsDeadProof`, `DstsNodupProof`), `move` (`MoveBlock.move_ok`). `ShapeKeys` and `CallKeys` are `KeyFinish.shapeKeys_of` / `callKeys_of` from the proved key-trace premises (`RootDefs`, `DefChains`, `DefWebs`, `StartChains`, `ClobberDead`, `Terminal`, `KilledDead`, `CallShapes`, `CoreArgs`); `MoveKeys` is `MoveKeysProof.moveKeys_of` with `MoveRootsProof.moveRoots` and `MoveChainProof.moveChain` proved. Open, as stated in `BudgetAssembly.OpenBudget`: `liveDest` (`CoreFactsProof.LiveDest`, owner aa078b6), `keysFit` (`KeyFinish.KeysFit`, owner ac1c75) and `debugKeys` (`KeyFinish.DebugKeys`, owner aad2534) |
 | entry condition | both | — | — | proved (`EntryShapes.entry_obligation` from E1 `entryBlockFacts`, E4 `EntryLiveRoots.entryLiveRootsFacts`, E7 `entryLayoutFacts`); no longer a premise |
 | `wt_program cfg src` | `pipeline_complete` | `type_function` per function | 7,849/7,849 | discharged from Cminor under `SelectionPremises` (`selection_rtlgen_wt`, used by `pipeline_complete_csyntax`) |
 | `RuntimeCallsAgree src` | `pipeline_complete` | — | — | discharged with the previous row |
@@ -959,3 +959,77 @@ byte-identical to `3a9c134` at O0 and O2 (486 `.s` files each, both at the same
 artifact paths). Corpus report: 438 entries, 426 units, 7,849 functions, every
 field 7,849/7,849, 0 budget and 0 monotonicity problems, at most 5 rounds; the
 same six sources stop in the frontend.
+
+## Integration 8 (2026-12-12)
+
+Branch `integration-8` merges alloc-final `e14cd79` into `b098295` as one merge
+commit, with no conflicts and no glue. Since integration 7, alloc-final adds:
+
+- **D2 clears** (`d6bd3a6`, via alloc-degenerate). `spillInstruction` clears the
+  reload equations around `memcpy` (as around inline assembly,
+  `clearsAroundBuiltin`) and around a move into a machine register other than
+  `AX`, `CX` and `DX`. So a crossing temporary's register neighbours are among
+  `{AX, CX, DX}`, the (D2) case of `DegenerateProof`. Proofs that destructure
+  `spillInstruction` were adapted to the new move branch.
+- **`.spill` liveness** (`e978943`, option (f)). In `Analyses`, `liveBefore` of
+  a `.spill` always reads its source (`SpillLiveness` and `MoveStep` adapted).
+- **MemberOrigin** (`f1ce026`, I4–I6). I6: original instructions mention only
+  original variables (`origVars`), and every machine register's variable is
+  original (`machine_lt`). I5: an unspillable variable of a spill round is
+  fresh or the scratch of an original parallel move (`unsp_origin`). I4: a
+  parallel move's scratch is local to its expansion's window (`scratch_local`).
+- **Key trace.** `MoveRootsProof.moveRoots` and `MoveChainProof.moveChain`
+  (`5bec5fd`, `e04cf64`), so `MoveKeys` needs only `KeysFit`.
+  `CoreFactsProof.coreArgs` (`211f073`) proves the argument part of
+  `CoreFacts`, leaving `LiveDest`. `KilledDeadProof.killedDead` (`4249ba6`) and
+  `CallShapesProof.callShapes` (`c228c55`) are proved with no premises.
+
+### Premises
+
+`regalloc_complete cfg context f`: `win64 cfg = false`;
+`reservedAdmissible context`; `∃ env, wt_function cfg f env`;
+`builtinFits context env f` for the inferred `env`;
+`KeyFinish.SimpleBuiltins f` (no `BR_splitlong` builtin result); `O :
+Obligations cfg context f` (`degenerate`, `budget : OpenBudget`).
+
+`AsmgenComplete.pipeline_complete_csyntax`: as in integration 7, except that
+`builtinFits` is replaced by `BuiltinFitsPipeline.inlineAsmFits`, and
+`SimpleBuiltins` is derived (`simpleBuiltins_of_shapes`). Premises: `h0`–`h5`, `hq`,
+`CsyntaxReadyProgram`, `programOk`, `programTy`, `FreshIdents`,
+`VariadicNoinline`, `SelectionPremises`, `basesReadyB`, `win64 cfg = false`,
+`reservedAdmissible`, `inlineAsmFits` and `Obligations` of each function
+reaching allocation, and `FunctionPremises` of each allocated function.
+
+### Open fields and owners
+
+| Field | Statement | Owner |
+| --- | --- | --- |
+| `Obligations.degenerate` | `Degenerate.Degenerate` of every round's interference graph | a241bcc (track (B)) |
+| `OpenBudget.liveDest` | `CoreFactsProof.LiveDest` | aa078b6 |
+| `OpenBudget.keysFit` | `KeyFinish.KeysFit` | ac1c75 (alloc-keytypes) |
+| `OpenBudget.debugKeys` | `KeyFinish.DebugKeys` | aad2534 (alloc-shapes) |
+
+`killedDead` and `callShapes`, open on alloc-final since integration 7, are
+now proved.
+The remaining track (B) obligations behind `degenerate` are N/`hbound`,
+`hirr`, `hK`, D1, D2 and `LiveReaders`.
+
+`FunctionPremises` (enumeration, `FrameFits`, `CodeFits`) stays a premise.
+
+### Checks
+
+Checks on the tip (§6): `lake build`, `lake build
+CompCert4Lean.Allocator.EntryBlockProof`, `allocatorTests`, NoSorry (121,436
+declarations across 409 modules), Trust via `check_trust.py` (522 reports for
+522 `#print axioms` lines, only `propext`, `Classical.choice`, `Quot.sound`),
+RuntimeHelpers/TargetHeader/CodecDecoding/CSESignature/ConstpropLea32,
+`test_interchange.py`, `test_optimization.py`, `test_frontend_checker.py`,
+`test_frontend_premises.py` and `compare.py` all pass. No `sorry` or `admit`
+in tracked sources (the one textual hit is the word "admit" in a docstring,
+`AllocationMonotone.lean:863`). Small tests O0 and O2: 139 pass, 0 fail, 9
+excluded. Assembly is byte-identical to `b098295` at O0 and O2 (486 `.s` files
+each, compared with the worktree paths normalised), so the D2 clears and the
+`.spill` liveness change do not alter any corpus output. Corpus report: 438
+entries, 426 units, 7,849 functions, every field 7,849/7,849, 0 budget and 0
+monotonicity problems, at most 5 rounds; the same six sources stop in the
+frontend.

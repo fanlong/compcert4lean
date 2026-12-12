@@ -47,7 +47,10 @@ There is no size hypothesis (§1.5 chose a fuel-free validator solver). A coroll
 Status: §1.2 showed §2.1 is false only for inline asm exceeding the pool; fixed by the
 `asmFits` precondition (now a theorem premise) plus clearing reload reuse after asm.
 The Briggs coalescing guard (unspillable ranges contain only temporaries) is in.
-Proofs not started.
+Colourability is proved from `Degenerate` (`SpillPickProof.findColoring_ok_of_degenerate`);
+`Obligations.degenerate` is open (track (B), integration 8 in `COMPLETENESS.md`). Proved
+toward it: SpillOrder/SpillDefs (I1, I2), MemberOrigin (I4–I6), the (D3) equation facts and
+the D2 clears (`d6bd3a6`). Remaining: N/`hbound`, `hirr`, `hK`, D1, D2 and `LiveReaders`.
 
 1. **Unspillable nodes always receive a register.** Discharges `Coloring.lean:351` and the spill-temporary check at `Allocator.lean:43-44`.
    - The spec must account for coalesced ranges: select sees the union of colored neighbors over a range (`Coloring.lean:331`), including precolored and inline-asm clobber conflicts (`Analyses.lean:244`). A pointwise demand bound is not sufficient.
