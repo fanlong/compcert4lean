@@ -386,4 +386,94 @@ theorem reloadSpill_holds {origin : Array (List Nat)} (s tmp d : Nat) (e : RTL.n
     · exact ⟨rfl, l, hl, hkl⟩
     · exact (h2 d k h).elim
 
+/-! ## The equations at the RTL entry -/
+
+open EntryPremises BudgetObligations in
+/-- The equations the annotation requires at the RTL entry node are those of the variables live at
+the start of the entry block's successor, at their colors, for the keys they hold. -/
+theorem entry_start_eqs {cfg : Config.CompilerConfig} {context : AllocationContext} {f : RTL.function}
+    (A : Annotated cfg context f) (eb : EntryBlock cfg f A.trace) :
+    ∀ q, EqSet.In q (A.before f.fn_entrypoint).eqs1 →
+      ∃ x ∈ A.trace.liveness.before[eb.successor]?.getD {}, ∃ l,
+        A.trace.coloring.locations[x]? = some l ∧
+        ∃ key ∈ holdsOf A.origin ((holdsAtBlocks A.trace A.origin).1[eb.successor]?.getD {}) x,
+          q = AnnotationEdges.eqOf key l := by
+  intro q hq
+  unfold Annotated.before at hq
+  cases hg : Lib.Maps.PTree.get f.fn_entrypoint A.ann.1 with
+  | none => rw [hg] at hq; exact False.elim (EqSet.empty_1 q hq)
+  | some e =>
+      rw [hg] at hq
+      obtain ⟨idx, b, w, hb, hsrc, _, he⟩ := (annotation_get A.ann_ok A.origin_ok).1 e hg
+      have hidx := eb.sources_unique idx eb.successor b eb.successorBlock hb eb.successor_get
+        (hsrc.trans eb.successor_source.symm)
+      subst hidx
+      exact (AnnotationEdges.equationsOf_spec _ _ _ _ _ _ he q).1 hq
+
+open EntryPremises LivenessSound in
+/-- The holds at the start of the entry block's successor are within what the entry block's
+instructions produce from empty. -/
+theorem succ_holdsIn {cfg : Config.CompilerConfig} {f : RTL.function} {t : Trace}
+    (origin : Array (List Nat)) (hpred : PredWF t.function) (eb : EntryBlock cfg f t)
+    (hpreds : eb.block.predecessors = []) {K : Nat → Nat → Prop}
+    (hK : HoldsIn (eb.block.instructions.foldl (holdsStep origin) {}) K) :
+    HoldsIn ((holdsAtBlocks t origin).1[eb.successor]?.getD {}) K := by
+  have hspec := holdsAtBlocks_spec t origin hpred
+  cases hs : single t.function eb.successor with
+  | false => rw [hspec.2.2.1 _ hs]; exact holdsIn_empty K
+  | true =>
+      rw [hspec.2.2.2 _ _ eb.block eb.block_get (by rw [eb.block_successors]; simp) hs]
+      have hse : single t.function t.function.entry = false := by
+        simp [single, eb.block_get, hpreds]
+      rcases (holdsAtBlocks_finish t origin).2 _ eb.block eb.block_get hse with h | h
+      · rw [h]; exact holdsIn_empty K
+      · rw [h]; exact hK
+
+/-! ## Parameter location types -/
+
+theorem subtype_refl (ty : typ) : subtype ty ty = true := by cases ty <;> rfl
+
+theorem elf64_types : ∀ (tys : List typ) (ir fr ofs : Foundation.Numbers.Rocq.Coq.Z) (i : Nat) (l : loc),
+    (X86.Conventions1.loc_arguments_elf64 tys ir fr ofs)[i]? = some (.One l) →
+      ∃ ty, tys[i]? = some ty ∧ ((∃ m, l = .R m) ∨ ∃ o, l = .S .Outgoing o ty)
+  | [], _, _, _, i, l, h => by simp [X86.Conventions1.loc_arguments_elf64] at h
+  | ty :: tys, ir, fr, ofs, i, l, h => by
+      simp only [X86.Conventions1.loc_arguments_elf64] at h
+      cases i with
+      | zero =>
+          refine ⟨ty, rfl, ?_⟩
+          cases ty <;> simp only at h <;> split at h <;>
+            simp only [List.getElem?_cons_zero, Option.some.injEq, rpair.One.injEq] at h <;>
+            subst h <;> simp
+      | succ i =>
+          cases ty <;> simp only at h <;> split at h <;>
+            simp only [List.getElem?_cons_succ] at h <;>
+            exact elf64_types tys _ _ _ i l h
+
+/-- Under System V, parameter `i`'s location can hold its signature type. -/
+theorem param_loc_type (cfg : Config.CompilerConfig) (sg : signature)
+    (hwin : X86_64.Archi.win64 cfg = false) (i : Nat) (l : loc)
+    (h : (Conventions.loc_parameters cfg sg)[i]? = some (.One l)) :
+    ∃ ty, (proj_sig_args sg)[i]? = some ty ∧ subtype ty (Loc.type l) = true := by
+  simp only [Conventions.loc_parameters, List.getElem?_map] at h
+  cases ha : (X86.Conventions1.loc_arguments cfg sg)[i]? with
+  | none => erw [ha] at h; cases h
+  | some p =>
+      erw [ha] at h
+      simp only [Option.map_some, Option.some.injEq] at h
+      cases p with
+      | Twolong _ _ => cases h
+      | One a =>
+          simp only [map_rpair, rpair.One.injEq] at h
+          have ha' : (X86.Conventions1.loc_arguments_elf64 (proj_sig_args sg) .Z0 .Z0 .Z0)[i]? =
+              some (.One a) := by
+            simpa [X86.Conventions1.loc_arguments, hwin, X86_64.Archi.ptr64] using ha
+          obtain ⟨ty, hty, hl⟩ := elf64_types _ _ _ _ i a ha'
+          refine ⟨ty, hty, ?_⟩
+          rcases hl with ⟨m, rfl⟩ | ⟨o, rfl⟩
+          · subst h
+            cases m <;> cases ty <;> rfl
+          · subst h
+            exact subtype_refl ty
+
 end CompCert4Lean.Allocator.EntryObligation

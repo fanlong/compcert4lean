@@ -9,7 +9,8 @@ coloring that the entry obligation (`EntryObligation`) needs besides `EntryBlock
 `EntryLiveRootsFacts` (E4):
 
 * the XTL entry block has no predecessors (so `holdsAtBlocks` starts it empty);
-* no range root is fixed, and the entry parallel move's temporaries are not range roots;
+* range keys are RTL register keys (positive); no range root is fixed; the entry parallel
+  move's temporaries are unfixed and not range roots, and its destinations are distinct;
 * a live range of RTL register `r` has `r`'s type;
 * an unfixed variable is colored to a register other than `FP0` or to a local slot of its own
   type at a nonnegative offset;
@@ -29,8 +30,12 @@ structure EntryLayout (cfg : Config.CompilerConfig) (f : RTL.function) (env : RT
     (t : Trace) : Prop where
   entry_preds : ∀ b : XBlock, t.function.blocks[t.function.entry]? = some b → b.predecessors = []
   range_unfixed : ∀ (x k : Nat), RangeOf t x k → fixedAt t.function.variables x = none
+  range_key : ∀ (x k : Nat), RangeOf t x k → 0 < k
   temps_fresh : ∀ eb : EntryBlock cfg f t,
-    t.ranges.parents.size ≤ eb.integerTemp ∧ t.ranges.parents.size ≤ eb.floatTemp
+    t.ranges.parents.size ≤ eb.integerTemp ∧ t.ranges.parents.size ≤ eb.floatTemp ∧
+      fixedAt t.function.variables eb.integerTemp = none ∧
+      fixedAt t.function.variables eb.floatTemp = none
+  pairs_nodup : ∀ eb : EntryBlock cfg f t, (eb.pairs.map Prod.snd).Nodup
   range_type : ∀ (x k : Nat), RangeOf t x k →
     x < t.ranges.parents.size ∧ x < t.function.variables.size ∧
       ∀ r : reg, regKey r = k → (variableInfo t.function x).type = env r
