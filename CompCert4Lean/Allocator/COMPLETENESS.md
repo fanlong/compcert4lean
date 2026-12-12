@@ -16,10 +16,10 @@ K-core; colourability follows, `SpillPickProof.findColoring_ok_of_degenerate`)
 and `budget` (`BudgetAssembly.OpenBudget`: `keys`, `callKeys`, `moveKeys`; the
 rest of `BudgetObligation` and the entry condition are proved). Emission is
 proved (`EmitReady.emissionObligation`). For the pipeline, `AsmgenObligation`
-is built by `asmgenObligation_of` from `ReadyPremises` (`RTLSupported`, proved
-on the Csyntax path; `noAny32`, `shared` open) and `FunctionPremises`
-(executable checks, owner alloc-function-premises). That file is the machine-checked gap list; the
-integration-6 section below lists every hypothesis with its owner.
+is built by `asmgenObligation_of` from `ReadyPremises` (`RTLSupported` and
+`NoAny32`, both proved on the Csyntax path) and `FunctionPremises` (executable
+checks). That file is the machine-checked gap list; the integration-7 section
+below lists every hypothesis with its owner.
 `BudgetObligation` is in `BudgetObligations.lean`: one field per block shape
 the validator pairs (the cases of `ShapeObligation`), the XTL edge
 correspondence, shape pairing (`PairsWith`) and the entry moves;
@@ -84,7 +84,7 @@ bounds-carrying arrays (§4.5).
 
 | Site | Message | Status |
 | --- | --- | --- |
-| `Coloring.lean:351` | unspillable temporary has no available machine register | proved unreachable under `Obligations.degenerate` (`SpillPickProof.findColoring_ok_of_degenerate`: the spill step picks a spillable node under `Degenerate`, `1f2bd37`, and `SelectBoundProof` gives `selectBound`); `Degenerate` itself is open and false for the current allocator (`Jump.lean`, integration-6 section) |
+| `Coloring.lean:351` | unspillable temporary has no available machine register | proved unreachable under `Obligations.degenerate` (`SpillPickProof.findColoring_ok_of_degenerate`: the spill step picks a spillable node under `Degenerate`, `1f2bd37`, and `SelectBoundProof` gives `selectBound`); `Degenerate` itself is open; the `Jump.lean` counterexample is fixed by fresh call-target reloads (`d98d688`, integration-7 section) |
 | `Allocator.lean:51` | spill temporary could not be allocated | proved unreachable (`allocate_errors_only`) |
 | `Spilling.lean:15` | machine register required for an allocated operand | proved unreachable (`Provenance.round_spills`; `LTLReady.allocate_errors_ready`) |
 
@@ -635,7 +635,7 @@ builtins-aarch64.c, builtins-powerpc.c, extasm.c and funct1.c.
 | `reservedAdmissible context` | both | `reservedWellFormed`, run by `allocate` | default context | hypothesis (default proved, `regalloc_complete_driver`) |
 | `∃ env, wt_function cfg f env` | `regalloc_complete` | `RTLtyping.type_function` (complete: `type_function_complete`) | 7,849/7,849 | discharged in `pipeline_complete` (`rtlPrefix_wt_of_agree_discharged`) |
 | `builtinFits context env f` | both | `builtinOverflow`, run by `allocate` (`allocate_requires_builtinFits`) | 7,849/7,849 | hypothesis (necessary) |
-| `Obligations.degenerate` | both | `tests/allocator/demand.py` (`initialCore`) | max `initialCore` 0 over 9,259 rounds (small tests O0+O2, track (B) on `2084017`) | open (owner a241bcc, track (B)); colourability proved from it (`SpillPickProof.findColoring_ok_of_degenerate`); false for the current allocator on `Jump.lean` (integration-6 section) |
+| `Obligations.degenerate` | both | `tests/allocator/demand.py` (`initialCore`) | max `initialCore` 0 over 9,259 rounds (small tests O0+O2, track (B) on `2084017`) | open (owner a241bcc, track (B)); colourability proved from it (`SpillPickProof.findColoring_ok_of_degenerate`); the `Jump.lean` counterexample is fixed (`d98d688`, `testFreshCallTargets`) |
 | `EmissionObligation` | both | — | — | proved (`EmitReady.emissionObligation`; no longer an `Obligations` field) |
 | `Obligations.budget` (`OpenBudget`) | both | `checkAllocation` (`budgetProblems`), `monotonicityProbe` (`monotonicityProblems`) | 0/7,849 problems each | `BudgetAssembly.budget_of_open` proves every `BudgetObligation` field: `pairs`, `split_long`, `xtl_edge` (`XTLEdge.xtl_edge`), the shape fields from `ShapeProof.Premises` with `MoveSideFacts` proved (`IncomingProof`, `TempsDeadProof`, `DstsNodupProof`), `move` (`MoveBlock.move_ok`). Open, as stated in `RegallocComplete.Obligations`: `keys` (`ShapeKeys`) and `callKeys` (`CallKeys`), owner alloc-shapes (aad2534, `KeyTraceProof`); `moveKeys` (`MoveBlock.MoveKeys`), owner alloc-emission (aa078b6) |
 | entry condition | both | — | — | proved (`EntryShapes.entry_obligation` from E1 `entryBlockFacts`, E4 `EntryLiveRoots.entryLiveRootsFacts`, E7 `entryLayoutFacts`); no longer a premise |
@@ -643,7 +643,7 @@ builtins-aarch64.c, builtins-powerpc.c, extasm.c and funct1.c.
 | `RuntimeCallsAgree src` | `pipeline_complete` | — | — | discharged with the previous row |
 | `rtlPrefix cfg inlineCfg src = .OK q` | `pipeline_complete` | the passes | all units | hypothesis (pass success) |
 | `AsmgenObligation.bridge` | `pipeline_complete` | `asmProgramCompatible` (`bridgeCompatible`) | 7,849/7,849 | proved from `CsyntaxReadyProgram`, `VariadicNoinline` and `basesReadyB` (`AsmgenComplete.bridge_of_ready`); those are premises of `pipeline_complete_csyntax`: `csyntaxReady`, `variadicNoinline`, `builtinBasesOK` each 7,849/7,849 |
-| `AsmgenObligation.functionHyps` | `pipeline_complete` | `ready` from `AsmgenFinal.regalloc_asmgenReady` under `ReadyPremises`; `FunctionPremises`: enumeration (`enumerateOK`), `FrameFits` (`frameFits`), `CodeFits` (`codeFits`), `AsmgenComplete.functionPremises_of_checks` | 7,849/7,849 each | `ready` proved from `ReadyPremises`: `supported` (proved on the Csyntax path, `rtlSupported_of_csyntax`), `noAny32` (owner a06153c, `AsmgenNoAny32`) and `shared` (`ParmovesShared`, owner ac1c75, alloc-parmove) open. `FunctionPremises` are executable checks (owner alloc-function-premises): enumeration is the Linearize oracle, `FrameFits` and `CodeFits` resource limits |
+| `AsmgenObligation.functionHyps` | `pipeline_complete` | `ready` from `AsmgenFinal.regalloc_asmgenReady` under `ReadyPremises`; `FunctionPremises`: enumeration (`enumerateOK`), `FrameFits` (`frameFits`), `CodeFits` (`codeFits`), `AsmgenComplete.functionPremises_of_checks` | 7,849/7,849 each | `ready` proved from `ReadyPremises`, both of whose fields are proved on the Csyntax path: `supported` (`rtlSupported_of_csyntax`) and `noAny32` (`NoAny32Pipeline.pipeline_noAny32`); `ParmovesShared` is no longer needed (`5de04b7`). `FunctionPremises` are executable checks: enumeration is the Linearize oracle, `FrameFits` and `CodeFits` resource limits |
 | `SelectionPremises`, frontend success | `pipeline_complete_csyntax` | §7 predicates (`cminorReady`, `cminorOK`) | 7,849/7,849 | partly discharged (§7). `Prototype.FrontendSuccess.frontend_succeeds_source`: SimplExpr through Selection succeed from the source checks alone. Success of SimplLocals, Cshmgen, Cminorgen and Selection (prototype oracle) is proved from SimplExpr success and the source checks `programOk`, `programTy`, `FreshIdents`, `StackFits`, `HelpersDeclared` (`Prototype.FrontendSuccess.frontend_succeeds`; Selection's failure sites are `get_helpers`, `type_function` and `validate_switch` only, `sel_program_succeeds`). Composed with RTLgen and `SelectionPremises`: `Prototype.FrontendInputs.frontend_inputs` derives `h0`–`h5` and `hsel` from `programOk`, `programTy`, `FreshIdents`, `StackFits`, `HelpersDeclared`, `NoHelperRefs`, `HelperUnique` and `cxProgramReady` (which gives the Cminor premise `CmReadyOut`, RTLgen's `FunReady` before Selection, through the four frontend passes: `cmReadyOut_of_source`); `pipeline_complete_source` is the end-to-end corollary, adding the source check `CsyntaxReadyProgram` |
 
 ### Counterexamples found and fixed
@@ -859,3 +859,93 @@ whose contents are the paths). Corpus report: 438 entries, 426 units, 7,849
 functions, every field 7,849/7,849 (including `enumerateOK`, `frameFits`,
 `codeFits`), 0 budget and 0 monotonicity problems, at most 5 rounds; the same
 six sources stop in the frontend.
+
+## Integration 7 (2026-12-12)
+
+Branch `integration-7` merges alloc-final `6bf478c` into `3a9c134`, with no
+conflicts and no glue. alloc-final adds fresh call-target reloads (`d98d688`,
+option 2a), the parmove resolver's `Tany64` cycle save slots (`5de04b7`,
+`1e2b006`, via alloc-asmgen `f82f4ac`), `pipeline_noAny32` (`99c6541`), and
+the emission merge `d2fd1e5` (OperandChainsProof adapted to the new equation
+clears).
+
+### Premises
+
+`regalloc_complete cfg context f`: `win64 cfg = false`;
+`reservedAdmissible context`; `∃ env, wt_function cfg f env`;
+`builtinFits context env f` for the inferred `env`; `O : Obligations cfg
+context f` (`degenerate`, `budget : OpenBudget`).
+
+`AsmgenComplete.pipeline_complete_csyntax`: the pass results `h0`–`h5`, `hq`;
+`CsyntaxReadyProgram` (`hready`, whose `SigReady` now also rejects an
+`Xany32` builtin result); the Csyntax checks `programOk` (`hok`),
+`programTy` (`hty`) and `FreshIdents` (`hfi`), from which
+`pipeline_noAny32` derives `NoAny32`; `VariadicNoinline` (`hvar`);
+`SelectionPremises` (`hsel`); `basesReadyB` of each function reaching
+allocation (`hbases`); `win64 cfg = false`; `reservedAdmissible context`;
+`builtinFits` and `Obligations` of each function reaching allocation; and
+`FunctionPremises` of each allocated function (`hfun`). `OpenReady` is gone:
+`RTLSupported` and `NoAny32` are proved, and `ParmovesShared` is no longer a
+premise.
+
+`Prototype.FrontendInputs.pipeline_complete_source`: the source checks
+`programOk`, `programTy`, `FreshIdents`, `StackFits`, `HelpersDeclared`,
+`NoHelperRefs`, `HelperUnique`, `cxProgramReady` and `CsyntaxReadyProgram`;
+then, for the RTL program `q` that `rtlPrefix` produces, `VariadicNoinline`,
+`basesReadyB`, `win64 cfg = false`, `reservedAdmissible`, `builtinFits`,
+`Obligations` and `FunctionPremises`. The non-allocator premises are audited
+in the §7 table above.
+
+### Open fields and owners
+
+| Field | Statement | Owner |
+| --- | --- | --- |
+| `Obligations.degenerate` | `Degenerate.Degenerate` of every round's interference graph | a241bcc (track (B)) |
+| `OpenBudget.keys` | `ShapeKeys` | aad2534 (alloc-shapes, `KeyTraceProof`) |
+| `OpenBudget.callKeys` | `CallPremises.CallKeys` | aad2534 (alloc-shapes) |
+| `OpenBudget.moveKeys` | `MoveBlock.MoveKeys` | aa078b6 (alloc-emission) |
+
+`FunctionPremises` (enumeration, `FrameFits`, `CodeFits`) stays a premise:
+these are executable checks, an oracle and resource limits, 7,849/7,849 on the
+corpus.
+
+### Counterexamples fixed (integration 7)
+
+- **The `Shared` parmove gap** (integration 6) is fixed. The resolver breaks a
+  cycle at a `Tany64` slot by saving it to a fresh `Tany64` save slot
+  (`anySaveCode`), so no register temporary must suit both a float and an
+  integer destination (`5de04b7`, regression `testParallelCycleAnyMixed`).
+  `cycleTemp` lost its dead `Tany64` branch (`1e2b006`). `ParmovesShared` is
+  no longer a premise.
+- **`Jump.lean` against `Degenerate`** (integration 6) is fixed by option 2a.
+  `spillInstruction` clears the reload equations before reloading a call or
+  tailcall target, so a target is never reused across the argument parallel
+  move (`d98d688`). Regression `testFreshCallTargets` covers `jumpArms` with 6,
+  8 and 12 arms, a depth-3 cond tree with a call and with a tailcall, and
+  jumptables with 8 and 12 arms, all with 6 reserved registers. Each case must
+  allocate, validate and have an empty unspillable core in every round.
+  `testBuiltinCross` covers an equation crossing a builtin whose spilled
+  arguments fill the register file. 0 corpus `.s` diffs.
+- **`NoAny32`: an `Xany32` builtin result.** A CompCert C builtin evaluated
+  for its effects has an unchecked result type, and RTLgen gives it a fresh
+  result register when that type is not `Xvoid`. So
+  `Sdo (Ebuiltin (EF_inline_asm "" {[], Xany32}) [] Enil Tvoid)` passes every
+  other source check, but `type_function` types a register `Tany32`. The
+  source check `BuiltinReadiness.SigReady` now also requires a builtin's
+  declared result type not to be `Xany32` (the old check is `SigClassReady`).
+  It is part of `csyntaxReadyB`, which the frontend corpus test runs. With it,
+  `NoAny32Pipeline.pipeline_noAny32` proves `NoAny32` for every function
+  reaching allocation (`99c6541`, groundwork `0bb826d`).
+
+### Checks
+
+Checks on the tip (§6): `lake build`, `allocatorTests`, NoSorry, Trust via
+`check_trust.py` (457 reports for 457 `#print axioms` lines, only `propext`,
+`Classical.choice`, `Quot.sound`), RuntimeHelpers/TargetHeader/CodecDecoding/
+CSESignature/ConstpropLea32, `test_interchange.py`, `test_optimization.py`,
+`test_frontend_checker.py`, `test_frontend_premises.py` and `compare.py` all
+pass. Small tests O0 and O2: 139 pass, 0 fail, 9 excluded. Assembly is
+byte-identical to `3a9c134` at O0 and O2 (486 `.s` files each, both at the same
+artifact paths). Corpus report: 438 entries, 426 units, 7,849 functions, every
+field 7,849/7,849, 0 budget and 0 monotonicity problems, at most 5 rounds; the
+same six sources stop in the frontend.
