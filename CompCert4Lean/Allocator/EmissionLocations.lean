@@ -438,7 +438,6 @@ theorem emitInstruction_locs (Q : loc → Prop) (hS : ∀ ofs ty, Q (S Local ofs
            rcases hl with hl | ⟨a, ha, rfl⟩
            · exact builtinArgs_q (colQ_sub hcol fun v hv => List.mem_append_left _ hv) ‹_› l hl
            · exact builtinRes_q (colQ_sub hcol fun v hv => List.mem_append_right _ hv) ‹_› a ha)
-      all_goals sorry
 
 /-! ## The emission loop -/
 

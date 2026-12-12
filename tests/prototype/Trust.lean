@@ -29,6 +29,7 @@ import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.ShapeMatching
 import CompCert4Lean.Allocator.EmissionLocations
 import CompCert4Lean.Allocator.NoFP0
+import CompCert4Lean.Allocator.BuiltinFacts
 import CompCert4Lean.Allocator.ColorabilityProof
 import CompCert4Lean.Backend.RTLgenSupportedOps
 import CompCert4Lean.Backend.RTLSupportedOpsPreserve
@@ -162,6 +163,16 @@ import CompCert4Lean.Allocator.ErrorsOnly
 #print axioms CompCert4Lean.Allocator.NoFP0.eliminateDeadCode_good
 #print axioms CompCert4Lean.Allocator.NoFP0.insertSpills_good
 #print axioms CompCert4Lean.Allocator.NoFP0.allocate_noFP0
+#print axioms CompCert4Lean.Allocator.BuiltinFacts.findColoring_fixed
+#print axioms CompCert4Lean.Allocator.BuiltinFacts.findColoring_goodB
+#print axioms CompCert4Lean.Allocator.BuiltinFacts.neededSpills_register
+#print axioms CompCert4Lean.Allocator.BuiltinFacts.buildXTL_xb
+#print axioms CompCert4Lean.Allocator.BuiltinFacts.eliminateInstruction_xb
+#print axioms CompCert4Lean.Allocator.BuiltinFacts.insertSpills_xb
+#print axioms CompCert4Lean.Allocator.BuiltinFacts.allocationRounds_final
+#print axioms CompCert4Lean.Allocator.BuiltinFacts.emitInstruction_builtinOK
+#print axioms CompCert4Lean.Allocator.BuiltinFacts.findColoring_local
+#print axioms CompCert4Lean.Allocator.BuiltinFacts.allocate_builtins
 #print axioms CompCert4Lean.Allocator.LivenessSound.analyzeLiveness_post
 #print axioms CompCert4Lean.Allocator.LivenessSound.eliminateDeadCode_blocks
 #print axioms CompCert4Lean.Allocator.LivenessSound.roundsTrace_liveness
