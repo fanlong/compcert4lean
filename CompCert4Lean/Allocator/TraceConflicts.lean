@@ -230,12 +230,21 @@ theorem requiredEdges_fst (cfg : Config.CompilerConfig) (ins : XInstruction) (A 
   cases ins <;> simp [requiredEdges, instrVars] at hp ⊢ <;> grind
 
 theorem requiredEdges_snd (cfg : Config.CompilerConfig) (ins : XInstruction) (A : IndexSet)
-    (p : Nat × IndexSet) (hp : p ∈ requiredEdges cfg ins A) : ∀ y ∈ p.2, y ∈ A := by
+    (p : Nat × IndexSet) (hp : p ∈ requiredEdges cfg ins A) :
+    ∀ y ∈ p.2, y ∈ A ∨ y ∈ instrVars ins := by
   obtain ⟨a, S⟩ := p
   intro y hy
   have e1 : ∀ k, y ∈ A.erase k → y ∈ A := fun _ h => (mem_erase'.1 h).2
   have e2 : ∀ l, y ∈ setRemove l A → y ∈ A := fun _ h => ((mem_setRemove _ _ _).1 h).1
-  cases ins <;> simp [requiredEdges] at hp <;> grind
+  cases ins with
+  | tailcall sg tgt args =>
+      simp only [requiredEdges, List.mem_map] at hp
+      obtain ⟨m, -, hm⟩ := hp
+      cases hm
+      right
+      have := (mem_setOfList _ _).1 hy
+      cases tgt <;> simp_all [instrVars, targetUses]
+  | _ => left; simp [requiredEdges] at hp <;> grind
 
 theorem foldr_bnd (f : XFunction) {n : Nat} (post : List XInstruction)
     (hpost : ∀ ins ∈ post, InstrWF n ins) {S : IndexSet} (hS : Bnd n S) :
@@ -285,7 +294,8 @@ theorem trace_conflicts_of {cfg : Config.CompilerConfig} {context : AllocationCo
     rcases requiredEdges_fst cfg ins _ p hp' with hv | ⟨m, hm⟩
     · exact hins.1 _ hv
     · rw [hm]; exact ((trace_fixedV h).2 m).1
-  have h2 : y < t.function.variables.size := hA y (requiredEdges_snd cfg ins _ p hp' y hy)
+  have h2 : y < t.function.variables.size :=
+    (requiredEdges_snd cfg ins _ p hp' y hy).elim (hA y) (hins.1 y)
   exact conflicts_disjoint cfg _ _ _ hp (hsz.trans (buildInterference_good ..).2.symm) i b hb pre ins
     post hsplit p hp' y hy hne (hsz ▸ h1) (hsz ▸ h2)
 
@@ -302,7 +312,8 @@ theorem trace_killed_of {cfg : Config.CompilerConfig} {context : AllocationConte
     Loc.diff (.R m) (locOf t.coloring x) := by
   obtain ⟨hsz, hp, hfix, _⟩ := trace_coloring_of h hslot
   have hx' : x < t.function.variables.size :=
-    (trace_live_bnd h i b hb pre ins post hsplit).2 x (requiredEdges_snd cfg ins _ _ hm x hx)
+    ((requiredEdges_snd cfg ins _ _ hm x hx).elim ((trace_live_bnd h i b hb pre ins post hsplit).2 x)
+      ((trace_live_bnd h i b hb pre ins post hsplit).1.1 x))
   have hm' : machineIndex m < t.coloring.locations.size := hsz ▸ ((trace_fixedV h).2 m).1
   exact killed_disjoint cfg _ _ _ hp hfix (hsz.trans (buildInterference_good ..).2.symm) i b hb pre
     ins post hsplit m S hm x hx hne hm' (hsz ▸ hx')

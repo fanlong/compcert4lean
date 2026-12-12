@@ -79,6 +79,15 @@ keys after it (calls clobber outgoing slots). -/
 def OutgoingDead (t : Trace) (K' : Nat → List Nat) (L' : IndexSet) (r : Nat) : Prop :=
   ∀ z ∈ L', z ≠ r → ∀ ofs ty, t.coloring.locations[z]? = some (.S .Outgoing ofs ty) → K' z = []
 
+/-- The register target of a tail call is not a machine-register variable, and under the Windows
+ABI it is not colored with a register that is callee-save there but not under ELF (`SI`, `DI`,
+`X8`–`X15`). The allocator separates the target from `AX` and the ELF callee-save integer
+registers (`requiredEdges` of `.tailcall`); this covers the rest of `ros_compatible_tailcall`. -/
+def TailTarget (cfg : CompilerConfig) (t : Trace) (tgt : Sum Nat ident) : Prop :=
+  ∀ v, tgt = .inl v → (∀ m, v ≠ machineIndex m) ∧
+    (X86_64.Archi.win64 cfg = true → ∀ m, t.coloring.locations[v]? = some (.R m) →
+      m ∉ [.SI, .DI, .X8, .X9, .X10, .X11, .X12, .X13, .X14, .X15])
+
 /-- The key relation and fixed-operand facts at the core instruction `x` of the block of RTL
 instruction `ins` (`fsg` is the signature of the function being allocated); `True` for other
 instructions. -/
@@ -93,8 +102,7 @@ def CallCore (cfg : CompilerConfig) (t : Trace) (fsg : signature) (ins : RTL.ins
   | .tailcall sg tgt locs, .Itailcall _ ros args =>
       ArgKeys args locs K L ∧ ArgLocs cfg t sg locs ∧ TargetKeys ros tgt K L ∧
         Conventions.tailcall_is_possible cfg sg = true ∧ sg.sig_res = fsg.sig_res ∧
-        ∀ v m, tgt = .inl v → t.coloring.locations[v]? = some (.R m) →
-          X86.Conventions1.is_callee_save cfg m = false
+        TailTarget cfg t tgt
   | _, _ => True
 
 /-- The RTL instructions whose blocks this file covers. -/

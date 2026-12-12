@@ -1929,6 +1929,12 @@ theorem core_at {K : Nat → Nat → List Nat} {xs : List XInstruction} {xa : Li
   have hy : xs[xa.length] = y := by simp [hsplit]
   rwa [hy] at this
 
+theorem callee_cases {cfg : CompilerConfig} {m : mreg}
+    (h : X86.Conventions1.is_callee_save cfg m = true) :
+    m ∈ integerRemaining ∨ (X86_64.Archi.win64 cfg = true ∧
+      m ∈ [.SI, .DI, .X8, .X9, .X10, .X11, .X12, .X13, .X14, .X15]) := by
+  cases m <;> simp_all [X86.Conventions1.is_callee_save, integerRemaining, X86_64.Archi.ptr64]
+
 /-- **Tail-call blocks.** -/
 theorem tailcall_ok (P : Premises cfg context f env) (C : CallPremises.CallKeys cfg context f env)
     {sg : signature} {ros : Sum reg ident} {args : List reg} {mv1 : moves}
@@ -1973,7 +1979,22 @@ theorem tailcall_ok (P : Premises cfg context f env) (C : CallPremises.CallKeys 
         · cases htgt
         rename_i r' hr'
         cases htgt
-        simp [ros_compatible_tailcall, hcomp v r' rfl (allocatedRegister_loc' hr')]
+        have hl := allocatedRegister_loc' hr'
+        obtain ⟨hnf, hwin⟩ := hcomp v rfl
+        simp only [ros_compatible_tailcall, Bool.not_eq_true']
+        cases hcs : X86.Conventions1.is_callee_save cfg r' with
+        | false => rfl
+        | true =>
+          exfalso
+          rcases callee_cases hcs with hrem | ⟨hw, hmem⟩
+          · have := TraceConflicts.trace_killed A.trace_ok N.idx N.block N.block_get xa _ [] hsplit r'
+              (setOfList [v]) (by
+                simp only [InterferenceSound.requiredEdges, targetUses]
+                exact List.mem_map.2 ⟨r', List.mem_cons_of_mem _ hrem, rfl⟩) v
+              ((mem_setOfList _ _).2 (by simp)) (Ne.symm (hnf r'))
+            rw [locOf_some hl] at this
+            exact this rfl
+          · exact hwin hw r' hl hmem
     | inr id =>
         simp only [allocatedTarget, pure, Except.pure] at htgt
         cases htgt; rfl
