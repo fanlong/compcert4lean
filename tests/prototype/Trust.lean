@@ -69,6 +69,7 @@ import CompCert4Lean.Allocator.EmissionObligations
 import CompCert4Lean.Allocator.MoveStep
 import CompCert4Lean.Allocator.MoveSideProof
 import CompCert4Lean.Allocator.SpillPreserve
+import CompCert4Lean.Allocator.IncomingProof
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -364,5 +365,7 @@ import CompCert4Lean.Allocator.SpillPreserve
 #print axioms CompCert4Lean.Allocator.SpillPreserve.spillInstruction_codeP
 #print axioms CompCert4Lean.Allocator.SpillPreserve.eliminateDeadCode_preserves
 #print axioms CompCert4Lean.Allocator.SpillPreserve.eliminateInstruction_cases
+#print axioms CompCert4Lean.Allocator.IncomingProof.incomingFacts
+#print axioms CompCert4Lean.Allocator.IncomingProof.mentionAvoidFacts'
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
 #print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs

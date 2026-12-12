@@ -805,14 +805,16 @@ theorem insertSpills_varsG {original : XFunction} {spilled : IndexSet} {round : 
         (fun x hx => pr_spill_good hG spilled _ x (hgood k b hb hk x hx))
         s0 ⟨hS0, hE0, fun y hy => by simp [hc0] at hy⟩ () s1 hrun
       exact ⟨this.1.1, this.1.2.1, fun _ => this.1.2.2⟩
-  have hruns := insertSpills_runs (step := fun H _ => H) (I := I) (S := S) round hpred
-    (fun H => by simp [I]) (fun s E hs => hs)
+  obtain ⟨_, -, hruns⟩ := insertSpills_runs (step := fun H _ => H) (close := fun _ H => H) (I := I)
+    (S := S) (R := fun _ _ => True) round hpred
+    (fun H => by simp [I]) (fun s E hs => hs) (fun _ => trivial) (fun _ _ _ _ _ => trivial)
+    (fun _ _ => trivial)
     (fun index block hb s0 s1 H hS0 hc0 hI0 hrun => by
       obtain ⟨h1, h2, -⟩ := hblock index block hb s0 s1 hS0 hc0 hI0 hrun
-      exact ⟨h1, h2⟩)
+      exact ⟨h1, trivial, h2⟩)
     (Nat.le_refl _) h
   intro k b hk hke y hy
-  obtain ⟨visited, b0, b', E, s0, s1, hb0, hb', hS0, hc0, hE, hrun, hins, hinc⟩ := hruns k b hk
+  obtain ⟨visited, b0, b', E, s0, s1, hb0, hb', hS0, hc0, hE, hrun, hins, hinc, -⟩ := hruns k b hk
   rw [hk] at hb'; cases hb'
   have hE0 : ∀ e ∈ s0.equations, G e.temporary := by
     rw [hE]
@@ -821,5 +823,73 @@ theorem insertSpills_varsG {original : XFunction} {spilled : IndexSet} {round : 
     · exact hI
   exact (hblock k b0 hb0 s0 s1 hS0 hc0 hE0 hrun).2.2 hke y (hins ▸ hy)
 
+
+
+/-! ## The trace -/
+
+theorem entryShape_elim (F : XFunction) {x : XInstruction} (A : IndexSet) (hx : EntryShape x)
+    {y : XInstruction} (hy : y ∈ eliminateInstruction F x A) : EntryShape y := by
+  rcases eliminateInstruction_cases F x A y hy with rfl | he | ⟨_, _, _, _, -, ⟨_, _, -, rfl⟩ | ⟨_, -, rfl⟩⟩
+  · exact hx
+  · cases x <;> simp only [EntryShape] at hx <;> cases y <;> simp [erase, EntryShape] at he ⊢
+  · trivial
+  · trivial
+
+/-- **I-b.** -/
+theorem incomingFacts {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : RTL.function} : MoveSideProof.IncomingFacts cfg context f := by
+  intro t ht i b hb hi x hx v hv ofs ty hfix
+  obtain ⟨types, htypes, hinit, -, -⟩ := SpillLiveness.trace_initial ht
+  have hwt := RTLtyping.type_function_correct cfg f _ htypes
+  have h0 := buildXTL_noInc hwt hinit
+  have hpred0 := (Outcome.of_ok (buildXTL_spec cfg f types hwt) hinit).2.2.1
+  let X0 := t.initial
+  let X1 := (eliminateDeadCode X0 t.initialLiveness).1
+  let G : Nat → Prop := NotInc X0.variables
+  have hent1 : X1.entry = X0.entry := rfl
+  have hX1 : ∀ k b, X1.blocks[k]? = some b → k ≠ X1.entry → ∀ y ∈ b.instructions, VarsG G y := by
+    intro k b hb hk y hy
+    exact SpillPreserve.eliminateDeadCode_preserves X0 t.initialLiveness (fun k y => k ≠ X0.entry → VarsG G y)
+      (fun k b hb x hx A y hy hk w hw => h0 k b hb hk x hx w (eliminateInstruction_vars _ _ _ y hy w hw))
+      k b hb y hy hk
+  have hentry1 : ∀ b, X1.blocks[X1.entry]? = some b → ∀ x ∈ b.instructions, EntryShape x := by
+    intro b hb y hy
+    obtain ⟨ranges, parameters, instrs, e, locs, code, -, -, -, hX0e, -, hX0b, -, -, -, -, hcode, -⟩ :=
+      EntryBlockProof.buildXTL_entry hinit
+    rw [hent1, LivenessSound.eliminateDeadCode_blocks] at hb
+    change (X0.blocks[X0.entry]?).map _ = some b at hb
+    rw [hX0e, hX0b] at hb
+    simp only [Option.map_some, Option.some.injEq] at hb
+    subst hb
+    obtain ⟨x, hx, A, hy⟩ := mem_eliminateBlock _ _ _ y hy
+    refine entryShape_elim _ A ?_ hy
+    rcases List.mem_append.mp hx with hx | hx
+    · rcases hcode with ⟨-, rfl⟩ | ⟨a, c, -, -, rfl⟩ | ⟨-, it, ft, rfl⟩
+      · cases hx
+      · split at hx
+        · cases hx
+        · simp at hx; subst hx; trivial
+      · simp at hx; subst hx; trivial
+    · simp at hx; subst hx; trivial
+  have hG : ∀ w, X1.variables.size ≤ w → G w := by
+    intro w hw o ty' he
+    have := fixedAt_lt he
+    change w < X0.variables.size at this
+    change X0.variables.size ≤ w at hw
+    omega
+  rcases (TraceConflicts.trace_final ht).1 with he | ⟨sp, rd, n, hs⟩
+  · rw [he] at hb hi hfix
+    exact hX1 i b hb hi x hx v hv ofs ty hfix
+  · have hpred1 : LivenessSound.PredWF X1 :=
+      LivenessSound.predWF_of_sameCFG (LivenessSound.sameCFG_eliminateDeadCode _ _) hpred0
+    have hent2 : t.function.entry = X1.entry := (ShapeMatching.insertSpills_rel _ _ _ hs).entry
+    have := insertSpills_varsG G hG hpred1 hentry1 hX1 hs i b hb (hent2 ▸ hi) x hx v hv
+    exact this ofs ty (fixedAt_ext_back (insertSpills_ext hs) hfix)
+
+/-- `MentionAvoidFacts` with no premise left. -/
+theorem mentionAvoidFacts' {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : RTL.function} : MoveSideProof.MentionAvoidFacts cfg context f :=
+  MoveSideProof.mentionAvoidFacts incomingFacts MoveSideProof.unfixedColourFacts
+    MoveSideProof.fixedKindsFacts
 
 end CompCert4Lean.Allocator.IncomingProof
