@@ -545,6 +545,7 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.D1Glue.origin_of
 #print axioms CompCert4Lean.Allocator.D1Build.hD1_build
 #print axioms CompCert4Lean.Allocator.D1All.d1_all_of
+#print axioms CompCert4Lean.Allocator.D1Kinds.d1_all
 #print axioms CompCert4Lean.Allocator.D1Call.d1_call
 #print axioms CompCert4Lean.Allocator.D1Call.d1_tailcall
 #print axioms CompCert4Lean.Allocator.OkRegs.original_okRegs
