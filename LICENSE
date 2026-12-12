@@ -37,7 +37,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     BuiltinBasesPrincipal.lean, BuiltinShapesFront.lean,
     BuiltinShapesClight.lean, BuiltinShapesSimpl.lean, BuiltinShapesSimplExpr.lean,
     AsmgenComplete.lean, AsmgenEmission.lean, AsmgenColours.lean, AsmgenXC.lean,
-    AsmgenBuild.lean, AsmgenBuildXTL.lean, ColourSlots.lean,
+    AsmgenBuild.lean, AsmgenBuildXTL.lean, ColourSlots.lean, AsmgenSpill.lean,
     BuiltinEmission.lean, Errors.lean, ErrorsOnly.lean,
     WellFormed.lean, XTLWF.lean, XTLBuildWF.lean, SpillingWF.lean, LTLWF.lean,
     ShapeMatching.lean, EmissionLocations.lean, NoFP0.lean, BuiltinFacts.lean,

@@ -1,4 +1,5 @@
 import CompCert4Lean.Allocator.AsmgenBuildXTL
+import CompCert4Lean.Allocator.SpillTraversal
 
 /-!
 # Spill code keeps the variable classes Asmgen expects
@@ -1114,3 +1115,70 @@ theorem hs_spillInstruction (maxAge : Nat) (x : XInstruction) :
       · obtain ⟨-, rfl⟩ := run_pure h
         exact ⟨hs5, hE, trivial⟩
 end
+
+/-! ## Blocks and rounds -/
+
+section
+variable (hT0 : FixTy V0) (hsp : ∀ v, spilled.contains v = true → NotR V0 v)
+include hT0 hsp
+
+theorem hs_forM_spill (maxAge : Nat) : ∀ l : List XInstruction,
+    HS cfg V0 (fun V => (∀ x ∈ l, CX cfg V x) ∧ MachV V) (l.forM (spillInstruction spilled maxAge))
+      fun _ _ => True
+  | [] => by unfold List.forM; exact hs_pure fun _ _ => trivial
+  | x :: l => by
+      unfold List.forM
+      refine HS.seq (Q := fun V => (∀ y ∈ l, CX cfg V y) ∧ MachV V)
+        (HS.weaken (HS.frame (F := fun V => (∀ y ∈ l, CX cfg V y) ∧ MachV V)
+          (fun _ _ hV h => ⟨cxs_mono l _ _ hV h.1, machV_mono _ _ hV h.2⟩)
+          (hs_spillInstruction hT0 hsp maxAge x))
+          (fun V h => ⟨⟨h.1 x List.mem_cons_self, h.2⟩, fun y hy => h.1 y (List.mem_cons_of_mem _ hy), h.2⟩)
+          fun _ _ h => h.2) (hs_forM_spill maxAge l)
+
+end
+
+open SpillTraversal in
+/-- **Spill rounds keep every instruction colourable.** -/
+theorem insertSpills_cx {original g : XFunction} {spilled : IndexSet} {round n : Nat}
+    (hT0 : FixTy original.variables) (hsp : ∀ v, spilled.contains v = true → NotR original.variables v)
+    (hm : MachV original.variables) (hpred : LivenessSound.PredWF original)
+    (hx : ∀ blk ∈ original.blocks.toList, ∀ x ∈ blk.instructions, CX cfg original.variables x)
+    (h : insertSpills original spilled round = .ok (g, n)) :
+    ∀ blk ∈ g.blocks.toList, ∀ x ∈ blk.instructions, CX cfg g.variables x := by
+  obtain ⟨fin, hfin, hall⟩ := insertSpills_runs (original := original) (spilled := spilled)
+    (step := fun H _ => H) (close := fun _ H => H)
+    (I := fun E _ vs => ∀ e ∈ E, EqOK vs e)
+    (S := fun s => XTLFixed.Ext original.variables s.variables ∧ ∀ x ∈ s.code.toList, CX cfg s.variables x)
+    (R := fun s s' => XTLFixed.Ext s.variables s'.variables) round hpred
+    (fun _ _ e he => by cases he)
+    (fun s E hs => ⟨hs.1, fun x hx => by simp at hx⟩)
+    (fun s => XTLFixed.Ext.refl _) (fun _ _ _ h1 h2 => h1.trans h2) (fun s E => XTLFixed.Ext.refl _)
+    (fun s s' E H hR hI e he => (hI e he).mono (Prefix.of_ext hR))
+    (by
+      intro index block hblock s0 s1 H hS0 hc0 hI0 hrun
+      have hsi : SI cfg original.variables s0 := ⟨hS0.1, hI0, fun x hx => by simp [hc0] at hx⟩
+      have hmem : block ∈ original.blocks.toList := by
+        simp only [Array.mem_toList_iff]; exact Array.mem_of_getElem? hblock
+      obtain ⟨hs1, hE, -⟩ := hs_forM_spill (cfg := cfg) hT0 hsp (roundAge round) block.instructions s0 () s1 hsi
+        ⟨fun x hx' => (hx block hmem x hx').mono (Prefix.of_ext hS0.1), machV_mono _ _ hS0.1 hm⟩ hrun
+      exact ⟨⟨hs1.ext, hs1.code⟩, hE, hs1.eqs⟩)
+    ⟨XTLFixed.Ext.refl _, fun x hx => by simp at hx⟩ h
+  intro blk hblk x hxb
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hblk
+  have hg : g.blocks[j]? = some g.blocks.toList[j] := by simp
+  obtain ⟨visited, b0, b, E, s0, s1, hb0, hb, hS0, hc0, hE0, hrun, hins, hinc, hR⟩ := hall j _ hg
+  simp only [hg, Option.some.injEq] at hb
+  subst hb
+  rw [hins] at hxb
+  rw [hfin]
+  have hI0 : ∀ e ∈ s0.equations, EqOK s0.variables e := by
+    rw [hE0]
+    rcases hinc with rfl | ⟨hI, -⟩
+    · intro e he; cases he
+    · exact hI
+  have hsi : SI cfg original.variables s0 := ⟨hS0.1, hI0, fun x hx => by simp [hc0] at hx⟩
+  have hmem : b0 ∈ original.blocks.toList := by
+    simp only [Array.mem_toList_iff]; exact Array.mem_of_getElem? hb0
+  obtain ⟨hs1, -, -⟩ := hs_forM_spill (cfg := cfg) hT0 hsp _ b0.instructions s0 () s1 hsi
+    ⟨fun x hx' => (hx b0 hmem x hx').mono (Prefix.of_ext hS0.1), machV_mono _ _ hS0.1 hm⟩ hrun
+  exact (hs1.code x hxb).mono (Prefix.of_ext hR)
