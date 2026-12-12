@@ -1036,6 +1036,77 @@ theorem makeBlock_core {cfg : Config.CompilerConfig} {sg : Common.AST.signature}
         exact call_core (R := []) (TP := []) (T := []) hps1 hnd' (by simp [xtok]) (by simp [IsDebug])
           (by simp) (by simp [instructionUses, targetUses]) (by simp [operandPairs, targetPairs])
           (by simp)
+  case Iop op args dst succ _ =>
+    split at h
+    case h_2 _ a dst' succ' heq =>
+      cases heq
+      simp [Covered, X86.Op.is_move_operation, CallPremises.CallLike] at hci
+    case h_3 _ op' args' dst' succ' hnot heq =>
+      cases heq
+      have hrm : ∀ v ∈ args.map (useV R info), v ∉ mis (operationConstraints op).1 := by
+        intro v hv hm
+        obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hv
+        obtain ⟨m, -, hm'⟩ := List.mem_map.1 hm
+        have h1 := hroot r (by simpa [Backend.RTL.instr_uses] using hr)
+        rw [← hm', hG _ (Gs.machine hs hP m)] at h1
+        cases h1
+      have fin : ∀ (aa : List Nat) (ar : Nat) (c1 c2 : List XInstruction),
+          moveList (args.map (useV R info)) aa = .ok c1 → moveList [ar] [defV R info dst] = .ok c2 →
+          (∀ p ∈ (args.map (useV R info)).zip aa, ∀ q ∈ (args.map (useV R info)).zip aa,
+            p.2 = q.2 → p.1 = q.1) →
+          (∀ p ∈ (args.map (useV R info)).zip aa, p.1 ≠ p.2 →
+            ∀ q ∈ (args.map (useV R info)).zip aa, p.2 ≠ q.1) →
+          CoreShape (.Iop op args dst succ) (useV R info)
+            (c1 ++ [XInstruction.op op aa ar] ++ c2 ++ [.branch succ]) := by
+        intro aa ar c1 c2 hm1 hm2 hA hB
+        have hmv := (moveList_ok hm1).2
+        have hmv2 := (moveList_ok hm2).2
+        obtain ⟨-, rfl⟩ := moveList_eq hm1
+        refine ⟨movesOf ((args.map (useV R info)).zip aa), .op op aa ar, c2 ++ [.branch succ], by simp, by simp [xtok], by simp [IsDebug],
+          ?_, ?_, .inl ⟨fun y hy => ?_, fun p hp => ?_⟩⟩
+        · intro y hy
+          rcases List.mem_append.1 hy with hy | hy
+          · obtain ⟨a, b, rfl, -⟩ := hmv2 y hy; exact .inl rfl
+          · exact branch_tail succ y hy
+        · intro p hp
+          simp only [operandPairs, ShapeWebs.argPairs] at hp
+          simpa [instructionUses] using (List.of_mem_zip hp).2
+        · obtain ⟨a, b, rfl, -⟩ := hmv y hy; exact ⟨a, b, rfl⟩
+        · simp only [operandPairs, ShapeWebs.argPairs] at hp
+          exact chain_movesOf _ hA hB _ (mem_zip_map (useV R info) args aa p hp)
+      split at h
+      · obtain ⟨t, s1, h1, h2⟩ := run_bind h
+        obtain ⟨ht, -⟩ := run_fresh_eq _ h1
+        obtain ⟨x, s2, h3, h4⟩ := run_bind h2
+        obtain ⟨rfl, rfl⟩ := run_pure h3
+        obtain ⟨c1, s3, h5, h6⟩ := run_bind h4
+        obtain ⟨hm1, rfl⟩ := run_liftM' h5
+        obtain ⟨c2, s4, h7, h8⟩ := run_bind h6
+        obtain ⟨hm2, rfl⟩ := run_liftM' h7
+        obtain ⟨rfl, rfl⟩ := run_pure h8
+        have hts : owner t = none := hG t (.inl (by omega))
+        obtain ⟨_, _, _, _, _, hmach⟩ := hs
+        have hAB := constrainT_AB (args.map (useV R info)) (operationConstraints op).1 t hrm
+          (operationConstraints_nodup op) (fun v hv he => by
+            obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hv
+            have h1 := hroot r (by simpa [Backend.RTL.instr_uses] using hr)
+            rw [he, hts] at h1; cases h1)
+          (fun hm => by
+            obtain ⟨m, -, hm'⟩ := List.mem_map.1 hm
+            have := (hmach m).1
+            omega)
+        exact fin _ _ c1 c2 hm1 hm2 hAB.1 hAB.2
+      · obtain ⟨x, s2, h3, h4⟩ := run_bind h
+        obtain ⟨rfl, rfl⟩ := run_pure h3
+        obtain ⟨c1, s3, h5, h6⟩ := run_bind h4
+        obtain ⟨hm1, rfl⟩ := run_liftM' h5
+        obtain ⟨c2, s4, h7, h8⟩ := run_bind h6
+        obtain ⟨hm2, rfl⟩ := run_liftM' h7
+        obtain ⟨rfl, rfl⟩ := run_pure h8
+        exact fin _ _ c1 c2 hm1 hm2
+          (constrain_A _ _ hrm (operationConstraints_nodup op))
+          (constrain_B _ _ hrm)
+    all_goals (rename_i heq; cases heq)
   all_goals sorry
 
 end MakeBlock
