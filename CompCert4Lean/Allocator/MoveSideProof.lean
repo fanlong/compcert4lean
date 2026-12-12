@@ -4,6 +4,7 @@ import CompCert4Lean.Allocator.SlotBuild
 import CompCert4Lean.Allocator.EntryShapes
 import CompCert4Lean.Allocator.NoFP0
 import CompCert4Lean.Allocator.LTLReady
+import CompCert4Lean.Allocator.EntryLayoutProof
 
 /-!
 # The coloring side conditions of emitted moves (`ShapeKeys.MoveSideFacts`)
@@ -407,5 +408,27 @@ theorem moveRegFacts {cfg : Config.CompilerConfig} {context : AllocationContext}
     · exact .inr (.inr (SlotBuild.locEqual_eq he))
   · obtain ⟨m, hm⟩ := hr; exact .inr (.inl ⟨m, hm⟩)
   · obtain ⟨m, hm⟩ := hr; exact .inl ⟨m, hm⟩
+
+
+/-! ### I-f and I-g from the entry track (`EntryLayoutProof.entryLayoutFacts`, `FixedKinds.trace_noLocal`) -/
+
+theorem unfixedColourFacts {cfg : CompilerConfig} {context : AllocationContext}
+    {f : RTL.function} : UnfixedColourFacts cfg context f := by
+  intro t ht x hx hfx
+  obtain ⟨types, htypes, -⟩ := SpillLiveness.trace_initial ht
+  rcases (EntryLayoutProof.entryLayoutFacts cfg context f types htypes t ht).colour x hx hfx with
+    h | ⟨ofs, ty, h1, h2, -⟩
+  · exact .inl h
+  · exact .inr ⟨ofs, ty, h1, h2⟩
+
+theorem fixedKindsFacts {cfg : CompilerConfig} {context : AllocationContext}
+    {f : RTL.function} : FixedKindsFacts cfg context f := by
+  intro t ht x l hx ofs ty he
+  subst he
+  exact FixedKinds.trace_noLocal ht x ofs ty hx
+
+theorem liveAvoidFacts' {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function} :
+    LiveAvoidFacts cfg context f :=
+  liveAvoidFacts unfixedColourFacts fixedKindsFacts
 
 end CompCert4Lean.Allocator.MoveSideProof

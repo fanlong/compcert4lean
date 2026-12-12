@@ -354,4 +354,7 @@ import CompCert4Lean.Allocator.MoveSideProof
 #print axioms CompCert4Lean.Allocator.MoveSideProof.trace_ready
 #print axioms CompCert4Lean.Allocator.MoveSideProof.moveRegFacts
 #print axioms CompCert4Lean.Allocator.MoveSideProof.trace_good
+#print axioms CompCert4Lean.Allocator.MoveSideProof.unfixedColourFacts
+#print axioms CompCert4Lean.Allocator.MoveSideProof.fixedKindsFacts
+#print axioms CompCert4Lean.Allocator.MoveSideProof.liveAvoidFacts'
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
