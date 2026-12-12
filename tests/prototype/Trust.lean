@@ -219,6 +219,7 @@ import CompCert4Lean.Allocator.SpillPreserve
 #print axioms CompCert4Lean.Allocator.ColoringProper.findColoring_proper
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.equationsOf_spec
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.holdsAtBlocks_spec
+#print axioms CompCert4Lean.Allocator.AnnotationEdges.holdsAtBlocks_close
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.annotation_edge
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.trace_annotation_edge
 #print axioms CompCert4Lean.Allocator.XTLFixed.splitRanges_ext

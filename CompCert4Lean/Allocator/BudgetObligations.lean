@@ -129,7 +129,7 @@ theorem allocateTrace_target (cfg : CompilerConfig) (context : AllocationContext
               obtain ⟨p, hp⟩ := splitLiveRanges_of_buildXTL cfg f env initial hb
               obtain ⟨x, hx, hxt⟩ := rounds_trace cfg context _ _ _ 0 {} rfl _ h
               obtain ⟨function, liveness, coloring, target⟩ := x
-              refine ⟨⟨initial, l, p.1, p.2.1, function, liveness, coloring, target⟩, env, ?_, hxt,
+              refine ⟨⟨initial, l, p.1, p.2.1, function, liveness, coloring, target, f⟩, env, ?_, hxt,
                 rfl, hb⟩
               unfold allocateTrace
               simp [ht, hp, hb, hl, hx, Bind.bind, Except.bind, pure, Except.pure]
