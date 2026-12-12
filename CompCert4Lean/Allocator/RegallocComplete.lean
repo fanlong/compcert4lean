@@ -136,7 +136,8 @@ structure Obligations (cfg : CompilerConfig) (context : AllocationContext) (f : 
       analyzeLiveness function = .ok l →
       Degenerate.Degenerate context function (buildInterference cfg function l)
   /-- The premises `BudgetAssembly.budget_of_open` still needs for `BudgetObligation`. Owner:
-  alloc-shapes (aad2534) for `keys` and `callKeys`; alloc-emission (aa078b6) for `moveKeys`. -/
+  alloc-shapes (aad2534) for `keys` and `callKeys`; alloc-emission (aa078b6) for `moveRoots`; a9dfb18 for `moveChain`;
+  `keysFit` is shared with `keys`. -/
   budget : ∀ env, RTLtyping.type_function cfg f = .OK env →
     BudgetAssembly.OpenBudget cfg context f env
 

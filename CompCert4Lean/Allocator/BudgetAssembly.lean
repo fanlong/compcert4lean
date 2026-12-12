@@ -6,6 +6,7 @@ import CompCert4Lean.Allocator.IncomingProof
 import CompCert4Lean.Allocator.DstsNodupProof
 import CompCert4Lean.Allocator.TempsDeadProof
 import CompCert4Lean.Allocator.MoveBlockProof
+import CompCert4Lean.Allocator.MoveKeysProof
 
 /-!
 # `BudgetObligation` from the proved fields and the remaining premises
@@ -16,6 +17,7 @@ import CompCert4Lean.Allocator.MoveBlockProof
 * `MoveBlock.move_ok` for `BSmove` and the thirteen `ShapeProof` `_field` theorems, with
   `MoveStepFacts` from `MoveStep`, and
   `MoveSideFacts` from `MoveSideProof` (`TempsDead` for I-c, `DstsNodup` for I-d);
+* `MoveKeysProof.moveKeys_of` for the `Omove` key trace;
 * the open premises collected in `OpenBudget`.
 -/
 
@@ -33,8 +35,13 @@ structure OpenBudget (cfg : CompilerConfig) (context : AllocationContext) (f : R
   keys : ShapeKeys.ShapeKeys cfg context f env
   /-- The key part of call, tail-call and builtin blocks. -/
   callKeys : CallPremises.CallKeys cfg context f env
-  /-- The renaming key trace of RTL `Omove` blocks (`MoveBlock.move_ok`). -/
-  moveKeys : MoveBlock.MoveKeys cfg context f env
+  /-- The key types of every block (`KeyFinish.KeysFit`), shared by `ShapeKeys` and
+  `MoveKeysProof.moveKeys_of`. -/
+  keysFit : KeyFinish.KeysFit cfg context f env
+  /-- `Omove` blocks define only `dst`'s roots (`MoveKeysProof.MoveRoots`). -/
+  moveRoots : MoveKeysProof.MoveRoots cfg context f
+  /-- `Omove` blocks carry `src`'s key along their moves (`MoveKeysProof.MoveChain`). -/
+  moveChain : MoveKeysProof.MoveChain cfg context f
 
 theorem moveSideFacts {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
     : ShapeKeys.MoveSideFacts cfg context f :=
@@ -53,7 +60,8 @@ theorem budget_of_open {cfg : CompilerConfig} {context : AllocationContext} {f :
     { pairs := EmissionObligations.pairs cfg context f
       xtl_edge := XTLEdge.xtl_edge
       nop := ShapeProof.nop_field P
-      move := MoveBlock.move_ok P.moves P.side O.moveKeys
+      move := MoveBlock.move_ok P.moves P.side
+        (MoveKeysProof.moveKeys_of htype O.moveRoots O.moveChain O.keysFit)
       op := ShapeProof.op_field P
       opdead := ShapeProof.opdead_field P
       load := ShapeProof.load_field P
