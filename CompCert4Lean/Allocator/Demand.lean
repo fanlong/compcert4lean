@@ -25,10 +25,16 @@ structure ClassStat where
   unspillableWithSpillableMember : Nat := 0
   /-- size of the `capacity`-core of the unspillable/precolored subgraph -/
   core : Nat := 0
+  /-- the same core for the initial (uncoalesced) graph -/
+  initialCore : Nat := 0
   /-- `Colorability.selectBound` holds for the state handed to `assignColors` (all classes) -/
   selectBound : Bool := true
   /-- every spill/reload temporary in the graph has an unspillable range representative -/
   freshUnspillable : Bool := true
+  /-- every spill-branch choice of `colorWorklists` was spillable (all classes) -/
+  spillPicksSpillable : Bool := true
+  /-- where the first unspillable spill choice happened -/
+  spillPickAt : String := ""
   deriving Inhabited
 
 structure RoundStat where
@@ -180,6 +186,32 @@ def selectSlack (context : AllocationContext) (function : XFunction) (state : Co
     colors := colors.set! index location
   return stats
 
+/-- Replays `colorWorklists` (same branch order), reporting the first spill-branch choice that
+is unspillable, with the number of active nodes and the choice's degree and capacity. -/
+def spillPicks (context : AllocationContext) (function : XFunction) :
+    Nat → ColoringState → Option String
+  | 0, _ => some "fuel exhausted"
+  | fuel + 1, state =>
+    match state.simplify.min? with
+    | some index => spillPicks context function fuel (removeNode context function index state)
+    | none =>
+    match state.workMoves.min? with
+    | some move => spillPicks context function fuel (coalesceMove context function move state)
+    | none =>
+    match state.freeze.min? with
+    | some index => spillPicks context function fuel (freezeMoves context function index state)
+    | none =>
+    match state.spill.min? with
+    | some first =>
+        let index := state.spill.foldl (fun best candidate =>
+          if cheaperSpill function state candidate best then candidate else best) first
+        if (state.graph.costs[index]?.getD {}).unspillable then
+          some s!"node {index} active {state.active.size} spill {state.spill.size} degree {degree function state index} capacity {nodeCapacity context function state index}"
+        else
+          spillPicks context function fuel
+            (removeNode context function index (freezeMoves context function index state))
+    | none => none
+
 def roundStats (configuration : Config.CompilerConfig) (context : AllocationContext)
     (function : XFunction) (liveness : Liveness) (original round : Nat) :
     Except String (Array ClassStat) := do
@@ -191,13 +223,16 @@ def roundStats (configuration : Config.CompilerConfig) (context : AllocationCont
   stats := pointwise function liveness graph stats round
   stats := selectSlack context function state original stats round
   let selectOk := Colorability.selectBound context function state
+  let pick := spillPicks context function
+    (64 * (function.variables.size + initial.moves.size + 16) * (initial.moves.size + 1)) initial
   let fresh := (List.range' original (function.variables.size - original)).all fun index =>
     !state.graph.present.contains index ||
       (state.graph.costs[rangeRoot state.parents index]?.getD {}).unspillable
   for classId in [0, 1] do
     let size := core function state classId (capacities[classId]?.getD 0)
+    let initialSize := core function initial classId (capacities[classId]?.getD 0)
     stats := bump stats classId fun stat =>
-      { stat with core := size, selectBound := selectOk, freshUnspillable := fresh }
+      { stat with core := size, initialCore := initialSize, selectBound := selectOk, freshUnspillable := fresh, spillPicksSpillable := pick.isNone, spillPickAt := pick.getD "" }
   return stats
 
 /-- Replays `allocationRounds`, with the same progress test and measure. -/
@@ -250,8 +285,10 @@ def classJson (stat : ClassStat) : Lean.Json :=
     ("minSlackAt", .str stat.minSlackAt),
     ("maxMergedUnspillable", Lean.toJson stat.maxMergedUnspillable),
     ("unspillableWithSpillableMember", Lean.toJson stat.unspillableWithSpillableMember),
-    ("core", Lean.toJson stat.core), ("selectBound", Lean.toJson stat.selectBound),
-    ("freshUnspillable", Lean.toJson stat.freshUnspillable)]
+    ("core", Lean.toJson stat.core), ("initialCore", Lean.toJson stat.initialCore), ("selectBound", Lean.toJson stat.selectBound),
+    ("freshUnspillable", Lean.toJson stat.freshUnspillable),
+    ("spillPicksSpillable", Lean.toJson stat.spillPicksSpillable),
+    ("spillPickAt", Lean.toJson stat.spillPickAt)]
 
 def roundJson (stat : RoundStat) : Lean.Json :=
   .mkObj [("round", Lean.toJson stat.round), ("outcome", .str stat.outcome),

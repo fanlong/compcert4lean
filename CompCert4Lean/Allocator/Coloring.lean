@@ -193,13 +193,12 @@ def canCoalesce (context : AllocationContext) (function : XFunction)
   else
     let leftCost := state.graph.costs[left]?.getD {}
     let rightCost := state.graph.costs[right]?.getD {}
-    -- Never merge an unspillable range with a spillable one: unspillable ranges must stay
-    -- confined to spill/reload temporaries so their register demand stays pointwise bounded.
-    leftCost.unspillable == rightCost.unspillable &&
+    -- Never merge an unspillable range with another non-precolored node: each unspillable range
+    -- stays a single spill/reload/parmove temporary, so its register demand stays bounded.
+    !leftCost.unspillable && !rightCost.unspillable &&
       (briggs context function state left right ||
-        (!leftCost.unspillable &&
-          ((rightCost.accesses <= 3 && george context function state left right) ||
-           (leftCost.accesses <= 3 && george context function state right left))))
+        (rightCost.accesses <= 3 && george context function state left right) ||
+        (leftCost.accesses <= 3 && george context function state right left))
 
 def combineGraph (left right : Nat) (graph : Interference) : Interference := Id.run do
   let neighbors := graph.adjacency[right]?.getD {}
@@ -447,11 +446,10 @@ def canCoalesceCount (context : AllocationContext) (function : XFunction)
   else
     let leftCost := state.graph.costs[left]?.getD {}
     let rightCost := state.graph.costs[right]?.getD {}
-    leftCost.unspillable == rightCost.unspillable &&
+    !leftCost.unspillable && !rightCost.unspillable &&
       (briggsCount context function state left right ||
-        (!leftCost.unspillable &&
-          ((rightCost.accesses <= 3 && CompilerOptimization.GeorgeSingleLookup.georgeOnce context function state left right) ||
-           (leftCost.accesses <= 3 && CompilerOptimization.GeorgeSingleLookup.georgeOnce context function state right left))))
+        (rightCost.accesses <= 3 && CompilerOptimization.GeorgeSingleLookup.georgeOnce context function state left right) ||
+        (leftCost.accesses <= 3 && CompilerOptimization.GeorgeSingleLookup.georgeOnce context function state right left))
 
 theorem canCoalesceCount_eq (context : AllocationContext) (function : XFunction)
     (state : ColoringState) (left right : Nat) :
