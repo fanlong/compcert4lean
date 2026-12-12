@@ -1,6 +1,8 @@
 import CompCert4Lean.Backend.CminorSeltyping
 import CompCert4Lean.Backend.Selection
 import CompCert4Lean.Backend.Cminortyping
+import CompCert4Lean.Backend.RTLgentyping
+import CompCert4Lean.Backend.Selectionproof
 
 /-!
 # Selection produces well-typed CminorSel
@@ -188,6 +190,72 @@ mutual
 end
 
 end Sound
+
+/-! ## Builtin arguments -/
+
+section Barg
+
+variable (ok : ident → Bool) (ext : ident → signature → Bool) (env : ident → typ)
+
+/-- The checker for builtin arguments, following `wt_barg`. -/
+def ckb : builtin_arg expr → Option typ
+  | .BA a => ck ok ext env [] a
+  | .BA_int _ => some Tint
+  | .BA_long _ => some Tlong
+  | .BA_float _ => some Tfloat
+  | .BA_single _ => some Tsingle
+  | .BA_loadstack chunk _ => some (type_of_chunk chunk)
+  | .BA_addrstack _ => some Tptr
+  | .BA_loadglobal chunk id _ => guardT (ok id) (type_of_chunk chunk)
+  | .BA_addrglobal id _ => guardT (ok id) Tptr
+  | .BA_splitlong hi lo =>
+      match ckb hi, ckb lo with
+      | some _, some _ => some Tlong
+      | _, _ => none
+  | .BA_addptr a1 a2 =>
+      match ckb a1, ckb a2 with
+      | some _, some _ => some Tptr
+      | _, _ => none
+
+variable {ok ext env} {H : ident → signature → Prop}
+  (hok : ∀ id, ok id = true → ∀ sg, ¬ H id sg) (hext : ∀ id sg, ext id sg = true → SigAgrees H id sg)
+include hok hext
+
+theorem ckb_sound : ∀ {b : builtin_arg expr} {t : typ}, ckb ok ext env b = some t →
+    wt_barg env H b t ∧ (globals_of_builtin_arg b).all ok = true
+  | .BA a, t, h => ⟨.wt_BA _ _ (ck_sound hok hext a h), rfl⟩
+  | .BA_int _, t, h => by cases h; exact ⟨.wt_BA_int _, rfl⟩
+  | .BA_long _, t, h => by cases h; exact ⟨.wt_BA_long _, rfl⟩
+  | .BA_float _, t, h => by cases h; exact ⟨.wt_BA_float _, rfl⟩
+  | .BA_single _, t, h => by cases h; exact ⟨.wt_BA_single _, rfl⟩
+  | .BA_loadstack _ _, t, h => by cases h; exact ⟨.wt_BA_loadstack _ _, rfl⟩
+  | .BA_addrstack _, t, h => by cases h; exact ⟨.wt_BA_addrstack _, rfl⟩
+  | .BA_loadglobal _ id _, t, h => by
+      obtain ⟨hid, rfl⟩ := guardT_eq.mp h
+      exact ⟨.wt_BA_loadglobal _ _ _, by simp [globals_of_builtin_arg, hid]⟩
+  | .BA_addrglobal id _, t, h => by
+      obtain ⟨hid, rfl⟩ := guardT_eq.mp h
+      exact ⟨.wt_BA_addrglobal _ _, by simp [globals_of_builtin_arg, hid]⟩
+  | .BA_splitlong hi lo, t, h => by
+      simp only [ckb] at h
+      split at h
+      · rename_i t1 t2 h1 h2
+        cases h
+        obtain ⟨w1, g1⟩ := ckb_sound h1
+        obtain ⟨w2, g2⟩ := ckb_sound h2
+        exact ⟨.wt_BA_splitlong _ _ _ _ w1 w2, by simp_all [globals_of_builtin_arg]⟩
+      · cases h
+  | .BA_addptr a1 a2, t, h => by
+      simp only [ckb] at h
+      split at h
+      · rename_i t1 t2 h1 h2
+        cases h
+        obtain ⟨w1, g1⟩ := ckb_sound h1
+        obtain ⟨w2, g2⟩ := ckb_sound h2
+        exact ⟨.wt_BA_addptr _ _ _ _ w1 w2, by simp_all [globals_of_builtin_arg]⟩
+      · cases h
+
+end Barg
 
 /-! ## Smart constructors -/
 
@@ -662,6 +730,51 @@ theorem sel_select_ck (ty : typ) {c a b : expr} (hc : CK c = some Tint) (ha : CK
   · exact select_ck ty cond hp ha hb
   · simp [ck, condexpr_of_expr_ck hc, ha, hb]
 
+theorem builtin_arg_ckb {e : expr} {t : typ} (h : ck ok ext env [] e = some t) :
+    ckb ok ext env (CompCert4Lean.X86.SelectOp.builtin_arg e) = some t := by
+  unfold CompCert4Lean.X86.SelectOp.builtin_arg; (repeat' split) <;> (try unfold CompCert4Lean.X86.SelectOp.builtin_arg_addr) <;> (repeat' split) <;>
+    simp_all [ckb] <;> sel_auto
+  all_goals (obtain ⟨⟨h1, h2⟩, rfl⟩ := h; simp_all)
+
+open CompCert4Lean.Common.Builtins in
+theorem sel_known_builtin_ck (bf : builtin_function) {args : exprlist} {a : expr}
+    (ha : ckl ok ext env le args (proj_sig_args (builtin_function_sig bf)) = true)
+    (h : sel_known_builtin bf args = some a) :
+    CK a = some (proj_sig_res (builtin_function_sig bf)) := by
+  unfold sel_known_builtin at h
+  split at h
+  · rename_i b _
+    unfold CompCert4Lean.X86.SelectOp.platform_builtin at h
+    split at h <;> cases h <;>
+      simp_all [builtin_function_sig, CompCert4Lean.X86.Builtins1.platform_builtin_sig,
+        proj_sig_args, proj_sig_res, proj_xtype, ck, ckl, isMove, type_of_operation,
+        globals_operation]
+  · rename_i ty a1 a2 a3
+    cases h
+    have hs : builtin_function_sig (.BI_standard (.BI_select ty)) =
+        { sig_args := [.Xint, inj_type ty, inj_type ty], sig_res := inj_type ty,
+          sig_cc := cc_default } := rfl
+    have hp : proj_xtype (inj_type ty) = ty := by cases ty <;> rfl
+    rw [hs] at ha ⊢
+    simp only [proj_sig_args, proj_sig_res, List.map, hp, ckl, Bool.and_eq_true,
+      decide_eq_true_eq] at ha ⊢
+    exact sel_select_ck ty (by simpa [proj_xtype] using ha.1) ha.2.1 ha.2.2.1
+  · cases h
+    have hs : builtin_function_sig (.BI_standard .BI_fabs) =
+        { sig_args := [.Xfloat], sig_res := .Xfloat, sig_cc := cc_default } := rfl
+    rw [hs] at ha ⊢
+    simp_all [proj_sig_args, proj_sig_res, proj_xtype, ckl]
+  · cases h
+    have hs : builtin_function_sig (.BI_standard .BI_fabsf) =
+        { sig_args := [.Xsingle], sig_res := .Xsingle, sig_cc := cc_default } := rfl
+    rw [hs] at ha ⊢
+    simp_all [proj_sig_args, proj_sig_res, proj_xtype, ckl]
+  · cases h
+
+theorem lowlong_ck {e : expr} (h : CK e = some Tlong) :
+    CK (CompCert4Lean.Backend.SplitLong.lowlong e) = some Tint := by
+  sel_ctor CompCert4Lean.Backend.SplitLong.lowlong
+
 variable [hf : helper_functions]
   [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
     (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
@@ -711,6 +824,535 @@ theorem sel_expr_ck (hx : HelpersOk ext) {e : Cminor.expr} {t : typ}
       intro ha le; simp only [sel_expr]
       exact load_ck chunk (ih (fun id h => ha id (by simpa [cmAddrs] using h)) le)
 
+/-- The globals whose address `e` takes pass `ok`. -/
+def AOk (ok : ident → Bool) (e : Cminor.expr) : Prop := ∀ id, id ∈ cmAddrs e → ok id = true
+
+theorem sel_exprlist_ck (hx : HelpersOk ext) {al : List Cminor.expr} {tl : List typ}
+    (hwt : list_forall2 (Cminortyping.wt_expr env) al tl) (ha : ∀ a, a ∈ al → AOk ok a) :
+    ∀ le, ckl ok ext env le (sel_exprlist cfg al) tl = true := by
+  induction hwt with
+  | nil => intro le; simp [sel_exprlist, ckl]
+  | cons a t h1 _ ih =>
+      intro le
+      simp only [sel_exprlist, ckl, Bool.and_eq_true, decide_eq_true_eq]
+      exact ⟨sel_expr_ck cfg hx h1 (ha a (by simp)) le,
+        ih (fun b hb => ha b (by simp [hb])) le⟩
+
+theorem sel_builtin_args_ckb (hx : HelpersOk ext) {al : List Cminor.expr} {tl : List typ}
+    (hwt : list_forall2 (Cminortyping.wt_expr env) al tl) (ha : ∀ a, a ∈ al → AOk ok a) :
+    ∀ cs, list_forall2 (fun b t => ckb ok ext env b = some t) (sel_builtin_args cfg al cs) tl := by
+  induction hwt with
+  | nil => intro cs; simp only [sel_builtin_args]; exact .nil _
+  | cons a t h1 _ ih =>
+      intro cs
+      simp only [sel_builtin_args]
+      refine .cons _ _ ?_ (ih (fun b hb => ha b (by simp [hb])) _)
+      have he := sel_expr_ck cfg hx h1 (ha a (by simp)) []
+      simp only [sel_builtin_arg]
+      split
+      · exact builtin_arg_ckb he
+      · exact he
+
+theorem sel_select_expr_ck (hx : HelpersOk ext) (ty : typ) {c a b : Cminor.expr}
+    (hc : Cminortyping.wt_expr env c Tint) (hca : AOk ok c)
+    (ha : Cminortyping.wt_expr env a ty) (haa : AOk ok a)
+    (hb : Cminortyping.wt_expr env b ty) (hba : AOk ok b) :
+    CK (sel_select_expr cfg ty c a b) = some ty := by
+  unfold sel_select_expr
+  have := condition_of_expr_ck (sel_expr_ck cfg hx hc hca le)
+  revert this
+  generalize condition_of_expr (sel_expr cfg c) = p
+  obtain ⟨cond, args⟩ := p
+  intro hp
+  exact select_ck ty cond hp (sel_expr_ck cfg hx ha haa le) (sel_expr_ck cfg hx hb hba le)
+
 end SelExpr
+
+
+/-! ## Selection of statements -/
+
+section SelStmt
+
+open CompCert4Lean.Backend.Selection
+open CompCert4Lean.Backend.SplitLong (helper_functions)
+open CompCert4Lean.Common.Switch
+
+/-- Every jumptable of `t` fits RTL's `wt_Ijumptable` bound. -/
+def TreeBounded : comptree → Prop
+  | .CTaction _ => True
+  | .CTifeq _ _ t => TreeBounded t
+  | .CTiflt _ t1 t2 => TreeBounded t1 ∧ TreeBounded t2
+  | .CTjumptable _ _ tbl t =>
+      ZArith.BinInt.Z.le
+        (ZArith.BinInt.Z.mul (list_length_z tbl) (ZArith.BinInt.Z.of_nat 4))
+        CompCert4Lean.Lib.Integers.Int.max_unsigned ∧ TreeBounded t
+
+/-- The switch compiler's validated trees have bounded jumptables. Validation
+checks the table entries but not the table length. -/
+def SwitchOk (oracle : SelectionOracle) : Prop :=
+  ∀ m dfl cases, validate_switch m dfl cases (compile_switch oracle m dfl cases) = true →
+    TreeBounded (compile_switch oracle m dfl cases)
+
+variable {ok : ident → Bool} {ext : ident → signature → Bool} {env : ident → typ}
+  {H : ident → signature → Prop}
+  (hok : ∀ id, ok id = true → ∀ sg, ¬ H id sg) (hext : ∀ id sg, ext id sg = true → SigAgrees H id sg)
+include hok hext
+
+theorem sel_switch_wt {T : typ} {mk_eq mk_ltu mk_sub : expr → Z → expr} {mk_int : expr → expr}
+    (heq : ∀ le e n, ck ok ext env le e = some T → ck ok ext env le (mk_eq e n) = some Tint)
+    (hltu : ∀ le e n, ck ok ext env le e = some T → ck ok ext env le (mk_ltu e n) = some Tint)
+    (hsub : ∀ le e n, ck ok ext env le e = some T → ck ok ext env le (mk_sub e n) = some T)
+    (hint : ∀ le e, ck ok ext env le e = some T → ck ok ext env le (mk_int e) = some Tint) :
+    ∀ (t : comptree), TreeBounded t → ∀ {le : List typ} {arg : Nat}, le[arg]? = some T →
+      wt_exitexpr env H le (sel_switch mk_eq mk_ltu mk_sub mk_int arg t)
+  | .CTaction _, _, le, arg, _ => by simp only [sel_switch]; exact .wt_XEexit _ _
+  | .CTifeq key act t, hb, le, arg, ha => by
+      simp only [sel_switch]
+      have hv : ck ok ext env le (.Eletvar arg) = some T := by simpa [ck] using ha
+      exact .wt_XEcondition _ _ _ _
+        (ckc_sound hok hext _ (condexpr_of_expr_ck (heq _ _ key hv))) (.wt_XEexit _ _)
+        (sel_switch_wt heq hltu hsub hint t hb ha)
+  | .CTiflt key t1 t2, hb, le, arg, ha => by
+      simp only [sel_switch]
+      have hv : ck ok ext env le (.Eletvar arg) = some T := by simpa [ck] using ha
+      exact .wt_XEcondition _ _ _ _
+        (ckc_sound hok hext _ (condexpr_of_expr_ck (hltu _ _ key hv)))
+        (sel_switch_wt heq hltu hsub hint t1 hb.1 ha) (sel_switch_wt heq hltu hsub hint t2 hb.2 ha)
+  | .CTjumptable ofs sz tbl t, hb, le, arg, ha => by
+      simp only [sel_switch]
+      have hv : ck ok ext env le (.Eletvar arg) = some T := by simpa [ck] using ha
+      have h0 : ck ok ext env (T :: le) (.Eletvar 0) = some T := by simp [ck]
+      refine .wt_XElet _ _ _ T (ck_sound hok hext _ (hsub _ _ ofs hv)) ?_
+      exact .wt_XEcondition _ _ _ _
+        (ckc_sound hok hext _ (condexpr_of_expr_ck (hltu _ _ sz h0)))
+        (.wt_XEjumptable _ _ _ (ck_sound hok hext _ (hint _ _ h0)) hb.1)
+        (sel_switch_wt heq hltu hsub hint t hb.2 (by simpa using ha))
+
+theorem sel_switch_int_wt {t : comptree} (hb : TreeBounded t) {le : List typ} {arg : Nat}
+    (ha : le[arg]? = some Tint) : wt_exitexpr env H le (sel_switch_int arg t) :=
+  sel_switch_wt hok hext (fun _ _ _ h => comp_ck _ h (by sel_auto))
+    (fun _ _ _ h => compu_ck _ h (by sel_auto)) (fun _ _ _ h => sub_ck h (by sel_auto))
+    (fun _ _ h => h) t hb ha
+
+theorem sel_switch_long_wt {t : comptree} (hb : TreeBounded t) {le : List typ} {arg : Nat}
+    (ha : le[arg]? = some Tlong) : wt_exitexpr env H le (sel_switch_long arg t) :=
+  sel_switch_wt hok hext (fun _ _ _ h => cmpl_ck _ h (longconst_ck _))
+    (fun _ _ _ h => cmplu_ck _ h (longconst_ck _)) (fun _ _ _ h => subl_ck h (longconst_ck _))
+    (fun _ _ h => lowlong_ck h) t hb ha
+
+variable [hf : helper_functions]
+  [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
+    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
+  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
+    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
+  [i64 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
+    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
+  [i32 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
+    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
+  (cfg : CompCert4Lean.Config.CompilerConfig)
+
+omit hok hext in
+/-- What Selection needs of a Cminor statement beyond Cminor typing: no
+helper's address is taken, no tail call (Cshmgen emits none), and a call
+that Selection turns into a builtin uses the builtin's signature. -/
+def SelPrem (ok : ident → Bool) (dm : CompCert4Lean.Lib.Maps.PTree.t Selection.globdef) : Cminor.stmt → Prop
+  | .Sskip => True
+  | .Sassign _ a => AOk ok a
+  | .Sstore _ a b => AOk ok a ∧ AOk ok b
+  | .Scall _ sg fn args => AOk ok fn ∧ (∀ a, a ∈ args → AOk ok a) ∧
+      ∀ ef, classify_call dm fn = .Call_builtin ef → ef_sig ef = sg
+  | .Stailcall _ _ _ => False
+  | .Sbuiltin _ _ args => ∀ a, a ∈ args → AOk ok a
+  | .Sseq s1 s2 => SelPrem ok dm s1 ∧ SelPrem ok dm s2
+  | .Sifthenelse a s1 s2 => AOk ok a ∧ SelPrem ok dm s1 ∧ SelPrem ok dm s2
+  | .Sloop s => SelPrem ok dm s
+  | .Sblock s => SelPrem ok dm s
+  | .Sexit _ => True
+  | .Sswitch _ a _ _ => AOk ok a
+  | .Sreturn none => True
+  | .Sreturn (some a) => AOk ok a
+  | .Slabel _ s => SelPrem ok dm s
+  | .Sgoto _ => True
+
+omit hok hext in
+theorem classify_assign {dm : CompCert4Lean.Lib.Maps.PTree.t Selection.globdef} {tret : xtype} :
+    ∀ {s : Cminor.stmt} {id : ident} {a : Cminor.expr}, classify_stmt s = .SCassign id a →
+      Cminortyping.wt_stmt env tret s → SelPrem ok dm s →
+      Cminortyping.wt_expr env a (env id) ∧ AOk ok a
+  | .Sassign id' a', id, a, h, hwt, hp => by
+      have he : id' = id ∧ a' = a := by
+        unfold classify_stmt at h
+        split at h
+        · split at h
+          · cases h
+          · cases h; exact ⟨rfl, rfl⟩
+        · cases h; exact ⟨rfl, rfl⟩
+      obtain ⟨rfl, rfl⟩ := he
+      cases hwt with
+      | wt_Sassign _ _ hw => exact ⟨hw, hp⟩
+  | .Sseq s1 s2, id, a, h, hwt, hp => by
+      cases hwt with
+      | wt_Sseq _ _ w1 w2 =>
+      cases h1 : classify_stmt s1 <;> cases h2 : classify_stmt s2 <;>
+        simp only [classify_stmt, h1, h2, reduceCtorEq] at h
+      · exact classify_assign (h2.trans h) w2 hp.2
+      · exact classify_assign (h1.trans h) w1 hp.1
+  | .Sskip, _, _, h, _, _ => by simp [classify_stmt] at h
+  | .Sstore .., _, _, h, _, _ => by simp [classify_stmt] at h
+  | .Scall .., _, _, h, _, _ => by simp [classify_stmt] at h
+  | .Stailcall .., _, _, h, _, _ => by simp [classify_stmt] at h
+  | .Sifthenelse .., _, _, h, _, _ => by simp [classify_stmt] at h
+  | .Sloop _, _, _, h, _, _ => by simp [classify_stmt] at h
+  | .Sblock _, _, _, h, _, _ => by simp [classify_stmt] at h
+  | .Sexit _, _, _, h, _, _ => by simp [classify_stmt] at h
+  | .Sswitch .., _, _, h, _, _ => by simp [classify_stmt] at h
+  | .Sreturn _, _, _, h, _, _ => by simp [classify_stmt] at h
+  | .Slabel .., _, _, h, _, _ => by simp [classify_stmt] at h
+  | .Sgoto _, _, _, h, _, _ => by simp [classify_stmt] at h
+  | .Sbuiltin optid ef args, _, _, h, _, _ => by
+      cases optid <;> cases ef <;> simp [classify_stmt] at h
+
+omit hok hext in
+theorem aok_var (id : ident) : AOk ok (.Evar id) := fun _ h => by simp [cmAddrs] at h
+
+theorem if_conversion_base_wt (hx : HelpersOk ext) {oracle : SelectionOracle}
+    {ki : Cminortyping.known_idents} {cond a b : Cminor.expr} {id : ident} {k s' : stmt} {tret : xtype}
+    (h : if_conversion_base cfg oracle ki env cond id a b k = some s')
+    (hc : Cminortyping.wt_expr env cond Tint) (hca : AOk ok cond)
+    (ha : Cminortyping.wt_expr env a (env id)) (haa : AOk ok a)
+    (hb : Cminortyping.wt_expr env b (env id)) (hba : AOk ok b) :
+    wt_stmt cfg env H tret s' := by
+  unfold if_conversion_base at h
+  simp only [] at h
+  split at h
+  · cases h
+    exact .wt_Sassign _ _ (ck_sound hok hext _ (sel_select_expr_ck cfg hx _ hc hca ha haa hb hba))
+  · cases h
+
+theorem if_conversion_wt (hx : HelpersOk ext) {oracle : SelectionOracle}
+    {dm : CompCert4Lean.Lib.Maps.PTree.t Selection.globdef}
+    {ki : Cminortyping.known_idents} {cond : Cminor.expr} {ifso ifnot : Cminor.stmt} {k s' : stmt}
+    {tret : xtype}
+    (h : if_conversion cfg oracle ki env cond ifso ifnot k = some s')
+    (hc : Cminortyping.wt_expr env cond Tint) (hca : AOk ok cond)
+    (h1 : Cminortyping.wt_stmt env tret ifso) (p1 : SelPrem ok dm ifso)
+    (h2 : Cminortyping.wt_stmt env tret ifnot) (p2 : SelPrem ok dm ifnot) :
+    wt_stmt cfg env H tret s' := by
+  unfold if_conversion at h
+  split at h
+  · rename_i id a _ hn
+    obtain ⟨w, wa⟩ := classify_assign hn h2 p2
+    exact if_conversion_base_wt hok hext cfg hx h hc hca (.wt_Evar _ _) (aok_var _) w wa
+  · rename_i id a hs _
+    obtain ⟨w, wa⟩ := classify_assign hs h1 p1
+    exact if_conversion_base_wt hok hext cfg hx h hc hca w wa (.wt_Evar _ _) (aok_var _)
+  · rename_i id1 a1 id2 a2 hs hn
+    split at h
+    · rename_i he _
+      subst he
+      obtain ⟨w1, wa1⟩ := classify_assign hs h1 p1
+      obtain ⟨w2, wa2⟩ := classify_assign hn h2 p2
+      exact if_conversion_base_wt hok hext cfg hx h hc hca w1 wa1 w2 wa2
+    · cases h
+  · cases h
+
+theorem bargs_of_ckb {bs : List (builtin_arg expr)} {tl : List typ}
+    (L : list_forall2 (fun b t => ckb ok ext env b = some t) bs tl) :
+    NoHelper H (globals_of_builtin_args bs) ∧ list_forall2 (wt_barg env H) bs tl ∧
+      ∀ b, b ∈ bs → ∃ t, wt_barg env H b t := by
+  induction L with
+  | nil => exact ⟨by simp [NoHelper, globals_of_builtin_args], .nil _, by simp⟩
+  | @cons b bs' t _ hb _ ih =>
+      obtain ⟨w, g⟩ := ckb_sound hok hext hb
+      obtain ⟨g', L', E'⟩ := ih
+      refine ⟨?_, .cons _ _ w L', ?_⟩
+      · intro id hid sg hH
+        have : id ∈ globals_of_builtin_arg b ∨ id ∈ globals_of_builtin_args bs' := by
+          simpa [globals_of_builtin_args] using hid
+        rcases this with h | h
+        · exact hok id (List.all_eq_true.mp g id h) sg hH
+        · exact g' id h sg hH
+      · intro b' hb'
+        rcases List.mem_cons.mp hb' with rfl | h
+        · exact ⟨t, w⟩
+        · exact E' b' h
+
+theorem sel_builtin_default_wt (hx : HelpersOk ext) {optid : Option ident}
+    {ef : external_function} {args : List Cminor.expr} {tret : xtype}
+    (hwt : list_forall2 (Cminortyping.wt_expr env) args (proj_sig_args (ef_sig ef)))
+    (hres : Cminortyping.wt_opt_assign env optid (ef_sig ef).sig_res)
+    (ha : ∀ a, a ∈ args → AOk ok a) :
+    wt_stmt cfg env H tret (sel_builtin_default cfg optid ef args) := by
+  unfold sel_builtin_default
+  obtain ⟨g, L, E⟩ := bargs_of_ckb hok hext (sel_builtin_args_ckb cfg hx hwt ha _)
+  refine .wt_Sbuiltin _ _ _ ⟨g, ?_⟩ ?_
+  · split
+    · exact E
+    · exact E
+    · exact L
+  · cases optid with
+    | none => exact trivial
+    | some id => exact hres.symm
+
+open CompCert4Lean.Common.Builtins in
+theorem sel_builtin_wt (hx : HelpersOk ext) {optid : Option ident}
+    {ef : external_function} {args : List Cminor.expr} {tret : xtype}
+    (hwt : list_forall2 (Cminortyping.wt_expr env) args (proj_sig_args (ef_sig ef)))
+    (hres : Cminortyping.wt_opt_assign env optid (ef_sig ef).sig_res)
+    (ha : ∀ a, a ∈ args → AOk ok a) :
+    wt_stmt cfg env H tret (sel_builtin cfg optid ef args) := by
+  unfold sel_builtin
+  split
+  · rename_i name sg
+    split
+    · rename_i bf hbf
+      have hsig := lookup_builtin_function_sig name sg bf hbf
+      cases optid with
+      | none => exact .wt_Sseq _ _ .wt_Sskip .wt_Sskip
+      | some id =>
+          simp only
+          split
+          · rename_i a hk
+            have hl := sel_exprlist_ck cfg hx hwt ha []
+            simp only [ef_sig] at hl hres
+            rw [← hsig] at hl
+            have := sel_known_builtin_ck bf hl hk
+            rw [hsig] at this
+            refine .wt_Sassign _ _ (ck_sound hok hext _ ?_)
+            rw [this]; simp only [Cminortyping.wt_opt_assign] at hres
+            exact congrArg some hres
+          · exact sel_builtin_default_wt hok hext cfg hx hwt hres ha
+    · exact sel_builtin_default_wt hok hext cfg hx hwt hres ha
+  · exact sel_builtin_default_wt hok hext cfg hx hwt hres ha
+
+omit hok hext in
+theorem classify_call_imm {dm : CompCert4Lean.Lib.Maps.PTree.t Selection.globdef}
+    {fn : Cminor.expr} {id : ident} (h : classify_call dm fn = .Call_imm id) :
+    id ∈ cmAddrs fn := by
+  unfold classify_call at h
+  split at h
+  · cases h
+  · rename_i id' hid
+    have : id' = id := by
+      split at h
+      · split at h <;> cases h; rfl
+      · cases h; rfl
+    subst this
+    unfold expr_is_addrof_ident at hid
+    split at hid
+    · split at hid
+      · cases hid; simp [cmAddrs]
+      · cases hid
+    · cases hid
+
+theorem sel_stmt_wt (hx : HelpersOk ext) {oracle : SelectionOracle} (hsw : SwitchOk oracle)
+    {dm : CompCert4Lean.Lib.Maps.PTree.t Selection.globdef} {ki : Cminortyping.known_idents}
+    {tret : xtype} :
+    ∀ (s : Cminor.stmt) {k s' : stmt}, Cminortyping.wt_stmt env tret s → SelPrem ok dm s →
+      sel_stmt cfg oracle dm ki env s k = .OK s' → wt_stmt cfg env H tret s'
+  | .Sskip, k, s', _, _, h => by
+      simp only [sel_stmt] at h; cases h; exact .wt_Sskip
+  | .Sassign id e, k, s', hwt, hp, h => by
+      simp only [sel_stmt] at h; cases h
+      cases hwt with
+      | wt_Sassign _ _ hw => exact .wt_Sassign _ _ (ck_sound hok hext _ (sel_expr_ck cfg hx hw hp []))
+  | .Sstore chunk a b, k, s', hwt, hp, h => by
+      cases hwt with
+      | wt_Sstore _ _ _ wa wb =>
+      have ha := addressing_ck (ok := ok) (ext := ext) (env := env) (le := []) chunk
+        (sel_expr_ck cfg hx wa hp.1 [])
+      simp only [sel_stmt] at h
+      revert ha h
+      generalize CompCert4Lean.X86.SelectOp.addressing chunk (sel_expr cfg a) = p
+      obtain ⟨m, al⟩ := p
+      intro h ⟨h1, h2⟩
+      cases h
+      exact .wt_Sstore _ _ _ _ (noHelper_of_all hok h1) (ckl_sound hok hext _ h2)
+        (ck_sound hok hext _ (sel_expr_ck cfg hx wb hp.2 []))
+  | .Scall optid sg fn args, k, s', hwt, hp, h => by
+      cases hwt with
+      | wt_Scall _ _ _ _ wfn wargs wopt =>
+      simp only [sel_stmt] at h; cases h
+      obtain ⟨pfn, pargs, pbi⟩ := hp
+      have hl := ckl_sound hok hext _ (sel_exprlist_ck cfg hx wargs pargs [])
+      have hopt : wt_optid env optid sg := by
+        cases optid with
+        | none => exact trivial
+        | some id => exact wopt.symm
+      split
+      · exact .wt_Scall _ _ _ _ (ck_sound hok hext _ (sel_expr_ck cfg hx wfn pfn [])) hl hopt
+      · rename_i id hc
+        refine .wt_Scall _ _ _ _ ?_ hl hopt
+        intro sg' hH
+        exact absurd hH (hok id (pfn id (classify_call_imm hc)) sg')
+      · rename_i ef hc
+        have he := pbi ef hc
+        subst he
+        exact sel_builtin_wt hok hext cfg hx wargs wopt pargs
+  | .Stailcall _ _ _, _, _, _, hp, _ => hp.elim
+  | .Sbuiltin optid ef args, k, s', hwt, hp, h => by
+      cases hwt with
+      | wt_Sbuiltin _ _ _ wargs wres =>
+      simp only [sel_stmt] at h; cases h
+      exact sel_builtin_wt hok hext cfg hx wargs wres hp
+  | .Sseq s1 s2, k, s', hwt, hp, h => by
+      cases hwt with
+      | wt_Sseq _ _ w1 w2 =>
+      simp only [sel_stmt] at h
+      split at h
+      · cases h
+      · rename_i s2' h2
+        split at h
+        · cases h
+        · rename_i s1' h1
+          cases h
+          exact .wt_Sseq _ _ (sel_stmt_wt hx hsw s1 w1 hp.1 h1) (sel_stmt_wt hx hsw s2 w2 hp.2 h2)
+  | .Sifthenelse e s1 s2, k, s', hwt, hp, h => by
+      cases hwt with
+      | wt_Sifthenelse _ _ _ we w1 w2 =>
+      simp only [sel_stmt] at h
+      split at h
+      · rename_i s0 hc
+        cases h
+        exact if_conversion_wt hok hext cfg hx hc we hp.1 w1 hp.2.1 w2 hp.2.2
+      · split at h
+        · rename_i a b h1 h2
+          cases h
+          exact .wt_Sifthenelse _ _ _
+            (ckc_sound hok hext _ (condexpr_of_expr_ck (sel_expr_ck cfg hx we hp.1 [])))
+            (sel_stmt_wt hx hsw s1 w1 hp.2.1 h1) (sel_stmt_wt hx hsw s2 w2 hp.2.2 h2)
+        · cases h
+        · cases h
+  | .Sloop body, k, s', hwt, hp, h => by
+      cases hwt with
+      | wt_Sloop _ w =>
+      simp only [sel_stmt] at h
+      split at h
+      · rename_i b hb; cases h; exact .wt_Sloop _ (sel_stmt_wt hx hsw body w hp hb)
+      · cases h
+  | .Sblock body, k, s', hwt, hp, h => by
+      cases hwt with
+      | wt_Sblock _ w =>
+      simp only [sel_stmt] at h
+      split at h
+      · rename_i b hb; cases h; exact .wt_Sblock _ (sel_stmt_wt hx hsw body w hp hb)
+      · cases h
+  | .Sexit n, k, s', _, _, h => by
+      simp only [sel_stmt] at h; cases h; exact .wt_Sexit _
+  | .Sswitch isLong e cases dfl, k, s', hwt, hp, h => by
+      cases hwt with
+      | wt_Sswitch _ _ _ _ we =>
+      cases isLong
+      · simp only [sel_stmt] at h
+        split at h
+        · rename_i hv
+          cases h
+          exact .wt_Sswitch _ (.wt_XElet _ _ _ Tint
+            (ck_sound hok hext _ (sel_expr_ck cfg hx we hp []))
+            (sel_switch_int_wt hok hext (hsw _ _ _ hv) (by simp)))
+        · cases h
+      · simp only [sel_stmt] at h
+        split at h
+        · rename_i hv
+          cases h
+          exact .wt_Sswitch _ (.wt_XElet _ _ _ Tlong
+            (ck_sound hok hext _ (sel_expr_ck cfg hx we hp []))
+            (sel_switch_long_wt hok hext (hsw _ _ _ hv) (by simp)))
+        · cases h
+  | .Sreturn none, k, s', _, _, h => by
+      simp only [sel_stmt] at h; cases h; exact .wt_Sreturn_none
+  | .Sreturn (some e), k, s', hwt, hp, h => by
+      cases hwt with
+      | wt_Sreturn_some _ we =>
+      simp only [sel_stmt] at h; cases h
+      exact .wt_Sreturn_some _ (ck_sound hok hext _ (sel_expr_ck cfg hx we hp []))
+  | .Slabel lbl body, k, s', hwt, hp, h => by
+      cases hwt with
+      | wt_Slabel _ _ w =>
+      simp only [sel_stmt] at h
+      split at h
+      · rename_i b hb; cases h; exact .wt_Slabel _ _ (sel_stmt_wt hx hsw body w hp hb)
+      · cases h
+  | .Sgoto lbl, k, s', _, _, h => by
+      simp only [sel_stmt] at h; cases h; exact .wt_Sgoto _
+
+end SelStmt
+
+
+/-! ## Selection of functions and programs -/
+
+section SelProg
+
+open CompCert4Lean.Backend.Selection
+open CompCert4Lean.Backend.SplitLong (helper_functions)
+open CompCert4Lean.Common.Errors (res)
+
+variable {ok : ident → Bool} {ext : ident → signature → Bool} {H : ident → signature → Prop}
+  (hok : ∀ id, ok id = true → ∀ sg, ¬ H id sg) (hext : ∀ id sg, ext id sg = true → SigAgrees H id sg)
+include hok hext
+
+variable
+  [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
+    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
+  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
+    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
+  [i64 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
+    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
+  [i32 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
+    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
+  (cfg : CompCert4Lean.Config.CompilerConfig)
+
+theorem sel_function_wt {oracle : SelectionOracle} (hsw : SwitchOk oracle)
+    {dm : CompCert4Lean.Lib.Maps.PTree.t Selection.globdef} {hf : helper_functions}
+    (hx : HelpersOk (hf := hf) ext) {f : Cminor.function} {f' : CminorSel.function}
+    (hp : SelPrem ok dm f.fn_body) (h : sel_function cfg oracle dm hf f = .OK f') :
+    ∃ env, wt_function cfg env H f' := by
+  unfold sel_function at h
+  dsimp only at h
+  split at h
+  · cases h
+  · rename_i env htf
+    split at h
+    · cases h
+    · rename_i body hb
+      cases h
+      cases Cminortyping.type_function_sound f env htf with
+      | wt_function_intro _ hparams hbody =>
+        exact ⟨env, ⟨hparams, sel_stmt_wt (hf := hf) hok hext cfg hx hsw _ hbody hp hb⟩⟩
+
+theorem sel_program_wt {oracle : SelectionOracle} (hsw : SwitchOk oracle) {p : Cminor.program}
+    {p' : CminorSel.program}
+    (hx : ∀ hf, get_helpers (prog_defmap p) = .OK hf → HelpersOk (hf := hf) ext)
+    (hp : ∀ i f, (i, Gfun (Internal f)) ∈ p.prog_defs → SelPrem ok (prog_defmap p) f.fn_body)
+    (h : sel_program cfg oracle p = .OK p') :
+    ∀ i f', (i, Gfun (Internal f')) ∈ p'.prog_defs → ∃ env, wt_function cfg env H f' := by
+  unfold sel_program at h
+  dsimp only at h
+  split at h
+  · cases h
+  · rename_i hf hgh
+    unfold transform_partial_program transform_partial_program2 at h
+    cases hd : transf_globdefs (fun _ f => sel_fundef cfg oracle (prog_defmap p) hf f)
+        (fun _ v => (Common.Errors.OK v : res Unit)) p.prog_defs with
+    | Error _ => simp [hd] at h
+    | OK defs =>
+        simp [hd] at h
+        cases h
+        intro i f' hm
+        obtain ⟨fd, hin, hfd⟩ := RTLtyping.transf_globdefs_mem _ _ _ _ hd i _ hm
+        cases fd with
+        | External ef =>
+            simp only [sel_fundef, transf_partial_fundef] at hfd
+            cases hfd
+        | Internal f =>
+            simp only [sel_fundef, transf_partial_fundef] at hfd
+            cases hf' : sel_function cfg oracle (prog_defmap p) hf f with
+            | Error _ => simp [hf'] at hfd
+            | OK g =>
+                simp [hf'] at hfd
+                cases hfd
+                exact sel_function_wt hok hext cfg hsw (hx hf hgh) (hp i f hin) hf'
+
+end SelProg
 
 end CompCert4Lean.Backend.Selectiontyping
