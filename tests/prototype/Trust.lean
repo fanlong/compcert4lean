@@ -328,6 +328,7 @@ import CompCert4Lean.Allocator.MoveStep
 #print axioms CompCert4Lean.Allocator.EntryObligation.can_undef_of
 #print axioms CompCert4Lean.Allocator.EntryConflicts.trace_extra
 #print axioms CompCert4Lean.Allocator.EntryObligation.holdsAtBlocks_finish
+#print axioms CompCert4Lean.Allocator.EntryObligation.holdsAtBlocks_keys
 #print axioms CompCert4Lean.Allocator.EntryShapes.entry_obligation
 #print axioms CompCert4Lean.Allocator.SlotSeparation.trace_slotBlocks
 #print axioms CompCert4Lean.Allocator.EntryShapes.Ctx.case_parmove
