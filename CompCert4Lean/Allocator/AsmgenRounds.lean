@@ -57,7 +57,7 @@ theorem allocate_final_cx {cfg : Config.CompilerConfig} {ctx : AllocationContext
     refine ⟨X, Lv, col, needed, rr, hcol, hneed, hempty, hem, ?_, ?_, ?_⟩
     · rcases hX with rfl | ⟨sp, rd, n, hs, hspR⟩
       · exact hcx
-      · refine insertSpills_cx hft (fun v hv m e => ?_) (hfix original (.inl rfl)) hpred hcx hs
+      · refine (insertSpills_cx hft (fun v hv m e => ?_) (hfix original (.inl rfl)) hpred hcx hs).1
         have hv' : v < original.variables.size := by
           rcases Nat.lt_or_ge v original.variables.size with h' | h'
           · exact h'

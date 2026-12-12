@@ -100,14 +100,15 @@ theorem pipeline_complete_source (cfg : Config.CompilerConfig)
       (∀ f, CompCert4Lean.Allocator.AsmgenReady.InternalIn q f →
         ∀ env, Backend.RTLtyping.type_function cfg f = .OK env → asmFits context env f = true) →
       (∀ f, CompCert4Lean.Allocator.AsmgenReady.InternalIn q f → Obligations cfg context f) →
+      (∀ f, CompCert4Lean.Allocator.AsmgenReady.InternalIn q f → OpenReady cfg context f) →
       (∀ f tf, CompCert4Lean.Allocator.AsmgenReady.InternalIn q f → regalloc cfg context f = .OK tf →
         FunctionPremises cfg service tf) →
       ∃ asm, transf_c_program cfg (selectionFor cfg) inlineCfg (regalloc cfg context) service ctx
           p = .OK asm ∧ BridgeCompat.asmProgramCompatible asm = true := by
   obtain ⟨p0, p1, p2, p3, p4, src, e0, e1, e2, e3, e4, e5, hsel⟩ :=
     frontend_inputs cfg ctx hok hty hfi hst hhd hn hu hcm
-  exact ⟨src, fun q hq hvar hbases hwin hres hasm O hfun =>
+  exact ⟨src, fun q hq hvar hbases hwin hres hasm O hrp hfun =>
     pipeline_complete_csyntax cfg (selectionFor cfg) inlineCfg context service ctx p p0 p1 p2 p3
-      p4 src q e0 e1 e2 e3 e4 e5 hq hready hvar hsel hbases hwin hres hasm O hfun⟩
+      p4 src q e0 e1 e2 e3 e4 e5 hq hready hvar hsel hbases hwin hres hasm O hrp hfun⟩
 
 end CompCert4Lean.Prototype.FrontendInputs

@@ -32,6 +32,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     ConventionsFacts.lean, AsmgenReady.lean, AsmgenUnfold.lean, AsmgenPipeline.lean,
     AsmgenSupport.lean, AsmgenProgram.lean, AsmgenDebugvar.lean, BridgeCompat.lean,
     BridgeShapes.lean, AsmgenBuiltins.lean, BridgeLinear.lean, Errors.lean, ErrorsOnly.lean,
+    RangeVarTypes.lean, AsmgenVarTypes.lean, AsmgenFinal.lean,
     WellFormed.lean, XTLWF.lean, XTLBuildWF.lean, SpillingWF.lean, LTLWF.lean,
     ShapeMatching.lean, EmissionLocations.lean, NoFP0.lean, BuiltinFacts.lean, RangeTypes.lean,
     ParMoves.lean, ShapeObligations.lean, ShapeKeys.lean, ShapeProof.lean, ShapeWebs.lean,
