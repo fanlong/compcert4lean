@@ -62,6 +62,7 @@ import CompCert4Lean.Allocator.BuiltinShapesClight
 import CompCert4Lean.Allocator.BuiltinEmission
 import CompCert4Lean.Allocator.BuiltinShapesSimpl
 import CompCert4Lean.Allocator.BuiltinShapesSimplExpr
+import CompCert4Lean.Allocator.AsmgenComplete
 import CompCert4Lean.Cfrontend.CminorgenSupportedOps
 import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 import CompCert4Lean.Allocator.RegallocComplete
@@ -290,6 +291,9 @@ import CompCert4Lean.Allocator.EmitEdges
 #print axioms CompCert4Lean.Allocator.BuiltinShapesSimpl.simplLocals_ready
 #print axioms CompCert4Lean.Allocator.BuiltinShapesSimplExpr.csyntax_cminor_ready
 #print axioms CompCert4Lean.Allocator.BuiltinShapesSimplExpr.csyntaxReady_of_check
+#print axioms CompCert4Lean.Allocator.AsmgenComplete.bridge_of_ready
+#print axioms CompCert4Lean.Allocator.AsmgenComplete.asmgenObligation_of
+#print axioms CompCert4Lean.Allocator.AsmgenComplete.pipeline_complete_csyntax
 #print axioms CompCert4Lean.Cfrontend.CshmgenSupportedOps.transl_program_ok
 #print axioms CompCert4Lean.Cfrontend.CminorgenSupportedOps.transl_program_ok
 #print axioms CompCert4Lean.Allocator.Colorability.assignColors_no_unspillable_error
