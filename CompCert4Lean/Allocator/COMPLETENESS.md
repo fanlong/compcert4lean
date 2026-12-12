@@ -323,6 +323,15 @@ The one remaining premise, `PredWF` of `buildXTL`'s output, is checked by
 `predWFProblems`. `livenessProblems` still checks the post-fixpoint property in
 `allocatorTests` and in `--allocator-report`.
 
+**§5.2 progress** (`Allocator/InterferenceSound.lean`). `interference_sound`:
+for every instruction of every block, the built graph has an edge from each
+defined variable to everything live across it, and from each register the
+validator kills (its own `destroyed_by_*`, `destroyed_at_call`,
+`destroyed_by_builtin`) to everything live across it (`requiredEdges`).
+Entry-live values interfere with `destroyed_at_function_entry`. Combined with
+§5.3 this holds at the final round's liveness. The three allocator-weaker
+§1.4 cases are not graph edges, so they are not in `requiredEdges`.
+
 **Strictness hazards** (places where the checker demands more than semantic
 correctness):
 - Typed slot overlap in moves. `subst_loc` fails if an equation partially

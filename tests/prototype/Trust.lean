@@ -1,3 +1,4 @@
+import CompCert4Lean.Allocator.InterferenceSound
 import CompCert4Lean.Allocator.LivenessRounds
 import CompCert4Lean.Prototype.Main
 import CompCert4Lean.Allocator.AsmgenPipeline
@@ -125,6 +126,8 @@ import CompCert4Lean.Allocator.SpillLoop
 #print axioms CompCert4Lean.Allocator.LivenessSound.eliminateDeadCode_blocks
 #print axioms CompCert4Lean.Allocator.LivenessSound.roundsTrace_liveness
 #print axioms CompCert4Lean.Allocator.LivenessSound.trace_liveness
+#print axioms CompCert4Lean.Allocator.InterferenceSound.instr_sound
+#print axioms CompCert4Lean.Allocator.InterferenceSound.interference_sound
 #print axioms CompCert4Lean.Allocator.AsmgenReady.transl_op_ok
 #print axioms CompCert4Lean.Allocator.AsmgenReady.transf_function_ok
 #print axioms CompCert4Lean.Allocator.AsmgenReady.stacking_ok
