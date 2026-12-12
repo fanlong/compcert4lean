@@ -31,6 +31,7 @@ import CompCert4Lean.Allocator.BridgeLinear
 import CompCert4Lean.Allocator.BridgeLTL
 import CompCert4Lean.Allocator.BridgeAllocation
 import CompCert4Lean.Cfrontend.CminorgenSupportedOps
+import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 import CompCert4Lean.Allocator.ColorabilityProof
 import CompCert4Lean.Allocator.ColoringInvariants
 import CompCert4Lean.Allocator.ProvenanceProof

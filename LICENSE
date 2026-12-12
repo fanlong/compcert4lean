@@ -47,6 +47,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     DebugvarWF.lean and DebugvarTermination.lean (the fuel-free iteration of
     Debugvar's analysis and its termination proof);
   - Cfrontend/CminorgenSupportedOps.lean (Cminorgen adds no unsupported chunk);
+  - Cfrontend/CshmgenSupportedOps.lean (Cshmgen emits no unsupported chunk);
   - Driver/CompilerTyping.lean, which composes those proofs along the RTL
     pipeline.
   The short round loops replaying the allocator's spill rounds in Demand.lean

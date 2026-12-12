@@ -40,6 +40,7 @@ import CompCert4Lean.Allocator.ErrorsOnly
 import CompCert4Lean.Allocator.BridgeLTL
 import CompCert4Lean.Allocator.BridgeAllocation
 import CompCert4Lean.Cfrontend.CminorgenSupportedOps
+import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -179,6 +180,7 @@ import CompCert4Lean.Cfrontend.CminorgenSupportedOps
 #print axioms CompCert4Lean.Allocator.BridgeLinear.asmFunctionCompatible_of_linear
 #print axioms CompCert4Lean.Allocator.BridgeLTL.bridgeAccepts_of_builtinsOK
 #print axioms CompCert4Lean.Allocator.BridgeAllocation.ltlBuiltinsOK_of_emission
+#print axioms CompCert4Lean.Cfrontend.CshmgenSupportedOps.transl_program_ok
 #print axioms CompCert4Lean.Cfrontend.CminorgenSupportedOps.transl_program_ok
 #print axioms CompCert4Lean.Allocator.Colorability.assignColors_no_unspillable_error
 #print axioms CompCert4Lean.Allocator.Colorability.registerPool_length_of_reservedWellFormed
