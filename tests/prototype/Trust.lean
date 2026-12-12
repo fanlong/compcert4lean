@@ -27,6 +27,7 @@ import CompCert4Lean.Backend.AllocationComplete
 import CompCert4Lean.Backend.AllocationMonotone
 import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.ShapeMatching
+import CompCert4Lean.Allocator.EmissionLocations
 import CompCert4Lean.Allocator.ColorabilityProof
 import CompCert4Lean.Backend.RTLgenSupportedOps
 import CompCert4Lean.Backend.RTLSupportedOpsPreserve
@@ -134,6 +135,23 @@ import CompCert4Lean.Allocator.ErrorsOnly
 #print axioms CompCert4Lean.Allocator.LivenessSound.eliminate_sub
 #print axioms CompCert4Lean.Allocator.LivenessSound.eliminate_nil
 #print axioms CompCert4Lean.Allocator.LivenessSound.postFixpoint_eliminate
+#print axioms CompCert4Lean.Allocator.ShapeMatching.pair_instr_block_of_shaped
+#print axioms CompCert4Lean.Allocator.ShapeMatching.tshaped_of_pieces
+#print axioms CompCert4Lean.Allocator.ShapeMatching.emitInstruction_faithful
+#print axioms CompCert4Lean.Allocator.ShapeMatching.emitLTL_spec
+#print axioms CompCert4Lean.Allocator.ShapeMatching.pair_codes_total
+#print axioms CompCert4Lean.Allocator.ShapeMatching.pair_entrypoints_total
+#print axioms CompCert4Lean.Allocator.ShapeMatching.eliminateDeadCode_rel
+#print axioms CompCert4Lean.Allocator.ShapeMatching.spillInstruction_faithful
+#print axioms CompCert4Lean.Allocator.ShapeMatching.insertSpills_rel
+#print axioms CompCert4Lean.Allocator.ShapeMatching.allocationRounds_spec
+#print axioms CompCert4Lean.Allocator.ShapeMatching.allocate_pairs_of_build
+#print axioms CompCert4Lean.Allocator.ShapeMatching.buildXTL_shaped
+#print axioms CompCert4Lean.Allocator.ShapeMatching.allocate_pairs
+#print axioms CompCert4Lean.Allocator.EmissionLocations.parallelMoves_locs
+#print axioms CompCert4Lean.Allocator.EmissionLocations.emitInstruction_locs
+#print axioms CompCert4Lean.Allocator.EmissionLocations.emitLTL_forall
+#print axioms CompCert4Lean.Allocator.EmissionLocations.emitLTL_locs
 #print axioms CompCert4Lean.Allocator.LivenessSound.analyzeLiveness_post
 #print axioms CompCert4Lean.Allocator.LivenessSound.eliminateDeadCode_blocks
 #print axioms CompCert4Lean.Allocator.LivenessSound.roundsTrace_liveness
