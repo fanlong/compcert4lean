@@ -157,6 +157,7 @@ import CompCert4Lean.Allocator.CoreFactsProof
 import CompCert4Lean.Allocator.MoveRootsProof
 import CompCert4Lean.Allocator.KeyAssembly
 import CompCert4Lean.Allocator.CallKeysProof
+import CompCert4Lean.Allocator.CallShapesProof
 import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.KeyFinishProof
 import CompCert4Lean.Allocator.EntryObligation
@@ -562,6 +563,7 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.KeyFinish.step_field
 #print axioms CompCert4Lean.Allocator.KeyFinish.shapeKeys_of
 #print axioms CompCert4Lean.Allocator.KeyFinish.callKeys_of
+#print axioms CompCert4Lean.Allocator.CallShapesProof.callShapes
 #print axioms CompCert4Lean.Allocator.RangeOrigins.splitLiveRanges_owned
 #print axioms CompCert4Lean.Allocator.RangeOrigins.rangeOrigins_ok
 #print axioms CompCert4Lean.Allocator.RangeOrigins.trace_annotation_ok

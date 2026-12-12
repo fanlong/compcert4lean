@@ -15,6 +15,7 @@ import CompCert4Lean.Allocator.CoreFactsProof
 import CompCert4Lean.Allocator.MoveRootsProof
 import CompCert4Lean.Allocator.MoveChainProof
 import CompCert4Lean.Allocator.KilledDeadProof
+import CompCert4Lean.Allocator.CallShapesProof
 
 /-!
 # `BudgetObligation` from the proved fields and the remaining premises
@@ -48,8 +49,6 @@ structure OpenBudget (cfg : CompilerConfig) (context : AllocationContext) (f : R
   /-- Keys fit their variable types (`KeyFinish.KeysFit`), shared by `shapeKeys`, `callKeys` and
   `MoveKeysProof.moveKeys_of`. Owner: ac1c75 (alloc-keytypes). -/
   keysFit : KeyFinish.KeysFit cfg context f env
-  /-- Call-like block shapes (`KeyFinish.CallShapes`). Owner: alloc-shapes (aad2534). -/
-  callShapes : KeyFinish.CallShapes cfg context f
   /-- Debug-annotation operands keep their keys (`KeyFinish.DebugKeys`). Owner: alloc-shapes
   (aad2534). -/
   debugKeys : KeyFinish.DebugKeys cfg context f env
@@ -77,7 +76,7 @@ theorem callKeys {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.f
     (KeyFinishProof.defChains cfg context f) (KeyFinishLive.clobberDead cfg context f)
     (KeyFinishLive.terminal cfg context f)
     (ShapeWebsProof.defWebs cfg context f) (OperandChainsProof.writtenOperands' cfg context f)
-    (StartChainsProof.startChains cfg context f) O.callShapes O.debugKeys O.keysFit
+    (StartChainsProof.startChains cfg context f) (CallShapesProof.callShapes cfg context f) O.debugKeys O.keysFit
 
 theorem moveSideFacts {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
     : ShapeKeys.MoveSideFacts cfg context f :=
