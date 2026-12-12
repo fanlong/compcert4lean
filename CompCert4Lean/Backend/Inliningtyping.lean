@@ -312,7 +312,7 @@ theorem sregs_type {env envf : regenv} (ctx : context) (l : List reg)
 
 /-! ## Register arithmetic -/
 
-private theorem posToNat_add (a b : positive) :
+theorem posToNat_add (a b : positive) :
     posToNat (PArith.BinPos.Pos.add a b) = posToNat a + posToNat b := by
   have ha := posToNat_positive a
   simpa [PArith.BinPos.Pos.add] using posToNat_posOfNat (by omega : 0 < posToNat a + posToNat b)
@@ -685,5 +685,329 @@ theorem straight_good (hc : CtxOK cfg rsig H env P bound ctx f envf) {pc : node}
       · cases h0
 
 end Straight
+
+/-! ## The expansion monad -/
+
+theorem bind_inv {A B : Type} {x : mon A} {f : A → mon B} {s s'' : Inlining.state} {y : B}
+    {i : sincr s s''} (h : Inlining.bind x f s = R y s'' i) :
+    ∃ vx s' i1 i2, x s = R vx s' i1 ∧ f vx s' = R y s'' i2 := by
+  unfold Inlining.bind at h
+  cases hx : x s with
+  | R vx s' i1 =>
+      rw [hx] at h
+      simp only at h
+      cases hf : f vx s' with
+      | R vy s3 i3 =>
+          rw [hf] at h
+          simp only at h
+          cases h
+          exact ⟨vx, s', i1, i3, rfl, hf⟩
+
+def Dom (s : Inlining.state) (m : node) : Prop := PTree.get m s.st_code ≠ none
+
+def DomMono (s s' : Inlining.state) : Prop := ∀ m, Dom s m → Dom s' m
+
+theorem dommono_trans {s1 s2 s3 : Inlining.state} (h1 : DomMono s1 s2) (h2 : DomMono s2 s3) :
+    DomMono s1 s3 := fun m h => h2 m (h1 m h)
+
+theorem sincr_reg {s s' : Inlining.state} (i : sincr s s') : Ple s.st_nextreg s'.st_nextreg := by
+  cases i with
+  | intro h _ _ => exact h
+
+section Monad
+
+variable {cfg : Cfg} {rsig : signature} {H : ident → signature → Prop}
+
+theorem plt_ple {a b c : positive} (h1 : Plt a b) (h2 : Ple b c) : Plt a c :=
+  Plt_Ple_trans a b c h1 h2
+
+theorem inv_mono_P {s : Inlining.state} {env : regenv} {P Q : node → Prop}
+    (h : Inv cfg rsig H s env P) (hPQ : ∀ m, P m → Dom s m ∨ Q m) : Inv cfg rsig H s env Q := by
+  refine ⟨h.good, h.regs, fun n i hi m hm => ?_⟩
+  rcases h.succ n i hi m hm with h1 | h1
+  · exact Or.inl h1
+  · exact hPQ m h1
+
+theorem inv_set {nn : positive} {s : Inlining.state} {env : regenv} {P : node → Prop} {n : node}
+    {i : instruction} (h : Inv cfg rsig H s env P) (hg : Good cfg rsig H env i)
+    (hr : ∀ r, r ∈ instr_regs i → Plt r s.st_nextreg)
+    (hs : ∀ m, m ∈ successors_instr i → Dom s m ∨ P m) :
+    Inv cfg rsig H (Inlining.state.mk s.st_nextreg nn (PTree.set n i s.st_code) s.st_stksize) env P ∧
+      DomMono s (Inlining.state.mk s.st_nextreg nn (PTree.set n i s.st_code) s.st_stksize) ∧
+      Dom (Inlining.state.mk s.st_nextreg nn (PTree.set n i s.st_code) s.st_stksize) n := by
+  have hdom : DomMono s (Inlining.state.mk s.st_nextreg nn (PTree.set n i s.st_code) s.st_stksize) := by
+    intro m hm
+    show PTree.get m (PTree.set n i s.st_code) ≠ none
+    rw [PTree.gsspec_proof m n i s.st_code]
+    cases peq m n <;> simp_all [Dom]
+  have hget : ∀ m j, PTree.get m (PTree.set n i s.st_code) = some j →
+      (m = n ∧ j = i) ∨ PTree.get m s.st_code = some j := by
+    intro m j hj
+    rw [PTree.gsspec_proof m n i s.st_code] at hj
+    cases hp : peq m n with
+    | left he => rw [hp] at hj; cases hj; exact Or.inl ⟨he, rfl⟩
+    | right _ => rw [hp] at hj; exact Or.inr hj
+  refine ⟨⟨?_, ?_, ?_⟩, hdom, ?_⟩
+  · intro m j hj
+    rcases hget m j hj with ⟨-, rfl⟩ | hj
+    · exact hg
+    · exact h.good m j hj
+  · intro m j hj
+    rcases hget m j hj with ⟨-, rfl⟩ | hj
+    · exact hr
+    · exact h.regs m j hj
+  · intro m j hj m' hm'
+    rcases hget m j hj with ⟨-, rfl⟩ | hj
+    · rcases hs m' hm' with h1 | h1
+      · exact Or.inl (hdom m' h1)
+      · exact Or.inr h1
+    · rcases h.succ m j hj m' hm' with h1 | h1
+      · exact Or.inl (hdom m' h1)
+      · exact Or.inr h1
+  · show PTree.get n (PTree.set n i s.st_code) ≠ none
+    rw [PTree.gsspec_proof n n i s.st_code]
+    cases hp : peq n n with
+    | left _ => simp
+    | right hne => exact absurd rfl hne
+
+theorem set_instr_inv {s s' : Inlining.state} {env : regenv} {P : node → Prop} {n : node}
+    {i : instruction} {inc : sincr s s'} (hset : set_instr n i s = R () s' inc)
+    (h : Inv cfg rsig H s env P) (hg : Good cfg rsig H env i)
+    (hr : ∀ r, r ∈ instr_regs i → Plt r s.st_nextreg)
+    (hs : ∀ m, m ∈ successors_instr i → Dom s m ∨ P m) :
+    Inv cfg rsig H s' env P ∧ DomMono s s' ∧ Dom s' n ∧ s'.st_nextreg = s.st_nextreg := by
+  simp only [set_instr] at hset
+  cases hset
+  have := inv_set (nn := s.st_nextnode) (n := n) h hg hr hs
+  exact ⟨this.1, this.2.1, this.2.2, rfl⟩
+
+private theorem move_good {env : regenv} {src dst : reg} {succ : node}
+    (h : env dst = env src) : Good cfg rsig H env (Iop Omove [src] dst succ) := by
+  refine ⟨⟨fun _ _ _ _ _ _ heq => (by cases heq), fun _ _ _ _ heq => (by cases heq),
+    fun _ hid => (by simp [addr_globals, globals_operation] at hid)⟩, ?_⟩
+  intro g _ hs
+  exact wt_Iopmove src dst succ h (hs succ (by simp [successors_instr]))
+
+theorem add_moves_inv {env : regenv} {P : node → Prop} :
+    ∀ (srcs dsts : List reg) (succ : node) (s s' : Inlining.state) (pc1 : node)
+      (inc : sincr s s'),
+      add_moves srcs dsts succ s = R pc1 s' inc →
+      Inv cfg rsig H s env P → srcs.map env = dsts.map env →
+      (∀ r, r ∈ srcs ++ dsts → Plt r s.st_nextreg) → Dom s succ →
+      Inv cfg rsig H s' env P ∧ DomMono s s' ∧ Dom s' pc1 ∧ s'.st_nextreg = s.st_nextreg
+  | src :: srcs, dst :: dsts, succ, s, s', pc1, inc, h, hinv, hmap, hregs, hsucc => by
+      simp only [add_moves] at h
+      obtain ⟨next, s1, i1, i2, h1, h2⟩ := bind_inv h
+      simp only [add_instr] at h1
+      cases h1
+      have hmap := List.cons.inj (show env src :: srcs.map env = env dst :: dsts.map env from hmap)
+      have hset := inv_set (nn := PArith.BinPos.Pos.succ s.st_nextnode) (n := s.st_nextnode) hinv (move_good (succ := succ) hmap.1.symm)
+        (fun r hr => hregs r (by
+          simp only [instr_regs, instr_uses, instr_defs, List.mem_append, List.mem_singleton] at hr
+          rcases hr with rfl | rfl <;> simp))
+        (fun m hm => by
+          simp only [successors_instr, List.mem_singleton] at hm
+          subst hm; exact Or.inl hsucc)
+      obtain ⟨hi', hd', hn', hr'⟩ := add_moves_inv srcs dsts _ _ s' pc1 i2 h2 hset.1 hmap.2
+        (fun r hr => hregs r (by
+          simp only [List.mem_append, List.mem_cons] at hr ⊢; rcases hr with hr | hr <;> simp [hr])) hset.2.2
+      exact ⟨hi', dommono_trans hset.2.1 hd', hn', hr'⟩
+  | [], _, succ, s, s', pc1, inc, h, hinv, _, _, hsucc => by
+      simp only [add_moves, Inlining.ret] at h
+      cases h
+      exact ⟨hinv, fun _ h => h, hsucc, rfl⟩
+  | _ :: _, [], succ, s, s', pc1, inc, h, hinv, _, _, hsucc => by
+      simp only [add_moves, Inlining.ret] at h
+      cases h
+      exact ⟨hinv, fun _ h => h, hsucc, rfl⟩
+
+end Monad
+
+/-! ## Typing a fresh register block -/
+
+open Classical in
+/-- `env`, with the block of `nreg` registers from `dreg` typed by `envg`. -/
+noncomputable def extend (env : regenv) (dreg nreg : positive) (envg : regenv) : regenv :=
+  fun x => if h : ∃ r, Ple r nreg ∧ shiftpos r dreg = x then envg (Classical.choose h) else env x
+
+theorem extend_in (env : regenv) (dreg nreg : positive) (envg : regenv) (r : reg)
+    (hr : Ple r nreg) : extend env dreg nreg envg (shiftpos r dreg) = envg r := by
+  have h : ∃ r', Ple r' nreg ∧ shiftpos r' dreg = shiftpos r dreg := ⟨r, hr, rfl⟩
+  unfold extend
+  rw [dif_pos h]
+  congr 1
+  exact Inliningspec.shiftpos_inj _ _ _ (Classical.choose_spec h).2
+
+theorem extend_below (env : regenv) (dreg nreg : positive) (envg : regenv) (x : reg)
+    (hx : Plt x dreg) : extend env dreg nreg envg x = env x := by
+  unfold extend
+  rw [dif_neg]
+  rintro ⟨r, _, rfl⟩
+  exact Inliningspec.shiftpos_not_below r dreg hx
+
+section Ctx
+
+variable {cfg : Cfg} {rsig : signature} {H : ident → signature → Prop}
+
+theorem ctxok_transport {env env' : regenv} {P : node → Prop} {b b' : positive}
+    {ctx : context} {f : function} {envf : regenv} (h : CtxOK cfg rsig H env P b ctx f envf)
+    (hag : ∀ r, Plt r b → env' r = env r) (hb : Ple b b') :
+    CtxOK cfg rsig H env' P b' ctx f envf := by
+  refine ⟨h.wt, h.agree, h.mreg, ?_, ple_trans' h.below hb, h.prom, ?_⟩
+  · intro r hr
+    rw [hag _ (sreg_lt hr h.below)]
+    exact h.regmap r hr
+  · have hret := h.ret
+    revert hret
+    split
+    · exact id
+    · rename_i rpc rreg _
+      rintro ⟨h1, h2, h3⟩
+      exact ⟨by rw [hag _ h3]; exact h1, h2, plt_ple h3 hb⟩
+
+end Ctx
+
+/-! ## Inlining a call -/
+
+section Inline
+
+variable (cfg : Cfg) (rsig : signature) (H : ident → signature → Prop)
+
+def HF (fe : funenv) : Prop :=
+  ∀ id g, PTree.get id fe = some g → ∃ envg, wt_function cfg g envg ∧ FunAgrees H g
+
+/-- `run` expands `f` in context `ctx`, preserving the invariant and
+writing every node of `f`. -/
+def RunOK (fe : funenv) (run : context → function → mon Unit) : Prop :=
+  ∀ ctx f envf s x s' (inc : sincr s s') env P, run ctx f s = R x s' inc →
+    HF cfg H fe → Inv cfg rsig H s env P → CtxOK cfg rsig H env P s.st_nextreg ctx f envf →
+    ∃ env', Inv cfg rsig H s' env' P ∧ (∀ r, Plt r s.st_nextreg → env' r = env r) ∧
+      DomMono s s' ∧ (∀ pc, PTree.get pc f.fn_code ≠ none → Dom s' (spc ctx pc)) ∧
+      Ple s.st_nextreg s'.st_nextreg
+
+end Inline
+
+section InlineProofs
+
+variable {cfg : Cfg} {rsig : signature} {H : ident → signature → Prop}
+
+theorem hf_remove {fe : funenv} (id : ident) (h : HF cfg H fe) : HF cfg H (PTree.remove id fe) := by
+  intro id' g hg
+  by_cases he : id' = id
+  · subst he; rw [@PTree.grs_proof function id' fe] at hg; cases hg
+  · rw [@PTree.gro_proof function id' id fe he] at hg; exact h id' g hg
+
+theorem inv_regs_mono {s t : Inlining.state} {env : regenv} {P : node → Prop}
+    (h : Inv cfg rsig H s env P) (hc : t.st_code = s.st_code)
+    (hr : Ple s.st_nextreg t.st_nextreg) : Inv cfg rsig H t env P := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro n i hi; rw [hc] at hi; exact h.good n i hi
+  · intro n i hi r hr'; rw [hc] at hi; exact plt_ple (h.regs n i hi r hr') hr
+  · intro n i hi m hm
+    rw [hc] at hi
+    rcases h.succ n i hi m hm with h1 | h1
+    · exact Or.inl (by show PTree.get m t.st_code ≠ none; rw [hc]; exact h1)
+    · exact Or.inr h1
+
+theorem inline_common {fe : funenv}
+    {rec : ∀ fe', size_fenv fe' < size_fenv fe → context → function → mon Unit}
+    {fe' : funenv} {L : size_fenv fe' < size_fenv fe}
+    (hrec : RunOK cfg rsig H fe' (rec fe' L)) (hF : HF cfg H fe')
+    {ctx : context} {f g : function} {envf envg : regenv} {env : regenv} {P : node → Prop}
+    {s s' : Inlining.state} {pc1 : node} {inc : sincr s s'} {args : List reg}
+    (hc : CtxOK cfg rsig H env P s.st_nextreg ctx f envf) (hinv : Inv cfg rsig H s env P)
+    (hgwt : wt_function cfg g envg) (hgag : FunAgrees H g)
+    (hargs : args.map envf = proj_sig_args g.fn_sig) (hargsle : ∀ r, r ∈ args → Ple r ctx.mreg)
+    (mk : positive → positive → context) (hmk_dreg : ∀ a b, (mk a b).dreg = b)
+    (hmk_mreg : ∀ a b, (mk a b).mreg = max_reg_function g)
+    (hmk_ret : ∀ a b (env1 : regenv) (nb : positive),
+      (∀ r, Plt r s.st_nextreg → env1 r = env r) → Ple s.st_nextreg nb →
+      match (mk a b).retinfo with
+      | none => g.fn_sig.sig_res = rsig.sig_res
+      | some (rpc, rreg) => env1 rreg = proj_sig_res g.fn_sig ∧ P rpc ∧ Plt rreg nb)
+    (h : Inlining.bind (reserve_nodes (max_pc_function g)) (fun dpc =>
+      Inlining.bind (reserve_regs (max_reg_function g)) (fun dreg =>
+        Inlining.bind (rec fe' L (mk dpc dreg) g) (fun _ =>
+          add_moves (sregs ctx args) (sregs (mk dpc dreg) g.fn_params)
+            (spc (mk dpc dreg) g.fn_entrypoint)))) s = R pc1 s' inc) :
+    ∃ env', Inv cfg rsig H s' env' P ∧ (∀ r, Plt r s.st_nextreg → env' r = env r) ∧
+      DomMono s s' ∧ Dom s' pc1 ∧ Ple s.st_nextreg s'.st_nextreg := by
+  obtain ⟨dpc, s1, i1, _, h1, h⟩ := bind_inv h
+  simp only [reserve_nodes] at h1
+  cases h1
+  obtain ⟨dreg, s2, i2, _, h2, h⟩ := bind_inv h
+  simp only [reserve_regs] at h2
+  cases h2
+  obtain ⟨u, s3, i3, i4, h3, h4⟩ := bind_inv h
+  -- names
+  let nreg := max_reg_function g
+  have hret0 := hmk_ret s.st_nextnode s.st_nextreg
+  have hdreg0 := hmk_dreg s.st_nextnode s.st_nextreg
+  have hmreg0 := hmk_mreg s.st_nextnode s.st_nextreg
+  generalize mk s.st_nextnode s.st_nextreg = ctx' at h3 h4 hret0 hdreg0 hmreg0
+  let nb := PArith.BinPos.Pos.add s.st_nextreg nreg
+  let env1 := extend env s.st_nextreg nreg envg
+  have hag1 : ∀ r, Plt r s.st_nextreg → env1 r = env r := fun r hr => extend_below _ _ _ _ _ hr
+  have hnb : Ple s.st_nextreg nb := by
+    unfold Ple PArith.BinPos.Pos.le
+    have := posToNat_add s.st_nextreg nreg
+    show posToNat s.st_nextreg ≤ posToNat (PArith.BinPos.Pos.add s.st_nextreg nreg)
+    omega
+  let P' : node → Prop := fun m => P m ∨ ∃ pc, PTree.get pc g.fn_code ≠ none ∧ m = spc ctx' pc
+  have hinv2 : Inv cfg rsig H (Inlining.state.mk nb (PArith.BinPos.Pos.add s.st_nextnode
+      (max_pc_function g)) s.st_code s.st_stksize) env1 P' :=
+    inv_mono_P (inv_regs_mono (inv_extend hinv hag1) rfl hnb) (fun m hm => Or.inr (Or.inl hm))
+  have hctx' : CtxOK cfg rsig H env1 P' nb ctx' g envg := by
+    refine ⟨hgwt, hgag, hmreg0, ?_, ?_, ?_, ?_⟩
+    · intro r hr
+      show env1 (shiftpos r ctx'.dreg) = envg r
+      rw [hdreg0]
+      exact extend_in _ _ _ _ r (by rw [hmreg0] at hr; exact hr)
+    · rw [hdreg0, hmreg0]; exact Nat.le_refl _
+    · intro pc hpc; exact Or.inr ⟨pc, hpc, rfl⟩
+    · have := hret0 env1 nb hag1 hnb
+      revert this
+      cases ctx'.retinfo with
+      | none => exact id
+      | some ri =>
+          obtain ⟨rpc, rreg⟩ := ri
+          rintro ⟨a, b, c⟩; exact ⟨a, Or.inl b, c⟩
+  obtain ⟨env2, hinv3, hag2, hdom3, hfill, hple3⟩ := hrec ctx' g envg _ u s3 i3 env1 P' h3 hF hinv2 hctx'
+  have hag21 : ∀ r, Plt r s.st_nextreg → env2 r = env r :=
+    fun r hr => by rw [hag2 r (plt_ple hr hnb), hag1 r hr]
+  have hsrc : ∀ r, r ∈ sregs ctx args → Plt r s.st_nextreg := by
+    intro r hr
+    obtain ⟨r0, h0, rfl⟩ := List.mem_map.mp hr
+    exact sreg_lt (hargsle r0 h0) hc.below
+  have hdst : ∀ r, r ∈ sregs ctx' g.fn_params → Plt r nb := by
+    intro r hr
+    obtain ⟨r0, h0, rfl⟩ := List.mem_map.mp hr
+    exact sreg_lt (by rw [hmreg0]; exact max_reg_function_params g r0 h0) hctx'.below
+  have hmap : (sregs ctx args).map env2 = (sregs ctx' g.fn_params).map env2 := by
+    have e1 : (sregs ctx args).map env2 = (sregs ctx args).map env :=
+      List.map_congr_left (fun r hr => hag21 r (hsrc r hr))
+    have e2 : (sregs ctx' g.fn_params).map env2 = (sregs ctx' g.fn_params).map env1 :=
+      List.map_congr_left (fun r hr => hag2 r (hdst r hr))
+    have e3 := sregs_type (env := env) ctx args (fun r hr => hc.regmap r (hargsle r hr))
+    have e4 := sregs_type (env := env1) ctx' g.fn_params (fun r hr => hctx'.regmap r
+        (by rw [hmreg0]; exact max_reg_function_params g r hr))
+    exact e1.trans (e3.trans (hargs.trans (hgwt.wt_params.symm.trans (e4.symm.trans e2.symm))))
+  have hentry : Dom s3 (spc ctx' g.fn_entrypoint) := by
+    obtain ⟨j, hj⟩ := hgwt.wt_entrypoint
+    exact hfill _ (by rw [hj]; simp)
+  obtain ⟨hinv4, hdom4, hpc1, hreg4⟩ := add_moves_inv _ _ _ s3 s' pc1 i4 h4 hinv3 hmap
+    (fun r hr => by
+      rcases List.mem_append.mp hr with hr | hr
+      · exact plt_ple (hsrc r hr) (ple_trans' hnb hple3)
+      · exact plt_ple (hdst r hr) hple3) hentry
+  refine ⟨env2, inv_mono_P hinv4 (fun m hm => ?_), hag21, ?_, hpc1, ?_⟩
+  · rcases hm with hm | ⟨pc, hpc, rfl⟩
+    · exact Or.inr hm
+    · exact Or.inl (hdom4 _ (hfill pc hpc))
+  · intro m hm
+    exact hdom4 m (hdom3 m (by unfold Dom at hm ⊢; exact hm))
+  · rw [hreg4]; exact ple_trans' hnb hple3
+
+end InlineProofs
 
 end CompCert4Lean.Backend.Inliningtyping
