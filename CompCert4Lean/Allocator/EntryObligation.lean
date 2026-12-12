@@ -414,6 +414,89 @@ theorem entry_start_eqs {cfg : Config.CompilerConfig} {context : AllocationConte
       subst hidx
       exact (AnnotationEdges.equationsOf_spec _ _ _ _ _ _ he q).1 hq
 
+/-! ## Holds keys are origin keys -/
+
+/-- `k` is a key of some range root. -/
+def Label (origin : Array (List Nat)) (k : Nat) : Prop := ∃ w : Nat, k ∈ origin[w]?.getD []
+
+theorem holdsOf_label {origin : Array (List Nat)} {H : Holds} {x k : Nat}
+    (hH : HoldsIn H fun _ k => Label origin k) (hk : k ∈ holdsOf origin H x) : Label origin k := by
+  rcases holdsOf_mem hk with ⟨l, hl, hkl⟩ | h
+  · exact ⟨x, by rw [hl]; exact hkl⟩
+  · exact hH x k h
+
+theorem list_fold_in {origin : Array (List Nat)} {K : Nat → Nat → Prop} :
+    ∀ (L : List Nat) (H : Holds), HoldsIn H K →
+      HoldsIn (L.foldl (fun holds d => setHolds origin d [] holds) H) K
+  | [], _, hH => hH
+  | d :: L, H, hH => by
+      simp only [List.foldl_cons]
+      exact list_fold_in L _ (setHolds_in hH (by simp))
+
+theorem holdsStep_label {origin : Array (List Nat)} {H : Holds} (ins : XInstruction)
+    (hH : HoldsIn H fun _ k => Label origin k) :
+    HoldsIn (holdsStep origin H ins) fun _ k => Label origin k := by
+  cases ins with
+  | move s d | reload s d => exact setHolds_in hH fun k hk => holdsOf_label hH hk
+  | spill t v =>
+      simp only [holdsStep]
+      have h1 := setHolds_in (origin := origin) (x := v) (keys := []) hH (by simp)
+      refine setHolds_in h1 fun k hk => ?_
+      rcases List.mem_append.1 hk with hk | hk
+      · exact holdsOf_label h1 hk
+      · exact holdsOf_label h1 (List.mem_filter.1 hk).1
+  | parmove sources destinations _ _ =>
+      simp only [holdsStep]
+      refine parmove_fold_in _ _ hH fun p hp k hk => ?_
+      obtain ⟨-, h2⟩ := List.of_mem_zip hp
+      obtain ⟨src, -, he⟩ := List.mem_map.1 h2
+      exact holdsOf_label hH (he ▸ hk)
+  | op _ _ d | load _ _ _ d => exact setHolds_in hH (by simp)
+  | call _ _ _ results => exact list_fold_in _ _ hH
+  | builtin _ _ result => exact list_fold_in _ _ hH
+  | store | tailcall | cond | jumptable | ret | branch => exact hH
+
+theorem blockHolds_label {t : Trace} {origin : Array (List Nat)} (b : XBlock) {H : Holds}
+    (hH : HoldsIn H fun _ k => Label origin k) :
+    HoldsIn (blockHolds (holdsStep origin) (holdsClose t origin) b H) fun _ k => Label origin k := by
+  unfold blockHolds
+  refine holdsIn_close ?_
+  induction b.instructions generalizing H with
+  | nil => exact hH
+  | cons ins rest ih => exact ih (holdsStep_label ins hH)
+
+/-- Every key the annotation's holds record, at a block's start or end, is a range root's key. -/
+theorem holdsAtBlocks_keys (t : Trace) (origin : Array (List Nat)) (i z k : Nat)
+    (h : k ∈ ((holdsAtBlocks t origin).1[i]?.getD {}).getD z [] ∨
+      k ∈ ((holdsAtBlocks t origin).2[i]?.getD {}).getD z []) :
+    ∃ w : Nat, k ∈ origin[w]?.getD [] := by
+  let L : Nat → Nat → Prop := fun _ k => Label origin k
+  have hinv : (∀ i : Nat, HoldsIn ((holdsAtBlocks t origin).1[i]?.getD {}) L) ∧
+      ∀ i : Nat, HoldsIn ((holdsAtBlocks t origin).2[i]?.getD {}) L := by
+    unfold holdsAtBlocks
+    refine holdsTraversal_inv _ _ _ (fun st fi => (∀ i : Nat, HoldsIn (st[i]?.getD {}) L) ∧
+      ∀ i : Nat, HoldsIn (fi[i]?.getD {}) L) ?_ _ _ _ _ ?_
+    · intro st fi index block _ ⟨hst, hfi⟩
+      have hout := blockHolds_label (t := t) block (hst index)
+      obtain ⟨_, hget⟩ := pushSingles_get t.function.blocks
+        (blockHolds (holdsStep origin) (holdsClose t origin) block (st[index]?.getD {}))
+        block.successors st
+      refine ⟨fun j => ?_, fun j => ?_⟩
+      · rw [hget j]; split
+        · exact hout
+        · exact hst j
+      · simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
+        split
+        · split
+          · exact hout
+          · exact holdsIn_empty L
+        · exact hfi j
+    · exact ⟨fun j => by simp only [Array.getElem?_replicate]; split <;> exact holdsIn_empty L,
+        fun j => by simp only [Array.getElem?_replicate]; split <;> exact holdsIn_empty L⟩
+  rcases h with h | h
+  · exact hinv.1 i z k h
+  · exact hinv.2 i z k h
+
 open EntryPremises LivenessSound in
 /-- The holds at the start of the entry block's successor are within what the entry block's
 instructions produce from empty. -/

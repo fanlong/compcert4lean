@@ -204,12 +204,12 @@ theorem allocate_errors_only (configuration : Config.CompilerConfig) (context : 
     (hreserved : reservedWellFormed context = true)
     (hwt : RTLtyping.wt_function configuration source env)
     (hasm : ∀ types, RTLtyping.type_function configuration source = .OK types →
-      asmFits context types source = true) :
+      builtinFits context types source = true) :
     Outcome allocateMessages (fun _ => True) (allocate configuration context source) := by
   obtain ⟨types, htypes⟩ := RTLtyping.type_function_complete configuration source env hwt
   have hwt' := RTLtyping.type_function_correct configuration source types htypes
   have hfits := hasm types htypes
-  simp only [asmFits, Option.isNone_iff_eq_none] at hfits
+  simp only [builtinFits, Option.isNone_iff_eq_none] at hfits
   unfold allocate
   simp only [hwin, hreserved, htypes, Bool.false_eq_true, ↓reduceIte]
   refine Outcome.bind (P := fun t => t = types) (Outcome.pure rfl) fun t ht => ?_

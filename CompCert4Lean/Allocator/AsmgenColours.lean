@@ -70,7 +70,7 @@ def XC (cfg : CompCert4Lean.Config.CompilerConfig) (X : XFunction) : XInstructio
   | .tailcall sg t _ => (∀ v, t = .inl v → NoFP0.Good X v ∧ vclass X v = 0) ∧
       ∀ f, CompCert4Lean.Backend.Lineartyping.wt_instr cfg f (.Ltailcall sg (.inr .xH)) = true
   | .builtin _ as r => (∀ v ∈ params_of_builtin_args as, NoFP0.Good X v ∧ NotSlot X v) ∧
-      ∀ v ∈ params_of_builtin_res r, NotInc X v
+      ∀ v ∈ params_of_builtin_res r, NoFP0.Good X v ∧ NotInc X v
   | .cond c as _ _ => (∀ v ∈ as, NoFP0.Good X v) ∧
       as.map (vclass X) = (type_of_condition c).map registerClass
   | .jumptable a _ => NoFP0.Good X a ∧ vclass X a = 0

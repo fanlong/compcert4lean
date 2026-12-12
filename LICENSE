@@ -50,8 +50,16 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     MoveSideProof.lean, SpillPreserve.lean, CallPremises.lean,
     CallSitesProof.lean, AsmgenEmission.lean, AsmgenColours.lean,
     AsmgenXC.lean, AsmgenBuild.lean, AsmgenBuildXTL.lean, ColourSlots.lean,
-    AsmgenSpill.lean, the allocator README, COMPLETENESS.md and
-    COMPLETENESS-PLAN.md;
+    AsmgenSpill.lean, ColorCoverProof.lean, Degenerate.lean,
+    SpillPickProof.lean, RoundObligations.lean, SpillReuse.lean,
+    SpillReuseTrace.lean, RangeVarTypes.lean, AsmgenVarTypes.lean,
+    AsmgenFinal.lean, TailTargetsProof.lean, IncomingProof.lean,
+    XTLEdgeProof.lean, DstsNodupProof.lean, TempsDeadProof.lean,
+    BudgetAssembly.lean, FixedTypes.lean, AsmgenRounds.lean,
+    AsmgenNoAny32.lean, AsmgenFinalCF.lean, KeyTraceProof.lean,
+    SupportedOpsPipeline.lean, FunctionChecks.lean, ShapeWebsProof.lean,
+    MoveBlockProof.lean, OperandChains.lean, the allocator README,
+    COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
     step; the solver it iterates keeps the INRIA terms), AllocationBounds.lean
     (the finite equation universe and potential that make the allocation
@@ -65,7 +73,9 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     RTLSupportedOps.lean (the operations and chunks Asmgen supports),
     RTLSupportedOpsPasses.lean (their preservation by Constprop, CSE and
     Deadcode), CminortypingComplete.lean (completeness of Cminor type
-    inference),
+    inference), RTLgenSucceeds.lean (RTLgen succeeds on well-formed
+    CminorSel), SelectionReady.lean (Selection's output is well formed for
+    RTLgen),
     SelectionSupportedOps.lean, RTLgenSupportedOps.lean,
     RTLSupportedOpsPreserve.lean and InliningSupportedOps.lean (Selection and
     RTLgen establish them, and the remaining RTL passes keep them), and
@@ -87,7 +97,8 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     stack-size premises) and
     Cfrontend/FrontendHelpers.lean (Selection's runtime-helper premises
     from Csyntax), Cfrontend/FrontendComplete.lean (frontend premises
-    discharged from the source checks);
+    discharged from the source checks), Cfrontend/CminorgenReady.lean
+    (Cminorgen output is well formed for RTLgen);
   - Driver/CompilerTyping.lean, which composes those proofs along the RTL
     pipeline.
   The short round loops replaying the allocator's spill rounds in Demand.lean

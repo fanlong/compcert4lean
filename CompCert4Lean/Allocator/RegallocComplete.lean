@@ -1,10 +1,14 @@
-import CompCert4Lean.Allocator.SpillLoop
+import CompCert4Lean.Allocator.RoundObligations
+import CompCert4Lean.Allocator.EmitReady
+import CompCert4Lean.Allocator.SpillPickProof
 import CompCert4Lean.Allocator.ErrorsOnly
 import CompCert4Lean.Prototype.Services
 import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.BudgetObligations
+import CompCert4Lean.Allocator.BudgetAssembly
 import CompCert4Lean.Allocator.EntryShapes
 import CompCert4Lean.Allocator.EntryLayoutProof
+import CompCert4Lean.Allocator.EntryLiveRoots
 import CompCert4Lean.Allocator.SlotBuild
 import CompCert4Lean.Allocator.AsmgenProgram
 import CompCert4Lean.Allocator.AsmgenSupport
@@ -17,28 +21,31 @@ set_option autoImplicit false
 # Completeness of the register allocator (plan §5.10)
 
 `regalloc_complete`: on a well-typed RTL function, under the System V profile, an admissible
-reservation context and inline assembly that fits the register file, the allocator returns an
+reservation context and builtins that fit the register file (`builtinFits`), the allocator returns an
 LTL function and `Allocation.check_function` accepts it.
 
 The proof composes the results proved so far: XTL construction, liveness, dead-code
 elimination and spill insertion are total on well-typed input (`buildXTL_spec`,
 `analyzeLiveness_ok`, `eliminateDeadCode_wf`, `insertSpills_spec`), `neededSpills` cannot fail
 (`Provenance.round_spills`) and every retry of the spill loop makes progress
-(`SpillLoop.allocationRounds_retry`). The facts not proved yet are hypotheses, bundled into
-named `Prop` structures whose field docstrings name the track expected to discharge them:
+(`SpillLoop.allocationRounds_retry`). Colouring succeeds in every round given the
+`Degenerate` premise (`colorability_of_degenerate`, from `SpillPickProof`), and emission cannot
+fail (`EmitReady.emissionObligation`). The facts not proved yet are the fields of
+`Obligations`, whose docstrings name their owners:
 
-* `ColorabilityObligation`: `findColoring` raises none of `colorMessages`;
-* `EmissionObligation`: `emitLTL` raises none of `ltlMessages` in the final round;
-* `BudgetObligations.BudgetObligation`: the per-shape emission obligations from which
-  `BudgetObligations.budget_of_obligations` builds the checker's `AllocationBudget`;
-* the entry premise E4 (`EntryPremises.EntryLiveRootsFacts`), from which (with E1
-  `EntryBlockProof.entryBlockFacts`, E7 `EntryLayoutProof.entryLayoutFacts` and
-  `SlotSeparation.trace_slotBlocks`) `EntryShapes.entry_obligation` proves the entry condition (`BudgetObligations.EntryCondition`).
+* `degenerate`: every round's uncoalesced interference graph is `Degenerate`;
+* `budget` (`BudgetAssembly.OpenBudget`): what remains of the per-shape emission obligations
+  (`BudgetObligations.BudgetObligation`, assembled by `BudgetAssembly.budget_of_open`), from which
+  `BudgetObligations.budget_of_obligations` builds the checker's `AllocationBudget`.
+
+The entry condition (`BudgetObligations.EntryCondition`) is proved: `EntryShapes.entry_obligation`
+derives it from E1 `EntryBlockProof.entryBlockFacts`, E4 `EntryLiveRoots.entryLiveRootsFacts`,
+E7 `EntryLayoutProof.entryLayoutFacts` and `SlotSeparation.trace_slotBlocks`.
 
 These match `allocate_errors_only` (`ErrorsOnly.lean`): the colouring and LTL-emitter messages
 are the only failures left. `regalloc_complete_driver` instantiates the theorem at the
-configurations and default reservation context the driver uses, and `allocate_requires_asmFits`
-shows `asmFits` is the check `allocate` runs.
+configurations and default reservation context the driver uses, and `allocate_requires_builtinFits`
+shows `builtinFits` is the check `allocate` runs.
 
 `pipeline_complete` is the program-level statement (§3.2 and §5.11): for a well-typed RTL
 program whose runtime calls agree with their declarations, every function reaching register
@@ -55,65 +62,83 @@ open Backend Common.AST Common.Errors
 open CompCert4Lean.Backend.RTLtyping (regenv wt_function wt_program)
 open CompCert4Lean.Config (CompilerConfig)
 
-/-! ## The functions the spill loop works on -/
+/-! ## Colorability from the `Degenerate` premise -/
 
-/-- `original` is the XTL function `allocate` hands to the spill loop: `buildXTL` of the source
-under `env`, after dead-code elimination (`dead` instructions removed). -/
-def IsOriginal (cfg : CompilerConfig) (f : RTL.function) (env : regenv) (original : XFunction)
-    (dead : Nat) : Prop :=
-  ∃ initial liveness, buildXTL cfg f env = .ok initial ∧ analyzeLiveness initial = .ok liveness ∧
-    eliminateDeadCode initial liveness = (original, dead)
+theorem insIndices_sub_instrVars (ins : XInstruction) :
+    ∀ x ∈ ColoringInvariants.insIndices ins, x ∈ instrVars ins := by
+  intro x hx
+  cases ins <;> simp_all [ColoringInvariants.insIndices, instrVars] <;> grind
 
-/-- Round `round` of the spill loop, with spill set `spilled`, works on `function`. -/
-def RoundReaches (original : XFunction) (round : Nat) (spilled : IndexSet) (function : XFunction)
-    (reused : Nat) : Prop :=
-  RoundInv original round spilled ∧
-    (if round == 0 then pure (original, 0) else insertSpills original spilled round) =
-      (.ok (function, reused) : Except String (XFunction × Nat))
+/-- A well-formed function with the machine variables, and its liveness, have every index
+`findColoring` reads in range. -/
+theorem indexBounds_of {function : XFunction} {l : Liveness} (hwf : XWellFormed function)
+    (hm : XTLFixed.MachineV function.variables) (hl : analyzeLiveness function = .ok l) :
+    ColoringInvariants.IndexBounds function l where
+  machine m := (hm m).1
+  operands _ b hb ins hins x hx := by
+    have hmem : b ∈ function.blocks.toList := by
+      rw [Array.mem_toList_iff]; exact Array.mem_of_getElem? hb
+    exact ((hwf.2 b hmem).2 ins hins).1 x (insIndices_sub_instrVars ins x hx)
+  after i x hx := TraceConflicts.universe_lt hwf
+    ((TraceConflicts.analyzeLiveness_bound hl).2 i x (Std.TreeSet.mem_iff_contains.mpr hx))
+  entry x hx := TraceConflicts.universe_lt hwf
+    ((TraceConflicts.analyzeLiveness_bound hl).1.2 _ x hx)
+
+/-- Every round's function is well formed and keeps the machine variables. -/
+theorem round_bounds {cfg : CompilerConfig} {f : RTL.function} {env : regenv}
+    {original : XFunction} {dead round : Nat} {spilled : IndexSet} {function : XFunction}
+    {reused : Nat} {l : Liveness} (htype : RTLtyping.type_function cfg f = .OK env)
+    (horig : IsOriginal cfg f env original dead)
+    (hreach : RoundReaches original round spilled function reused)
+    (hl : analyzeLiveness function = .ok l) : ColoringInvariants.IndexBounds function l := by
+  obtain ⟨initial, liveness, hb, -, hd⟩ := horig
+  have hwt := RTLtyping.type_function_correct cfg f env htype
+  have hinitial := Outcome.of_ok (buildXTL_spec cfg f env hwt) hb
+  obtain ⟨hwf0, hno0, -⟩ := eliminateDeadCode_wf initial liveness hinitial.1 hinitial.2.1
+  have hfixed0 : XTLFixed.FixedV (eliminateDeadCode initial liveness).1.variables := by
+    rw [XTLFixed.eliminateDeadCode_vars]; exact XTLFixed.buildXTL_binv hb
+  rw [hd] at hwf0 hno0 hfixed0
+  have h1 := hreach.2
+  by_cases hr : (round == 0) = true
+  · simp only [hr, ite_true, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+    obtain ⟨rfl, -⟩ := h1
+    exact indexBounds_of hwf0 hfixed0.2 hl
+  · simp only [hr, Bool.false_eq_true, ite_false] at h1
+    have hs := Outcome.of_ok (Allocator.insertSpills_spec original spilled round hwf0 hno0) h1
+    exact indexBounds_of hs.1 (hfixed0.ext (XTLFixed.insertSpills_ext h1)).2 hl
+
+/-- **Colorability** from the per-round `Degenerate` premise (`SpillPickProof`). -/
+theorem colorability_of_degenerate {cfg : CompilerConfig} {context : AllocationContext}
+    {f : RTL.function} {env : regenv} {original : XFunction} {dead : Nat}
+    (hres : reservedAdmissible context) (htype : RTLtyping.type_function cfg f = .OK env)
+    (horig : IsOriginal cfg f env original dead)
+    (hdg : ∀ round spilled function reused l, RoundReaches original round spilled function reused →
+      analyzeLiveness function = .ok l →
+      Degenerate.Degenerate context function (buildInterference cfg function l)) :
+    ColorabilityObligation cfg context original := by
+  refine ⟨fun round spilled function reused l hreach hl m _ herr => ?_⟩
+  obtain ⟨c, hc⟩ := SpillPickProof.findColoring_ok_of_degenerate cfg context function l hres
+    (round_bounds htype horig hreach hl) (hdg round spilled function reused l hreach hl)
+  rw [hc] at herr; cases herr
 
 /-! ## Obligations not yet proved -/
 
-/-- Colorability (plan §2.1): coloring raises none of its failures in any round. -/
-structure ColorabilityObligation (cfg : CompilerConfig) (context : AllocationContext)
-    (original : XFunction) : Prop where
-  /-- `findColoring` raises none of `colorMessages` (its only failures,
-  `findColoring_outcome`). "Unspillable temporary has no available machine register" is
-  excluded by `Colorability.assignColors_no_unspillable_error` once the worklist phase is shown
-  to establish `Colorability.selectBound` (§2.1, using `reservedAdmissible` and `asmFits` for
-  pool sizes and inline-asm demand). "Missing color for an interference node" and "empty
-  machine register class" need node indices in range and
-  `registerPool_length_of_reservedWellFormed` (§2.2). -/
-  color : ∀ round spilled function reused l,
-    RoundReaches original round spilled function reused → analyzeLiveness function = .ok l →
-    ∀ m ∈ colorMessages, findColoring cfg context function l ≠ .error m
-
-/-- LTL emission (plan §5.7, §5.9): the emitter's semantic checks pass in the final round. -/
-structure EmissionObligation (cfg : CompilerConfig) (context : AllocationContext)
-    (original : XFunction) : Prop where
-  /-- When no spill is requested, `emitLTL` raises none of `ltlMessages` (its only failures on
-  well-formed XTL, `emitLTL_outcome`): no unresolved stack-to-stack move (`neededSpills` is
-  empty), operands needing a register have one, and parallel-move temporaries have the right
-  class and do not alias operands (from `Provenance.round_registers` and the coloring's
-  interference constraints, §5.7). -/
-  emit : ∀ round spilled function reused l coloring needed,
-    RoundReaches original round spilled function reused → analyzeLiveness function = .ok l →
-    findColoring cfg context function l = .ok coloring →
-    neededSpills function coloring = .ok needed → needed.isEmpty = true →
-    ∀ m ∈ ltlMessages, emitLTL function coloring ≠ .error m
-
 /-- All open allocator obligations for one function, at the type assignment `type_function`
-returns. -/
+returns. Colorability is `colorability_of_degenerate` and emission is
+`EmitReady.emissionObligation`; what remains is the `Degenerate` premise and the budget. -/
 structure Obligations (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) :
     Prop where
-  color : ∀ env original dead, RTLtyping.type_function cfg f = .OK env →
-    IsOriginal cfg f env original dead → ColorabilityObligation cfg context original
-  emit : ∀ env original dead, RTLtyping.type_function cfg f = .OK env →
-    IsOriginal cfg f env original dead → EmissionObligation cfg context original
+  /-- Every spill round's uncoalesced interference graph is `Degenerate` (its unspillable
+  K-core is empty). Owner: a241bcc (track (B)). -/
+  degenerate : ∀ env original dead, RTLtyping.type_function cfg f = .OK env →
+    IsOriginal cfg f env original dead →
+    ∀ round spilled function reused l, RoundReaches original round spilled function reused →
+      analyzeLiveness function = .ok l →
+      Degenerate.Degenerate context function (buildInterference cfg function l)
+  /-- The premises `BudgetAssembly.budget_of_open` still needs for `BudgetObligation`. Owner:
+  alloc-shapes (aad2534) for `keys` and `callKeys`; alloc-emission (aa078b6) for `moveKeys`. -/
   budget : ∀ env, RTLtyping.type_function cfg f = .OK env →
-    BudgetObligations.BudgetObligation cfg context f env
-  /-- E4: parameter live ranges at the start of the RTL entry are rooted at the parameters
-  (`EntryPremises.EntryLiveRootsFacts`, entry track). -/
-  entryLiveRoots : EntryPremises.EntryLiveRootsFacts cfg context f
+    BudgetAssembly.OpenBudget cfg context f env
 
 /-! ## The spill loop terminates successfully -/
 
@@ -184,7 +209,7 @@ theorem rounds_ok (cfg : CompilerConfig) (context : AllocationContext) (original
 
 theorem allocate_ok (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
     (env : regenv) (hwin : X86_64.Archi.win64 cfg = false) (hres : reservedAdmissible context)
-    (htype : RTLtyping.type_function cfg f = .OK env) (hasm : asmFits context env f = true)
+    (htype : RTLtyping.type_function cfg f = .OK env) (hasm : builtinFits context env f = true)
     (O : Obligations cfg context f) : ∃ r, allocate cfg context f = .ok r := by
   have hwt := RTLtyping.type_function_correct cfg f env htype
   obtain ⟨initial, hb, hinitial⟩ := outcome_ok (buildXTL_spec cfg f env hwt)
@@ -198,23 +223,24 @@ theorem allocate_ok (cfg : CompilerConfig) (context : AllocationContext) (f : RT
     rw [hd] at hwf hno hready
     have horig : IsOriginal cfg f env original dead := ⟨initial, liveness, hb, hl, hd⟩
     obtain ⟨r, hr⟩ := rounds_ok cfg context original dead hwf hno hready
-      (O.color env original dead htype horig) (O.emit env original dead htype horig)
+      (colorability_of_degenerate hres htype horig (O.degenerate env original dead htype horig))
+      (EmitReady.emissionObligation cfg context f env original dead htype horig)
       _ 0 {} rfl (roundInv_start original)
-    have hnone : asmOverflow context env f = none := by
-      simpa [asmFits, Option.isNone_iff_eq_none] using hasm
+    have hnone : builtinOverflow context env f = none := by
+      simpa [builtinFits, Option.isNone_iff_eq_none] using hasm
     have hwf' : reservedWellFormed context = true := hres
     refine ⟨r, ?_⟩
     unfold allocate
     simp [hwin, hwf', htype, hnone, hb, hl, hd, hr, Bind.bind, Except.bind, pure, Except.pure]
 
-/-- `asmFits` is the inline-assembly check `allocate` runs: when it fails, so does `allocate`. -/
-theorem allocate_requires_asmFits (cfg : CompilerConfig) (context : AllocationContext)
+/-- `builtinFits` is the inline-assembly check `allocate` runs: when it fails, so does `allocate`. -/
+theorem allocate_requires_builtinFits (cfg : CompilerConfig) (context : AllocationContext)
     (f : RTL.function) (env : regenv) (hwin : X86_64.Archi.win64 cfg = false)
     (hres : reservedAdmissible context) (htype : RTLtyping.type_function cfg f = .OK env)
-    (h : asmFits context env f = false) : ∃ m, allocate cfg context f = .error m := by
-  obtain ⟨⟨node, classId, needed, available⟩, hsome⟩ : ∃ x, asmOverflow context env f = some x := by
-    cases hx : asmOverflow context env f with
-    | none => simp [asmFits, hx] at h
+    (h : builtinFits context env f = false) : ∃ m, allocate cfg context f = .error m := by
+  obtain ⟨⟨node, classId, needed, available⟩, hsome⟩ : ∃ x, builtinOverflow context env f = some x := by
+    cases hx : builtinOverflow context env f with
+    | none => simp [builtinFits, hx] at h
     | some x => exact ⟨x, rfl⟩
   have hwf' : reservedWellFormed context = true := hres
   unfold allocate
@@ -230,7 +256,7 @@ The open obligations are the fields of `Obligations`. -/
 theorem regalloc_complete (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
     (hwin : X86_64.Archi.win64 cfg = false) (hres : reservedAdmissible context)
     (hwt : ∃ env, wt_function cfg f env)
-    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env → asmFits context env f = true)
+    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env → builtinFits context env f = true)
     (O : Obligations cfg context f) :
     ∃ env tf, RTLtyping.type_function cfg f = .OK env ∧ regalloc cfg context f = .OK tf ∧
       Allocation.check_function cfg f tf env = .OK () := by
@@ -240,17 +266,18 @@ theorem regalloc_complete (cfg : CompilerConfig) (context : AllocationContext) (
   have hreg : regalloc cfg context f = .OK tf := by simp [regalloc, ha]
   have hentry : BudgetObligations.EntryCondition cfg context f env :=
     EntryShapes.entry_obligation hwin (RTLtyping.type_function_correct cfg f env htype)
-      (EntryBlockProof.entryBlockFacts cfg context f) O.entryLiveRoots
+      (EntryBlockProof.entryBlockFacts cfg context f) (EntryLiveRoots.entryLiveRootsFacts cfg context f)
       (EntryLayoutProof.entryLayoutFacts cfg context f env htype)
       fun _ ht => SlotSeparation.trace_slotBlocks ht
-  obtain ⟨B⟩ := BudgetObligations.budget_of_obligations (O.budget env htype) hentry htype hreg
+  obtain ⟨B⟩ := BudgetObligations.budget_of_obligations
+    (BudgetAssembly.budget_of_open hwin htype (O.budget env htype)) hentry htype hreg
   exact ⟨env, tf, htype, hreg, AllocationComplete.check_function_of_budget B⟩
 
 /-- `Allocation.transf_function` with the allocator as oracle succeeds. -/
 theorem transf_function_complete (cfg : CompilerConfig) (context : AllocationContext)
     (f : RTL.function) (hwin : X86_64.Archi.win64 cfg = false)
     (hres : reservedAdmissible context) (hwt : ∃ env, wt_function cfg f env)
-    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env → asmFits context env f = true)
+    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env → builtinFits context env f = true)
     (O : Obligations cfg context f) :
     ∃ tf, regalloc cfg context f = .OK tf ∧
       Allocation.transf_function cfg (regalloc cfg context) f = .OK tf := by
@@ -284,13 +311,13 @@ theorem win64_optimizedCfg : X86_64.Archi.win64 Prototype.optimizedCfg = false :
 /-- **Non-vacuity.** `regalloc_complete` at the configurations the driver uses
 (`Prototype.cfg` at `-O0`, `Prototype.optimizedCfg` at `-O2`) and its default reservation
 context (`AllocationContext.empty`, used when the input names no reserved registers): the
-profile and reservation premises hold, leaving typing, `asmFits` (the check `allocate` runs,
-`allocate_requires_asmFits`) and the open obligations. -/
+profile and reservation premises hold, leaving typing, `builtinFits` (the check `allocate` runs,
+`allocate_requires_builtinFits`) and the open obligations. -/
 theorem regalloc_complete_driver (cfg : CompilerConfig)
     (hcfg : cfg = Prototype.cfg ∨ cfg = Prototype.optimizedCfg) (f : RTL.function)
     (hwt : ∃ env, wt_function cfg f env)
     (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env →
-      asmFits AllocationContext.empty env f = true)
+      builtinFits AllocationContext.empty env f = true)
     (O : Obligations cfg AllocationContext.empty f) :
     ∃ env tf, RTLtyping.type_function cfg f = .OK env ∧
       regalloc cfg AllocationContext.empty f = .OK tf ∧
@@ -347,7 +374,7 @@ theorem pipeline_complete (cfg : CompilerConfig) (inlineCfg : Inlining.InliningC
     (hagree : RuntimeCalls.RuntimeCallsAgree src)
     (hq : rtlPrefix cfg inlineCfg src = .OK q)
     (hasm : ∀ f, InternalIn q f →
-      ∀ env, RTLtyping.type_function cfg f = .OK env → asmFits context env f = true)
+      ∀ env, RTLtyping.type_function cfg f = .OK env → builtinFits context env f = true)
     (O : ∀ f, InternalIn q f → Obligations cfg context f)
     (A : AsmgenObligation cfg context service q) :
     ∃ asm, transf_rtl_program cfg inlineCfg (regalloc cfg context) service src = .OK asm ∧

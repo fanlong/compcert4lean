@@ -4,6 +4,8 @@ import CompCert4Lean.Cfrontend.CsyntaxTy
 import CompCert4Lean.Cfrontend.FrontendFresh
 import CompCert4Lean.Cfrontend.FrontendForms
 import CompCert4Lean.Cfrontend.FrontendHelpers
+import CompCert4Lean.Backend.SelectionReady
+import CompCert4Lean.Allocator.BuiltinShapesSimplExpr
 
 /-!
 Runs `CsyntaxOk.programOk` and `CsyntaxTy.programTy` on CompCert C
@@ -11,9 +13,11 @@ interchange files (`csyntax.json`). For each rejected function it prints the
 innermost subexpressions that are neither a well-typed rvalue nor a well-typed
 lvalue. On accepted files it checks `FrontendFresh.FreshIdents`,
 `FrontendForms.SourceForm`, `FrontendForms.StackFits`,
-`FrontendHelpers.HelpersDeclared` and `FrontendHelpers.HelperUnique`, runs SimplExpr and checks
+`FrontendHelpers.HelpersDeclared`, `FrontendHelpers.HelperUnique` and the builtin premise
+`BuiltinShapesSimplExpr.CsyntaxReadyProgram`, runs SimplExpr and checks
 `SimplLocalsTy.functionPre` and the freshness hypothesis
 `CsyntaxTy.TempsFreshE` on its output, then SimplLocals and checks `ClightTy.programTy` on the result,
+then Cshmgen and Cminorgen and checks `SelectionReady.CmFunReady` on every Cminor function,
 printing the statements it rejects. The exit code is the number of rejected
 files.
 -/
@@ -147,6 +151,9 @@ def main (args : List String) : IO UInt32 := do
       unless FrontendHelpers.helperUniqueB p do
         rejected := rejected + 1
         IO.println "  HelperUnique rejected"
+      unless Allocator.BuiltinShapesSimplExpr.csyntaxReadyB p do
+        rejected := rejected + 1
+        IO.println "  CsyntaxReadyProgram rejected"
       match SimplExpr.transl_program fresh p with
       | .Error _ =>
         rejected := rejected + 1
@@ -166,6 +173,27 @@ def main (args : List String) : IO UInt32 := do
         match SimplLocals.transf_program configuration p1 with
         | .Error _ => IO.println "  SimplLocals failed"
         | .OK p2 =>
+          match Cshmgen.transl_program p2 with
+          | .Error _ => IO.println "  Cshmgen failed"
+          | .OK p3 =>
+            match Cminorgen.transl_program p3 with
+            | .Error _ => IO.println "  Cminorgen failed"
+            | .OK p4 =>
+              for (i, d) in p4.prog_defs do
+                match d with
+                | .Gfun (.Internal f) =>
+                    unless Backend.SelectionReady.cmFunReadyB f do
+                      rejected := rejected + 1
+                      let V := fun x => decide (x ∈ f.fn_params ++ f.fn_vars)
+                      let lb := Backend.SelectionReady.cmLabels f.fn_body
+                      let rv := decide (f.fn_sig.sig_res ≠ .Xvoid)
+                      let vars := Backend.SelectionReady.cmReadyB V true 100000 f.fn_body
+                      let body := Backend.SelectionReady.cmReadyB V rv 0 f.fn_body
+                      let gotos := (Backend.SelectionReady.cmGotos f.fn_body).all (· ∈ lb)
+                      IO.println s!"  CmFunReady rejected function \
+                        {Foundation.Numbers.Rocq.Coq.posToNat i}: vars {vars}, body {body}, \
+                        labels {decide lb.Nodup}, gotos {gotos}"
+                | _ => pure ()
           unless ClightTy.programTy p2 do
             rejected := rejected + 1
             IO.println s!"  Clight typing rejected"

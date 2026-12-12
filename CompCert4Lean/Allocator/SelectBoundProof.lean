@@ -58,9 +58,9 @@ theorem length_le_of_cover (f : Nat → Nat) :
 /-! ## Running the worklist phase -/
 
 /-- The node the spill branch picks. -/
-def spillChoice (function : XFunction) (s : ColoringState) (first : Nat) : Nat :=
+def spillChoice (context : AllocationContext) (function : XFunction) (s : ColoringState) (first : Nat) : Nat :=
   s.spill.foldl (fun best candidate =>
-    if cheaperSpill function s candidate best then candidate else best) first
+    if cheaperSpill context function s candidate best then candidate else best) first
 
 /-- The spill branch is taken at `s`, starting from `first`. -/
 def SpillBranch (s : ColoringState) (first : Nat) : Prop :=
@@ -74,8 +74,8 @@ theorem colorWorklists_preserves_branch (context : AllocationContext) (function 
       I (coalesceMove context function move s))
     (hfreeze : ∀ index s, I s → I (freezeMoves context function index s))
     (hspill : ∀ first s, SpillBranch s first → I s →
-      I (removeNode context function (spillChoice function s first)
-        (freezeMoves context function (spillChoice function s first) s))) :
+      I (removeNode context function (spillChoice context function s first)
+        (freezeMoves context function (spillChoice context function s first) s))) :
     ∀ (s : ColoringState) (hinv : WorkInv s), I s → I (colorWorklists context function s hinv) := by
   intro s hinv
   induction s, hinv using colorWorklists.induct context function with
@@ -391,7 +391,7 @@ def Act (function : XFunction) (s : ColoringState) (y : Nat) : Prop :=
 structure SInv (context : AllocationContext) (function : XFunction) (g0 : Interference)
     (s : ColoringState) : Prop where
   work : WorkInv s
-  deg : DegInv function g0 s
+  deg : DegInv context function g0 s
   mem : MemInv context function s
   win : WInv function g0 s
   free : Free function s
@@ -496,16 +496,24 @@ theorem machineClass_of_pool {context : AllocationContext} {c : Nat} {r : mreg} 
     cases r <;> simp_all [floatRegisters, machineClass]
   · simp [selectPool] at h
 
+theorem unreserved_of_pool {context : AllocationContext} {c : Nat} {r : mreg}
+    (h : r ∈ selectPool context c) : context.reserved.any (regEqual r) = false := by
+  unfold selectPool registerPool preferredRegisters remainingRegisters available at h
+  split at h
+  · simp at h
+  · rcases List.mem_append.mp h with h | h <;> simpa using (List.mem_filter.mp h).2
+
 theorem fixedPool_spec {context : AllocationContext} {function : XFunction} {c x : Nat}
     (hc : c < 3) (h : fixedPool context function c x = true) :
-    ∃ r, (variableInfo function x).fixed = some (.R r) ∧ machineClass r = c := by
+    ∃ r, (variableInfo function x).fixed = some (.R r) ∧ machineClass r = c ∧
+      context.reserved.any (regEqual r) = false := by
   unfold fixedPool at h
   split at h
   · next r hr =>
     obtain ⟨r', hr', e⟩ := List.any_eq_true.mp h
     have e' := (regEqual_iff r r').mp e
     subst e'
-    exact ⟨r, hr, machineClass_of_pool hc hr'⟩
+    exact ⟨r, hr, machineClass_of_pool hc hr', unreserved_of_pool hr'⟩
   · cases h
 
 theorem nodeClass_fixed {function : XFunction} {g : Interference} {x : Nat} {r : mreg}
@@ -540,7 +548,7 @@ theorem push_count {context : AllocationContext} {function : XFunction} {g0 : In
     {s : ColoringState} (h : SInv context function g0 s) (index : Nat)
     (hi : s.active.contains index = true) :
     (candA context function (removeNode context function index s) [] index).length ≤
-      uncachedDegree function s index := by
+      uncachedDegree context function s index := by
   obtain ⟨hg, ha, _⟩ := removeNode_fields context function index s
   have hp := (removeNode_frame context function index s).2.1
   rw [uncached_eq, List.countP_eq_length_filter]
@@ -561,8 +569,8 @@ theorem push_count {context : AllocationContext} {function : XFunction} {g0 : In
   · have e := h.free.active w hact
     have : (variableInfo function w).fixed = none := by unfold precolored at e; simpa using e
     rw [this]; simp [hact, hcls]
-  · obtain ⟨r, hr, hmc⟩ := fixedPool_spec hlt hfp
-    rw [hr]; simp [hmc]
+  · obtain ⟨r, hr, hmc, hres⟩ := fixedPool_spec hlt hfp
+    rw [hr]; simp [hmc, hres]
 
 /-- `removeNode` as a refresh of a state with the old worklists, node moves and no new pending
 moves. -/
@@ -578,7 +586,7 @@ theorem enableMoves_facts (S : IndexSet) (X : ColoringState) :
 theorem removeNode_refresh2 (context : AllocationContext) (function : XFunction) (index : Nat)
     (s : ColoringState) :
     ∃ t, removeNode context function index s =
-      refreshNodes context function ((adjacent function s index).insert index) t ∧ Lists s t ∧
+      refreshNodes context function ((adjacent context function s index).insert index) t ∧ Lists s t ∧
       t.nodeMoves = s.nodeMoves ∧ (∀ m, pending t m = true → pending s m = true) := by
   unfold removeNode
   refine ⟨_, rfl, ⟨?_, ?_, ?_⟩, ?_, ?_⟩
@@ -605,7 +613,7 @@ theorem sInv_removeNode {context : AllocationContext} {function : XFunction} {g0
     (hno : ∀ m a b, pending s m = true → s.moves[m]? = some (a, b) →
       rangeRoot s.parents a ≠ index ∧ rangeRoot s.parents b ≠ index)
     (hdeg : unsp s index = true →
-      degree function s index < nodeCapacity context function s index) :
+      degree context function s index < nodeCapacity context function s index) :
     SInv context function g0 (removeNode context function index s) := by
   obtain ⟨hg, ha, _⟩ := removeNode_fields context function index s
   have hfr := removeNode_frame context function index s
@@ -773,6 +781,7 @@ theorem coalesceMove_sel (context : AllocationContext) (function : XFunction) (m
           precolored function (rangeRoot s.parents b) = false)) ∧
       left ≠ right ∧ precolored function right = false ∧
       (adj s.graph left).contains right = false ∧
+      canCoalesce context function { s with workMoves := s.workMoves.erase move } left right = true ∧
       coalesceMove context function move s =
         combineNodes context function left right { s with workMoves := s.workMoves.erase move } := by
   have hs1 : Shrink s { s with workMoves := s.workMoves.erase move } :=
@@ -822,8 +831,9 @@ theorem coalesceMove_sel (context : AllocationContext) (function : XFunction) (m
       · exact .inl ⟨_, hs1, .inr ⟨_, rfl⟩⟩
       · next hc =>
         split
-        · simp only [Bool.or_eq_true, beq_iff_eq, not_or, Bool.not_eq_true] at hc
-          exact .inr ⟨a, b, l, r, rfl, hcase, hc.1.1, hc.1.2, hc.2, rfl⟩
+        · next hcan =>
+          simp only [Bool.or_eq_true, beq_iff_eq, not_or, Bool.not_eq_true] at hc
+          exact .inr ⟨a, b, l, r, rfl, hcase, hc.1.1, hc.1.2, hc.2, hcan, rfl⟩
         · exact .inl ⟨_, hs2, .inl rfl⟩
 
 /-! ## Merging -/
@@ -875,7 +885,7 @@ theorem combineGraph_sym (g : Interference) (left right : Nat) (hlr : left ≠ r
         by_cases hbN : (adj g right).contains b = true <;> simp [hbN, this, har]
 
 theorem refreshDegrees_facts (function : XFunction) (S : IndexSet) (X : ColoringState) :
-    let t := refreshDegrees function S X
+    let t := refreshDegrees context function S X
     t.simplify = X.simplify ∧ t.freeze = X.freeze ∧ t.spill = X.spill ∧ t.nodeMoves = X.nodeMoves ∧
       t.workMoves = X.workMoves ∧ t.activeMoves = X.activeMoves := ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
@@ -913,7 +923,7 @@ theorem blocks_right {context : AllocationContext} {function : XFunction} {s : C
     simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hb
     rcases hb with ⟨_, e⟩ | hfp
     · rw [← hcls, ← htc, e]
-    · obtain ⟨r, hr, hm⟩ := fixedPool_spec hc hfp
+    · obtain ⟨r, hr, hm, _⟩ := fixedPool_spec hc hfp
       rw [← hcls, nodeClass_fixed hr, hm]
   simp [hra, this]
 
@@ -1221,7 +1231,7 @@ theorem sInv_coalesceMove {context : AllocationContext} {function : XFunction} {
     (hmin : s.workMoves.min? = some move) :
     SInv context function g0 (coalesceMove context function move s) := by
   rcases coalesceMove_sel context function move s (Std.TreeSet.contains_min? hmin) with
-    ⟨t, ht, hr⟩ | ⟨a, b, l, r, hm, hcase, hne, hpre, hrl, he⟩
+    ⟨t, ht, hr⟩ | ⟨a, b, l, r, hm, hcase, hne, hpre, hrl, _, he⟩
   · exact h.shrink ht hr
   · exact sInv_merge h hsize hmin hm hcase hne hpre hrl he
 
@@ -1230,7 +1240,38 @@ satisfying the invariant, it picks a spillable node. -/
 def SpillPicksSpillable (context : AllocationContext) (function : XFunction) (g0 : Interference) :
     Prop :=
   ∀ s first, SInv context function g0 s → SpillBranch s first →
-    unsp s (spillChoice function s first) = false
+    unsp s (spillChoice context function s first) = false
+
+theorem sInv_simplifyStep {context : AllocationContext} {function : XFunction}
+    {g0 : Interference} {index : Nat} {s : ColoringState} (hmin : s.simplify.min? = some index)
+    (h : SInv context function g0 s) : SInv context function g0 (removeNode context function index s) := by
+  have hs := Std.TreeSet.contains_min? hmin
+  have hact := h.work index (by simp [hs])
+  exact sInv_removeNode h index hact (simplify_clear h hs) fun _ => (h.mem index hact).2.1 hs
+
+theorem sInv_spillStep' {context : AllocationContext} {function : XFunction}
+    {g0 : Interference} {first : Nat}
+    {s : ColoringState} (hb : SpillBranch s first) (h : SInv context function g0 s)
+    (hpick : unsp s (spillChoice context function s first) = false) :
+    SInv context function g0 (removeNode context function (spillChoice context function s first)
+      (freezeMoves context function (spillChoice context function s first) s)) := by
+  have hsp := foldl_select_mem s.spill (fun candidate best =>
+    cheaperSpill context function s candidate best) first (Std.TreeSet.contains_min? hb.2.2.2)
+  have hact : s.active.contains (spillChoice context function s first) = true :=
+    h.work _ (by simp [spillChoice] at hsp ⊢; simp [hsp])
+  have h2 := sInv_freezeMoves h (spillChoice context function s first)
+  refine sInv_removeNode h2 _ (by rw [freezeMoves_active]; exact hact)
+    (freezeMoves_clears h _) fun hu => ?_
+  have hg := (freezeMoves_frame context function (spillChoice context function s first) s).1
+  have : unsp s (spillChoice context function s first) = true := by simpa [unsp, hg] using hu
+  rw [hpick] at this; cases this
+
+theorem sInv_spillStep {context : AllocationContext} {function : XFunction}
+    {g0 : Interference} (h7 : SpillPicksSpillable context function g0) {first : Nat}
+    {s : ColoringState} (hb : SpillBranch s first) (h : SInv context function g0 s) :
+    SInv context function g0 (removeNode context function (spillChoice context function s first)
+      (freezeMoves context function (spillChoice context function s first) s)) :=
+  sInv_spillStep' hb h (h7 s first h hb)
 
 theorem sInv_colorWorklists {context : AllocationContext} {function : XFunction}
     {g0 : Interference} (hsize : g0.costs.size = function.variables.size)
@@ -1239,24 +1280,13 @@ theorem sInv_colorWorklists {context : AllocationContext} {function : XFunction}
       SInv context function g0 (colorWorklists context function s hinv) := by
   apply colorWorklists_preserves_branch context function
   · intro index s hmin h
-    have hs := Std.TreeSet.contains_min? hmin
-    have hact := h.work index (by simp [hs])
-    exact sInv_removeNode h index hact (simplify_clear h hs) fun _ => (h.mem index hact).2.1 hs
+    exact sInv_simplifyStep hmin h
   · intro move s _ hmin h
     exact sInv_coalesceMove h hsize hmin
   · intro index s h
     exact sInv_freezeMoves h index
   · intro first s hb h
-    have hsp := foldl_select_mem s.spill (fun candidate best =>
-      cheaperSpill function s candidate best) first (Std.TreeSet.contains_min? hb.2.2.2)
-    have hact : s.active.contains (spillChoice function s first) = true :=
-      h.work _ (by simp [spillChoice] at hsp ⊢; simp [hsp])
-    have h2 := sInv_freezeMoves h (spillChoice function s first)
-    refine sInv_removeNode h2 _ (by rw [freezeMoves_active]; exact hact)
-      (freezeMoves_clears h _) fun hu => ?_
-    have hg := (freezeMoves_frame context function (spillChoice function s first) s).1
-    have : unsp s (spillChoice function s first) = true := by simpa [unsp, hg] using hu
-    rw [h7 s first h hb] at this; cases this
+    exact sInv_spillStep h7 hb h
 
 /-! ## The initial state -/
 
@@ -1442,5 +1472,144 @@ theorem selectBound_findColoring_state (context : AllocationContext) (function :
       (initialColoring context function graph) (initialColoring_work context function graph)) = true := by
   have h := sInv_colorWorklists hcosts h7 _ (initialColoring_work context function graph) (sInv_initial context function graph hg hasz hpref hpres)
   exact selectBound_of_sInv h (colorWorklists_inactive context function _ _ h.mem)
+
+/-- `selectBound_findColoring_state` for the graph the allocator builds, given in-range indices. -/
+theorem selectBound_buildInterference (cfg : Config.CompilerConfig) (context : AllocationContext)
+    (function : XFunction) (L : Liveness) (hb : IndexBounds function L)
+    (h7 : SpillPicksSpillable context function (buildInterference cfg function L)) :
+    let graph := buildInterference cfg function L
+    selectBound context function (colorWorklists context function
+      (initialColoring context function graph) (initialColoring_work context function graph)) = true := by
+  have hg := buildInterference_gok cfg function L hb
+  exact selectBound_findColoring_state context function _ hg.graphOK hg.size hg.psize hg.csize
+    hg.ppres h7
+
+/-! ## The other colouring errors -/
+
+theorem forIn_except_ok_prefix {α σ ε : Type} (P : List α → σ → Prop)
+    (g : α → σ → Except ε (ForInStep σ))
+    (hstep : ∀ pre x s s', P pre s → g x s = .ok (.yield s') → P (pre ++ [x]) s')
+    (hdone : ∀ x s s', g x s ≠ .ok (.done s')) :
+    ∀ (l pre : List α) (s s' : σ), P pre s → forIn l s g = .ok s' → P (pre ++ l) s'
+  | [], pre, s, s', hP, h => by simp at h; cases h; simpa using hP
+  | x :: rest, pre, s, s', hP, h => by
+      rw [List.forIn_cons] at h
+      cases hg : g x s with
+      | error e => rw [hg] at h; cases h
+      | ok step =>
+          rw [hg] at h
+          cases step with
+          | done s'' => exact (hdone x s s'' hg).elim
+          | yield s'' =>
+              have := forIn_except_ok_prefix P g hstep hdone rest (pre ++ [x]) s'' s'
+                (hstep pre x s s'' hP hg) h
+              simpa using this
+
+theorem registerPool_ne_nil {context : AllocationContext} (hadm : reservedAdmissible context)
+    (t : typ) : (registerPool context (registerClass t)).head? ≠ none := by
+  obtain ⟨h0, h1⟩ := registerPool_length_of_reservedWellFormed context hadm
+  have : 0 < (registerPool context (registerClass t)).length := by
+    simp only [selectPool, show ((0 : Nat) == 2) = false from rfl,
+      show ((1 : Nat) == 2) = false from rfl, Bool.false_eq_true, ite_false] at h0 h1
+    cases t <;> simp only [registerClass] <;> omega
+  intro h
+  rw [List.head?_eq_none_iff] at h
+  rw [h] at this; simp at this
+
+/-- With an admissible reservation, and every present node represented by a stacked or
+precolored node, `assignColors` can only fail on an unspillable node. -/
+theorem assignColors_only_unspillable (context : AllocationContext) (function : XFunction)
+    (state : ColoringState) (hadm : reservedAdmissible context)
+    (hcov : ∀ x, state.graph.present.contains x = true →
+      (rangeRoot state.parents x ∈ state.stack ∧ rangeRoot state.parents x < function.variables.size) ∨
+        precolored function (rangeRoot state.parents x) = true) :
+    ∀ e, assignColors context function state = .error e → e = unspillableError := by
+  intro e h
+  unfold assignColors at h
+  rcases except_bind_error h with h1 | ⟨s1, h1ok, h2⟩
+  · refine forIn_except_only (fun e => e = unspillableError) _ ?_ _ _ e h1
+    intro x s e he
+    obtain ⟨colors, starts⟩ := s
+    revert he
+    dsimp only
+    repeat' split
+    all_goals simp [pure, Except.pure, bind, Except.bind, throw, throwThe, MonadExceptOf.throw,
+      unspillableError]
+    all_goals (intro h; exact h.symm)
+  · -- every stacked or precolored node has a colour after the first loop
+    have hcol : ∀ y, (precolored function y = true ∨ (y ∈ state.stack ∧ y < function.variables.size)) →
+        ∃ l, s1.1[y]? = some (some l) := by
+      have := forIn_except_ok_prefix (fun pre (s : Array (Option loc) × Array Nat) =>
+          s.1.size = function.variables.size ∧
+          ∀ y, (precolored function y = true ∨ (y ∈ pre ∧ y < function.variables.size)) →
+            ∃ l, s.1[y]? = some (some l)) _ ?_ ?_ state.stack [] _ s1 ?_ h1ok
+      · intro y hy; exact (this.2 y (by simpa using hy))
+      · intro pre x s s' hs hstep
+        obtain ⟨colors, starts⟩ := s
+        revert hstep
+        dsimp only
+        repeat' split
+        all_goals
+          simp [pure, Except.pure, bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
+        all_goals
+          intro hs'
+          subst hs'
+          refine ⟨by simp [hs.1], fun y hy => ?_⟩
+          simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
+          by_cases hxy : x = y
+          · subst hxy
+            have hxlt : x < colors.size := by
+              rw [hs.1]
+              rcases hy with hy | ⟨_, hy⟩
+              · exact precolored_lt hy
+              · exact hy
+            simp [hxlt]
+          · simp only [hxy, ite_false]
+            refine hs.2 y ?_
+            rcases hy with hy | ⟨hy, hlt⟩
+            · exact .inl hy
+            · rcases hy with hy | hy
+              · exact .inr ⟨hy, hlt⟩
+              · exact absurd hy.symm hxy
+      · intro x s s' hstep
+        obtain ⟨colors, starts⟩ := s
+        revert hstep
+        dsimp only
+        repeat' split
+        all_goals simp [pure, Except.pure, bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
+      · refine ⟨by simp, fun y hy => ?_⟩
+        have hy' : precolored function y = true := by simpa using hy
+        have hlt := precolored_lt hy'
+        unfold precolored variableInfo at hy'
+        rw [Array.getElem?_map]
+        cases hv : function.variables[y]? with
+        | none => rw [hv] at hy'; simp at hy'
+        | some v =>
+          rw [hv] at hy'
+          simp only [Option.getD_some, Option.isSome_iff_exists] at hy'
+          obtain ⟨l, hl⟩ := hy'
+          exact ⟨l, by simp [hl]⟩
+    exfalso
+    dsimp only at h2
+    rcases except_bind_error h2 with h3 | ⟨s2, _, h4⟩
+    · rw [Std.Legacy.Range.forIn_eq_forIn_range'] at h3
+      refine forIn_except_only (fun _ => False) _ ?_ _ _ e h3
+      intro x s e he
+      revert he
+      split
+      · simp [pure, Except.pure, bind, Except.bind]
+      · next hnone =>
+        split
+        · next hp =>
+          exfalso
+          rcases hcov x hp with hc | hc
+          · obtain ⟨l, hl⟩ := hcol _ (.inr hc)
+            rw [hl] at hnone; simp at hnone
+          · obtain ⟨l, hl⟩ := hcol _ (.inl hc)
+            rw [hl] at hnone; simp at hnone
+        · split
+          · simp [pure, Except.pure, bind, Except.bind]
+          · next hhead => exact absurd hhead (registerPool_ne_nil hadm _)
+    · simp [pure, Except.pure] at h4
 
 end CompCert4Lean.Allocator.SelectBoundProof

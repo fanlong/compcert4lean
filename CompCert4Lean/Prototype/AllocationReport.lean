@@ -4,6 +4,7 @@ import CompCert4Lean.Backend.AllocationComplete
 import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.AsmgenReady
 import CompCert4Lean.Allocator.AsmgenSupport
+import CompCert4Lean.Allocator.FunctionChecks
 import CompCert4Lean.Allocator.BridgeCompat
 import CompCert4Lean.Allocator.BuiltinReadiness
 import CompCert4Lean.Allocator.BuiltinShapesPipeline
@@ -101,6 +102,21 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
         | .error message => [message]
       let ready := Allocator.AsmgenReady.AsmgenReady configuration target
       let supported := Allocator.AsmgenReady.RTLSupported function
+      let enumerateOK := Allocator.AsmgenReady.enumerateB enumeration target
+      let frameFits := Allocator.AsmgenReady.frameB configuration enumeration target
+      let codeFits := Allocator.AsmgenReady.codeB configuration enumeration target
+      let codeSize := match Allocator.AsmgenReady.stackingInput configuration enumeration target with
+        | some linear => match Stacking.transf_function configuration linear with
+          | .OK mach => match X86.Asmgen.transl_function mach with
+            | .OK asm => toJson asm.fn_code.length
+            | .Error _ => Json.null
+          | .Error _ => Json.null
+        | none => Json.null
+      let frameSize := match Allocator.AsmgenReady.stackingInput configuration enumeration target with
+        | some linear => toJson (Foundation.Numbers.Rocq.Coq.intOfZ
+            (X86.Stacklayout.make_env configuration
+              (Bounds.function_bounds configuration linear)).fe_size)
+        | none => Json.null
       let builtinsOK := Allocator.BridgeLTL.LTLBuiltinsOK target
       let builtinsReady := Allocator.BridgeAllocation.rtlBuiltinsReadyB function types
       let shapesReady := Allocator.BuiltinReadiness.shapesReadyB function
@@ -130,6 +146,8 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
         ("coalesced", toJson stats.coalesced), ("movesRemoved", toJson stats.movesRemoved),
         ("monotonicityProblems", toJson probe), ("budgetProblems", toJson budget),
         ("asmgenReady", toJson ready), ("rtlSupported", toJson supported), ("firstUnready", unready), ("downstream", downstream),
+        ("enumerateOK", toJson enumerateOK), ("frameFits", toJson frameFits),
+        ("frameSize", frameSize), ("codeFits", toJson codeFits), ("codeSize", codeSize),
         ("bridgeCompatible", bridge), ("ltlBuiltinsOK", toJson builtinsOK),
         ("rtlBuiltinsReady", toJson builtinsReady),
         ("builtinShapesReady", toJson shapesReady), ("builtinBasesOK", toJson basesReady)] ++ front))

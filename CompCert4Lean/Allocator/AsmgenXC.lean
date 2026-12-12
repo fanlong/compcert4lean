@@ -102,7 +102,8 @@ theorem xc_congr {cfg : CompCert4Lean.Config.CompilerConfig} {X Y : XFunction} (
       obtain ⟨a, b⟩ := hx.1 v rfl
       exact ⟨good_congr e a, (vclass_congr e).symm.trans b⟩
   | builtin ef as r =>
-      refine ⟨fun v hv => ?_, fun v hv => notInc_congr (h v (by simp [instrVars, hv])) (hx.2 v hv)⟩
+      refine ⟨fun v hv => ?_, fun v hv => ⟨good_congr (h v (by simp [instrVars, hv])) (hx.2 v hv).1,
+        notInc_congr (h v (by simp [instrVars, hv])) (hx.2 v hv).2⟩⟩
       have e := h v (by simp [instrVars, hv])
       exact ⟨good_congr e (hx.1 v hv).1, notSlot_congr e (hx.1 v hv).2⟩
   | cond c as _ _ =>

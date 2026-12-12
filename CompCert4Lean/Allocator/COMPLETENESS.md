@@ -493,10 +493,12 @@ allocator premises:
 | --- | --- | --- |
 | `CfgClosed` | `cfgClosed_of_wt` from `wt_function` | discharged by §3 |
 | RTL well-typedness at allocation | §3.2: CSE (`CSEtyping.transf_program_wt`, under `RuntimeCallsAgree`), Inlining (`Inliningtyping.transf_program_wt`, `transf_program_agree`), Constprop (guarded; `constprop_transf_program_wt`, `constprop_transf_program_agree`), Deadcode, Tailcall, Renumber, Unusedglob proved; composition `rtlPrefix_wt_of_agree_discharged` proved with every pass hypothesis discharged | Selection + RTLgen proved (`Selectiontyping.selection_rtlgen_wt`: RTL `wt_program` ∧ `RuntimeCallsAgree`; `CompilerTyping.cminorPrefix_wt` composes with the prefix) under `SelectionPremises` on the Cminor program (helpers neither address-taken nor redeclared, no `Stailcall`, builtin calls use the builtin's signature, bounded switch jumptables) |
-| `RTLSupported` (no `Omakelong`/`Ohighlong`, float `Osel`, `Many32`/`Many64`, `Cond_or` `Osel`) | §5.11 | open; `Cond_or` case is decision 1 (CSE guard) |
+| `RTLSupported` (no `Omakelong`/`Ohighlong`, float `Osel`, `Many32`/`Many64`, `Cond_or` `Osel`) | §5.11 | proved: `SupportedOpsPipeline.rtlSupported_clight` (every function reaching allocation, no premise; `Cond_or` via upstream a3606608 in CSE and the strengthened `RTLSupportedOps.opOK`) |
 | `DebugvarConverges` (`-g` only) | §5.11 `debugvar_preserves` | open (needs fuel-free Debugvar analysis) |
 | `BridgeAccepts` (OCaml `check_builtin`, restated as `asmProgramCompatible`) | §5.11 | open |
-| `FrameFits`, `CodeFits`, Linearize oracle success | §5.11 | hypothesis (resource limits / oracle) |
+| Linearize enumeration success (`FunctionPremises.enumerate`) | §5.11 | oracle hypothesis: the proposal comes from an untrusted service (`Prototype.enumerateBlocks`; upstream `Linearizeaux.enumerate_aux`) that `Linearize.enumerate` validates; checker `enumerateB` (`enumerateB_sound`, `FunctionChecks`), report field `enumerateOK`, 7,849/7,849 |
+| `FrameFits` (`FunctionPremises.frame`) | §5.11 | resource-limit hypothesis: Stacking's frame (`fe_size`) must not exceed `Ptrofs.max_unsigned`; Cminorgen bounds only the locals' block by that limit (`StackFits`), and spill slots, outgoing arguments and callee saves come on top, so valid C can exceed it; checker `frameB` (`frameB_sound`, `FunctionChecks`), report field `frameFits`, 7,849/7,849, largest frame 2,144 bytes |
+| `CodeFits` (`FunctionPremises.code`) | §5.11 | resource-limit hypothesis: Asmgen's code must have at most `Ptrofs.max_unsigned` instructions, which nothing in the pipeline bounds (unreachable in practice); checker `codeB` (`codeB_sound`, `FunctionChecks`), report field `codeFits`, 7,849/7,849, longest function 3,267 instructions |
 
 Findings:
 - Inlining inlined direct calls through mismatched function types, producing
@@ -514,8 +516,9 @@ Findings:
 - Selection turns a call whose callee is a builtin's address into the builtin
   without checking the call's signature, so a call through a cast of a
   builtin's address yields an ill-typed builtin. The frontend does not exclude
-  this (the call is undefined behaviour, but typing is static). Carried as a
-  premise (`SelPrem`); a guard in `sel_stmt` would remove it.
+  this (the call is undefined behaviour, but typing is static). Fixed by a
+  guard in `sel_stmt`: when the signatures differ the call stays an ordinary
+  direct call (no C-visible change).
 - CSE folds `c == 0` on a float comparison into an `Osel` on `Cnotcompf`,
   which Asmgen cannot emit: CompCert 3.17 fails at `-O2` with
   `Asmgen.mk_sel` (decision 1).
@@ -557,15 +560,29 @@ earlier passes' success or typing; (iii) needs a premise.
 | Selection | `type_function` (unification/arity failure) | inconsistent Cminor variable types | (ii) | Cshmgen/Cminorgen produce Cminor consistent with Clight types, from `CWellTyped p` (§7.4); the unifier half is proved (`Cminortyping.type_function_complete`: succeeds whenever some environment makes the function `wt_stmt` with parameters at signature types), the Cminorgen typing half is proved from the Clight check `ClightTy.programTy` (`ClightTy.cminor_type_function`); SimplLocals establishes it from `SimplLocalsTy.functionPre` with fresh temporaries (`SimplLocalsTy.cminor_type_function`); SimplExpr establishes `functionPre` from the CompCert C check `CsyntaxTy.programTy` with distinct fresh temporaries (`CsyntaxTy.cminor_type_function`, end to end from CompCert C); the freshness hypothesis follows from `FrontendFresh.FreshIdents` (`CsyntaxTy.transl_program_tempsFresh`) |
 | Selection | `sel_stmt` `validate_switch` false (int, long) | switch oracle output rejected | (iii) | proved for the prototype oracle from the source checks: `CsyntaxTy.programTy` checks case labels against the scrutinee's type, the four passes copy them (`CsyntaxTy.cminor_switch_keys`), so every switch of the Cminor program passes `validate_switch` (`Prototype.SwitchValid.frontend_switches_valid`) and `sel_stmt` succeeds on it (`Prototype.SwitchValid.sel_switch_ok`) |
 | Selection | `get_helpers` (15 `lookup_helper`s) | missing or shadowed `__compcert_i64_*` declaration | (i) | `HelpersDeclared p`: decidable on Csyntax externals (defmap entries are preserved by the four passes). A genuine source hypothesis: the elaborator (C2C) adds the `__compcert_i64_*` declarations, not the C program; `FrontendHelpers.get_helpers_succeeds` proves it sufficient, checker `helpersDeclaredB` (`helpersDeclaredB_sound`), run by the frontend corpus test (113/113) |
+| RTLgen | `transl_exprlist` arity, `update_instr` (loop node), `Slabel` label missing from the reserved map | internal | — | proved unreachable: `RTLgenSucceeds.transl_function_succeeds` (RTLgen succeeds under `FunReady f`; the reserved label nodes are distinct, fresh and only filled by their own `Slabel`) |
+| RTLgen | `find_var` unbound variable | variable outside parameters and locals | (ii) | Selection part proved: `SelectionReady.rtlgen_succeeds` (Selection introduces no variable; checker `cv`). Remaining: Cminor `CmFunReady` (checked by `cmFunReadyB` in the frontend corpus test, 0 violations) (every variable in `fn_params ++ fn_vars`), pending from the frontend (Clight temporaries declared, preserved by Cshmgen and Cminorgen) |
+| RTLgen | `find_letvar` unbound let variable | `Eletvar` beyond its `Elet`s | (ii) | proved: `SelectionReady.rtlgen_succeeds` (every smart constructor binds its let variables, `cv`; Cminor has none) |
+| RTLgen | `transl_exit` wrong exit | exit or jumptable target beyond the enclosing blocks | (ii)/(i) | Selection part proved (`validate_switch_acts`: a validated switch tree only jumps to the table's exits). Remaining: Cminor `CmFunReady` (checked by `cmFunReadyB` in the frontend corpus test, 0 violations) exit depth, pending from `break`/`continue` inside loops or switches (source) and Cminorgen's switch blocks |
+| RTLgen | `Sreturn` mismatch | `return e` in a `void` function | (ii)/(i) | Selection part proved. Remaining: Cminor `CmFunReady` (checked by `cmFunReadyB` in the frontend corpus test, 0 violations), `return e` only when the signature returns a value; pending from the source checks |
+| RTLgen | `convert_builtin_res` `BR_splitlong` | | (ii) | proved: Selection only builds `BR`/`BR_none` (`SelectionReady.sel_builtin_flat`) |
+| RTLgen | multiply defined label, `goto` undefined label | duplicate label, `goto` to a missing label | (i) | Selection part proved (labels and gotos copied, `sel_stmt_ready`). Remaining: Cminor `CmFunReady` (checked by `cmFunReadyB` in the frontend corpus test, 0 violations) labels distinct and `goto`s defined; to state as a Csyntax check preserved by the passes |
 
 `SelectionPremises` pushed back:
 
 | Premise | Status |
 | --- | --- |
 | no `Stailcall` | proved: Csharpminor has none, `CminorgenPremises.transl_program_noTailcall` |
+| `helper_unique` | from the Csyntax predicate `FrontendHelpers.HelperUnique p` (`selectionPremises_of_source`): each runtime-helper declaration is the one its name maps to. A genuine source hypothesis (a program may redeclare a helper's identifier); checker `helperUniqueB`, run by the frontend corpus test (113/113) |
 | helpers not address-taken except as direct callees with the declared signature; `helpers` (the `get_helpers` helpers Selection calls agree with their declarations); `vars` | proved from decidable Csyntax predicates `NoHelperRefs` and `HelperUnique`: `FrontendHelpers.selectionPremises_of_source` (§7.5) |
-| builtin calls use the builtin's signature | premise, decision pending (guard vs premise). Under `CWellTyped p`, a mismatch needs a cast of a builtin's address or extra variadic arguments |
+| builtin calls use the builtin's signature | removed: `sel_stmt` makes a builtin call only when `ef_sig ef = sg`, and otherwise keeps the ordinary call |
 | `SwitchOk` | proved for the prototype oracle: `Prototype.selectionFor_switchOk` (the jumptable guard is `span < 2^30 - 1`, so `4 * length ≤ Int.max_unsigned`) |
+
+Builtin premise of `pipeline_complete_csyntax`:
+
+| Premise | Status |
+| --- | --- |
+| `CsyntaxReadyProgram` (`hready`) | (i) a genuine source check, not implied by `programOk`/`programTy`: it asks that each builtin and inlined external call match the x86 builtin table (operand shapes against `builtin_constraints`, simple results, signature classes of named builtins, arities), which C typing does not see. Checker `csyntaxReadyB` (`csyntaxReady_of_check`), run by the frontend corpus test (113/113) and by `AllocationReport` |
 
 ## Integration 4 (2026-12-12)
 
@@ -615,8 +632,8 @@ builtins-aarch64.c, builtins-powerpc.c, extasm.c and funct1.c.
 | `RuntimeCallsAgree src` | `pipeline_complete` | — | — | discharged with the previous row |
 | `rtlPrefix cfg inlineCfg src = .OK q` | `pipeline_complete` | the passes | all units | hypothesis (pass success) |
 | `AsmgenObligation.bridge` | `pipeline_complete` | `asmProgramCompatible` (`bridgeCompatible`) | 7,849/7,849 | proved from `CsyntaxReadyProgram`, `VariadicNoinline` and `basesReadyB` (`AsmgenComplete.bridge_of_ready`); those are premises of `pipeline_complete_csyntax`: `csyntaxReady`, `variadicNoinline`, `builtinBasesOK` each 7,849/7,849 |
-| `AsmgenObligation.functionHyps` | `pipeline_complete` | `FunctionPremises`: `AsmgenReady` (`asmgenReady`), enumeration, `FrameFits`, `CodeFits` (`downstream`) | 7,849/7,849 each | hypothesis. `AsmgenReady` is in progress: `AsmgenEmission` (emitted LTL is ready given per-instruction colour facts `XL`), `AsmgenColours.xl_of_xc` (from variable classes `XC`), `AsmgenBuildXTL.buildXTL_cx`, `AsmgenSpill.insertSpills_cx` (under `FixTy` and register-fixing side conditions); the rest are resource limits and the Linearize oracle |
-| `SelectionPremises`, frontend success | `pipeline_complete_csyntax` | §7 predicates (`cminorReady`, `cminorOK`) | 7,849/7,849 | partly discharged (§7). `Prototype.FrontendSuccess.frontend_succeeds_source`: SimplExpr through Selection succeed from the source checks alone. Success of SimplLocals, Cshmgen, Cminorgen and Selection (prototype oracle) is proved from SimplExpr success and the source checks `programOk`, `programTy`, `FreshIdents`, `StackFits`, `HelpersDeclared` (`Prototype.FrontendSuccess.frontend_succeeds`; Selection's failure sites are `get_helpers`, `type_function` and `validate_switch` only, `sel_program_succeeds`) |
+| `AsmgenObligation.functionHyps` | `pipeline_complete` | `FunctionPremises`: `AsmgenReady` (`asmgenReady`), enumeration (`enumerateOK`), `FrameFits` (`frameFits`), `CodeFits` (`codeFits`); `AsmgenComplete.functionPremises_of_checks` | 7,849/7,849 each | hypothesis (`AsmgenReady` open, see below; enumeration is the Linearize oracle, `FrameFits` and `CodeFits` resource limits) |
+| `SelectionPremises`, frontend success | `pipeline_complete_csyntax` | §7 predicates (`cminorReady`, `cminorOK`) | 7,849/7,849 | partly discharged (§7). `Prototype.FrontendSuccess.frontend_succeeds_source`: SimplExpr through Selection succeed from the source checks alone. Success of SimplLocals, Cshmgen, Cminorgen and Selection (prototype oracle) is proved from SimplExpr success and the source checks `programOk`, `programTy`, `FreshIdents`, `StackFits`, `HelpersDeclared` (`Prototype.FrontendSuccess.frontend_succeeds`; Selection's failure sites are `get_helpers`, `type_function` and `validate_switch` only, `sel_program_succeeds`). Composed with RTLgen and `SelectionPremises`: `Prototype.FrontendInputs.frontend_inputs` derives `h0`–`h5` and `hsel` from `programOk`, `programTy`, `FreshIdents`, `StackFits`, `HelpersDeclared`, `NoHelperRefs`, `HelperUnique` and the pending Cminor premise `CmReadyOut` (RTLgen's `FunReady` before Selection, corpus-checked); `pipeline_complete_source` is the end-to-end corollary, adding the source check `CsyntaxReadyProgram` |
 
 ### Counterexamples found and fixed
 

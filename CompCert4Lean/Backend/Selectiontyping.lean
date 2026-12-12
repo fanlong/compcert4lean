@@ -19,8 +19,8 @@ judgement.
 
 Cminor typing does not give everything the judgement needs. `SelPrem` adds
 the rest: no helper's address is taken outside direct calls, direct calls
-use the callee's declared signature, no `Stailcall`, and a call that
-Selection turns into a builtin uses the builtin's signature. `SwitchOk`
+use the callee's declared signature, and no `Stailcall`. (Selection turns a
+call into a builtin only when the signatures agree.) `SwitchOk`
 bounds the switch oracle's jumptables. `selection_rtlgen_wt` composes
 Selection with RTLgen into RTL well-typedness and runtime-call agreement.
 -/
@@ -972,32 +972,29 @@ def CallOk (ok : ident → Bool) (ext : ident → signature → Bool) (sg : sign
 omit hok hext in
 /-- What Selection needs of a Cminor statement beyond Cminor typing: no
 helper's address is taken outside direct calls, direct calls use the
-callee's declared signature, no tail call (Cshmgen emits none), and a call
-that Selection turns into a builtin uses the builtin's signature. -/
-def SelPrem (ok : ident → Bool) (ext : ident → signature → Bool)
-    (dm : CompCert4Lean.Lib.Maps.PTree.t Selection.globdef) : Cminor.stmt → Prop
+callee's declared signature, and no tail call (Cshmgen emits none). -/
+def SelPrem (ok : ident → Bool) (ext : ident → signature → Bool) : Cminor.stmt → Prop
   | .Sskip => True
   | .Sassign _ a => AOk ok a
   | .Sstore _ a b => AOk ok a ∧ AOk ok b
-  | .Scall _ sg fn args => CallOk ok ext sg fn ∧ (∀ a, a ∈ args → AOk ok a) ∧
-      ∀ ef, classify_call dm fn = .Call_builtin ef → ef_sig ef = sg
+  | .Scall _ sg fn args => CallOk ok ext sg fn ∧ ∀ a, a ∈ args → AOk ok a
   | .Stailcall _ _ _ => False
   | .Sbuiltin _ _ args => ∀ a, a ∈ args → AOk ok a
-  | .Sseq s1 s2 => SelPrem ok ext dm s1 ∧ SelPrem ok ext dm s2
-  | .Sifthenelse a s1 s2 => AOk ok a ∧ SelPrem ok ext dm s1 ∧ SelPrem ok ext dm s2
-  | .Sloop s => SelPrem ok ext dm s
-  | .Sblock s => SelPrem ok ext dm s
+  | .Sseq s1 s2 => SelPrem ok ext s1 ∧ SelPrem ok ext s2
+  | .Sifthenelse a s1 s2 => AOk ok a ∧ SelPrem ok ext s1 ∧ SelPrem ok ext s2
+  | .Sloop s => SelPrem ok ext s
+  | .Sblock s => SelPrem ok ext s
   | .Sexit _ => True
   | .Sswitch _ a _ _ => AOk ok a
   | .Sreturn none => True
   | .Sreturn (some a) => AOk ok a
-  | .Slabel _ s => SelPrem ok ext dm s
+  | .Slabel _ s => SelPrem ok ext s
   | .Sgoto _ => True
 
 omit hok hext in
-theorem classify_assign {dm : CompCert4Lean.Lib.Maps.PTree.t Selection.globdef} {tret : xtype} :
+theorem classify_assign {tret : xtype} :
     ∀ {s : Cminor.stmt} {id : ident} {a : Cminor.expr}, classify_stmt s = .SCassign id a →
-      Cminortyping.wt_stmt env tret s → SelPrem ok ext dm s →
+      Cminortyping.wt_stmt env tret s → SelPrem ok ext s →
       Cminortyping.wt_expr env a (env id) ∧ AOk ok a
   | .Sassign id' a', id, a, h, hwt, hp => by
       have he : id' = id ∧ a' = a := by
@@ -1050,13 +1047,12 @@ theorem if_conversion_base_wt (hx : HelpersOk ext) {oracle : SelectionOracle}
   · cases h
 
 theorem if_conversion_wt (hx : HelpersOk ext) {oracle : SelectionOracle}
-    {dm : CompCert4Lean.Lib.Maps.PTree.t Selection.globdef}
     {ki : Cminortyping.known_idents} {cond : Cminor.expr} {ifso ifnot : Cminor.stmt} {k s' : stmt}
     {tret : xtype}
     (h : if_conversion cfg oracle ki env cond ifso ifnot k = some s')
     (hc : Cminortyping.wt_expr env cond Tint) (hca : AOk ok cond)
-    (h1 : Cminortyping.wt_stmt env tret ifso) (p1 : SelPrem ok ext dm ifso)
-    (h2 : Cminortyping.wt_stmt env tret ifnot) (p2 : SelPrem ok ext dm ifnot) :
+    (h1 : Cminortyping.wt_stmt env tret ifso) (p1 : SelPrem ok ext ifso)
+    (h2 : Cminortyping.wt_stmt env tret ifnot) (p2 : SelPrem ok ext ifnot) :
     wt_stmt cfg env H tret s' := by
   unfold if_conversion at h
   split at h
@@ -1171,10 +1167,19 @@ theorem classify_call_default {dm : CompCert4Lean.Lib.Maps.PTree.t Selection.glo
     · split at h <;> cases h
     · cases h
 
+omit hok hext in
+theorem classify_call_builtin {dm : CompCert4Lean.Lib.Maps.PTree.t Selection.globdef}
+    {fn : Cminor.expr} {ef} (h : classify_call dm fn = .Call_builtin ef) :
+    ∃ id, expr_is_addrof_ident fn = some id := by
+  unfold classify_call at h
+  split at h
+  · cases h
+  · exact ⟨_, by assumption⟩
+
 theorem sel_stmt_wt (hx : HelpersOk ext) {oracle : SelectionOracle} (hsw : SwitchOk oracle)
     {dm : CompCert4Lean.Lib.Maps.PTree.t Selection.globdef} {ki : Cminortyping.known_idents}
     {tret : xtype} :
-    ∀ (s : Cminor.stmt) {k s' : stmt}, Cminortyping.wt_stmt env tret s → SelPrem ok ext dm s →
+    ∀ (s : Cminor.stmt) {k s' : stmt}, Cminortyping.wt_stmt env tret s → SelPrem ok ext s →
       sel_stmt cfg oracle dm ki env s k = .OK s' → wt_stmt cfg env H tret s'
   | .Sskip, k, s', _, _, h => by
       simp only [sel_stmt] at h; cases h; exact .wt_Sskip
@@ -1199,7 +1204,7 @@ theorem sel_stmt_wt (hx : HelpersOk ext) {oracle : SelectionOracle} (hsw : Switc
       cases hwt with
       | wt_Scall _ _ _ _ wfn wargs wopt =>
       simp only [sel_stmt] at h; cases h
-      obtain ⟨pfn, pargs, pbi⟩ := hp
+      obtain ⟨pfn, pargs⟩ := hp
       have hl := ckl_sound hok hext _ (sel_exprlist_ck cfg hx wargs pargs [])
       have hopt : wt_optid env optid sg := by
         cases optid with
@@ -1215,9 +1220,15 @@ theorem sel_stmt_wt (hx : HelpersOk ext) {oracle : SelectionOracle} (hsw : Switc
         unfold CallOk at pfn; rw [classify_call_imm hc] at pfn
         exact hext id sg pfn
       · rename_i ef hc
-        have he := pbi ef hc
-        subst he
-        exact sel_builtin_wt hok hext cfg hx wargs wopt pargs
+        split
+        · rename_i he
+          subst he
+          exact sel_builtin_wt hok hext cfg hx wargs wopt pargs
+        · obtain ⟨id, hid⟩ := classify_call_builtin hc
+          simp only [hid]
+          refine .wt_Scall _ _ _ _ ?_ hl hopt
+          unfold CallOk at pfn; rw [hid] at pfn
+          exact hext id sg pfn
   | .Stailcall _ _ _, _, _, _, hp, _ => hp.elim
   | .Sbuiltin optid ef args, k, s', hwt, hp, h => by
       cases hwt with
@@ -1334,7 +1345,7 @@ variable
 theorem sel_function_wt {oracle : SelectionOracle} (hsw : SwitchOk oracle)
     {dm : CompCert4Lean.Lib.Maps.PTree.t Selection.globdef} {hf : helper_functions}
     (hx : HelpersOk (hf := hf) ext) {f : Cminor.function} {f' : CminorSel.function}
-    (hp : SelPrem ok ext dm f.fn_body) (h : sel_function cfg oracle dm hf f = .OK f') :
+    (hp : SelPrem ok ext f.fn_body) (h : sel_function cfg oracle dm hf f = .OK f') :
     ∃ env, wt_function cfg env H f' := by
   unfold sel_function at h
   dsimp only at h
@@ -1352,7 +1363,7 @@ theorem sel_function_wt {oracle : SelectionOracle} (hsw : SwitchOk oracle)
 theorem sel_program_wt {oracle : SelectionOracle} (hsw : SwitchOk oracle) {p : Cminor.program}
     {p' : CminorSel.program}
     (hx : ∀ hf, get_helpers (prog_defmap p) = .OK hf → HelpersOk (hf := hf) ext)
-    (hp : ∀ i f, (i, Gfun (Internal f)) ∈ p.prog_defs → SelPrem ok ext (prog_defmap p) f.fn_body)
+    (hp : ∀ i f, (i, Gfun (Internal f)) ∈ p.prog_defs → SelPrem ok ext f.fn_body)
     (h : sel_program cfg oracle p = .OK p') :
     ∀ i f', (i, Gfun (Internal f')) ∈ p'.prog_defs → ∃ env, wt_function cfg env H f' := by
   unfold sel_program at h
@@ -1419,14 +1430,12 @@ have a single declared signature. `funs` asks that no helper's address is
 taken except as the callee of a direct call, and that direct calls (for
 instance C2C's calls to the `__compcert_va_*` helpers) use the callee's
 declared signature; `vars` excludes helper addresses in initializers. `funs`
-also asks for no `Stailcall` (Cshmgen emits none) and for builtin calls
-through a function pointer to use the builtin's signature, which the
-frontend does not guarantee (a call through a cast of a builtin's address).
+also asks for no `Stailcall` (Cshmgen emits none).
 `switch` bounds the jumptables of the external switch compiler. -/
 structure SelectionPremises (oracle : SelectionOracle) (p : Cminor.program) : Prop where
   helpers : ∀ hf, get_helpers (prog_defmap p) = .OK hf → HelpersOk (hf := hf) (agreesExt p)
   funs : ∀ i f, (i, Gfun (Internal f)) ∈ p.prog_defs →
-    SelPrem (notHelper p) (agreesExt p) (prog_defmap p) f.fn_body
+    SelPrem (notHelper p) (agreesExt p) f.fn_body
   vars : ∀ i v, (i, Gvar v) ∈ p.prog_defs →
     ∀ id ofs, Init_addrof id ofs ∈ v.gvar_init → ∀ sg, ¬ CIsHelper p id sg
   switch : SwitchOk oracle

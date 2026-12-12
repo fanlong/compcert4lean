@@ -1,6 +1,7 @@
 import CompCert4Lean.Allocator.ShapeKeys
 import CompCert4Lean.Allocator.CallPremises
 import CompCert4Lean.Allocator.CallSitesProof
+import CompCert4Lean.Allocator.TailTargetsProof
 import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.SlotBuild
@@ -2349,7 +2350,7 @@ theorem callee_cases {cfg : CompilerConfig} {m : mreg}
 
 /-- **Tail-call blocks.** -/
 theorem tailcall_ok (P : Premises cfg context f env) (C : CallPremises.CallKeys cfg context f env)
-    (T : CallPremises.TailTargets cfg context f) (hwt : RTLtyping.wt_function cfg f env)
+    (hwt : RTLtyping.wt_function cfg f env)
     (hwin : X86_64.Archi.win64 cfg = false)
     {sg : signature} {ros : Sum reg ident} {args : List reg} {mv1 : moves}
     {ros' : Sum mreg ident} (hsh : A.code n = some (.BStailcall sg ros args mv1 ros')) :
@@ -2403,7 +2404,8 @@ theorem tailcall_ok (P : Premises cfg context f env) (C : CallPremises.CallKeys 
         rename_i r' hr'
         cases htgt
         have hl := allocatedRegister_loc' hr'
-        have hnf := T A.trace A.trace_ok N.block (mem_of_get N.block_get) sg v locs
+        have hnf := TailTargetsProof.tailTargets cfg context f A.trace A.trace_ok N.block
+          (mem_of_get N.block_get) sg v locs
           (by rw [hsplit]; simp)
         simp only [ros_compatible_tailcall, Bool.not_eq_true']
         cases hcs : X86.Conventions1.is_callee_save cfg r' with
@@ -2725,7 +2727,7 @@ theorem return_some_field : ∀ (A : BudgetObligations.Annotated cfg context f) 
   fun _ _ _ _ h => ShapeObligations.shapeObligation_of_transfer rfl (return_ok P h)
 
 theorem tailcall_field (C : CallPremises.CallKeys cfg context f env)
-    (T : CallPremises.TailTargets cfg context f) (hwt : RTLtyping.wt_function cfg f env)
+    (hwt : RTLtyping.wt_function cfg f env)
     (hwin : X86_64.Archi.win64 cfg = false) :
     ∀ (A : BudgetObligations.Annotated cfg context f) n sg ros args mv1 ros',
     A.code n = some (.BStailcall sg ros args mv1 ros') →
@@ -2735,7 +2737,7 @@ theorem tailcall_field (C : CallPremises.CallKeys cfg context f env)
         add_equations_args args (proj_sig_args sg) (X86.Conventions1.loc_arguments cfg sg) e1 =
           some e2 ∧
         MovesWithin env mv1 e2 (A.before n) :=
-  fun _ _ _ _ _ _ _ h => ShapeObligations.tailcallObligation_of_transfer (tailcall_ok P C T hwt hwin h)
+  fun _ _ _ _ _ _ _ h => ShapeObligations.tailcallObligation_of_transfer (tailcall_ok P C hwt hwin h)
 
 theorem call_field (C : CallPremises.CallKeys cfg context f env) :
     ∀ (A : BudgetObligations.Annotated cfg context f) n sg ros args res mv1 ros' mv2 s,
