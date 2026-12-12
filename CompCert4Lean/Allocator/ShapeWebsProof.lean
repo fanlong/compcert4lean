@@ -632,6 +632,98 @@ theorem holds_block {k : Nat} (hs : Single origin) {pre post p q : List XInstruc
   · obtain ⟨y', hy', ht⟩ := hsp _ _ rfl
     exact ⟨y', by rw [hxp]; simp [hy'], ht⟩
 
+
+theorem xtlDefs_eq (y : XInstruction) : xtlDefs y = SlotSeparation.instrDefs y := by
+  cases y <;> rfl
+
+/-- The last element of a list satisfying `P`, if any. -/
+theorem last_split {α : Type} (P : α → Prop) : ∀ L : List α,
+    (∀ y ∈ L, ¬ P y) ∨ ∃ p y q, L = p ++ y :: q ∧ P y ∧ ∀ y' ∈ q, ¬ P y'
+  | [] => .inl (by simp)
+  | a :: L => by
+      rcases last_split P L with h | ⟨p, y, q, rfl, hy, hq⟩
+      · by_cases ha : P a
+        · exact .inr ⟨[], a, L, rfl, ha, h⟩
+        · exact .inl fun y hy => by
+            rcases List.mem_cons.1 hy with rfl | hy
+            · exact ha
+            · exact h y hy
+      · exact .inr ⟨a :: p, y, q, rfl, hy, hq⟩
+
+/-- The shape of a block realising the definition of a register with key `k`: no root labelled
+`[k]` is defined, or every such definition comes at or after an operation or load `x`, and the
+source of a spill into such a root is defined between `x` and the spill. -/
+def DefShape (k : Nat) (o : List XInstruction) : Prop :=
+  (∀ y ∈ o, ∀ w ∈ SlotSeparation.instrDefs y, origin[w]? ≠ some [k]) ∨
+  ∃ pre x post, o = pre ++ x :: post ∧ ShapeKeys.isDefInstr x = true ∧
+    (∀ y ∈ pre, ∀ w ∈ SlotSeparation.instrDefs y, origin[w]? ≠ some [k]) ∧
+    ∀ p t w q, x :: post = p ++ .spill t w :: q → origin[w]? = some [k] →
+      ∃ y ∈ p, t ∈ SlotSeparation.instrDefs y
+
+/-- **The non-root case.** A non-root holding `k` at the end of a block whose RTL instruction
+defines `k` is defined at or after an operation or load of the block. -/
+theorem nonRoot_end {t : Trace} (hs : Single origin) {b : XBlock} {ins : Backend.RTL.instruction}
+    (hget : Lib.Maps.PTree.get b.source t.source.fn_code = some ins) {k : Nat}
+    (hk : k ∈ (Backend.RTL.instr_defs ins).toList.map regKey) (hshape : DefShape (origin := origin) k b.instructions)
+    (hpm : ParmovesOK b.instructions) (H : Holds) {z : Nat} (hz : NonRoot origin z)
+    (h : k ∈ (blockHolds (holdsStep origin) (holdsClose t origin) b H).getD z []) :
+    ∃ pre x post, b.instructions = pre ++ x :: post ∧ ShapeKeys.isDefInstr x = true ∧
+      ∃ y ∈ x :: post, z ∈ SlotSeparation.instrDefs y := by
+  unfold blockHolds holdsClose at h
+  rw [hget] at h
+  obtain ⟨l, hl, hkl⟩ := mem_getD_map h
+  have hz' : (origin[z]?.getD []).isEmpty = true := by
+    cases hoz : origin[z]? with
+    | none => rfl
+    | some l' => rw [hz _ hoz]; rfl
+  rw [hz'] at hkl
+  simp only [ite_true, List.mem_filter, Bool.not_eq_true'] at hkl
+  obtain ⟨hkl, hlost⟩ := hkl
+  subst hl
+  -- `k` is realised: some instruction defines a root labelled `[k]`
+  have hreal : ∀ L : List XInstruction, (∀ y ∈ L, y ∈ b.instructions) →
+      (∀ y ∈ L, ∀ w ∈ SlotSeparation.instrDefs y, origin[w]? ≠ some [k]) →
+      (∀ y ∈ b.instructions, y ∉ L → ∀ w ∈ SlotSeparation.instrDefs y, origin[w]? ≠ some [k]) →
+      False := by
+    intro L _ hL hrest
+    rw [Bool.eq_false_iff] at hlost
+    apply hlost
+    simp only [lostDefs, List.contains_eq_mem, decide_eq_true_eq]
+    simp only [List.mem_filter, hk, true_and, Bool.not_eq_true', decide_eq_false_iff_not,
+      List.mem_flatMap]
+    rintro ⟨w, ⟨y, hy, hw⟩, hkw⟩
+    rw [xtlDefs_eq] at hw
+    have hw' : origin[w]? = some [k] := by
+      cases how : origin[w]? with
+      | none => simp [how] at hkw
+      | some l' =>
+          rw [how] at hkw
+          rcases hs _ _ how with rfl | ⟨k', rfl⟩
+          · simp at hkw
+          · simp only [Option.getD_some, List.mem_singleton] at hkw; rw [hkw]
+    by_cases hyL : y ∈ L
+    · exact hL y hyL w hw hw'
+    · exact hrest y hy hyL w hw hw'
+  rcases hshape with hnone | ⟨pre, x, post, ho, hx, hpre, hsp⟩
+  · exact (hreal [] (by simp) (by simp) fun y hy _ => hnone y hy).elim
+  rcases last_split (fun y => ∃ w ∈ SlotSeparation.instrDefs y, origin[w]? = some [k]) (x :: post)
+    with hnone | ⟨p, y, q, hxp, hy, hq⟩
+  · refine (hreal (x :: post) (fun y hy => by rw [ho]; simp_all) (fun y hy w hw hw' =>
+      hnone y hy ⟨w, hw, hw'⟩) fun y hy hyL => ?_).elim
+    rw [ho] at hy
+    rcases List.mem_append.1 hy with hy | hy
+    · exact hpre y hy
+    · exact absurd hy hyL
+  refine ⟨pre, x, post, ho, hx, ?_⟩
+  rw [ho] at hkl hpm
+  exact holds_block hs hxp hy (fun y' hy' w hw hw' => hq y' hy' ⟨w, hw, hw'⟩)
+    (fun t' w hyw => by
+      subst hyw
+      obtain ⟨w', hw', hwk⟩ := hy
+      simp only [SlotSeparation.instrDefs, List.mem_singleton] at hw'
+      subst hw'
+      exact hsp p t' w' q hxp hwk) hpm H z hz hkl
+
 end Holds
 
 end CompCert4Lean.Allocator.ShapeWebsProof
