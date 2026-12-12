@@ -357,7 +357,14 @@ every successful `findColoring`. It rests on these invariants:
 - `lowestSlot` picks a slot disjoint from every conflict.
 
 Its premises are facts about XTL's fixed variables: `FixedSeparated`,
-`MachineFixed` and `SlotEdgesSeparated`. `premiseProblems` checks them in
+`MachineFixed` and `SlotEdgesSeparated`. `Allocator/XTLFixed.lean` proves the
+first two for every allocated function (`trace_fixedSeparated`,
+`trace_machineFixed`). Splitting, `buildXTL`'s fixed-location table, spilling
+and dead-code elimination only add unfixed variables, and `fixed l` reuses an
+existing entry for `l`. `SlotEdgesSeparated` (interfering stack-fixed variables
+have disjoint slots) is still open. It is semantic: outgoing slots of different
+calls may overlap, so a proof must bound each such variable's liveness to its
+parallel-move-to-call window. `premiseProblems` checks all three in
 `--allocator-report`.
 
 `Allocator/AnnotationEdges.lean` lifts §5.3 to the block-boundary
