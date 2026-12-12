@@ -1,6 +1,8 @@
 import CompCert4Lean.Allocator.ErrorsOnly
 import CompCert4Lean.Allocator.SpillShape
-import CompCert4Lean.Allocator.ColoringProper
+import CompCert4Lean.Allocator.ClassRespect
+import CompCert4Lean.Allocator.EmitEdges
+import CompCert4Lean.Allocator.XTLFixed
 
 /-!
 # The LTL emitter's semantic checks cannot fire
@@ -10,7 +12,8 @@ parallel-move temporaries have the right register class and alias no operand, an
 two-address result overlaps no remaining operand. This file proves they all hold when
 
 * `neededSpills` returned no spill candidates (`InsReady`: moves have a register side,
-  reload/spill and parallel-move temporaries are registers);
+  reload/spill and parallel-move temporaries are registers, and so is every operand in
+  `requiresRegister`);
 * the colouring is proper for the interference graph (`Proper`, the statement of
   `findColoring_proper`) and keeps unfixed variables in their register class;
 * the graph has the parallel-move and two-address edges (`EmitEdges`);
@@ -18,10 +21,10 @@ two-address result overlaps no remaining operand. This file proves they all hold
   either the first operand or absent from the rest (`EmitShape`; proved for `buildXTL`,
   dead-code elimination and every spill round).
 
-The first is proved here; the colouring and interference facts are premises
-(`ColoringFacts`). Under them `emitLTL` can fail only with "machine register required for
-an allocated operand" (an annotation's result on the stack), and `allocate_errors_ready`
-drops the four semantic checks from `allocate_errors_only`.
+The first is proved here, class respect in `ClassRespect.lean` and the edges in
+`EmitEdges.lean`; properness is a premise (`ColoringFacts`). Under it `emitLTL` cannot fail
+(`emitLTL_ready`), and `allocate_errors_ready` drops the four semantic checks and the
+emitter's register check from `allocate_errors_only`.
 -/
 
 namespace CompCert4Lean.Allocator
@@ -30,7 +33,7 @@ open Common.AST Backend Backend.Locations Backend.LTL X86.Machregs
 
 namespace LTLReady
 
-open InterferenceSound ColoringSound
+open InterferenceSound ColoringSound ColoringProper
 
 def IsReg (location : loc) : Prop := ∃ register, location = .R register
 
@@ -42,23 +45,7 @@ def InsReady (c : Coloring) : XInstruction → Prop
   | .reload _ destination => IsReg (locOf c destination)
   | .spill source _ => IsReg (locOf c source)
   | .parmove _ _ integerTemp floatTemp => IsReg (locOf c integerTemp) ∧ IsReg (locOf c floatTemp)
-  | _ => True
-
-/-- Interference edges the emitter relies on. -/
-def InsEdges (G : Interference) : XInstruction → Prop
-  | .parmove sources destinations integerTemp floatTemp =>
-      ∀ x ∈ sources ++ destinations, Adj G integerTemp x ∧ Adj G floatTemp x
-  | .op operation (source :: rest) result =>
-      twoAddress operation = true → ∀ x ∈ rest, x ≠ source → x ≠ result → Adj G result x
-  | _ => True
-
-def EmitEdges (G : Interference) (f : XFunction) : Prop :=
-  ∀ block ∈ f.blocks.toList, ∀ instruction ∈ block.instructions, InsEdges G instruction
-
-/-- Unfixed variables coloured with a register get one of their class. -/
-def ClassRespecting (f : XFunction) (c : Coloring) : Prop :=
-  ∀ x register, x < f.variables.size → (variableInfo f x).fixed = none →
-    locOf c x = .R register → machineClass register = registerClass (variableInfo f x).type
+  | instruction => ∀ x ∈ requiresRegister instruction, IsReg (locOf c x)
 
 theorem regEqual_iff {left right : mreg} : regEqual left right = true ↔ left = right := by
   unfold regEqual; cases mreg_eq left right <;> simp_all
@@ -71,15 +58,53 @@ theorem allocatedLocation_eq {c : Coloring} {x : Nat} (h : x < c.locations.size)
     allocatedLocation c x = .ok (locOf c x) := by
   simp [allocatedLocation, locOf_of_lt h]
 
+/-- `allocatedRegister` may fail only if its message is allowed or the operand is in a register. -/
+def RegOK (allowed : List String) (c : Coloring) (x : Nat) : Prop :=
+  registerMessage ∈ allowed ∨ IsReg (locOf c x)
+
 theorem allocatedRegister_spec {allowed : List String} (c : Coloring) (x : Nat)
-    (h : x < c.locations.size) (hallowed : registerMessage ∈ allowed) :
+    (h : x < c.locations.size) (hallowed : RegOK allowed c x) :
     Outcome allowed (fun register => locOf c x = .R register) (allocatedRegister c x) := by
   unfold allocatedRegister
   rw [allocatedLocation_eq h]
   show Outcome _ _ (match locOf c x with | .R register => _ | .S .. => _)
   split
   · rename_i register heq; exact heq
-  · exact Outcome.throw hallowed
+  · rename_i heq
+    rcases hallowed with hallowed | ⟨m, hm⟩
+    · exact Outcome.throw hallowed
+    · rw [hm] at heq; cases heq
+
+theorem allocatedBuiltinResult_ready {allowed : List String} (c : Coloring) :
+    ∀ (result : builtin_res Nat), (∀ index ∈ params_of_builtin_res result,
+      index < c.locations.size ∧ RegOK allowed c index) →
+      Outcome allowed (fun _ => True) (allocatedBuiltinResult c result)
+  | .BR index, h => by
+      unfold allocatedBuiltinResult
+      have hi := h index (by simp [params_of_builtin_res])
+      exact Outcome.bind (allocatedRegister_spec c index hi.1 hi.2) fun _ _ => trivial
+  | .BR_none, _ => by unfold allocatedBuiltinResult; trivial
+  | .BR_splitlong high low, h => by
+      unfold allocatedBuiltinResult
+      refine Outcome.bind (allocatedBuiltinResult_ready c high fun i hi =>
+        h i (by simp [params_of_builtin_res, hi])) fun _ _ => ?_
+      exact Outcome.bind (allocatedBuiltinResult_ready c low fun i hi =>
+        h i (by simp [params_of_builtin_res, hi])) fun _ _ => trivial
+
+theorem allocatedTarget_ready {allowed : List String} (c : Coloring) (target : Sum Nat ident)
+    (h : ∀ index ∈ targetUses target, index < c.locations.size ∧ RegOK allowed c index) :
+    Outcome allowed (fun _ => True) (allocatedTarget c target) := by
+  cases target with
+  | inl index =>
+      unfold allocatedTarget
+      have hi := h index (by simp [targetUses])
+      exact Outcome.bind (allocatedRegister_spec c index hi.1 hi.2) fun _ _ => trivial
+  | inr _ => unfold allocatedTarget; trivial
+
+theorem builtinResult_requiresRegister (external : external_function) (arguments : List (builtin_arg Nat))
+    (result : builtin_res Nat) {x : Nat} (hx : x ∈ params_of_builtin_res result) :
+    x ∈ requiresRegister (.builtin external arguments result) := by
+  cases external <;> simp [requiresRegister, hx]
 
 theorem emitMove_ok_left (register : mreg) (destination : loc) :
     ∃ code, emitMove (.R register) destination = .ok code := by
@@ -164,10 +189,10 @@ theorem resolveParallelMoves_ready {allowed : List String} (sources destinations
     _ _ _ _
 
 theorem mapM_register_pointwise {allowed : List String} (c : Coloring) (xs : List Nat)
-    (h : ∀ x ∈ xs, x < c.locations.size) (hallowed : registerMessage ∈ allowed) :
+    (h : ∀ x ∈ xs, x < c.locations.size) (hallowed : ∀ x ∈ xs, RegOK allowed c x) :
     Outcome allowed (fun registers => Pointwise (fun x register => locOf c x = .R register) xs registers)
       (xs.mapM (allocatedRegister c)) :=
-  Outcome.mapM _ xs fun x hx => allocatedRegister_spec c x (h x hx) hallowed
+  Outcome.mapM _ xs fun x hx => allocatedRegister_spec c x (h x hx) (hallowed x hx)
 
 theorem pointwise_mem {xs : List Nat} {registers : List mreg} {P : Nat → mreg → Prop}
     (h : Pointwise P xs registers) {register : mreg} (hr : register ∈ registers) :
@@ -179,9 +204,8 @@ theorem emitInstruction_ready (G : Interference) (f : XFunction) (c : Coloring)
     (hsize : c.locations.size = f.variables.size) (hproper : Proper G c)
     (hclass : ClassRespecting f c) (hready : InsReady c source) (hedges : InsEdges G source)
     (hshape : InsShapeIn f.variables source) :
-    Outcome [registerMessage] (fun _ => True) (emitInstruction c source nextSlot) := by
+    Outcome [] (fun _ => True) (emitInstruction c source nextSlot) := by
   obtain ⟨hbound, hshape'⟩ := hwf
-  have hreg : registerMessage ∈ [registerMessage] := List.mem_singleton_self _
   cases source with
   | parmove sources destinations integerTemp floatTemp =>
       obtain ⟨⟨mi, hmi⟩, ⟨mf, hmf⟩⟩ := hready
@@ -238,8 +262,10 @@ theorem emitInstruction_ready (G : Interference) (f : XFunction) (c : Coloring)
       have hd : destination < c.locations.size := hbound _ (by simp [instrVars])
       simp only [emitInstruction]
       refine Outcome.bind (mapM_register_pointwise c arguments (fun i hi =>
-        hbound i (by simp [instrVars, hi])) hreg) fun registers hregisters => ?_
-      refine Outcome.bind (allocatedRegister_spec c destination hd hreg) fun dreg hdreg => ?_
+        hbound i (by simp [instrVars, hi])) fun i hi =>
+          Or.inr (hready i (by simp [requiresRegister, hi]))) fun registers hregisters => ?_
+      refine Outcome.bind (allocatedRegister_spec c destination hd
+        (Or.inr (hready _ (by simp [requiresRegister])))) fun dreg hdreg => ?_
       split
       · rename_i htwo
         split
@@ -280,42 +306,50 @@ theorem emitInstruction_ready (G : Interference) (f : XFunction) (c : Coloring)
       · trivial
   | load chunk address arguments destination | store chunk address arguments destination =>
       simp only [emitInstruction]
-      refine Outcome.bind (mapM_register_outcome c arguments (fun i hi =>
-        hbound i (by simp [instrVars, hi])) hreg) fun _ _ => ?_
-      exact Outcome.bind (allocatedRegister_outcome c destination
-        (hbound _ (by simp [instrVars])) hreg) fun _ _ => trivial
+      refine Outcome.bind (mapM_register_pointwise c arguments (fun i hi =>
+        hbound i (by simp [instrVars, hi])) fun i hi =>
+          Or.inr (hready i (by simp [requiresRegister, hi]))) fun _ _ => ?_
+      exact Outcome.bind (allocatedRegister_spec c destination
+        (hbound _ (by simp [instrVars])) (Or.inr (hready _ (by simp [requiresRegister]))))
+        fun _ _ => trivial
   | call sign target arguments results =>
       simp only [emitInstruction]
-      exact Outcome.bind (allocatedTarget_outcome c hreg target fun i hi =>
-        hbound i (by simp [instrVars, hi])) fun _ _ => trivial
+      exact Outcome.bind (allocatedTarget_ready c target fun i hi =>
+        ⟨hbound i (by simp [instrVars, hi]), Or.inr (hready i (by simp [requiresRegister, hi]))⟩)
+        fun _ _ => trivial
   | tailcall sign target arguments =>
       simp only [emitInstruction]
-      exact Outcome.bind (allocatedTarget_outcome c hreg target fun i hi =>
-        hbound i (by simp [instrVars, hi])) fun _ _ => trivial
+      exact Outcome.bind (allocatedTarget_ready c target fun i hi =>
+        ⟨hbound i (by simp [instrVars, hi]), Or.inr (hready i (by simp [requiresRegister, hi]))⟩)
+        fun _ _ => trivial
   | builtin external arguments result =>
       simp only [emitInstruction]
       refine Outcome.bind (Outcome.mapM (P := fun _ _ => True) _ arguments fun argument hargument =>
         allocatedBuiltinArg_outcome c argument fun i hi =>
           hbound i (List.mem_append_left _ (mem_params_of_builtin_args_of hargument hi)))
         fun _ _ => ?_
-      exact Outcome.bind (allocatedBuiltinResult_outcome c hreg result fun i hi =>
-        hbound i (by simp [instrVars, hi])) fun _ _ => trivial
+      exact Outcome.bind (allocatedBuiltinResult_ready c result fun i hi =>
+        ⟨hbound i (by simp [instrVars, hi]),
+          Or.inr (hready i (builtinResult_requiresRegister external arguments result hi))⟩)
+        fun _ _ => trivial
   | cond condition arguments ifTrue ifFalse =>
       simp only [emitInstruction]
-      exact Outcome.bind (mapM_register_outcome c arguments (fun i hi =>
-        hbound i (by simp [instrVars, hi])) hreg) fun _ _ => trivial
+      exact Outcome.bind (mapM_register_pointwise c arguments (fun i hi =>
+        hbound i (by simp [instrVars, hi])) fun i hi =>
+          Or.inr (hready i (by simp [requiresRegister, hi]))) fun _ _ => trivial
   | jumptable argument targets =>
       simp only [emitInstruction]
-      exact Outcome.bind (allocatedRegister_outcome c argument
-        (hbound _ (by simp [instrVars])) hreg) fun _ _ => trivial
+      exact Outcome.bind (allocatedRegister_spec c argument
+        (hbound _ (by simp [instrVars])) (Or.inr (hready _ (by simp [requiresRegister]))))
+        fun _ _ => trivial
   | branch _ | ret _ => simp only [emitInstruction]; trivial
 
-/-- With the colouring facts, `emitLTL` fails only on an annotation result left on the stack. -/
+/-- With the colouring facts, `emitLTL` cannot fail. -/
 theorem emitLTL_ready (G : Interference) (f : XFunction) (c : Coloring) (hwf : XWellFormed f)
     (hsize : c.locations.size = f.variables.size) (hproper : Proper G c)
     (hclass : ClassRespecting f c) (hedges : EmitEdges G f) (hshape : EmitShape f)
     (hready : ∀ block ∈ f.blocks.toList, ∀ instruction ∈ block.instructions, InsReady c instruction) :
-    Outcome [registerMessage] (fun _ => True) (emitLTL f c) := by
+    Outcome [] (fun _ => True) (emitLTL f c) := by
   unfold emitLTL
   simp only [← Array.forIn_toList]
   refine Outcome.bind (Outcome.forIn (fun _ => True) _ _ _ trivial fun block hblock state _ => ?_)
@@ -378,13 +412,17 @@ theorem neededSpills_ready (f : XFunction) (c : Coloring) (hwf : XWellFormed f)
     · have hbound : ∀ value ∈ instrVars instruction, value < c.locations.size := fun value h =>
         hsize ▸ ((hwf.2 block hblock).2 instruction hinstruction).1 value h
       have hreg : registerMessage ∈ [registerMessage] := List.mem_singleton_self _
-      refine Outcome.bind (Outcome.forIn_hit (fun s : IndexSet => s.isEmpty = false) (fun _ => False)
-        _ _ _ fun index hindex s => ?_) fun s' hs' => ?_
+      refine Outcome.bind (Outcome.forIn_hit (fun s : IndexSet => s.isEmpty = false)
+        (fun index => ¬ IsReg (locOf c index)) _ _ _ fun index hindex s => ?_) fun s' hs' => ?_
       · rw [allocatedLocation_eq (hbound index (requiresRegister_subset hindex))]
         show Outcome _ _ (match locOf c index with | .S .. => _ | _ => _)
         split
         · exact ⟨_, rfl, fun _ => isEmpty_insert _ _⟩
-        · exact ⟨_, rfl, fun h => h.elim id False.elim⟩
+        · rename_i hnotS
+          refine ⟨_, rfl, fun h => h.elim id fun hbad => (hbad ?_).elim⟩
+          cases hl : locOf c index with
+          | R m => exact ⟨m, rfl⟩
+          | S => exact (hnotS _ _ _ hl).elim
       · have hs'' : state.isEmpty = false → s'.isEmpty = false := fun h => hs' (Or.inl h)
         cases instruction with
         | move source destination =>
@@ -410,19 +448,22 @@ theorem neededSpills_ready (f : XFunction) (c : Coloring) (hwf : XWellFormed f)
                   | S => exact (hnotSS _ _ _ _ _ _ hl hr).elim
         | reload source destination =>
             refine Outcome.bind (allocatedRegister_spec c destination
-              (hbound _ (by simp [instrVars])) hreg) fun m hm => ?_
+              (hbound _ (by simp [instrVars])) (Or.inl hreg)) fun m hm => ?_
             exact ⟨_, rfl, fun h => h.elim hs'' fun hnot => (hnot ⟨m, hm⟩).elim⟩
         | spill source destination =>
             refine Outcome.bind (allocatedRegister_spec c source
-              (hbound _ (by simp [instrVars])) hreg) fun m hm => ?_
+              (hbound _ (by simp [instrVars])) (Or.inl hreg)) fun m hm => ?_
             exact ⟨_, rfl, fun h => h.elim hs'' fun hnot => (hnot ⟨m, hm⟩).elim⟩
         | parmove sources destinations integerTemp floatTemp =>
             refine Outcome.bind (allocatedRegister_spec c integerTemp
-              (hbound _ (by simp [instrVars])) hreg) fun mi hmi => ?_
+              (hbound _ (by simp [instrVars])) (Or.inl hreg)) fun mi hmi => ?_
             refine Outcome.bind (allocatedRegister_spec c floatTemp
-              (hbound _ (by simp [instrVars])) hreg) fun mf hmf => ?_
+              (hbound _ (by simp [instrVars])) (Or.inl hreg)) fun mf hmf => ?_
             exact ⟨_, rfl, fun h => h.elim hs'' fun hnot => (hnot ⟨⟨mi, hmi⟩, ⟨mf, hmf⟩⟩).elim⟩
-        | _ => exact ⟨_, rfl, fun h => h.elim hs'' fun hnot => (hnot trivial).elim⟩
+        | _ =>
+          refine ⟨_, rfl, fun h => h.elim hs'' fun hnot => hs' (Or.inr ?_)⟩
+          simp only [InsReady, Classical.not_forall, exists_prop] at hnot
+          exact hnot
     · exact hresult hpre
   have := hout.of_ok h
   intro block hblock instruction hinstruction
@@ -436,37 +477,42 @@ theorem Outcome.with_eq {α : Type} {allowed : List String} {Q : α → Prop} {x
   | ok value => exact ⟨h, rfl⟩
   | error message => exact h
 
-/-- The messages left once the colouring facts hold. -/
+/-- The messages left once the colouring facts hold. `registerMessage` remains only through
+`neededSpills`' own checks that reload/spill and parallel-move temporaries are in registers; the
+emitter cannot raise it (`emitLTL_ready`). -/
 def readyMessages : List String :=
   colorMessages ++ [registerMessage]
 
-/-- Colouring facts taken as premises: `findColoring_proper`'s properness, register classes
-respected, and the parallel-move and two-address interference edges. -/
-structure ColoringFacts (configuration : Config.CompilerConfig) (context : AllocationContext) : Prop where
-  proper : ∀ f liveness c, XWellFormed f → findColoring configuration context f liveness = .ok c →
-    Proper (buildInterference configuration f liveness) c
-  classes : ∀ f liveness c, XWellFormed f → findColoring configuration context f liveness = .ok c →
-    ClassRespecting f c
-  edges : ∀ f liveness, XWellFormed f → EmitShape f →
-    EmitEdges (buildInterference configuration f liveness) f
+/-- The spill rounds' functions for `original`: itself, and every `insertSpills` result. -/
+def RoundFunction (original g : XFunction) : Prop :=
+  g = original ∨ ∃ spilled round count, insertSpills original spilled round = .ok (g, count)
+
+/-- The colouring fact taken as a premise: on each round function, interfering stack-fixed
+variables have disjoint slots (`SlotEdgesSeparated`, the remaining hypothesis of
+`findColoring_proper`). Fixed-register separation comes from `XTLFixed`, register classes from
+`findColoring_classRespecting`, and the emitter's edges from `buildInterference_emitEdges`. -/
+structure ColoringFacts (configuration : Config.CompilerConfig) (original : XFunction) : Prop where
+  slots : ∀ g liveness, RoundFunction original g → analyzeLiveness g = .ok liveness →
+    SlotEdgesSeparated (buildInterference configuration g liveness) g
 
 theorem allocationRounds_ready (configuration : Config.CompilerConfig) (context : AllocationContext)
-    (facts : ColoringFacts configuration context)
-    (original : XFunction) (dead : Nat) (hwf : XWellFormed original) (hno : NoSpillCode original)
+    (original : XFunction) (facts : ColoringFacts configuration original) (dead : Nat)
+    (hwf : XWellFormed original) (hno : NoSpillCode original) (hfixed : XTLFixed.FixedV original.variables)
     (hready : Provenance.SpillReady original) (hshape : EmitShape original) :
     ∀ (round : Nat) (spilled : IndexSet), SpillLoop.RoundInv original round spilled →
       Outcome readyMessages (fun _ => True)
         (allocationRounds configuration context original dead round spilled)
   | round, spilled, hinv => by
-      have hfirst : Outcome [] (fun r : XFunction × Nat => (XWellFormed r.1 ∧ EmitShape r.1) ∧
+      have hfirst : Outcome [] (fun r : XFunction × Nat => (XWellFormed r.1 ∧ EmitShape r.1 ∧
+            RoundFunction original r.1) ∧
           (if round == 0 then pure (original, 0) else insertSpills original spilled round) =
             (.ok r : Except String (XFunction × Nat)))
           (if round == 0 then pure (original, 0) else insertSpills original spilled round) := by
-        refine Outcome.withEq ?_
         split
-        · exact ⟨hwf, hshape⟩
-        · exact (SpillShape.insertSpills_spec_shape original spilled round hwf hno hshape).mono
-            (fun _ h => by simp at h) fun _ h => ⟨h.1.1, h.2⟩
+        · exact ⟨⟨hwf, hshape, Or.inl rfl⟩, rfl⟩
+        · have := (SpillShape.insertSpills_spec_shape original spilled round hwf hno hshape).withEq
+          refine this.mono (fun _ h => by simp at h) fun r h => ⟨⟨h.1.1.1, h.1.2,
+            Or.inr ⟨spilled, round, r.2, h.2⟩⟩, h.2⟩
       rw [allocationRounds]
       split
       rotate_left
@@ -483,17 +529,22 @@ theorem allocationRounds_ready (configuration : Config.CompilerConfig) (context 
           (fun m hm => by simp only [readyMessages, List.mem_append]; exact Or.inl hm)
           fun _ h => h) fun coloring hcoloring => ?_
         have hsize := hcoloring.1
-        have hproper := facts.proper _ _ _ hr.1.1 hcoloring.2
-        have hclass := facts.classes _ _ _ hr.1.1 hcoloring.2
-        have hedges := facts.edges r.1 liveness hr.1.1 hr.1.2
+        have hfv : XTLFixed.FixedV r.1.variables := by
+          rcases hr.1.2.2 with h | ⟨_, _, _, h⟩
+          · rw [h]; exact hfixed
+          · exact hfixed.ext (XTLFixed.insertSpills_ext h)
+        have hproper := (findColoring_proper configuration context r.1 liveness coloring hcoloring.2
+          hfv.separated (facts.slots r.1 liveness hr.1.2.2 hliveness)).2.1
+        have hclass := findColoring_classRespecting _ _ _ _ _ hcoloring.2
+        have hedges := buildInterference_emitEdges configuration r.1 liveness hr.1.1 hr.1.2.1
         refine Outcome.bind ((neededSpills_outcome r.1 coloring hr.1.1
           (Nat.le_of_eq hsize.symm)).withEq.mono
           (fun m hm => by simp_all [readyMessages]) fun _ h => h) fun needed hneeded => ?_
         split
         · rename_i hempty
           have hreadyI := neededSpills_ready r.1 coloring hr.1.1 hsize needed hneeded.2 hempty
-          exact Outcome.bind ((emitLTL_ready _ r.1 coloring hr.1.1 hsize hproper hclass hedges hr.1.2
-            hreadyI).mono (fun m hm => by simp_all [readyMessages]) fun _ h => h) fun _ _ => trivial
+          exact Outcome.bind ((emitLTL_ready _ r.1 coloring hr.1.1 hsize hproper hclass hedges hr.1.2.1
+            hreadyI).mono (fun m hm => by simp at hm) fun _ h => h) fun _ _ => trivial
         · rename_i hne
           have h1 : (if round == 0 then pure (original, 0) else insertSpills original spilled round) =
               (.ok (r.1, r.2) : Except String (XFunction × Nat)) := by
@@ -511,16 +562,15 @@ theorem allocationRounds_ready (configuration : Config.CompilerConfig) (context 
               hinv'.1 x (Std.TreeSet.mem_iff_contains.mp hx)⟩
           rw [hany]
           simp only [Bool.false_eq_true, ↓reduceIte, dite_eq_left hsize']
-          exact allocationRounds_ready configuration context facts original dead hwf hno hready hshape
+          exact allocationRounds_ready configuration context original facts dead hwf hno hfixed hready hshape
             (round + 1) (setUnion spilled needed) hinv'
 termination_by _ spilled => original.variables.size - spilled.size
 decreasing_by
   all_goals simp_wf
   all_goals omega
 
-/-- With the colouring facts as premises, the LTL emitter's four semantic checks never fire:
-`allocate` fails only with a colouring failure, an annotation result on the stack, the round
-budget, or an unallocatable spill temporary. -/
+/-- With the colouring facts as premises, the LTL emitter never fails: `allocate` fails only with
+a colouring failure or a spill or parallel-move temporary on the stack. -/
 theorem allocate_errors_ready (configuration : Config.CompilerConfig) (context : AllocationContext)
     (source : RTL.function) (env : RTLtyping.regenv)
     (hwin : X86_64.Archi.win64 configuration = false)
@@ -528,7 +578,9 @@ theorem allocate_errors_ready (configuration : Config.CompilerConfig) (context :
     (hwt : RTLtyping.wt_function configuration source env)
     (hasm : ∀ types, RTLtyping.type_function configuration source = .OK types →
       asmFits context types source = true)
-    (facts : ColoringFacts configuration context) :
+    (facts : ∀ types initial liveness, buildXTL configuration source types = .ok initial →
+      analyzeLiveness initial = .ok liveness →
+      ColoringFacts configuration (eliminateDeadCode initial liveness).1) :
     Outcome readyMessages (fun _ => True) (allocate configuration context source) := by
   obtain ⟨types, htypes⟩ := RTLtyping.type_function_complete configuration source env hwt
   have hwt' := RTLtyping.type_function_correct configuration source types htypes
@@ -539,13 +591,15 @@ theorem allocate_errors_ready (configuration : Config.CompilerConfig) (context :
   refine Outcome.bind (P := fun t => t = types) (Outcome.pure rfl) fun t ht => ?_
   subst ht
   rw [hfits]
-  refine Outcome.bind ((buildXTL_spec configuration source t hwt').mono (fun _ h => by simp at h)
-    fun _ h => h) fun initial hinitial => ?_
+  refine Outcome.bind ((buildXTL_spec configuration source t hwt').withEq.mono
+    (fun _ h => by simp at h) fun _ h => h) fun initial hinitial' => ?_
+  obtain ⟨hinitial, hbuild⟩ := hinitial'
   obtain ⟨liveness, hliveness⟩ := analyzeLiveness_ok initial fun b hb p hp =>
     (hinitial.1.2 b hb).1 p hp
   rw [hliveness]
   obtain ⟨hwf, hno, -⟩ := eliminateDeadCode_wf initial liveness hinitial.1 hinitial.2.1
-  exact allocationRounds_ready configuration context facts _ _ hwf hno
+  exact allocationRounds_ready configuration context _ (facts t initial liveness hbuild hliveness)
+    _ hwf hno (by rw [XTLFixed.eliminateDeadCode_vars]; exact XTLFixed.buildXTL_binv hbuild)
     (eliminateDeadCode_spillReady initial liveness hinitial.2.2.2.1)
     (eliminateDeadCode_emitShape initial liveness hinitial.2.2.2.2) 0 ∅
     (SpillLoop.roundInv_start _)

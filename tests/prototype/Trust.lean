@@ -43,6 +43,8 @@ import CompCert4Lean.Allocator.SpillLoop
 import CompCert4Lean.Allocator.SpillingWF
 import CompCert4Lean.Allocator.XTLBuildWF
 import CompCert4Lean.Allocator.LTLReady
+import CompCert4Lean.Allocator.ClassRespect
+import CompCert4Lean.Allocator.EmitEdges
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -264,3 +266,5 @@ import CompCert4Lean.Allocator.LTLReady
 #print axioms CompCert4Lean.Allocator.LTLReady.neededSpills_ready
 #print axioms CompCert4Lean.Allocator.LTLReady.emitLTL_ready
 #print axioms CompCert4Lean.Allocator.LTLReady.allocate_errors_ready
+#print axioms CompCert4Lean.Allocator.LTLReady.findColoring_classRespecting
+#print axioms CompCert4Lean.Allocator.LTLReady.buildInterference_emitEdges
