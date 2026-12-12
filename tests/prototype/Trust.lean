@@ -1,4 +1,5 @@
 import CompCert4Lean.Allocator.SpillTraversal
+import CompCert4Lean.Allocator.SpillReuse
 import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.EntryBlockProof
 import CompCert4Lean.Allocator.EntryShapes
@@ -347,3 +348,4 @@ import CompCert4Lean.Allocator.MoveStep
 #print axioms CompCert4Lean.Allocator.MoveStep.moveStepFacts
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
 #print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs
+#print axioms CompCert4Lean.Allocator.SpillReuse.insertSpills_reuse
