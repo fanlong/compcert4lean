@@ -45,6 +45,16 @@ def checkFn (cfg : Config.CompilerConfig) (ctx : AllocationContext) (f : RTL.fun
         for k in origin[z]?.getD [] do
           unless subtype (ety k) (variableInfo X z).type do
             out := out ++ [s!"ORIGIN z={z} k={k}"]
+      let fr := fun z => match (variableInfo X z).fixed with | some (.R _) => true | _ => false
+      let mt := fun s d => (variableInfo X s).type == (variableInfo X d).type ||
+        (fr d && (variableInfo X d).type == .Tany64) || (fr s && isRoot origin d)
+      for i in [:t.initial.blocks.size] do
+        for x in t.initial.blocks[i]!.instructions do
+          let pairs := match x with
+            | .move s d => [(s, d)] | .parmove ss ds _ _ => ss.zip ds | _ => []
+          for (s, d) in pairs do
+            unless mt s d do
+              out := out ++ [s!"MOVES block {i} {s}->{d} {repr (variableInfo X s).type} {repr (variableInfo X d).type}"]
       for i in [:X.blocks.size] do
         let bxs := X.blocks[i]!.instructions
         let vh := holdsTypes origin X bxs bxs.length
