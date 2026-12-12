@@ -143,6 +143,8 @@ import CompCert4Lean.Cfrontend.FrontendOk
 import CompCert4Lean.Backend.CminortypingComplete
 import CompCert4Lean.Cfrontend.ClightTy
 import CompCert4Lean.Prototype.SwitchBound
+import CompCert4Lean.Cfrontend.FrontendFresh
+import CompCert4Lean.Cfrontend.FrontendForms
 import CompCert4Lean.Backend.RTLgentyping
 import CompCert4Lean.Backend.RTLSupportedOps
 import CompCert4Lean.Backend.RTLSupportedOpsPasses
