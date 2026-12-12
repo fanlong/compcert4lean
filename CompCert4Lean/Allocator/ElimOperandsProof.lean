@@ -621,4 +621,168 @@ theorem coreShape_goal {ins : Backend.RTL.instruction} {U : Backend.Registers.re
 
 end Assembly
 
+
+/-! ## The blocks `makeBlock` builds -/
+
+section MakeBlock
+
+open ShapeKeys OperandChains ShapeMatching XTLFixed EntryBlockProof EntryLiveRoots SlotBuild
+open CompCert4Lean.Backend.Registers
+
+theorem zip_map_self {α : Type} (g : α → Nat) : ∀ (l : List α) (p : α × Nat),
+    p ∈ l.zip (l.map g) → p.2 = g p.1
+  | [], _, h => nomatch h
+  | a :: l, p, h => by
+      simp only [List.map_cons, List.zip_cons_cons, List.mem_cons] at h
+      rcases h with rfl | h
+      · rfl
+      · exact zip_map_self g l p h
+
+theorem mem_zip_map {α : Type} (g : α → Nat) : ∀ (l : List α) (l' : List Nat) (p : α × Nat),
+    p ∈ l.zip l' → (g p.1, p.2) ∈ (l.map g).zip l'
+  | [], _, _, h => nomatch h
+  | _ :: _, [], _, h => nomatch h
+  | a :: l, b :: l', p, h => by
+      simp only [List.zip_cons_cons, List.mem_cons, List.map_cons] at h ⊢
+      rcases h with rfl | h
+      · exact .inl rfl
+      · exact .inr (mem_zip_map g l l' p h)
+
+/-- The RTL instruction is a debug annotation. -/
+def DebugIns : Backend.RTL.instruction → Prop
+  | .Ibuiltin (.EF_debug ..) _ _ _ => True
+  | _ => False
+
+theorem makeBlock_uses {cfg : Config.CompilerConfig} {sg : Common.AST.signature}
+    {types : RTLtyping.regenv} {R : RangeState} {info : RangeInfo} {ins : Backend.RTL.instruction}
+    {s s' : BuildState} {code : List XInstruction}
+    (h : (makeBlock cfg sg types R info ins).run s = .ok (code, s')) (r : reg)
+    (hr : r ∈ Backend.RTL.instr_uses ins) : info.before.contains (regKey r) = true := by
+  unfold makeBlock at h
+  dsimp only at h
+  split at h
+  · rename_i hchk
+    simp only [Bool.and_eq_true, List.all_eq_true] at hchk
+    exact hchk.1 r hr
+  · exfalso
+    obtain ⟨_, _, h1, _⟩ := run_bind h
+    exact run_throw h1
+
+theorem owner_useV {owner : Nat → Option Nat} {R : RangeState} {info : RangeInfo}
+    (hown : RangeOrigins.Owned owner R) (hgood : RangeOrigins.EntryGood owner info) {r : reg}
+    (hc : info.before.contains (regKey r) = true) : owner (useV R info r) = some (regKey r) := by
+  obtain ⟨i, hi⟩ : ∃ i, info.before[regKey r]? = some i := Option.isSome_iff_exists.1
+    (by rw [← Std.TreeMap.contains_eq_isSome_getElem?]; exact hc)
+  unfold useV
+  rw [hi, Option.getD_some, RangeOrigins.owner_rangeRoot hown]
+  exact hgood.1 _ _ hi
+
+theorem core_direct {ins : Backend.RTL.instruction} {U : reg → Nat} {code R : List XInstruction}
+    {x0 : XInstruction} (hc : code = x0 :: R) (hx : xtok x0 ≠ .mv) (hd : ¬ IsDebug x0)
+    (hR : ∀ y ∈ R, xtok y = .mv ∨ ∃ n, y = .branch n)
+    (hp : ∀ p ∈ operandPairs ins x0, p.2 ∈ instructionUses x0 ∧ p.2 = U p.1) :
+    CoreShape ins U code :=
+  ⟨[], x0, R, by simp [hc], hx, hd, hR, fun p hp' => (hp p hp').1,
+    .inl ⟨by simp, fun p hp' => by rw [chain_nil]; exact (hp p hp').2⟩⟩
+
+theorem branch_tail (n : Backend.RTL.node) :
+    ∀ y ∈ [XInstruction.branch n], xtok y = .mv ∨ ∃ n, y = .branch n := by
+  intro y hy; simp only [List.mem_singleton] at hy; exact .inr ⟨n, hy⟩
+
+theorem ps_of_parShape {V : Array Variable} {S D : List Nat} {c : List XInstruction}
+    (h : ParShape V S D c) : PS S D c := by
+  rcases h with h | h | ⟨it, ft, h1, -, -, h4⟩
+  · exact .inl h
+  · exact .inr (.inl h)
+  · exact .inr (.inr ⟨it, ft, h1, h4⟩)
+
+theorem run_parallel {S D : List Nat} {s s' : BuildState} {c : List XInstruction} (hs : BInv s)
+    (h : (parallel S D).run s = .ok (c, s')) : BInv s' ∧ Prefix s.variables s'.variables ∧ PS S D c := by
+  obtain ⟨h1, h2, -, h3⟩ := ht_parallel (Inv := fun _ => True) (fun _ _ _ _ => trivial) S D s hs
+    trivial c s' h
+  exact ⟨h1, h2, ps_of_parShape h3⟩
+
+theorem makeBlock_core {cfg : Config.CompilerConfig} {sg : Common.AST.signature}
+    {types : RTLtyping.regenv} {R : RangeState} {info : RangeInfo} {ins : Backend.RTL.instruction}
+    {s s' : BuildState} {code : List XInstruction} {owner : Nat → Option Nat}
+    (hown : RangeOrigins.Owned owner R) (hgood : RangeOrigins.EntryGood owner info)
+    (hs : BInv s) (hpre : Prefix R.variables s.variables)
+    (h : (makeBlock cfg sg types R info ins).run s = .ok (code, s'))
+    (hci : Covered ins ∨ CallPremises.CallLike ins) (hnd : ¬ DebugIns ins) :
+    CoreShape ins (useV R info) code := by
+  have hP : Prefix s.variables s'.variables := by
+    have := g_makeBlock s.variables cfg sg types R info ins
+    unfold Pres at this
+    exact (this s ⟨hs, Prefix.refl _⟩ code s' h).2
+  have hroot : ∀ r ∈ Backend.RTL.instr_uses ins, owner (useV R info r) = some (regKey r) :=
+    fun r hr => owner_useV hown hgood (makeBlock_uses h r hr)
+  have hG : ∀ x, Gs s s' x → owner x = none := fun x hx => owner_none_of_Gs hown hpre hP hx
+  unfold makeBlock at h
+  dsimp only at h
+  split at h
+  rotate_left
+  · exfalso
+    obtain ⟨_, _, h1, _⟩ := run_bind h
+    exact run_throw h1
+  cases ins
+  case Inop succ _ =>
+    dsimp only at h
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    exact core_direct (R := []) rfl (by simp [xtok]) (by simp [IsDebug]) (by simp)
+      (by simp [operandPairs_branch])
+  case Iload chunk addr args dst succ _ =>
+    dsimp only at h
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    refine core_direct rfl (by simp [xtok]) (by simp [IsDebug]) (branch_tail _) fun p hp => ?_
+    simp only [operandPairs, ShapeWebs.argPairs] at hp
+    exact ⟨(List.of_mem_zip hp).2, zip_map_self (useV R info) args p hp⟩
+  case Istore chunk addr args src succ _ =>
+    dsimp only at h
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    refine core_direct rfl (by simp [xtok]) (by simp [IsDebug]) (branch_tail _) fun p hp => ?_
+    simp only [operandPairs, ShapeWebs.argPairs] at hp
+    refine ⟨?_, zip_map_self (useV R info) (src :: args) p hp⟩
+    have := (List.of_mem_zip hp).2
+    simpa [instructionUses] using this
+  case Icond cond args ifso ifnot _ =>
+    dsimp only at h
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    refine core_direct (R := []) rfl (by simp [xtok]) (by simp [IsDebug]) (by simp) fun p hp => ?_
+    simp only [operandPairs, ShapeWebs.argPairs] at hp
+    exact ⟨(List.of_mem_zip hp).2, zip_map_self (useV R info) args p hp⟩
+  case Ijumptable arg tbl _ =>
+    dsimp only at h
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    refine core_direct (R := []) rfl (by simp [xtok]) (by simp [IsDebug]) (by simp) fun p hp => ?_
+    simp only [operandPairs, ShapeWebs.argPairs, List.mem_singleton] at hp
+    subst hp
+    exact ⟨by simp [instructionUses], rfl⟩
+  case Ireturn res _ =>
+    cases res with
+    | none =>
+        dsimp only at h
+        obtain ⟨rfl, rfl⟩ := run_pure h
+        exact core_direct (R := []) rfl (by simp [xtok]) (by simp [IsDebug]) (by simp)
+          (by simp [operandPairs, ShapeWebs.argPairs])
+    | some arg =>
+        dsimp only at h
+        obtain ⟨m, -, hm'⟩ := resultLocation_eq' sg
+        rw [hm', pure_bind] at h
+        obtain ⟨c, s2, h2, h⟩ := run_bind h
+        obtain ⟨rfl, rfl⟩ := run_pure h
+        obtain ⟨-, -, hps⟩ := run_parallel hs h2
+        refine ⟨c, .ret [machineIndex m], [], rfl, by simp [xtok], by simp [IsDebug], by simp,
+          ?_, .inr ⟨[useV R info arg], [machineIndex m], hps, by simp, by simp [instructionUses], ?_⟩⟩
+        · intro p hp
+          simp only [operandPairs, ShapeWebs.argPairs, List.zip_cons_cons, List.zip_nil_right,
+            List.mem_singleton] at hp
+          subst hp; simp [instructionUses]
+        · intro p hp
+          simp only [operandPairs, ShapeWebs.argPairs, List.zip_cons_cons, List.zip_nil_right,
+            List.mem_singleton] at hp
+          subst hp; exact .inl (by simp)
+  all_goals sorry
+
+end MakeBlock
+
 end CompCert4Lean.Allocator.ElimOperandsProof
