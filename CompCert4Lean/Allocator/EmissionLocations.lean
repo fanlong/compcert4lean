@@ -129,6 +129,10 @@ theorem q_dtemp {Q : loc → Prop} {t1 t2 : mreg} (h1 : Q (.R t1)) (h2 : Q (.R t
     [Decidable p] : Q (.R (if _ : p then t1 else t2)) := by
   split <;> assumption
 
+theorem q_cycle {Q : loc → Prop} {t1 t2 : mreg} (h1 : Q (.R t1)) (h2 : Q (.R t2)) (s : loc)
+    (m : List (loc × loc)) : Q (.R (cycleTemp s m t1 t2)) := by
+  rcases cycleTemp_cases s m t1 t2 with h | h <;> rw [h] <;> assumption
+
 theorem emitMove_locs' (Q : loc → Prop) {a b : loc} {c : List LTL.instruction}
     (h : emitMove a b = .ok c) (ha : Q a) (hb : Q b) : ∀ i ∈ c, LocsQ Q i :=
   emitMove_locs Q ha hb h
@@ -172,22 +176,22 @@ theorem parallelMoves_locs (Q : loc → Prop) (hS : ∀ ofs ty, Q (S Local ofs t
   case case9 =>
     rename_i ih
     have hsrc := (hm _ (List.mem_of_find?_eq_some ‹List.find? _ _ = some _›)).1
-    refine ih r (movesQ_replace (movesQ_replace hm (hS _ _)) (q_dtemp h1 h2 _)) ?_ h
+    refine ih r (movesQ_replace (movesQ_replace hm (hS _ _)) (q_cycle h1 h2 _ _)) ?_ h
     intro i hi
     simp only [List.mem_append] at hi
     rcases hi with (hi | hi) | hi
     · exact hc i hi
-    · exact emitMove_locs' Q (by assumption) (q_dtemp h1 h2 _) (hS _ _) i hi
-    · exact emitMove_locs' Q (by assumption) hsrc (q_dtemp h1 h2 _) i hi
+    · exact emitMove_locs' Q (by assumption) (q_cycle h1 h2 _ _) (hS _ _) i hi
+    · exact emitMove_locs' Q (by assumption) hsrc (q_cycle h1 h2 _ _) i hi
   case case11 =>
     rename_i ih
     have hsrc := (hm _ (List.mem_of_find?_eq_some ‹List.find? _ _ = some _›)).1
-    refine ih r (movesQ_replace hm (q_dtemp h1 h2 _)) ?_ h
+    refine ih r (movesQ_replace hm (q_cycle h1 h2 _ _)) ?_ h
     intro i hi
     simp only [List.mem_append] at hi
     rcases hi with hi | hi
     · exact hc i hi
-    · exact emitMove_locs' Q (by assumption) hsrc (q_dtemp h1 h2 _) i hi
+    · exact emitMove_locs' Q (by assumption) hsrc (q_cycle h1 h2 _ _) i hi
 
 theorem resolveParallelMoves_locs (Q : loc → Prop) (hS : ∀ ofs ty, Q (S Local ofs ty))
     {ss ds : List loc} {t1 t2 : mreg} {n : Nat} {r}
