@@ -313,6 +313,66 @@ theorem pairs_luse {ins : RTL.instruction} {l : List XInstruction}
       | (simp only [List.mem_singleton] at hp; subst hp; simp [LUse, instructionUses])
       | (simp only [LUse, instructionUses]; exact List.mem_of_mem_zip_right hp)
 
+theorem flowSrc_live (f : XFunction) {y : XInstruction} (hmv : xtok y = .mv) (hwf : ParmoveWF y)
+    {A : IndexSet} (hc : LiveCond f A y) {w : Nat} (hw : w ∈ A) :
+    ShapeKeys.flowSrc y w ∈ liveBefore f y A := by
+  apply live_exact f A y hc
+  cases y with
+  | move a d | reload a d | spill a d =>
+      simp only [ShapeKeys.flowSrc]
+      by_cases h : w = d
+      · simp [h, LUse, instructionUses]
+      · simp only [h, ↓reduceIte]; exact .inl ⟨hw, h⟩
+  | parmove ss ds t1 t2 =>
+      simp only [ShapeKeys.flowSrc]
+      split
+      · rename_i j hj
+        obtain ⟨hlt, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.mp hj
+        have hlt' : j < ss.length := by simp only [ParmoveWF] at hwf; omega
+        rw [List.getElem?_eq_getElem hlt', Option.getD_some]
+        exact .inr (by simp [LUse, instructionUses])
+      · rename_i hj
+        refine .inl ⟨hw, fun hd => ?_⟩
+        rw [List.findIdx?_eq_none_iff] at hj
+        exact absurd (hj w hd) (by simp)
+  | _ => cases hmv
+
+theorem elim_chain_live (f : XFunction) : ∀ (l : List XInstruction) (A : IndexSet)
+    (P Q : List XInstruction) (x : XInstruction) (v : Nat),
+    (∀ i ∈ l, ParmoveWF i ∧ isSpillCode i = false) → eliminateBlock f l A = P ++ x :: Q →
+    (∀ y ∈ P, xtok y = .mv ∧ ParmoveWF y) → LUse x v →
+    chain P v ∈ l.foldr (liveBefore f) A
+  | [], A, P, Q, x, v, _, h, _, _ => by
+      simp [eliminateBlock] at h
+  | i :: rest, A, P, Q, x, v, hwf, h, hP, hu => by
+      rw [SlotShape.eliminateBlock_cons] at h
+      rw [List.foldr_cons]
+      have hsub := eliminate_sub f i (rest.foldr (liveBefore f) A) (hwf i (by simp)).1
+      have hwf' : ∀ j ∈ rest, ParmoveWF j ∧ isSpillCode j = false :=
+        fun j hj => hwf j (List.mem_cons_of_mem _ hj)
+      rcases elim_cases f i (rest.foldr (liveBefore f) A) with he | ⟨ins, he⟩
+      · rw [he, List.nil_append] at h
+        rw [he] at hsub
+        exact hsub _ (elim_chain_live f rest A P Q x v hwf' h hP hu)
+      · rw [he] at h hsub
+        have hc := liveCond_of_elim f i _ ins (hwf i (by simp)).2 (by rw [he]; simp)
+        simp only [List.foldr_cons, List.foldr_nil] at hsub
+        cases P with
+        | nil =>
+            simp only [List.nil_append, List.singleton_append, List.cons.injEq] at h
+            obtain ⟨rfl, -⟩ := h
+            exact hsub _ (live_exact f _ _ hc v (.inr hu))
+        | cons y P' =>
+            simp only [List.cons_append, List.cons.injEq] at h
+            obtain ⟨hyi, h⟩ := h
+            subst hyi
+            have ih := elim_chain_live f rest A P' Q x v hwf' h
+              (fun z hz => hP z (List.mem_cons_of_mem _ hz)) hu
+            have hy := hP _ List.mem_cons_self
+            refine hsub _ ?_
+            rw [ElimOperandsProof.chain_cons]
+            exact flowSrc_live f hy.1 hy.2 hc ih
+
 end Live
 
 section Assembly
