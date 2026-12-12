@@ -730,14 +730,66 @@ below breaks it into invariants of the worklist steps. General invariants go in
    same-class neighbours are active or precolored. By 5 and 6 the blockers `selectBound`
    counts inject into those neighbours, giving `candidates < pool`.
 8. **Spilled unspillable nodes.** `cheaperSpill` never picks an unspillable node while a
-   spillable one is on the spill list. By 4 all active nodes are then on the spill list, so the
-   active same-class graph is a `capacity`-core of unspillable nodes plus precolored neighbours.
-   Ruling this out needs the pointwise demand bound of §1.2 (at most `K − 1` unspillable plus
-   precolored values live at once, using `asmFits` for inline assembly). It also needs an
-   interval argument: an unspillable range is a single-definition range local to one block, so
-   the one ending first has all its neighbours live at a common point. This step depends on the
-   interference facts of §5 and is the research-scale part.
+   spillable one is on the spill list, so all active nodes are then unspillable and of degree
+   at least `capacity`. The sketch below rules this out. This is the research-scale step.
 
 `--unspillable-demand` checks the conclusion on every round of the corpus. -/
+
+
+/-! ## Step 8 (reported as step 7): proof sketch, not yet formalized
+
+Fix a class `c ∈ {0,1}` with `K := (selectPool ctx c).length`. Write `deg` for `uncachedDegree`:
+active class-`c` neighbours plus `R`-fixed class-`c` neighbours, reserved registers included.
+
+**Goal.** `colorWorklists` never takes the spill branch with an unspillable choice. Suppose it
+does at state `s`. Then simplify, freeze and the work moves are empty, and the spill list is
+the active set (step 4). `cheaperSpill` returns spillable nodes first, so every active node is
+unspillable. Provenance (`findColoring_registerTemp`) gives class ≠ 2. With an exact cache
+(step 3), the class-`c` active set `S` is nonempty and `deg u ≥ K` for every `u ∈ S`.
+
+**Ranges.** Program points are instruction positions in the forest `T` whose edges are
+in-block successors plus the `spillTraversal` edges into single-predecessor successors.
+Equations flow only along those edges (`insertSpills`). For a spill temporary `w` with first
+definition `d w`, let `R w` be the union of the `T`-paths from `d w` to the uses of `w`. Then:
+* `R w` is a subtree of `T` with top `d w`.
+* Every point where `w` is live-out or defined lies in `R w`. Any CFG path to a use enters the
+  subtree of `d w` through its root and passes `d w`.
+* Parmove temporaries have `R w = {that parmove}`.
+
+Ranges are therefore subtrees, not block-local intervals: equations cross into
+single-predecessor successors. The interference graph on `S` is a subtree-intersection
+(chordal) graph.
+
+**Demand premise.** Let `L u := #{w unspillable of class c | d u ∈ R w}` (this counts `u`) and
+`P u := #{r of class c | Adj G₀ u r}`, where `G₀` is the uncoalesced graph. The premise is
+`D u := L u + P u ≤ K` for every unspillable `u`. It is not pointwise: `P u` ranges over all
+of `R u`. It must count reserved registers, because `countsNeighbor` does. `reservedAdmissible`
+(§2.2) must bound `max D`. Discharging it is a spiller-shape lemma: at most 3 equations of age
+≤ `maxAge`, instruction arity, `asmFits`, and equations cleared at call, ret and asm.
+
+**Contradiction.** Pick `u* ∈ S` with `d u*` deepest in `T`.
+1. Let `w ∈ S` be adjacent to `u*`. Then `R w ∩ R u* ≠ ∅` (F1). The top `d w` is no deeper,
+   and subtrees meet only below the deeper top, so `d u* ∈ R w`. Hence
+   `#(active neighbours) ≤ L u* − 1`.
+2. Precoloured neighbours never grow for a node of degree `≥ K`. Merging `x` into a register
+   `r` passes `george`, so a counted neighbour of `x` already touches `r` or has `degree < K`.
+   Degrees never rise (step 3), so such a node never returns to `≥ K`. A merge of two
+   non-precoloured nodes keeps the precoloured set of every third node. So `P(u*)` at `s` is at
+   most `P u*`, given F3.
+3. So `deg u* ≤ D u* − 1 < K`, contradicting `deg u* ≥ K`.
+
+**Facts needed.**
+* F1, the converse of `interference_sound` (§5.2, not on `alloc-validator-spec`): `Adj G₀ x y`
+  holds only if, at some instruction, one of `x`, `y` is defined or destroyed while the other is
+  live-out, or both are live-out. `InterferenceSound.Good` gives symmetry and `present`, which
+  step 3 needs.
+* F2: liveness is the least fixpoint, so it is contained in def-to-use paths (§4.4 solver).
+* F3: no move has two unspillable endpoints. The only temporary moves are `move first temp`
+  with `first` original, and only parmove temporaries are originally unspillable. The bridge's
+  builtin check forces `BR_none` on vstore/memcpy. Otherwise Briggs could merge two ranges and
+  break `R`. `canCoalesce` permits a merge into a precoloured node; point 2 covers it.
+* F4: `nodeClass` stability (step 1, `nodeClass_findColoring_state`).
+* F5: an exact degree cache needs every graph index `< adjacency.size`.
+-/
 
 end CompCert4Lean.Allocator.Colorability
