@@ -310,7 +310,7 @@ theorem move_of {s d : Nat} {a b : loc} (hx : MV X s d) (ha : allocatedLocation 
   obtain ⟨hgs, hgd, hc, hni⟩ := hx
   obtain ⟨h1, c1⟩ := loc_of hcf hgs ha
   obtain ⟨h2, c2⟩ := loc_of hcf hgd hb
-  exact ⟨h1, h2, by rw [c1, c2, hc], notInc_of hcf hni hb⟩
+  exact ⟨h1, h2, Or.inl (by rw [c1, c2, hc]), notInc_of hcf hni hb⟩
 
 include hmach in
 /-- **`XL` from `XC`** under the colouring facts. -/

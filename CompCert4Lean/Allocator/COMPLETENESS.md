@@ -381,13 +381,23 @@ have disjoint slots) is reduced to block structure in
 (`analyzeLiveness_least`). If each block defines the outgoing-slot variables it
 uses (`SlotClosed`), none is live at a block boundary (`out_dead`). Every graph
 edge comes from an instruction's definitions (`buildInterference_R`). So
-`SlotEdgesSeparated` follows from `SlotBlocks` (`trace_slotEdgesSeparated`).
-Still open: proving `SlotBlocks` for allocated XTL. That needs a block-shape
-invariant through `buildXTL` (`parallel` args into `fixedPairs` locations, then
-the call), dead-code elimination and spilling. It also needs the elements of
-`loc_arguments` to be pairwise disjoint (`loc_arguments_acceptable` already
-gives registers or outgoing slots). `premiseProblems` checks all three in
-`--allocator-report`.
+`SlotEdgesSeparated` follows from `SlotBlocks` (`trace_slotEdgesSeparated_of`),
+and `SlotBlocks` from `SlotList`, a liveness-free backwards discipline on each
+block's pending outgoing-slot variables (`slotBlocks_of`). `SlotList` holds for
+every block of the final round (`trace_slotList`), in three stages:
+- `Allocator/SlotBuild.lean`: `buildXTL` emits `BlockOK` blocks. Only a call
+  uses outgoing-slot variables, and the `parallel` move just before it defines
+  exactly its arguments, which `fixedPairs` fixes to the `loc_arguments`
+  locations. These are registers or outgoing slots, pairwise disjoint
+  (`loc_arguments_argLoc`, `loc_arguments_disjoint` in
+  `Allocator/ConventionsFacts.lean`). `blockOK_slot` turns this into
+  `SlotList`.
+- `Allocator/SlotShape.lean`: dead-code elimination keeps `SlotList`
+  (`dce_slot`). It only drops definitions nothing pending needs.
+- Spill rounds rewrite each instruction into code with the same pending
+  effect, and their new variables are unfixed (`insertSpills_slot`).
+So `trace_slotEdgesSeparated` holds unconditionally. `premiseProblems` still
+checks all three premises in `--allocator-report`.
 
 `Allocator/AnnotationEdges.lean` lifts §5.3 to the block-boundary
 annotation's edge condition at the XTL level (`annotation_edge`,
@@ -404,8 +414,10 @@ keep their slot). `trace_conflicts`, `trace_killed` and
 `trace_entry` give, for every XTL instruction class, the register conflicts
 that `ShapeObligation` and `EntryObligation` check: the defined location
 avoids what is live across, and destroyed registers avoid what is live across
-or live at entry. The file's table lists them. Their only premise is
-`SlotEdgesSeparated`. Every variable they mention is in range: the final
+or live at entry. The file's table lists them. These take
+`SlotEdgesSeparated` as a premise (`trace_coloring_of`, ...);
+`Allocator/SlotBuild.lean` discharges it, giving them without premises. Every
+variable they mention is in range: the final
 function is `XWellFormed` (`trace_wf`, via the termination track's
 `buildXTL_spec`, `eliminateDeadCode_wf` and `insertSpills_spec`), and live
 sets only hold variables some instruction uses (`analyzeLiveness_bound`).

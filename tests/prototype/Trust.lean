@@ -2,6 +2,8 @@ import CompCert4Lean.Allocator.AnnotationEdges
 import CompCert4Lean.Allocator.XTLFixed
 import CompCert4Lean.Allocator.TraceConflicts
 import CompCert4Lean.Allocator.SlotSeparation
+import CompCert4Lean.Allocator.SlotShape
+import CompCert4Lean.Allocator.SlotBuild
 import CompCert4Lean.Allocator.ConventionsFacts
 import CompCert4Lean.Allocator.ColoringProper
 import CompCert4Lean.Allocator.ColoringSound
@@ -73,11 +75,15 @@ import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.RangeOrigins
 import CompCert4Lean.Allocator.EntryMoves
+import CompCert4Lean.Allocator.ShapeObligations
 import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.LTLReady
 import CompCert4Lean.Allocator.ClassRespect
 import CompCert4Lean.Allocator.EmitEdges
+import CompCert4Lean.Allocator.ParMoves
+import CompCert4Lean.Allocator.EmissionObligations
+import CompCert4Lean.Allocator.MoveStep
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -251,6 +257,10 @@ import CompCert4Lean.Allocator.EmitEdges
 #print axioms CompCert4Lean.Allocator.SlotSeparation.buildInterference_R
 #print axioms CompCert4Lean.Allocator.SlotSeparation.trace_slotEdgesSeparated
 #print axioms CompCert4Lean.Allocator.SlotSeparation.slotBlocks_of
+#print axioms CompCert4Lean.Allocator.SlotShape.dce_slot
+#print axioms CompCert4Lean.Allocator.SlotShape.insertSpills_slot
+#print axioms CompCert4Lean.Allocator.SlotBuild.buildXTL_slot
+#print axioms CompCert4Lean.Allocator.SlotBuild.trace_slotList
 #print axioms CompCert4Lean.Allocator.ConventionsFacts.loc_arguments_disjoint
 #print axioms CompCert4Lean.Allocator.AsmgenReady.transl_op_ok
 #print axioms CompCert4Lean.Allocator.AsmgenReady.transf_function_ok
@@ -359,6 +369,7 @@ import CompCert4Lean.Allocator.EmitEdges
 #print axioms CompCert4Lean.Allocator.BudgetObligations.shape_of_obligations
 #print axioms CompCert4Lean.Allocator.BudgetObligations.budget_of_obligations
 #print axioms CompCert4Lean.Allocator.BudgetObligations.entry_within
+#print axioms CompCert4Lean.Allocator.ShapeObligations.shapeObligation_of_transfer
 #print axioms CompCert4Lean.Allocator.RangeOrigins.splitLiveRanges_owned
 #print axioms CompCert4Lean.Allocator.RangeOrigins.rangeOrigins_ok
 #print axioms CompCert4Lean.Allocator.RangeOrigins.trace_annotation_ok
@@ -375,3 +386,10 @@ import CompCert4Lean.Allocator.EmitEdges
 #print axioms CompCert4Lean.Allocator.LTLReady.allocate_errors_ready
 #print axioms CompCert4Lean.Allocator.LTLReady.findColoring_classRespecting
 #print axioms CompCert4Lean.Allocator.LTLReady.buildInterference_emitEdges
+#print axioms CompCert4Lean.Allocator.ParMoves.subst_loc_ok
+#print axioms CompCert4Lean.Allocator.ParMoves.track_ok
+#print axioms CompCert4Lean.Allocator.ParMoves.parallelMoves_ok
+#print axioms CompCert4Lean.Allocator.ParMoves.parmoveTrack
+#print axioms CompCert4Lean.Allocator.EmissionObligations.pairs
+#print axioms CompCert4Lean.Allocator.EmissionObligations.split_long
+#print axioms CompCert4Lean.Allocator.MoveStep.moveStepFacts

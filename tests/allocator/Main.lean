@@ -872,7 +872,49 @@ def testAnnotationResults : Except String Unit := do
     for debug in [false, true] do
       let _ ← validate s!"annotation result {count} {debug}" (annotationResultPressure count debug)
 
+/-- A float cycle that saves the float temporary while it holds a single-precision value: the
+save slot must hold any value (`Tany64`), or the validator rejects the moves. -/
+def testParallelSaveType : Except String Unit := do
+  let sources := [loc.R .X0, .S .Local (number 0) .Tsingle, .S .Local (number 2) .Tsingle]
+  let destinations := [loc.S .Local (number 0) .Tsingle, .S .Local (number 2) .Tsingle, .R .X0]
+  let (code, _) ← resolveParallelMoves sources destinations .R11 .X15 4
+  checkParallel sources destinations
+  let moves := (Allocation.extract_moves_ext [] code).1
+  let env : RTLtyping.regenv := fun _ => .Tsingle
+  for (destination, index) in destinations.zip [1, 2, 3] do
+    let equations := Allocation.add_equation
+      { ekind := .Full, ereg := positiveOf index, eloc := destination } Allocation.empty_eqs
+    require (Allocation.track_moves env moves equations).isSome
+      "parallel move save slot cannot hold a single-precision value"
+
+/-- A float cycle between two stack slots: breaking it saves the float temporary into a `Tany64`
+slot, and the copy out of that slot into a `Tfloat` slot must go through a float register (an
+integer one would give an `Lsetstack` Asmgen rejects). -/
+def testParallelSaveCopyClass : Except String Unit := do
+  let sources := [loc.S .Local (number 0) .Tfloat, .S .Local (number 2) .Tfloat]
+  let destinations := [loc.S .Local (number 2) .Tfloat, .S .Local (number 0) .Tfloat]
+  let (code, _) ← resolveParallelMoves sources destinations .R11 .X15 4
+  checkParallel sources destinations
+  require (code.any fun
+      | .Lsetstack _ _ _ .Tany64 => true
+      | _ => false) "parallel move float cycle no longer exercises the save slot"
+  for instruction in code do
+    match instruction with
+    | .Lsetstack register _ _ type | .Lgetstack _ _ type register =>
+        require (type == .Tany64 || machineClass register == registerClass type)
+          "parallel move copies a stack value through a register of the wrong class"
+    | _ => pure ()
+  let moves := (Allocation.extract_moves_ext [] code).1
+  let env : RTLtyping.regenv := fun _ => .Tfloat
+  for (destination, index) in destinations.zip [1, 2] do
+    let equations := Allocation.add_equation
+      { ekind := .Full, ereg := positiveOf index, eloc := destination } Allocation.empty_eqs
+    require (Allocation.track_moves env moves equations).isSome
+      "parallel move float cycle cannot be tracked"
+
 def tests : Except String (List (String × AllocationStats)) := do
+  testParallelSaveType
+  testParallelSaveCopyClass
   testAnnotationResults
   testAsmgenReadyRejects
   testBridgeCompat

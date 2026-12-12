@@ -14,7 +14,7 @@ coloring that the entry obligation (`EntryObligation`) needs besides `EntryBlock
 * a live range of RTL register `r` has `r`'s type;
 * an unfixed variable is colored to a register other than `FP0` or to a local slot of its own
   type at a nonnegative offset;
-* a reload temporary in the entry block is colored to a register and dead after the block;
+* a reload temporary in the entry block is an unfixed variable colored to a register;
 * every parameter has a live range (`splitRanges`' `parameters` map).
 -/
 
@@ -40,7 +40,8 @@ structure EntryLayout (cfg : Config.CompilerConfig) (f : RTL.function) (env : RT
       ∃ ofs, 0 ≤ intOfZ ofs ∧ locOf t.coloring x = .S .Local ofs (variableInfo t.function x).type
   reload_reg : ∀ (b : XBlock) (s tmp : Nat) (rest : List XInstruction),
     t.function.blocks[t.function.entry]? = some b → b.instructions = .reload s tmp :: rest →
-    (∃ m, locOf t.coloring tmp = .R m) ∧ tmp ∉ t.liveness.after[t.function.entry]?.getD {}
+    (∃ m, locOf t.coloring tmp = .R m) ∧ fixedAt t.function.variables tmp = none ∧
+      tmp < t.function.variables.size
   params_mapped : ∀ r ∈ f.fn_params, ∃ i, t.parameters[regKey r]? = some i
 
 def EntryLayoutFacts (cfg : Config.CompilerConfig) (context : AllocationContext)
