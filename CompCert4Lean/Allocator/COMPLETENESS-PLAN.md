@@ -127,7 +127,7 @@ Goal: from a Csyntax program satisfying decidable predicates, every pass up to C
 4. **§7.4 `type_function` succeeds (L).** Cminor produced from well-typed Clight types every variable consistently; then `type_function_complete`-style reasoning for Cminor's unifier. Depends on §7.1.
 5. **§7.5 Helper premises (M).** `HelpersDeclared`, no `Evar`/`Eaddrof` of a helper and no `Init_addrof` of a helper in Csyntax, transported through the four passes (definition lists are mapped pointwise).
 6. **§7.6 No `Stailcall` (S) — DONE**, `CminorgenPremises.transl_program_noTailcall`.
-7. **§7.7 Switch oracle (premise).** Validation success and table bounds stay a premise on the external switch compiler.
+7. **§7.7 Switch oracle.** Table bound DONE for the prototype oracle (`Prototype.selectionFor_switchOk`; the jumptable guard was tightened from `span < 2^54 - 1` to `span < 2^30 - 1`, so it only changes switches with at least 2^28 cases). Validation success of the prototype `compileSwitch` remains open (M: a soundness proof of `switchTree` and the jumptable against `validate`).
 8. **Builtin signature.** Premise until the guard/premise decision.
 
 ## Dependency order
