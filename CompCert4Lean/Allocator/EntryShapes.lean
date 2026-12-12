@@ -4,6 +4,8 @@ import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.SlotSeparation
 import CompCert4Lean.Allocator.ParMoves
 
+set_option autoImplicit false
+
 /-!
 # The entry obligation, shape by shape (completeness plan §5.8)
 
@@ -291,7 +293,7 @@ theorem destroyed_by_move_sub (a b : loc) :
 
 section
 variable {cfg : Config.CompilerConfig} {context : AllocationContext} {f : RTL.function}
-  {env : RTLtyping.regenv} {eb : EntryBlock cfg f t}
+  {env : RTLtyping.regenv}
 
 /-- A fixed variable has no origin. -/
 theorem Ctx.noOrigin_fixed {A : Annotated cfg context f} {eb : EntryBlock cfg f A.trace}

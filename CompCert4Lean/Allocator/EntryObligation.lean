@@ -1,6 +1,8 @@
 import CompCert4Lean.Allocator.EntryMoves
 import CompCert4Lean.Allocator.EntryPremises
 
+set_option autoImplicit false
+
 /-!
 # The entry obligation (completeness plan §5.8)
 
