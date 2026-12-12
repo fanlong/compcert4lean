@@ -1,0 +1,689 @@
+import CompCert4Lean.Backend.Inliningspec
+import CompCert4Lean.Backend.RTLruntimeCalls
+
+/-!
+# Inlining preserves RTL well-typedness and runtime-call agreement
+
+The proof follows the expansion monad directly. A typing of the registers
+grows with the state. Each inlined body owns a fresh block of registers,
+typed by the callee's own typing. Every instruction written satisfies
+three conditions. It is well typed in any function with the root
+signature whose code contains its successors. Its registers are below
+`st_nextreg`. Each successor is already written or still pending, and
+every pending node is written before the expansion ends.
+
+The call-site guard (`can_inline` only inlines when the call signature is
+the callee's) makes argument moves and return moves well typed.
+-/
+
+namespace CompCert4Lean.Backend.Inliningtyping
+
+open CompCert4Lean.Foundation.Numbers.Rocq.Coq
+open CompCert4Lean.Backend.Inlining
+open CompCert4Lean.Backend.Registers
+open CompCert4Lean.Backend.RTL
+open CompCert4Lean.Backend.RTLtyping
+open CompCert4Lean.Backend.RuntimeCalls
+open CompCert4Lean.Common.AST
+open CompCert4Lean.Lib.Coqlib
+open CompCert4Lean.Lib.Maps
+open CompCert4Lean.X86.Op
+
+private abbrev Cfg := CompCert4Lean.Config.CompilerConfig
+
+/-! ## Registers of an instruction -/
+
+def instr_regs (i : instruction) : List reg :=
+  instr_uses i ++ (match instr_defs i with | some r => [r] | none => [])
+
+private theorem ple_max_l (p q : positive) : Ple p (PArith.BinPos.Pos.max p q) := by
+  unfold Ple PArith.BinPos.Pos.le PArith.BinPos.Pos.max
+  split <;> omega
+
+private theorem ple_max_r (p q : positive) : Ple q (PArith.BinPos.Pos.max p q) := by
+  unfold Ple PArith.BinPos.Pos.le PArith.BinPos.Pos.max
+  split <;> omega
+
+private theorem ple_trans' {a b c : positive} (h1 : Ple a b) (h2 : Ple b c) : Ple a c :=
+  Ple_trans a b c h1 h2
+
+private theorem foldl_max_ge (m : positive) :
+    ∀ (l : List positive) (n : positive), Ple m n → Ple m (l.foldl PArith.BinPos.Pos.max n)
+  | [], _, h => h
+  | x :: xs, n, h => foldl_max_ge m xs _ (ple_trans' h (ple_max_l n x))
+
+private theorem foldl_max_mem (r : positive) :
+    ∀ (l : List positive) (n : positive), r ∈ l → Ple r (l.foldl PArith.BinPos.Pos.max n)
+  | [], _, h => by cases h
+  | x :: xs, n, h => by
+      rcases List.mem_cons.mp h with h | h
+      · subst h; exact foldl_max_ge r xs _ (ple_max_r n r)
+      · exact foldl_max_mem r xs _ h
+
+private theorem max_reg_instr_regs (m : positive) (pc : node) (i : instruction) (r : reg)
+    (h : r ∈ instr_regs i) : Ple r (max_reg_instr m pc i) := by
+  unfold instr_regs at h
+  rcases List.mem_append.mp h with h | h
+  · cases i with
+    | Inop _ => cases h
+    | Iop _ args res _ => exact foldl_max_mem r args _ h
+    | Iload _ _ args _ _ => exact foldl_max_mem r args _ h
+    | Istore _ _ args src _ =>
+        rcases List.mem_cons.mp h with h | h
+        · subst h; exact foldl_max_ge r args _ (ple_max_l _ _)
+        · exact foldl_max_mem r args _ h
+    | Icall _ ros args res _ =>
+        cases ros with
+        | inl f =>
+            rcases List.mem_cons.mp h with h | h
+            · subst h; exact foldl_max_ge r args _ (ple_max_l _ _)
+            · exact foldl_max_mem r args _ h
+        | inr _ => exact foldl_max_mem r args _ h
+    | Itailcall _ ros args =>
+        cases ros with
+        | inl f =>
+            rcases List.mem_cons.mp h with h | h
+            · subst h; exact foldl_max_ge r args _ (ple_max_l _ _)
+            · exact foldl_max_mem r args _ h
+        | inr _ => exact foldl_max_mem r args _ h
+    | Ibuiltin _ args res _ => exact foldl_max_mem r _ _ h
+    | Icond _ args _ _ => exact foldl_max_mem r args _ h
+    | Ijumptable arg _ =>
+        obtain rfl := List.mem_singleton.mp h; exact ple_max_l _ _
+    | Ireturn o =>
+        cases o with
+        | none => cases h
+        | some a => obtain rfl := List.mem_singleton.mp h; exact ple_max_l _ _
+  · split at h
+    · rename_i r0 hd
+      obtain rfl := List.mem_singleton.mp h
+      exact max_reg_instr_def m pc i r hd
+    · cases h
+
+private theorem fold_max_reg_bound (f : function) (pc : node) (i : instruction) (r : reg)
+    (hget : PTree.get pc f.fn_code = some i) (hr : r ∈ instr_regs i) :
+    Ple r (PTree.fold max_reg_instr f.fn_code .xH) := by
+  revert hget
+  apply PTree_Properties.fold_rec_proof (V := instruction) (A := positive) (f := max_reg_instr)
+    (P := fun c m => PTree.get pc c = some i → Ple r m) (init := .xH) (mFinal := f.fn_code)
+  · intro c c' m hext hc hcode
+    exact hc (by rw [hext pc]; exact hcode)
+  · intro hcode
+    have : PTree.get pc (PTree.empty instruction) = none := by cases pc <;> rfl
+    rw [this] at hcode; cases hcode
+  · intro c m k v _ _ hc hcode
+    rw [PTree.gsspec_proof pc k v c] at hcode
+    cases hpk : peq pc k with
+    | left _ =>
+        rw [hpk] at hcode
+        cases hcode
+        exact max_reg_instr_regs m k i r hr
+    | right _ =>
+        rw [hpk] at hcode
+        exact ple_trans' (hc hcode) (max_reg_instr_ge m k v)
+
+theorem max_reg_function_regs (f : function) (pc : node) (i : instruction) (r : reg)
+    (hget : PTree.get pc f.fn_code = some i) (hr : r ∈ instr_regs i) :
+    Ple r (max_reg_function f) := by
+  unfold max_reg_function
+  exact ple_trans' (fold_max_reg_bound f pc i r hget hr) (ple_max_l _ _)
+
+/-! ## `wt_instr` depends only on the instruction's registers -/
+
+private theorem map_congr' {env env' : regenv} (l : List reg)
+    (h : ∀ r, r ∈ l → env' r = env r) : l.map env' = l.map env :=
+  List.map_congr_left h
+
+private theorem builtin_args_congr {env env' : regenv} :
+    ∀ (l : List (builtin_arg reg)),
+      (∀ r, r ∈ params_of_builtin_args l → env' r = env r) →
+      l.map (type_of_builtin_arg env') = l.map (type_of_builtin_arg env)
+  | [], _ => rfl
+  | a :: l, h => by
+      have hl := builtin_args_congr l (fun r hr => h r (by
+        simp only [params_of_builtin_args, List.foldr_cons, List.mem_append]
+        right; exact hr))
+      simp only [List.map_cons, hl]
+      congr 1
+      cases a with
+      | BA r =>
+          exact h r (by simp [params_of_builtin_args, params_of_builtin_arg])
+      | _ => rfl
+
+theorem wt_instr_congr {cfg : Cfg} {g : function} {env env' : regenv} {i : instruction}
+    (hw : wt_instr cfg g env i) (h : ∀ r, r ∈ instr_regs i → env' r = env r) :
+    wt_instr cfg g env' i := by
+  have hu : ∀ r, r ∈ instr_uses i → env' r = env r :=
+    fun r hr => h r (List.mem_append_left _ hr)
+  cases hw with
+  | wt_Inop s h1 => exact wt_Inop s h1
+  | wt_Iopmove r1 r s hty h1 =>
+      refine wt_Iopmove r1 r s ?_ h1
+      rw [h r (by simp [instr_regs, instr_defs]), hty, hu r1 (by simp [instr_uses])]
+  | wt_Iop op args res s hop ha hr h1 =>
+      refine wt_Iop op args res s hop ?_ ?_ h1
+      · rw [map_congr' args hu]; exact ha
+      · rw [h res (by simp [instr_regs, instr_defs])]; exact hr
+  | wt_Iload chunk addr args dst s ha hd h1 =>
+      refine wt_Iload chunk addr args dst s ?_ ?_ h1
+      · rw [map_congr' args hu]; exact ha
+      · rw [h dst (by simp [instr_regs, instr_defs])]; exact hd
+  | wt_Istore chunk addr args src s ha hs h1 =>
+      refine wt_Istore chunk addr args src s ?_ ?_ h1
+      · rw [map_congr' args (fun r hr => hu r (List.mem_cons_of_mem _ hr))]; exact ha
+      · rw [hu src (List.mem_cons_self ..)]; exact hs
+  | wt_Icall sg ros args res s hros ha hr h1 =>
+      refine wt_Icall sg ros args res s ?_ ?_ ?_ h1
+      · cases ros with
+        | inl f => show env' f = Tptr; rw [hu f (by simp [instr_uses])]; exact hros
+        | inr _ => trivial
+      · cases ros with
+        | inl f => rw [map_congr' args (fun r hr => hu r (List.mem_cons_of_mem _ hr))]; exact ha
+        | inr _ => rw [map_congr' args hu]; exact ha
+      · rw [h res (by simp [instr_regs, instr_defs])]; exact hr
+  | wt_Itailcall sg ros args hros ha h3 h4 =>
+      refine wt_Itailcall sg ros args ?_ ?_ h3 h4
+      · cases ros with
+        | inl f => show env' f = Tptr; rw [hu f (by simp [instr_uses])]; exact hros
+        | inr _ => trivial
+      · cases ros with
+        | inl f => rw [map_congr' args (fun r hr => hu r (List.mem_cons_of_mem _ hr))]; exact ha
+        | inr _ => rw [map_congr' args hu]; exact ha
+  | wt_Ibuiltin ef args res s ha hr h1 =>
+      refine wt_Ibuiltin ef args res s ?_ ?_ h1
+      · have := builtin_args_congr args hu
+        cases ef <;> first | trivial | (show List.map _ args = _; rw [this]; exact ha)
+      · cases res with
+        | BR r => rw [show type_of_builtin_res env' (.BR r) = env' r from rfl,
+            h r (by simp [instr_regs, instr_defs])]; exact hr
+        | BR_none => exact hr
+        | BR_splitlong _ _ => exact hr
+  | wt_Icond cond args s1 s2 ha h1 h2 =>
+      exact wt_Icond cond args s1 s2 (by rw [map_congr' args hu]; exact ha) h1 h2
+  | wt_Ijumptable arg tbl ha h1 h2 =>
+      exact wt_Ijumptable arg tbl (by rw [hu arg (by simp [instr_uses])]; exact ha) h1 h2
+  | wt_Ireturn_none h1 => exact wt_Ireturn_none h1
+  | wt_Ireturn_some arg ty h1 h2 h3 =>
+      refine wt_Ireturn_some arg ty h1 ?_ ?_
+      · rw [hu arg (by simp [instr_uses])]; exact h2
+      · rw [hu arg (by simp [instr_uses])]; exact h3
+
+/-! ## Shifting preserves types and globals -/
+
+theorem sop_type (ctx : context) (op : operation) :
+    type_of_operation (sop ctx op) = type_of_operation op := by
+  unfold sop
+  cases op <;> try rfl
+  all_goals (rename_i addr; cases addr <;> rfl)
+
+theorem sop_move (ctx : context) (op : operation) : sop ctx op = Omove ↔ op = Omove := by
+  unfold sop
+  cases op <;> simp [shift_stack_operation]
+
+theorem saddr_type (ctx : context) (addr : addressing) :
+    type_of_addressing (saddr ctx addr) = type_of_addressing addr := by
+  unfold saddr; cases addr <;> rfl
+
+theorem saddr_globals (ctx : context) (addr : addressing) :
+    globals_addressing (saddr ctx addr) = globals_addressing addr := by
+  unfold saddr; cases addr <;> rfl
+
+theorem sop_globals (ctx : context) (op : operation) :
+    globals_operation (sop ctx op) = globals_operation op := by
+  unfold sop
+  cases op <;> try rfl
+  all_goals (rename_i addr; cases addr <;> rfl)
+
+theorem sbuiltinarg_globals (ctx : context) :
+    ∀ a : builtin_arg reg, globals_of_builtin_arg (sbuiltinarg ctx a) = globals_of_builtin_arg a
+  | .BA_splitlong a1 a2 => by
+      simp only [sbuiltinarg, globals_of_builtin_arg, sbuiltinarg_globals ctx a1,
+        sbuiltinarg_globals ctx a2]
+  | .BA_addptr a1 a2 => by
+      simp only [sbuiltinarg, globals_of_builtin_arg, sbuiltinarg_globals ctx a1,
+        sbuiltinarg_globals ctx a2]
+  | .BA _ | .BA_int _ | .BA_long _ | .BA_float _ | .BA_single _ | .BA_loadstack _ _
+  | .BA_addrstack _ | .BA_loadglobal _ _ _ | .BA_addrglobal _ _ => rfl
+
+theorem sbuiltinargs_globals (ctx : context) (al : List (builtin_arg reg)) :
+    globals_of_builtin_args (al.map (sbuiltinarg ctx)) = globals_of_builtin_args al := by
+  induction al with
+  | nil => rfl
+  | cons a al ih =>
+      simp only [List.map_cons, globals_of_builtin_args, List.foldr_cons] at *
+      rw [sbuiltinarg_globals, ih]
+
+theorem sbuiltinarg_params (ctx : context) :
+    ∀ a : builtin_arg reg,
+      params_of_builtin_arg (sbuiltinarg ctx a) = (params_of_builtin_arg a).map (sreg ctx)
+  | .BA_splitlong a1 a2 => by
+      simp only [sbuiltinarg, params_of_builtin_arg, sbuiltinarg_params ctx a1,
+        sbuiltinarg_params ctx a2, List.map_append]
+  | .BA_addptr a1 a2 => by
+      simp only [sbuiltinarg, params_of_builtin_arg, sbuiltinarg_params ctx a1,
+        sbuiltinarg_params ctx a2, List.map_append]
+  | .BA _ | .BA_int _ | .BA_long _ | .BA_float _ | .BA_single _ | .BA_loadstack _ _
+  | .BA_addrstack _ | .BA_loadglobal _ _ _ | .BA_addrglobal _ _ => rfl
+
+theorem sbuiltinargs_params (ctx : context) (al : List (builtin_arg reg)) :
+    params_of_builtin_args (al.map (sbuiltinarg ctx)) =
+      (params_of_builtin_args al).map (sreg ctx) := by
+  induction al with
+  | nil => rfl
+  | cons a al ih =>
+      simp only [List.map_cons, params_of_builtin_args, List.foldr_cons, List.map_append] at *
+      rw [sbuiltinarg_params, ih]
+
+theorem sbuiltinarg_type {env envf : regenv} (ctx : context) (a : builtin_arg reg)
+    (h : ∀ r, r ∈ params_of_builtin_arg a → env (sreg ctx r) = envf r) :
+    type_of_builtin_arg env (sbuiltinarg ctx a) = type_of_builtin_arg envf a := by
+  cases a with
+  | BA r => exact h r (by simp [params_of_builtin_arg])
+  | _ => rfl
+
+theorem sbuiltinargs_type {env envf : regenv} (ctx : context) :
+    ∀ (al : List (builtin_arg reg)),
+      (∀ r, r ∈ params_of_builtin_args al → env (sreg ctx r) = envf r) →
+      (al.map (sbuiltinarg ctx)).map (type_of_builtin_arg env) =
+        al.map (type_of_builtin_arg envf)
+  | [], _ => rfl
+  | a :: al, h => by
+      simp only [List.map_cons]
+      rw [sbuiltinarg_type ctx a (fun r hr => h r (by
+          simp only [params_of_builtin_args, List.foldr_cons, List.mem_append]; left; exact hr)),
+        sbuiltinargs_type ctx al (fun r hr => h r (by
+          simp only [params_of_builtin_args, List.foldr_cons, List.mem_append]; right; exact hr))]
+
+theorem sbuiltinres_type {env envf : regenv} (ctx : context) (res : builtin_res reg)
+    (h : ∀ r, res = .BR r → env (sreg ctx r) = envf r) :
+    type_of_builtin_res env (sbuiltinres ctx res) = type_of_builtin_res envf res := by
+  cases res with
+  | BR r => exact h r rfl
+  | _ => rfl
+
+theorem sregs_type {env envf : regenv} (ctx : context) (l : List reg)
+    (h : ∀ r, r ∈ l → env (sreg ctx r) = envf r) :
+    (sregs ctx l).map env = l.map envf := by
+  induction l with
+  | nil => rfl
+  | cons r l ih =>
+      show env (sreg ctx r) :: (sregs ctx l).map env = envf r :: l.map envf
+      rw [h r (List.mem_cons_self ..), ih (fun r' hr' => h r' (List.mem_cons_of_mem _ hr'))]
+
+/-! ## Register arithmetic -/
+
+private theorem posToNat_add (a b : positive) :
+    posToNat (PArith.BinPos.Pos.add a b) = posToNat a + posToNat b := by
+  have ha := posToNat_positive a
+  simpa [PArith.BinPos.Pos.add] using posToNat_posOfNat (by omega : 0 < posToNat a + posToNat b)
+
+theorem sreg_lt {ctx : context} {r : reg} {bound : positive} (hr : Ple r ctx.mreg)
+    (hb : Ple (PArith.BinPos.Pos.add ctx.dreg ctx.mreg) bound) : Plt (sreg ctx r) bound := by
+  have h1 := Inliningspec.shiftpos_below r ctx.dreg
+  unfold sreg
+  unfold Plt PArith.BinPos.Pos.lt at *
+  unfold Ple PArith.BinPos.Pos.le at hr hb
+  have e1 := posToNat_add r ctx.dreg
+  have e2 := posToNat_add ctx.dreg ctx.mreg
+  omega
+
+/-! ## The invariant -/
+
+section Inv
+
+variable (cfg : Cfg) (rsig : signature) (H : ident → signature → Prop)
+
+/-- An instruction of the expanded code is good under `env`: it calls helpers
+at their signatures, and it is well typed in any function with the root
+signature whose code contains its successors. -/
+def Good (env : regenv) (i : instruction) : Prop :=
+  InstrAgrees H i ∧ ∀ g : function, g.fn_sig = rsig →
+    (∀ s, s ∈ successors_instr i → valid_successor g s) → wt_instr cfg g env i
+
+structure Inv (s : Inlining.state) (env : regenv) (P : node → Prop) : Prop where
+  good : ∀ n i, PTree.get n s.st_code = some i → Good cfg rsig H env i
+  regs : ∀ n i, PTree.get n s.st_code = some i → ∀ r, r ∈ instr_regs i → Plt r s.st_nextreg
+  succ : ∀ n i, PTree.get n s.st_code = some i →
+    ∀ m, m ∈ successors_instr i → PTree.get m s.st_code ≠ none ∨ P m
+
+/-- The expansion context `ctx` of function `f`, typed by `envf`, is
+consistent with `env`. Pending nodes `P` include the nodes `ctx` will write
+and the return point. -/
+structure CtxOK (env : regenv) (P : node → Prop) (bound : positive) (ctx : context)
+    (f : function) (envf : regenv) : Prop where
+  wt : wt_function cfg f envf
+  agree : FunAgrees H f
+  mreg : ctx.mreg = max_reg_function f
+  regmap : ∀ r, Ple r ctx.mreg → env (sreg ctx r) = envf r
+  below : Ple (PArith.BinPos.Pos.add ctx.dreg ctx.mreg) bound
+  prom : ∀ pc, PTree.get pc f.fn_code ≠ none → P (spc ctx pc)
+  ret : match ctx.retinfo with
+    | none => f.fn_sig.sig_res = rsig.sig_res
+    | some (rpc, rreg) => env rreg = proj_sig_res f.fn_sig ∧ P rpc ∧ Plt rreg bound
+
+end Inv
+
+theorem good_congr {cfg : Cfg} {rsig : signature} {H : ident → signature → Prop}
+    {env env' : regenv} {i : instruction} (h : Good cfg rsig H env i)
+    (hag : ∀ r, r ∈ instr_regs i → env' r = env r) : Good cfg rsig H env' i :=
+  ⟨h.1, fun g hg hs => wt_instr_congr (h.2 g hg hs) hag⟩
+
+theorem inv_extend {cfg : Cfg} {rsig : signature} {H : ident → signature → Prop}
+    {s : Inlining.state} {env env' : regenv} {P : node → Prop} (h : Inv cfg rsig H s env P)
+    (hag : ∀ r, Plt r s.st_nextreg → env' r = env r) : Inv cfg rsig H s env' P :=
+  ⟨fun n i hi => good_congr (h.good n i hi) (fun r hr => hag r (h.regs n i hi r hr)),
+    h.regs, h.succ⟩
+
+/-! ## Instructions copied without inlining -/
+
+/-- The instruction `expand_instr` writes for `i` when nothing is inlined. -/
+def straight (ctx : context) : instruction → instruction
+  | .Inop s => .Inop (spc ctx s)
+  | .Iop op args res s => .Iop (sop ctx op) (sregs ctx args) (sreg ctx res) (spc ctx s)
+  | .Iload chunk addr args dst s =>
+      .Iload chunk (saddr ctx addr) (sregs ctx args) (sreg ctx dst) (spc ctx s)
+  | .Istore chunk addr args src s =>
+      .Istore chunk (saddr ctx addr) (sregs ctx args) (sreg ctx src) (spc ctx s)
+  | .Icall sg ros args res s => .Icall sg (sros ctx ros) (sregs ctx args) (sreg ctx res) (spc ctx s)
+  | .Itailcall sg ros args =>
+      match ctx.retinfo with
+      | none => .Itailcall sg (sros ctx ros) (sregs ctx args)
+      | some (rpc, rreg) => .Icall sg (sros ctx ros) (sregs ctx args) rreg rpc
+  | .Ibuiltin ef args res s =>
+      .Ibuiltin ef (args.map (sbuiltinarg ctx)) (sbuiltinres ctx res) (spc ctx s)
+  | .Icond cond args s1 s2 => .Icond cond (sregs ctx args) (spc ctx s1) (spc ctx s2)
+  | .Ijumptable arg tbl => .Ijumptable (sreg ctx arg) (tbl.map (spc ctx))
+  | .Ireturn res =>
+      match ctx.retinfo with
+      | none => .Ireturn (res.map (sreg ctx))
+      | some ri => inline_return ctx res ri
+
+def retregs (ctx : context) : List reg :=
+  match ctx.retinfo with
+  | some (_, rreg) => [rreg]
+  | none => []
+
+def retnodes (ctx : context) : List node :=
+  match ctx.retinfo with
+  | some (rpc, _) => [rpc]
+  | none => []
+
+theorem straight_regs (ctx : context) (i : instruction) (r : reg)
+    (hr : r ∈ instr_regs (straight ctx i)) :
+    (∃ r0, r0 ∈ instr_regs i ∧ r = sreg ctx r0) ∨ r ∈ retregs ctx := by
+  cases i with
+  | Itailcall sg ros args =>
+      simp only [straight] at hr
+      unfold retregs
+      split at hr <;> rename_i heq <;> rw [heq] <;>
+        cases ros <;> simp_all [instr_regs, instr_uses, instr_defs, sregs, sros] <;> grind
+  | Ireturn res =>
+      simp only [straight] at hr
+      unfold retregs
+      split at hr <;> rename_i heq
+      · rw [heq]; cases res <;> simp_all [instr_regs, instr_uses, instr_defs]
+      · rename_i ri
+        obtain ⟨rpc, rreg⟩ := ri
+        rw [heq]
+        cases res <;> simp_all [inline_return, instr_regs, instr_uses, instr_defs]
+  | Ibuiltin ef args res s =>
+      left
+      cases res <;> simp_all [straight, instr_regs, instr_uses, instr_defs, sbuiltinres,
+        sbuiltinargs_params] <;> grind
+  | Icall sg ros args res s =>
+      left
+      cases ros <;> simp_all [straight, instr_regs, instr_uses, instr_defs, sregs, sros] <;> grind
+  | _ =>
+      left
+      simp_all [straight, instr_regs, instr_uses, instr_defs, sregs] <;> grind
+
+theorem wt_successors {cfg : Cfg} {f : function} {env : regenv} {i : instruction}
+    (hw : wt_instr cfg f env i) (s : node) (hs : s ∈ successors_instr i) :
+    valid_successor f s := by
+  cases hw <;> simp only [successors_instr, List.mem_singleton, List.mem_cons,
+    List.not_mem_nil, or_false] at hs
+  all_goals first
+    | (subst hs; assumption)
+    | (rcases hs with rfl | rfl <;> assumption)
+    | (rename_i h _; exact h s hs)
+    | cases hs
+
+theorem straight_succs (ctx : context) (i : instruction) (m : node)
+    (hm : m ∈ successors_instr (straight ctx i)) :
+    (∃ s, s ∈ successors_instr i ∧ m = spc ctx s) ∨ m ∈ retnodes ctx := by
+  cases i with
+  | Itailcall sg ros args =>
+      simp only [straight] at hm; unfold retnodes
+      split at hm <;> rename_i heq <;> rw [heq] <;> simp_all [successors_instr]
+  | Ireturn res =>
+      simp only [straight] at hm; unfold retnodes
+      split at hm <;> rename_i heq
+      · rw [heq]; simp_all [successors_instr]
+      · rename_i ri
+        obtain ⟨rpc, rreg⟩ := ri
+        rw [heq]
+        cases res <;> simp_all [inline_return, successors_instr]
+  | _ => left; simp_all [straight, successors_instr] <;> grind
+
+section Straight
+
+variable {cfg : Cfg} {rsig : signature} {H : ident → signature → Prop}
+  {env : regenv} {P : node → Prop} {bound : positive} {ctx : context}
+  {f : function} {envf : regenv}
+
+private theorem proj_res_eq {a b : signature} (h : a.sig_res = b.sig_res) :
+    proj_sig_res a = proj_sig_res b := by
+  unfold proj_sig_res; rw [h]
+
+theorem straight_good (hc : CtxOK cfg rsig H env P bound ctx f envf) {pc : node}
+    {i : instruction} (hi : PTree.get pc f.fn_code = some i) :
+    Good cfg rsig H env (straight ctx i) ∧
+      (∀ r, r ∈ instr_regs (straight ctx i) → Plt r bound) ∧
+      (∀ m, m ∈ successors_instr (straight ctx i) → P m) := by
+  have hw := hc.wt.wt_instrs pc i hi
+  have ha := hc.agree pc i hi
+  have hle : ∀ r, r ∈ instr_regs i → Ple r ctx.mreg := fun r hr => by
+    rw [hc.mreg]; exact max_reg_function_regs f pc i r hi hr
+  have hmap : ∀ r, r ∈ instr_regs i → env (sreg ctx r) = envf r :=
+    fun r hr => hc.regmap r (hle r hr)
+  have hu : ∀ r, r ∈ instr_uses i → env (sreg ctx r) = envf r :=
+    fun r hr => hmap r (List.mem_append_left _ hr)
+  have hd : ∀ r, instr_defs i = some r → env (sreg ctx r) = envf r :=
+    fun r hr => hmap r (List.mem_append_right _ (by rw [hr]; exact List.mem_singleton_self _))
+  have hret := hc.ret
+  refine ⟨⟨?_, ?_⟩, ?_, ?_⟩
+  · -- runtime-call agreement
+    refine ⟨?_, ?_, ?_⟩
+    · intro sg id args res s sg' heq hh
+      cases i with
+      | Icall sg0 ros args0 res0 s0 =>
+          simp only [straight] at heq
+          cases ros with
+          | inl _ => simp [sros] at heq
+          | inr id0 =>
+              simp only [sros, instruction.Icall.injEq, Sum.inr.injEq] at heq
+              obtain ⟨rfl, rfl, -⟩ := heq
+              exact ha.call _ _ _ _ _ _ rfl hh
+      | Itailcall sg0 ros args0 =>
+          simp only [straight] at heq
+          split at heq
+          · cases heq
+          · cases ros with
+            | inl _ => simp [sros] at heq
+            | inr id0 =>
+                simp only [sros, instruction.Icall.injEq, Sum.inr.injEq] at heq
+                obtain ⟨rfl, rfl, -⟩ := heq
+                exact ha.tailcall _ _ _ _ rfl hh
+      | Ireturn res0 =>
+          simp only [straight] at heq
+          split at heq
+          · cases heq
+          · rename_i ri _
+            obtain ⟨rpc, rreg⟩ := ri
+            cases res0 <;> simp [inline_return] at heq
+      | _ => simp [straight] at heq
+    · intro sg id args sg' heq hh
+      cases i with
+      | Itailcall sg0 ros args0 =>
+          simp only [straight] at heq
+          split at heq
+          · cases ros with
+            | inl _ => simp [sros] at heq
+            | inr id0 =>
+                simp only [sros, instruction.Itailcall.injEq, Sum.inr.injEq] at heq
+                obtain ⟨rfl, rfl, -⟩ := heq
+                exact ha.tailcall _ _ _ _ rfl hh
+          · cases heq
+      | Ireturn res0 =>
+          simp only [straight] at heq
+          split at heq
+          · cases heq
+          · rename_i ri _
+            obtain ⟨rpc, rreg⟩ := ri
+            cases res0 <;> simp [inline_return] at heq
+      | _ => simp [straight] at heq
+    · intro id hid sg
+      apply ha.noaddr id _ sg
+      cases i with
+      | Iop op _ _ _ => simpa [straight, addr_globals, sop_globals] using hid
+      | Iload _ addr _ _ _ => simpa [straight, addr_globals, saddr_globals] using hid
+      | Istore _ addr _ _ _ => simpa [straight, addr_globals, saddr_globals] using hid
+      | Ibuiltin _ args _ _ => simpa [straight, addr_globals, sbuiltinargs_globals] using hid
+      | Itailcall _ _ _ =>
+          simp only [straight] at hid; split at hid <;> simp [addr_globals] at hid
+      | Ireturn res0 =>
+          simp only [straight] at hid
+          split at hid
+          · simp [addr_globals] at hid
+          · rename_i ri _
+            obtain ⟨rpc, rreg⟩ := ri
+            cases res0 <;> simp [inline_return, addr_globals, globals_operation] at hid
+      | _ => simp [straight, addr_globals] at hid
+  · -- typing
+    intro g hg hs
+    cases hw with
+    | wt_Inop s _ => exact wt_Inop _ (hs _ (by simp [straight, successors_instr]))
+    | wt_Iopmove r1 r s hty _ =>
+        refine wt_Iopmove (sreg ctx r1) (sreg ctx r) _ ?_ (hs _ (by simp [straight, successors_instr]))
+        rw [hd r rfl, hu r1 (by simp [instr_uses]), hty]
+    | wt_Iop op args res s hop hargs hres _ =>
+        refine wt_Iop (sop ctx op) _ _ _ (fun h => hop ((sop_move ctx op).1 h)) ?_ ?_
+          (hs _ (by simp [straight, successors_instr]))
+        · rw [sregs_type ctx args (fun r hr => hu r hr), sop_type]; exact hargs
+        · rw [hd res rfl, sop_type]; exact hres
+    | wt_Iload chunk addr args dst s hargs hdst _ =>
+        refine wt_Iload chunk _ _ _ _ ?_ ?_ (hs _ (by simp [straight, successors_instr]))
+        · rw [sregs_type ctx args (fun r hr => hu r hr), saddr_type]; exact hargs
+        · rw [hd dst rfl]; exact hdst
+    | wt_Istore chunk addr args src s hargs hsrc _ =>
+        refine wt_Istore chunk _ _ _ _ ?_ ?_ (hs _ (by simp [straight, successors_instr]))
+        · rw [sregs_type ctx args (fun r hr => hu r (List.mem_cons_of_mem _ hr)), saddr_type]
+          exact hargs
+        · rw [hu src (List.mem_cons_self ..)]; exact hsrc
+    | wt_Icall sg ros args res s hros hargs hres _ =>
+        refine wt_Icall sg _ _ _ _ ?_ ?_ ?_ (hs _ (by simp [straight, successors_instr]))
+        · cases ros with
+          | inl r => show env (sreg ctx r) = Tptr; rw [hu r (by simp [instr_uses])]; exact hros
+          | inr _ => trivial
+        · cases ros with
+          | inl r =>
+              rw [sregs_type ctx args (fun r' hr => hu r' (List.mem_cons_of_mem _ hr))]; exact hargs
+          | inr _ => rw [sregs_type ctx args (fun r' hr => hu r' hr)]; exact hargs
+        · rw [hd res rfl]; exact hres
+    | wt_Itailcall sg ros args hros hargs hres hposs =>
+        have hros' : (match sros ctx ros with
+            | .inl r => env r = Tptr
+            | .inr _ => True) := by
+          cases ros with
+          | inl r => show env (sreg ctx r) = Tptr; rw [hu r (by simp [instr_uses])]; exact hros
+          | inr _ => trivial
+        have hargs' : (sregs ctx args).map env = proj_sig_args sg := by
+          cases ros with
+          | inl r =>
+              rw [sregs_type ctx args (fun r' hr => hu r' (List.mem_cons_of_mem _ hr))]; exact hargs
+          | inr _ => rw [sregs_type ctx args (fun r' hr => hu r' hr)]; exact hargs
+        simp only [straight]
+        revert hs
+        simp only [straight]
+        split
+        · rename_i heq
+          rw [heq] at hret
+          intro _
+          refine wt_Itailcall sg _ _ hros' hargs' ?_ hposs
+          rw [hg, hres, hret]
+        · rename_i rpc rreg heq
+          rw [heq] at hret
+          intro hs
+          refine wt_Icall sg _ _ rreg rpc hros' hargs' ?_ (hs _ (by simp [successors_instr]))
+          rw [hret.1]; exact proj_res_eq hres.symm
+    | wt_Ibuiltin ef args res s hargs hres _ =>
+        refine wt_Ibuiltin ef _ _ _ ?_ ?_ (hs _ (by simp [straight, successors_instr]))
+        · have := sbuiltinargs_type (env := env) (envf := envf) ctx args (fun r hr => hu r hr)
+          cases ef <;> first | trivial | (show List.map _ _ = _; rw [this]; exact hargs)
+        · rw [sbuiltinres_type ctx res (fun r hr => by subst hr; exact hd r rfl)]; exact hres
+    | wt_Icond cond args s1 s2 hargs _ _ =>
+        refine wt_Icond cond _ _ _ ?_ (hs _ (by simp [straight, successors_instr]))
+          (hs _ (by simp [straight, successors_instr]))
+        rw [sregs_type ctx args (fun r hr => hu r hr)]; exact hargs
+    | wt_Ijumptable arg tbl harg _ hsize =>
+        refine wt_Ijumptable _ _ ?_ (fun s hs' => hs s (by simpa [straight, successors_instr] using hs')) ?_
+        · rw [hu arg (by simp [instr_uses])]; exact harg
+        · rw [list_length_z_map]; exact hsize
+    | wt_Ireturn_none hres =>
+        simp only [straight]
+        revert hs
+        simp only [straight]
+        split
+        · rename_i heq
+          rw [heq] at hret
+          intro _
+          exact wt_Ireturn_none (by rw [hg, ← hret, hres])
+        · rename_i ri heq
+          obtain ⟨rpc, rreg⟩ := ri
+          intro hs
+          exact wt_Inop rpc (hs _ (by simp [inline_return, successors_instr]))
+    | wt_Ireturn_some arg ty hres harg hty =>
+        simp only [straight]
+        revert hs
+        simp only [straight]
+        split
+        · rename_i heq
+          rw [heq] at hret
+          intro _
+          refine wt_Ireturn_some (sreg ctx arg) ty (by rw [hg, ← hret]; exact hres) ?_ ?_
+          · rw [hu arg (by simp [instr_uses]), hg, harg]; exact proj_res_eq hret
+          · rw [hu arg (by simp [instr_uses])]; exact hty
+        · rename_i ri heq
+          obtain ⟨rpc, rreg⟩ := ri
+          rw [heq] at hret
+          intro hs
+          refine wt_Iopmove (sreg ctx arg) rreg rpc ?_
+            (hs _ (by simp [inline_return, successors_instr]))
+          rw [hret.1, hu arg (by simp [instr_uses]), harg]
+  · intro r hr
+    rcases straight_regs ctx i r hr with ⟨r0, h0, rfl⟩ | h0
+    · exact sreg_lt (hle r0 h0) hc.below
+    · unfold retregs at h0
+      revert hret
+      split at h0
+      · rename_i heq
+        rw [heq]
+        obtain rfl := List.mem_singleton.mp h0
+        exact fun h => h.2.2
+      · cases h0
+  · intro m hm
+    rcases straight_succs ctx i m hm with ⟨s, hs, rfl⟩ | h0
+    · obtain ⟨j, hj⟩ := wt_successors hw s hs
+      exact hc.prom s (by rw [hj]; simp)
+    · unfold retnodes at h0
+      revert hret
+      split at h0
+      · rename_i heq
+        rw [heq]
+        obtain rfl := List.mem_singleton.mp h0
+        exact fun h => h.2.1
+      · cases h0
+
+end Straight
+
+end CompCert4Lean.Backend.Inliningtyping
