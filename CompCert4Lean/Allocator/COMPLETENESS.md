@@ -532,37 +532,38 @@ earlier passes' success or typing; (iii) needs a premise.
 
 | Pass | Site | Trigger | Class | Predicate / argument |
 | --- | --- | --- | --- | --- |
-| SimplExpr | `transl_expr` `Eloc` | runtime-only form | (i) | `SourceForm p`: no `Eloc`, `Eparen`, or non-numeric `Eval` in any function body (syntactic) |
+| SimplExpr | `transl_expr` `Eloc` | runtime-only form | (i) | `SourceForm p`: no `Eloc`, `Eparen`, or non-numeric `Eval` in any function body (syntactic). Follows from `CsyntaxOk.programOk p`, whose rvalue check rejects all three (`FrontendComplete.sourceForm_of_programOk`); the corpus test also runs `sourceFormB` (113/113) |
 | SimplExpr | `transl_expr` `Eval` (`Vundef`/`Vptr`) | runtime-only form | (i) | `SourceForm p` |
 | SimplExpr | `transl_expr` `Eparen` | runtime-only form | (i) | `SourceForm p` |
-| SimplExpr | `is_bitfield_access` unknown composite / field, non-composite `Efield` | assignment or `++`/`--` through a bad field | (i) | `CWellTyped p` (§7.1): `Efield r f` has `r : Tstruct/Tunion id`, `id ∈ prog_comp_env`, `f` a member |
+| SimplExpr | `is_bitfield_access` unknown composite / field, non-composite `Efield` | assignment or `++`/`--` through a bad field | (i) | `CWellTyped p` (§7.1): `Efield r f` has `r : Tstruct/Tunion id`, `id ∈ prog_comp_env`, `f` a member. Discharged: `lOk` checks the field, and SimplExpr's lvalue keeps it (`CsyntaxOk.LvInv`), so SimplExpr succeeds under `CsyntaxOk.programOk p` (`FrontendComplete.simplExpr_succeeds`) |
 | SimplLocals | `transf_function` `assertion_failed` | a parameter name is also a temporary | (i) | `FreshIdents ctx p`: every identifier of `p` is below `first_unused_ident ctx`, so SimplExpr's temporaries (`gensym`) are fresh |
 | SimplLocals | `check_temp` (`Sset`, `Scall`, `Sbuiltin` result) | temporary collides with a lifted local | (i) | `FreshIdents ctx p` |
 | Cshmgen | `sizeof`/`alignof` "incomplete type" (`Esizeof`, `Ealignof`, pointer `+`/`-`, struct copy, local variable) | incomplete type | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
 | Cshmgen | `make_cast` default | cast between non-scalar types | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
 | Cshmgen | `make_notbool`/`make_neg`/`make_absfloat`/`make_notint` default | operator on a bad operand type | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
 | Cshmgen | `make_binarith`, `make_binarith_int`, `make_shl`, `make_shr` default | bad operand types | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
-| Cshmgen | `make_extract_bitfield`, `make_store_bitfield` | bitfield position/width out of carrier | (ii) | composite layout (`Ctypes.field_offset` yields in-range `Bits`) |
+| Cshmgen | `make_extract_bitfield`, `make_store_bitfield` | bitfield position/width out of carrier | (ii) | composite layout (`Ctypes.field_offset` yields in-range `Bits`); discharged with the other Cshmgen rows: `FrontendOk.cshmgen_ok` proves Cshmgen succeeds under `CsyntaxOk.programOk p` |
 | Cshmgen | `make_load` `By_nothing` | load at `void` type | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
 | Cshmgen | `make_store` non-`By_value`/`By_copy` | assignment to array/function/void | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
 | Cshmgen | `make_field_access` undefined struct/union, missing field, non-composite | bad field access | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
 | Cshmgen | `transl_expr` addrof bitfield | `&bitfield` | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
-| Cshmgen | `transl_lvalue` other | address/assignment of a non-lvalue | (ii)/(i) | SimplExpr emits lvalue forms where `CWellTyped p` has lvalues |
+| Cshmgen | `transl_lvalue` other | address/assignment of a non-lvalue | (ii)/(i) | SimplExpr emits lvalue forms where `CWellTyped p` has lvalues; discharged by `FrontendOk.cshmgen_ok` (under `CsyntaxOk.programOk p`) |
 | Cshmgen | `transl_arglist` arity | fewer arguments than parameters | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
 | Cshmgen | `transl_statement` call of non-function | callee type not `Tfunction`/pointer to it | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
 | Cshmgen | `transl_statement` switch on non-integer | | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
-| Cshmgen | `transl_fundef` "wrong external signature" | `ef_sig ef ≠ signature_of_type args res cc` | (i) | `ExtSigs p`: decidable on Csyntax `External` definitions |
-| Cminorgen | `transl_function` "stack size exceeded" | addressable locals exceed `Ptrofs.max_unsigned` | (i) | `StackFits p`: aligned sum of all local variable sizes ≤ `Ptrofs.max_unsigned` (sufficient; lifting only removes variables) |
-| Selection | `type_function` (unification/arity failure) | inconsistent Cminor variable types | (ii) | Cshmgen/Cminorgen produce Cminor consistent with Clight types, from `CWellTyped p` (§7.4); the unifier half is proved (`Cminortyping.type_function_complete`: succeeds whenever some environment makes the function `wt_stmt` with parameters at signature types), the Cminorgen typing half is proved from the Clight check `ClightTy.programTy` (`ClightTy.cminor_type_function`); SimplLocals establishes it from `SimplLocalsTy.functionPre` with fresh temporaries (`SimplLocalsTy.cminor_type_function`); deriving `functionPre` from CompCert C through SimplExpr is open |
-| Selection | `sel_stmt` `validate_switch` false (int, long) | switch oracle output rejected | (iii) | oracle premise; that the prototype `compileSwitch` always validates is unproved |
-| Selection | `get_helpers` (15 `lookup_helper`s) | missing or shadowed `__compcert_i64_*` declaration | (i) | `HelpersDeclared p`: decidable on Csyntax externals (defmap entries are preserved by the four passes) |
+| Cshmgen | `transl_fundef` "wrong external signature" | `ef_sig ef ≠ signature_of_type args res cc` | (i) | `ExtSigs p`: decidable on Csyntax `External` definitions; follows from `CsyntaxOk.programOk p` (`FrontendComplete.extSigs_of_programOk`), so not a separate hypothesis |
+| Cminorgen | `transl_function` "stack size exceeded" | addressable locals exceed `Ptrofs.max_unsigned` | (i) | `StackFits p`: aligned sum of all local variable sizes ≤ `Ptrofs.max_unsigned` (sufficient; lifting only removes variables). A genuine resource hypothesis (a function with 2^64 bytes of locals is valid C that Cminorgen must reject); `FrontendForms.cminorgen_succeeds` proves it sufficient, checker `stackFitsB` (`stackFitsB_sound`), run by the frontend corpus test (113/113) |
+| Selection | `type_function` (unification/arity failure) | inconsistent Cminor variable types | (ii) | Cshmgen/Cminorgen produce Cminor consistent with Clight types, from `CWellTyped p` (§7.4); the unifier half is proved (`Cminortyping.type_function_complete`: succeeds whenever some environment makes the function `wt_stmt` with parameters at signature types), the Cminorgen typing half is proved from the Clight check `ClightTy.programTy` (`ClightTy.cminor_type_function`); SimplLocals establishes it from `SimplLocalsTy.functionPre` with fresh temporaries (`SimplLocalsTy.cminor_type_function`); SimplExpr establishes `functionPre` from the CompCert C check `CsyntaxTy.programTy` with distinct fresh temporaries (`CsyntaxTy.cminor_type_function`, end to end from CompCert C); the freshness hypothesis follows from `FrontendFresh.FreshIdents` (`CsyntaxTy.transl_program_tempsFresh`) |
+| Selection | `sel_stmt` `validate_switch` false (int, long) | switch oracle output rejected | (iii) | proved for the prototype oracle from the source checks: `CsyntaxTy.programTy` checks case labels against the scrutinee's type, the four passes copy them (`CsyntaxTy.cminor_switch_keys`), so every switch of the Cminor program passes `validate_switch` (`Prototype.SwitchValid.frontend_switches_valid`) and `sel_stmt` succeeds on it (`Prototype.SwitchValid.sel_switch_ok`) |
+| Selection | `get_helpers` (15 `lookup_helper`s) | missing or shadowed `__compcert_i64_*` declaration | (i) | `HelpersDeclared p`: decidable on Csyntax externals (defmap entries are preserved by the four passes). A genuine source hypothesis: the elaborator (C2C) adds the `__compcert_i64_*` declarations, not the C program; `FrontendHelpers.get_helpers_succeeds` proves it sufficient, checker `helpersDeclaredB` (`helpersDeclaredB_sound`), run by the frontend corpus test (113/113) |
 
 `SelectionPremises` pushed back:
 
 | Premise | Status |
 | --- | --- |
 | no `Stailcall` | proved: Csharpminor has none, `CminorgenPremises.transl_program_noTailcall` |
-| helpers not address-taken; `helper_unique`; `vars` | to reduce to decidable Csyntax predicates (§7.5) |
+| `helper_unique` | from the Csyntax predicate `FrontendHelpers.HelperUnique p` (`selectionPremises_of_source`): each runtime-helper declaration is the one its name maps to. A genuine source hypothesis (a program may redeclare a helper's identifier); checker `helperUniqueB`, run by the frontend corpus test (113/113) |
+| helpers not address-taken; `vars` | reduced to the Csyntax predicate `NoHelperRefs p` (`selectionPremises_of_source`) |
 | builtin calls use the builtin's signature | premise, decision pending (guard vs premise). Under `CWellTyped p`, a mismatch needs a cast of a builtin's address or extra variadic arguments |
 | `SwitchOk` | proved for the prototype oracle: `Prototype.selectionFor_switchOk` (the jumptable guard is `span < 2^30 - 1`, so `4 * length ≤ Int.max_unsigned`) |
 
@@ -614,7 +615,7 @@ builtins-aarch64.c, builtins-powerpc.c, extasm.c and funct1.c.
 | `rtlPrefix cfg inlineCfg src = .OK q` | `pipeline_complete` | the passes | all units | hypothesis (pass success) |
 | `AsmgenObligation.bridge` | `pipeline_complete` | `asmProgramCompatible` (`bridgeCompatible`) | 7,849/7,849 | proved from `CsyntaxReadyProgram`, `VariadicNoinline` and `basesReadyB` (`AsmgenComplete.bridge_of_ready`); those are premises of `pipeline_complete_csyntax`: `csyntaxReady`, `variadicNoinline`, `builtinBasesOK` each 7,849/7,849 |
 | `AsmgenObligation.functionHyps` | `pipeline_complete` | `FunctionPremises`: `AsmgenReady` (`asmgenReady`), enumeration, `FrameFits`, `CodeFits` (`downstream`) | 7,849/7,849 each | hypothesis (`AsmgenReady` open, see below; the rest resource limits and the Linearize oracle) |
-| `SelectionPremises`, frontend success | `pipeline_complete_csyntax` | §7 predicates (`cminorReady`, `cminorOK`) | 7,849/7,849 | partly discharged (§7) |
+| `SelectionPremises`, frontend success | `pipeline_complete_csyntax` | §7 predicates (`cminorReady`, `cminorOK`) | 7,849/7,849 | partly discharged (§7). `Prototype.FrontendSuccess.frontend_succeeds_source`: SimplExpr through Selection succeed from the source checks alone. Success of SimplLocals, Cshmgen, Cminorgen and Selection (prototype oracle) is proved from SimplExpr success and the source checks `programOk`, `programTy`, `FreshIdents`, `StackFits`, `HelpersDeclared` (`Prototype.FrontendSuccess.frontend_succeeds`; Selection's failure sites are `get_helpers`, `type_function` and `validate_switch` only, `sel_program_succeeds`) |
 
 ### Counterexamples found and fixed
 
