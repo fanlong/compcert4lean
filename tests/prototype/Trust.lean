@@ -1,6 +1,8 @@
 import CompCert4Lean.Allocator.SpillTraversal
 import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.EntryBlockProof
+import CompCert4Lean.Allocator.EntryLayoutProof
+import CompCert4Lean.Allocator.SplitStable
 import CompCert4Lean.Allocator.EntryShapes
 import CompCert4Lean.Allocator.AnnotationEdges
 import CompCert4Lean.Allocator.XTLFixed
@@ -337,6 +339,10 @@ import CompCert4Lean.Allocator.MoveStep
 #print axioms CompCert4Lean.Allocator.LTLReady.buildInterference_emitEdges
 #print axioms CompCert4Lean.Allocator.SpillLiveness.trace_live_original
 #print axioms CompCert4Lean.Allocator.EntryBlockProof.entryBlockFacts
+#print axioms CompCert4Lean.Allocator.ColourTypes.findColoring_slotType
+#print axioms CompCert4Lean.Allocator.ColourTypes.findColoring_nonneg
+#print axioms CompCert4Lean.Allocator.FixedKinds.trace_noLocal
+#print axioms CompCert4Lean.Allocator.EntryLayoutProof.entryLayoutFacts
 #print axioms CompCert4Lean.Allocator.ParMoves.subst_loc_ok
 #print axioms CompCert4Lean.Allocator.ParMoves.track_ok
 #print axioms CompCert4Lean.Allocator.ParMoves.parallelMoves_ok
@@ -346,3 +352,4 @@ import CompCert4Lean.Allocator.MoveStep
 #print axioms CompCert4Lean.Allocator.MoveStep.moveStepFacts
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
 #print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs
+#print axioms CompCert4Lean.Allocator.SplitStable.splitRanges_stable
