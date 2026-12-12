@@ -52,6 +52,7 @@ import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.RangeOrigins
 import CompCert4Lean.Allocator.EntryMoves
 import CompCert4Lean.Allocator.ParMoves
+import CompCert4Lean.Allocator.EmissionObligations
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -304,3 +305,4 @@ import CompCert4Lean.Allocator.ParMoves
 #print axioms CompCert4Lean.Allocator.ParMoves.track_ok
 #print axioms CompCert4Lean.Allocator.ParMoves.parallelMoves_ok
 #print axioms CompCert4Lean.Allocator.ParMoves.parmoveTrack
+#print axioms CompCert4Lean.Allocator.EmissionObligations.pairs

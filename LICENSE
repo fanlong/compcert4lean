@@ -32,7 +32,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     AsmgenBuiltins.lean, BridgeLinear.lean, Errors.lean, ErrorsOnly.lean,
     WellFormed.lean, XTLWF.lean, XTLBuildWF.lean, SpillingWF.lean, LTLWF.lean,
     ShapeMatching.lean, EmissionLocations.lean, NoFP0.lean, BuiltinFacts.lean,
-    RangeTypes.lean, ParMoves.lean, the allocator README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
+    RangeTypes.lean, ParMoves.lean, EmissionObligations.lean, the allocator README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
     step; the solver it iterates keeps the INRIA terms), AllocationBounds.lean
     (the finite equation universe and potential that make the allocation

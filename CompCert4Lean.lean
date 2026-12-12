@@ -48,6 +48,7 @@ import CompCert4Lean.Allocator.RangeOrigins
 import CompCert4Lean.Allocator.BudgetObligations
 import CompCert4Lean.Allocator.EntryMoves
 import CompCert4Lean.Allocator.ParMoves
+import CompCert4Lean.Allocator.EmissionObligations
 import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Prototype.AllocationReport
 import CompCert4Lean.Backend.Allocproof
