@@ -64,6 +64,22 @@ Proofs not started.
    - Prove preservation through RTLgen, Tailcall, Inlining, Renumber, Constprop, CSE and Deadcode.
    - RTL `wt_function` already includes valid successors and entry point (`RTLtyping.lean:285`). That gives the CFG well-formedness §4.5 needs.
    - Optional extension: show the earlier passes always succeed (Clight → Cminor typing).
+   - **RTLgen design (round 3).** The middle step is a CminorSel judgement, `Backend/CminorSeltyping.lean`. Its rules mirror the RTL rule for each emitted instruction. It also carries runtime-call agreement for a helper predicate `H`, so one proof yields both RTL `wt_function` and `FunAgrees`.
+     - *RTLgen half* (`CminorSeltyping.wt_function` → RTL `wt_function` ∧ `FunAgrees`): a state-monad invariant like `Inliningtyping`'s.
+       - The register typing grows: each `new_reg` is typed by the expression that fills it.
+       - Variable and let-variable registers are typed by `env` and `le`.
+       - Every written instruction is well typed in any function with the same signature whose code holds its successors.
+       - Successors are written, or pending (a reserved loop head or label node).
+       - Label nodes are filled because `transl_stmt` visits each `Slabel` that `reserve_labels` reserved. A duplicate label makes `update_instr` fail.
+     - *Selection half* (Cminor `wt_function` → CminorSel judgement): one lemma per SelectOp/SelectLong/SelectDiv smart constructor, then `sel_expr`/`sel_stmt` by induction. `SplitLong` is unused on x86-64.
+     - *Premises the Cminor typing does not give*, found while designing:
+       - `classify_call` turns `Scall sg` into `Sbuiltin ef` with no check that `ef_sig ef = sg`. This needs a guard, like the Inlining one, or a frontend premise.
+       - `Stailcall` needs `tailcall_possible`. Cshmgen emits no `Stailcall`, so Cminor input has none.
+       - The jumptable size bound in `wt_Ijumptable` follows from Selection's switch compilation, or a premise.
+     - *Agreement at the RTL entry.*
+       - Upstream, C2C prepends the `__compcert_i64_*` declarations. A user declaration or implicit declaration of such a name shadows the `EF_runtime` entry in `prog_defmap`, and Selection's `get_helpers` then rejects the program. User code cannot name an undeclared identifier, so it can neither take a helper's address nor call one.
+       - This enforcement lives in upstream OCaml, before the Lean pipeline's Csyntax input. It is carried as a premise on the Cminor program: no `Oaddrsymbol`/`Init_addrof` names a helper, and every `EF_runtime` entry is the `prog_defmap` entry for its name (so signatures are unique).
+       - Selection's `Eexternal` helper calls use the signature `lookup_helper` checked.
 
 ## §4 Termination without fuel — §4.1–4.4 DONE; §4.5 partly done; §4.6 waits on §2
 
