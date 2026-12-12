@@ -1,5 +1,6 @@
 import CompCert4Lean.Cfrontend.CsyntaxOk
 import CompCert4Lean.Cfrontend.SimplLocalsTy
+import CompCert4Lean.Cfrontend.FrontendFresh
 
 /-!
 # A CompCert C typing check carried by SimplExpr to the SimplLocals input check
@@ -209,7 +210,15 @@ def DstTy : destination → type → Prop
 
 end Defs
 
-def Sub (g g' : generator) : Prop := ∀ p ∈ g.gen_trail, p ∈ g'.gen_trail
+/-- The trail has distinct names, all below the counter. -/
+def InvT (g : generator) : Prop :=
+  (names g.gen_trail).Nodup ∧
+    ∀ p ∈ g.gen_trail, Foundation.Numbers.Rocq.Coq.posToNat p.1 <
+      Foundation.Numbers.Rocq.Coq.posToNat g.gen_next
+
+/-- `g'` keeps the trail of `g`, and keeps its names distinct. -/
+def Sub (g g' : generator) : Prop :=
+  (∀ p ∈ g.gen_trail, p ∈ g'.gen_trail) ∧ (InvT g → InvT g')
 
 def isVal : destination → Bool
   | .For_effects => false
@@ -218,19 +227,30 @@ def isVal : destination → Bool
 variable {ce : composite_env} {te : ident → typ} {vty : ident → type → Bool}
   {tty : ident → Bool}
 
-theorem Sub.refl (g : generator) : Sub g g := fun _ h => h
+theorem Sub.refl (g : generator) : Sub g g := ⟨fun _ h => h, id⟩
 
 theorem Sub.trans {g1 g2 g3 : generator} (h1 : Sub g1 g2) (h2 : Sub g2 g3) : Sub g1 g3 :=
-  fun p hp => h2 p (h1 p hp)
+  ⟨fun p hp => h2.1 p (h1.1 p hp), fun h => h2.2 (h1.2 h)⟩
 
 theorem Agree.mono {g g' : generator} (h : Agree te tty g') (hs : Sub g g') : Agree te tty g :=
-  fun p hp => h p (hs p hp)
+  fun p hp => h p (hs.1 p hp)
 
 theorem gensym_inv {ty g g' t hb} (h : gensym ty g = .Res t g' hb) :
     Sub g g' ∧ (t, ty) ∈ g'.gen_trail := by
+  obtain ⟨-, hlt, -⟩ := FrontendFresh.gensym_res h
   simp only [gensym] at h
   cases h
-  exact ⟨fun p hp => List.mem_cons_of_mem _ hp, List.mem_cons_self⟩
+  refine ⟨⟨fun p hp => List.mem_cons_of_mem _ hp, fun ⟨hn, hb⟩ => ⟨?_, ?_⟩⟩, List.mem_cons_self⟩
+  · simp only [names, List.map_cons, List.nodup_cons]
+    refine ⟨fun hm => ?_, hn⟩
+    obtain ⟨q, hq, he⟩ := List.mem_map.mp hm
+    have := hb q hq
+    rw [he] at this
+    exact Nat.lt_irrefl _ this
+  · intro q hq
+    rcases List.mem_cons.mp hq with rfl | hq
+    · exact hlt
+    · exact Nat.lt_trans (hb q hq) hlt
 
 theorem agree_mem {g : generator} {t ty} (h : Agree te tty g) (hm : (t, ty) ∈ g.gen_trail) :
     te t = T ty ∧ tty t = true := h _ hm
@@ -261,7 +281,7 @@ theorem temp_ty {ty sd g g' t hb} (h : temp_for_sd ty sd g = .Res t g' hb) :
     refine ⟨Sub.refl _, fun _ _ _ hs => ?_⟩
     rw [hty]; exact sd_head hs
   · obtain ⟨h1, h2⟩ := gensym_inv h
-    exact ⟨h1, fun _ hs hag _ => agree_mem hag (hs _ h2)⟩
+    exact ⟨h1, fun _ hs hag _ => agree_mem hag (hs.1 _ h2)⟩
 
 theorem bfa_cases (a : Clight.expr) :
     (∃ bf, is_bitfield_access ce a = ret bf) ∨ ∃ m, is_bitfield_access ce a = error m := by
@@ -490,7 +510,7 @@ theorem transl_valof_ty {ty a sl a' g g' hb}
     obtain ⟨s1, hm⟩ := gensym_inv ht
     have s2 := bfa_sub hbfa
     refine ⟨s1.trans s2, fun hag hL => ?_⟩
-    obtain ⟨hte, htt⟩ := agree_mem hag (s2 _ hm)
+    obtain ⟨hte, htt⟩ := agree_mem hag (s2.1 _ hm)
     exact ⟨StTy_single (make_set_ty hl hL (by rw [hte, hty])),
       by simp [RTy, exprTy, exprVars, hte, htt]⟩
   · obtain ⟨hv, rfl⟩ := ret_inv h
@@ -746,7 +766,7 @@ theorem expr_ty (e : cexpr) (dst : destination) {g g' : generator} {sl a hb}
           obtain ⟨sg, hm⟩ := gensym_inv hg
           have ih2 := expr_ty r2 _ h2 (.inl ⟨hr2, hcast, hy2⟩)
           refine ⟨ih1.1.trans (sg.trans ih2.1), fun hag _ => ?_⟩
-          obtain ⟨hte, htt⟩ := agree_mem hag (ih2.1 _ hm)
+          obtain ⟨hte, htt⟩ := agree_mem hag (ih2.1.1 _ hm)
           have p1 := ih1.2 (hag.mono (sg.trans ih2.1)) trivial
           have p2 := ih2.2 hag ⟨hyv.2, by rw [hte, hyv.1]; rfl, hte, htt⟩
           refine ⟨StTy_append p1.1 (StTy_single (makeif_ty ((p1.2 rfl).1 hr1) hb1'
@@ -797,7 +817,7 @@ theorem expr_ty (e : cexpr) (dst : destination) {g g' : generator} {sl a hb}
           obtain ⟨sg, hm⟩ := gensym_inv hg
           have ih2 := expr_ty r2 _ h2 (.inl ⟨hr2, hcast, hy2⟩)
           refine ⟨ih1.1.trans (sg.trans ih2.1), fun hag _ => ?_⟩
-          obtain ⟨hte, htt⟩ := agree_mem hag (ih2.1 _ hm)
+          obtain ⟨hte, htt⟩ := agree_mem hag (ih2.1.1 _ hm)
           have p1 := ih1.2 (hag.mono (sg.trans ih2.1)) trivial
           have p2 := ih2.2 hag ⟨hyv.2, by rw [hte, hyv.1]; rfl, hte, htt⟩
           refine ⟨StTy_append p1.1 (StTy_single (makeif_ty ((p1.2 rfl).1 hr1) hb1'
@@ -850,7 +870,7 @@ theorem expr_ty (e : cexpr) (dst : destination) {g g' : generator} {sl a hb}
           have ih2 := expr_ty r2 _ h2 (.inl ⟨hr2, hc2, hy2⟩)
           have ih3 := expr_ty r3 _ h3 (.inl ⟨hr3, hc3, hy3⟩)
           refine ⟨ih1.1.trans (sg.trans (ih2.1.trans ih3.1)), fun hag _ => ?_⟩
-          obtain ⟨hte, htt⟩ := agree_mem hag ((ih2.1.trans ih3.1) _ hm)
+          obtain ⟨hte, htt⟩ := agree_mem hag ((ih2.1.trans ih3.1).1 _ hm)
           have p1 := ih1.2 (hag.mono (sg.trans (ih2.1.trans ih3.1))) trivial
           have p2 := ih2.2 (hag.mono ih3.1) ⟨hyv.1, hte, hte, htt⟩
           have p3 := ih3.2 hag ⟨hyv.2, hte, hte, htt⟩
@@ -1461,6 +1481,43 @@ theorem programTy_iff {p : Csyntax.program} :
         | Internal f => exact h i f hm
         | External => rfl
     | Gvar => rfl
+
+/-- SimplExpr's temporaries are distinct, and fresh when the parameters and
+variables lie below the first fresh identifier. -/
+theorem transl_function_tempsFresh {ctx} {f : Csyntax.function} {f' : Clight.function}
+    (hok : CsyntaxOk.functionOk ce f = true)
+    (hty : functionTy ce f = true) (e : SimplExpr.transl_function ctx ce f = .OK f')
+    (hfr : ∀ x ∈ names (f.fn_params ++ f.fn_vars),
+      Foundation.Numbers.Rocq.Coq.posToNat x <
+        Foundation.Numbers.Rocq.Coq.posToNat (first_unused_ident ctx ())) :
+    TempsFreshE f' := by
+  obtain ⟨-, hge, hpa, hva⟩ := FrontendFresh.transl_function_fresh e
+  simp only [CsyntaxOk.functionOk, Bool.and_eq_true] at hok
+  simp only [functionTy, Bool.and_eq_true] at hty
+  refine ⟨?_, fun x hx hm => ?_⟩
+  · unfold SimplExpr.transl_function at e
+    split at e
+    · cases e
+    · rename_i tbody g _ hb
+      cases e
+      have hs := (stmt_ty (te := fun _ => .Tint) (tty := fun _ => true) _ hb hok.1.1 hty.1).1
+      exact (hs.2 ⟨List.nodup_nil, fun _ h => by cases h⟩).1
+  · obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
+    have h1 := hge q hq
+    rw [hpa, hva] at hm
+    exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le (hfr _ hm) h1)
+
+/-- Under `FreshIdents`, SimplExpr output satisfies the freshness hypothesis. -/
+theorem transl_program_tempsFresh {ctx} {p : Csyntax.program} {p' : Clight.program}
+    (hok : programOk p = true) (hty : programTy p = true)
+    (hfi : FrontendFresh.FreshIdents ctx p)
+    (e : SimplExpr.transl_program ctx p = .OK p') :
+    ∀ i f, (i, Gfun (Ctypes.fundef.Internal f)) ∈ p'.prog_defs → TempsFreshE f := by
+  intro i tf hm
+  obtain ⟨f, hin, htf⟩ := FrontendFresh.simplExpr_internal e i tf hm
+  have h1 := (programOk_iff.mp hok) i _ hin
+  simp only [CsyntaxOk.fundefOk] at h1
+  exact transl_function_tempsFresh h1 (programTy_iff.mp hty i f hin) htf (hfi i f hin)
 
 /-- SimplExpr carries the CompCert C typing check to the SimplLocals input check. -/
 theorem transl_program_ty {ctx} {p : Csyntax.program} {p' : Clight.program}
