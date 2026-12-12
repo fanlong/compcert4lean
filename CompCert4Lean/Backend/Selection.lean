@@ -670,11 +670,31 @@ def sel_stmt
             (binary32_certificate := binary32_certificate)
             (binary64_inverse_certificate := binary64_inverse_certificate)
             (binary32_inverse_certificate := binary32_inverse_certificate) cfg args)
-      | Call_builtin ef => sel_builtin
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
-          (binary64_inverse_certificate := binary64_inverse_certificate)
-          (binary32_inverse_certificate := binary32_inverse_certificate) cfg optid ef args)
+      | Call_builtin ef =>
+          -- A builtin called with another signature (through a cast of its
+          -- address) is an ordinary call, so the result stays well typed.
+          if ef_sig ef = sg then sel_builtin
+            (binary64_certificate := binary64_certificate)
+            (binary32_certificate := binary32_certificate)
+            (binary64_inverse_certificate := binary64_inverse_certificate)
+            (binary32_inverse_certificate := binary32_inverse_certificate) cfg optid ef args
+          else match expr_is_addrof_ident fn with
+            | some id => .Scall optid sg (.inr id)
+                (sel_exprlist
+                  (binary64_certificate := binary64_certificate)
+                  (binary32_certificate := binary32_certificate)
+                  (binary64_inverse_certificate := binary64_inverse_certificate)
+                  (binary32_inverse_certificate := binary32_inverse_certificate) cfg args)
+            | none => .Scall optid sg (.inl (sel_expr
+                (binary64_certificate := binary64_certificate)
+                (binary32_certificate := binary32_certificate)
+                (binary64_inverse_certificate := binary64_inverse_certificate)
+                (binary32_inverse_certificate := binary32_inverse_certificate) cfg fn))
+                (sel_exprlist
+                  (binary64_certificate := binary64_certificate)
+                  (binary32_certificate := binary32_certificate)
+                  (binary64_inverse_certificate := binary64_inverse_certificate)
+                  (binary32_inverse_certificate := binary32_inverse_certificate) cfg args))
   | .Sbuiltin optid ef args, _ => .OK (sel_builtin
       (binary64_certificate := binary64_certificate)
       (binary32_certificate := binary32_certificate)

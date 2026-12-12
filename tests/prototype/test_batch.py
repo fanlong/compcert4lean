@@ -17,7 +17,7 @@ from prototype import BUILD, LEAN, CompileError, LeanSession, compile_source, ex
 
 class BatchTests(unittest.TestCase):
     def test_preparation_reuses_version_process_and_cleans_up_failures(self):
-        root = prototype.REPO.parent / "CompCert"
+        root = prototype.COMPCERT_ROOT
         BUILD.mkdir(parents=True, exist_ok=True)
         folder = Path(tempfile.mkdtemp(prefix="prepare-session-test-", dir=BUILD))
         session = LeanSession(folder)
@@ -87,7 +87,7 @@ class BatchTests(unittest.TestCase):
 
     def test_preparation_reports_compiler_runtime_and_rejects_probe_failures(self):
         from prototype import REPO
-        versions = prepare(REPO.parent / "CompCert")
+        versions = prepare(prototype.COMPCERT_ROOT)
         installed_version = execute(["lake", "env", "lean", "--version"], cwd=REPO).decode().strip()
         # Both report version, target and source commit. The Lean shell also
         # includes its own build-mode label, which is not public runtime data.
@@ -101,7 +101,7 @@ class BatchTests(unittest.TestCase):
 
         with patch.object(prototype, "execute", side_effect=changed_version):
             with self.assertRaisesRegex(CompileError, "expected Lean"):
-                prepare(REPO.parent / "CompCert")
+                prepare(prototype.COMPCERT_ROOT)
 
         def failed_ocaml_probe(command, **kwargs):
             if command[0] == "opam":
@@ -110,7 +110,7 @@ class BatchTests(unittest.TestCase):
 
         with patch.object(prototype, "execute", side_effect=failed_ocaml_probe):
             with self.assertRaisesRegex(CompileError, "OCaml probe failed"):
-                prepare(REPO.parent / "CompCert")
+                prepare(prototype.COMPCERT_ROOT)
 
     def test_objects_flags_link_and_failed_job(self):
         BUILD.mkdir(parents=True, exist_ok=True)
@@ -153,7 +153,7 @@ class BatchTests(unittest.TestCase):
 
     def test_server_matches_standalone_and_recovers(self):
         from prototype import REPO
-        prepare(REPO.parent / "CompCert")
+        prepare(prototype.COMPCERT_ROOT)
         folder = Path(tempfile.mkdtemp(prefix="server-test-", dir=BUILD))
         source = folder / "source.c"
         source.write_text("static int next(int value) { return value + 1; }\n"
