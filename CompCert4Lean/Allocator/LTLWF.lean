@@ -33,9 +33,17 @@ theorem emitParallelCopy_outcome (source destination : loc) (integerTemp floatTe
     · trivial
     · exact emitMove_outcome _ _
 
-theorem parallelMoves_outcome (integerTemp floatTemp : mreg) (moves : List (loc × loc)) (nextSlot : Nat)
+/-- `parallelMoves` fails only where its moves through a temporary or its copies fail. -/
+theorem parallelMoves_outcome_of {allowed : List String} (integerTemp floatTemp : mreg)
+    (hleft : ∀ (register : mreg) destination,
+      Outcome allowed (fun _ => True) (emitMove (.R register) destination))
+    (hright : ∀ source (register : mreg),
+      Outcome allowed (fun _ => True) (emitMove source (.R register)))
+    (hcopy : ∀ source destination,
+      Outcome allowed (fun _ => True) (emitParallelCopy source destination integerTemp floatTemp))
+    (moves : List (loc × loc)) (nextSlot : Nat)
     (code : List instruction) (hsafe : MovesSafe integerTemp floatTemp moves) :
-    Outcome [stackMoveMessage] (fun _ => True)
+    Outcome allowed (fun _ => True)
       (parallelMoves integerTemp floatTemp moves nextSlot code hsafe) := by
   induction moves, nextSlot, code, hsafe using parallelMoves.induct integerTemp floatTemp
   case case1 moves nextSlot code hsafe h =>
@@ -49,7 +57,7 @@ theorem parallelMoves_outcome (integerTemp floatTemp : mreg) (moves : List (loc 
       dsimp only
       rw [dite_eq_left (by exact hsave)]
       split
-      · (rename_i h; exact (emitMove_outcome _ _).of_error h)
+      · (rename_i h; exact (hleft _ _).of_error h)
       · rename_i h; cases h.symm.trans hm
     · rename_i h; rw [hready] at h; cases h
   case case3 moves nextSlot code hsafe h0 index hready hindex source destination erased herased
@@ -63,7 +71,7 @@ theorem parallelMoves_outcome (integerTemp floatTemp : mreg) (moves : List (loc 
       split
       · rename_i h; cases h.symm.trans hpre
       · split
-        · (rename_i h; exact (emitParallelCopy_outcome _ _ _ _).of_error h)
+        · (rename_i h; exact (hcopy _ _).of_error h)
         · rename_i h; cases h.symm.trans hc
     · rename_i h; rw [hready] at h; cases h
   case case4 moves nextSlot code hsafe h0 index hready hindex source destination erased herased
@@ -93,7 +101,7 @@ theorem parallelMoves_outcome (integerTemp floatTemp : mreg) (moves : List (loc 
       dsimp only
       rw [dite_eq_right (by exact hsave)]
       split
-      · (rename_i h; exact (emitParallelCopy_outcome _ _ _ _).of_error h)
+      · (rename_i h; exact (hcopy _ _).of_error h)
       · rename_i h; cases h.symm.trans hc
     · rename_i h; rw [hready] at h; cases h
   case case6 moves nextSlot code hsafe h0 index hready hindex source destination erased herased
@@ -122,7 +130,7 @@ theorem parallelMoves_outcome (integerTemp floatTemp : mreg) (moves : List (loc 
         dsimp only
         rw [dite_eq_left (by exact hused)]
         split
-        · (rename_i h; exact (emitMove_outcome _ _).of_error h)
+        · (rename_i h; exact (hleft _ _).of_error h)
         · rename_i h; cases h.symm.trans hm
   case case8 moves nextSlot code hsafe h0 hready source sd hpick temporary hused fresh type saved
       spill hs message hc =>
@@ -138,7 +146,7 @@ theorem parallelMoves_outcome (integerTemp floatTemp : mreg) (moves : List (loc 
         split
         · rename_i h; cases h.symm.trans hs
         · split
-          · (rename_i h; exact (emitMove_outcome _ _).of_error h)
+          · (rename_i h; exact (hright _ _).of_error h)
           · rename_i h; cases h.symm.trans hc
   case case9 moves nextSlot code hsafe h0 hready source sd hpick temporary hused fresh type saved
       spill hs saving copy hc ih =>
@@ -171,7 +179,7 @@ theorem parallelMoves_outcome (integerTemp floatTemp : mreg) (moves : List (loc 
         dsimp only
         rw [dite_eq_right (by exact hused)]
         split
-        · (rename_i h; exact (emitMove_outcome _ _).of_error h)
+        · (rename_i h; exact (hright _ _).of_error h)
         · rename_i h; cases h.symm.trans hc
   case case11 moves nextSlot code hsafe h0 hready source sd hpick temporary hused copy hc ih =>
     rw [parallelMoves, dite_eq_right h0]
@@ -188,6 +196,14 @@ theorem parallelMoves_outcome (integerTemp floatTemp : mreg) (moves : List (loc 
         · rename_i copy' h
           cases h.symm.trans hc
           exact ih
+
+theorem parallelMoves_outcome (integerTemp floatTemp : mreg) (moves : List (loc × loc)) (nextSlot : Nat)
+    (code : List instruction) (hsafe : MovesSafe integerTemp floatTemp moves) :
+    Outcome [stackMoveMessage] (fun _ => True)
+      (parallelMoves integerTemp floatTemp moves nextSlot code hsafe) :=
+  parallelMoves_outcome_of integerTemp floatTemp (fun _ _ => emitMove_outcome _ _)
+    (fun _ _ => emitMove_outcome _ _) (fun _ _ => emitParallelCopy_outcome _ _ _ _) moves nextSlot
+    code hsafe
 
 def registerMessage : String := "machine register required for an allocated operand"
 

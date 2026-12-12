@@ -3,6 +3,7 @@ import CompCert4Lean.Backend.AllocationComplete
 import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.AsmgenReady
 import CompCert4Lean.Allocator.BridgeCompat
+import CompCert4Lean.Allocator.BridgeLTL
 import CompCert4Lean.Allocator.Demand
 
 namespace AllocatorTests
@@ -124,6 +125,8 @@ it. -/
 def checkAsmgenReady (name : String) (target : LTL.function) : Except String Unit := do
   unless AsmgenReady.AsmgenReady Prototype.cfg target do
     throw s!"{name}: allocated code is not AsmgenReady"
+  unless BridgeLTL.LTLBuiltinsOK target do
+    throw s!"{name}: allocated builtins fail LTLBuiltinsOK"
   let linear ← match Linearize.transf_function Prototype.enumeration
       (Tunneling.tunnel_function target) with
     | .OK linear => pure (CleanupLabels.transf_function linear)
@@ -157,6 +160,8 @@ def validate (name : String) (source : RTL.function) (context : AllocationContex
         for stat in round.classes do
           require stat.selectBound s!"{name}: select bound fails in round {round.round}"
           require stat.freshUnspillable s!"{name}: spill temporary not unspillable in round {round.round}"
+          require (stat.maxMergedUnspillable ≤ 1)
+            s!"{name}: unspillable range merged with another node in round {round.round}"
   | .Error errors => throw (name ++ ": validator: " ++ Prototype.errorText errors)
   checkAsmgenReady name target
   return (target, stats)
@@ -338,6 +343,28 @@ def inlineAsm (count : Nat) (float : Bool := false) (result : Bool := false)
     operation (if float then .Oaddf else .Osub) [1, index + 1] 1
   linear (sign [] type) [] ((List.range count).map (fun index => define (index + 1)) ++
     [asm] ++ after ++ [ret 1])
+
+/-- Two single-predecessor arms each feed the same parameter to inline assembly that clobbers
+every integer register but one, a different one in each arm. Every statement fits
+(`asmFits`), but the parameter conflicts with all 15 integer registers, so it is spilled. The
+reload placed before the branch must not be reused by both statements. -/
+def asmBranches : RTL.function :=
+  let integerNames := ["RAX", "RBX", "RCX", "RDX", "RSI", "RDI", "RBP", "R8", "R9", "R10", "R11",
+    "R12", "R13", "R14", "R15"]
+  let asm (keep : String) (next : Nat) : RTL.instruction :=
+    .Ibuiltin (.EF_inline_asm (text "nop") (sign [.Xint] .Xvoid)
+        ((integerNames.filter (· != keep)).map text))
+      [.BA (positiveOf 1)] .BR_none (positiveOf next)
+  let code : List (Nat × RTL.instruction) := [
+    (1, .Icond (.Ccompimm .Ceq Int.zero) [positiveOf 1] (positiveOf 2) (positiveOf 3)),
+    (2, asm "RAX" 4), (3, asm "RCX" 4), (4, .Ireturn none)]
+  { fn_sig := sign [.Xint] .Xvoid, fn_params := [positiveOf 1], fn_stacksize := number 0
+    fn_entrypoint := positiveOf 1
+    fn_code := code.foldl (fun code (node, instruction) => PTree.set (positiveOf node) instruction code)
+      (PTree.empty RTL.instruction) }
+
+def testAsmBranches : Except String Unit := do
+  let _ ← validate "inline asm in both arms of a branch" asmBranches
 
 def testInlineAsmFits : Except String Unit := do
   let reserved : AllocationContext := { reserved := integerRemaining }
@@ -853,7 +880,40 @@ def testBridgeCompat : Except String Unit := do
     unless BridgeCompat.builtinCompatible variadic ef args res == expected do
       throw s!"bridge compatibility case {index} disagrees with bridge.ml"
 
+/-- An annotation whose result is an RTL register, under enough integer pressure that the
+result would otherwise be the cheapest value to leave on the stack. LTL builtin results must be
+registers, so `requiresRegister` covers annotation and debug results. -/
+def annotationResultPressure (count : Nat) (debug : Bool) : RTL.function :=
+  let constants := (List.range count).map fun index => integer (index + 1) (index + 1)
+  let reductions := (List.range (count - 1)).map fun index => operation .Osub [1, index + 2] 1
+  let ef := if debug then .EF_debug (positiveOf 1) (positiveOf 100) [] else
+    .EF_annot (positiveOf 1) (text "annotation result") []
+  linear (sign [] .Xint) [] (constants ++ [.Ibuiltin ef [] (.BR (positiveOf 100))] ++
+    reductions ++ [ret 1])
+
+def testAnnotationResults : Except String Unit := do
+  for count in [15, 16] do
+    for debug in [false, true] do
+      let _ ← validate s!"annotation result {count} {debug}" (annotationResultPressure count debug)
+
+/-- A float cycle that saves the float temporary while it holds a single-precision value: the
+save slot must hold any value (`Tany64`), or the validator rejects the moves. -/
+def testParallelSaveType : Except String Unit := do
+  let sources := [loc.R .X0, .S .Local (number 0) .Tsingle, .S .Local (number 2) .Tsingle]
+  let destinations := [loc.S .Local (number 0) .Tsingle, .S .Local (number 2) .Tsingle, .R .X0]
+  let (code, _) ← resolveParallelMoves sources destinations .R11 .X15 4
+  checkParallel sources destinations
+  let moves := (Allocation.extract_moves_ext [] code).1
+  let env : RTLtyping.regenv := fun _ => .Tsingle
+  for (destination, index) in destinations.zip [1, 2, 3] do
+    let equations := Allocation.add_equation
+      { ekind := .Full, ereg := positiveOf index, eloc := destination } Allocation.empty_eqs
+    require (Allocation.track_moves env moves equations).isSome
+      "parallel move save slot cannot hold a single-precision value"
+
 def tests : Except String (List (String × AllocationStats)) := do
+  testParallelSaveType
+  testAnnotationResults
   testAsmgenReadyRejects
   testBridgeCompat
   testIndexSetCache
@@ -865,6 +925,7 @@ def tests : Except String (List (String × AllocationStats)) := do
   testCallsAndConstraints
   testBuiltins
   testInlineAsmFits
+  testAsmBranches
   testClobberModel
   testReloadReuse
   testMoveActivation

@@ -1,0 +1,361 @@
+import CompCert4Lean.Allocator.SpillLoop
+import CompCert4Lean.Allocator.ErrorsOnly
+import CompCert4Lean.Prototype.Services
+import CompCert4Lean.Allocator.BudgetAnnotation
+import CompCert4Lean.Allocator.BudgetObligations
+import CompCert4Lean.Allocator.AsmgenProgram
+import CompCert4Lean.Allocator.AsmgenSupport
+import CompCert4Lean.Backend.RTLtypingComplete
+import CompCert4Lean.Driver.CompilerTyping
+
+/-!
+# Completeness of the register allocator (plan §5.10)
+
+`regalloc_complete`: on a well-typed RTL function, under the System V profile, an admissible
+reservation context and inline assembly that fits the register file, the allocator returns an
+LTL function and `Allocation.check_function` accepts it.
+
+The proof composes the results proved so far: XTL construction, liveness, dead-code
+elimination and spill insertion are total on well-typed input (`buildXTL_spec`,
+`analyzeLiveness_ok`, `eliminateDeadCode_wf`, `insertSpills_spec`), `neededSpills` cannot fail
+(`Provenance.round_spills`) and every retry of the spill loop makes progress
+(`SpillLoop.allocationRounds_retry`). The facts not proved yet are hypotheses, bundled into
+named `Prop` structures whose field docstrings name the track expected to discharge them:
+
+* `ColorabilityObligation`: `findColoring` raises none of `colorMessages`;
+* `EmissionObligation`: `emitLTL` raises none of `ltlMessages` in the final round;
+* `BudgetObligations.BudgetObligation`: the per-shape emission obligations from which
+  `BudgetObligations.budget_of_obligations` builds the checker's `AllocationBudget`.
+
+These match `allocate_errors_only` (`ErrorsOnly.lean`): the colouring and LTL-emitter messages
+are the only failures left. `regalloc_complete_driver` instantiates the theorem at the
+configurations and default reservation context the driver uses, and `allocate_requires_asmFits`
+shows `asmFits` is the check `allocate` runs.
+
+`pipeline_complete` is the program-level statement (§3.2 and §5.11): for a well-typed RTL
+program whose runtime calls agree with their declarations, every function reaching register
+allocation in `Compiler.transf_rtl_program` is allocated and accepted, and the passes from
+Tunneling to Asmgen and the bridge check accept the result. Its further obligation is
+`AsmgenObligation`.
+-/
+
+namespace CompCert4Lean.Allocator.RegallocComplete
+
+open CompCert4Lean.Allocator CompCert4Lean.Allocator.SpillLoop CompCert4Lean.Allocator.Provenance
+open CompCert4Lean.Allocator.Colorability
+open Backend Common.AST Common.Errors
+open CompCert4Lean.Backend.RTLtyping (regenv wt_function wt_program)
+open CompCert4Lean.Config (CompilerConfig)
+
+/-! ## The functions the spill loop works on -/
+
+/-- `original` is the XTL function `allocate` hands to the spill loop: `buildXTL` of the source
+under `env`, after dead-code elimination (`dead` instructions removed). -/
+def IsOriginal (cfg : CompilerConfig) (f : RTL.function) (env : regenv) (original : XFunction)
+    (dead : Nat) : Prop :=
+  ∃ initial liveness, buildXTL cfg f env = .ok initial ∧ analyzeLiveness initial = .ok liveness ∧
+    eliminateDeadCode initial liveness = (original, dead)
+
+/-- Round `round` of the spill loop, with spill set `spilled`, works on `function`. -/
+def RoundReaches (original : XFunction) (round : Nat) (spilled : IndexSet) (function : XFunction)
+    (reused : Nat) : Prop :=
+  RoundInv original round spilled ∧
+    (if round == 0 then pure (original, 0) else insertSpills original spilled round) =
+      (.ok (function, reused) : Except String (XFunction × Nat))
+
+/-! ## Obligations not yet proved -/
+
+/-- Colorability (plan §2.1): coloring raises none of its failures in any round. -/
+structure ColorabilityObligation (cfg : CompilerConfig) (context : AllocationContext)
+    (original : XFunction) : Prop where
+  /-- `findColoring` raises none of `colorMessages` (its only failures,
+  `findColoring_outcome`). "Unspillable temporary has no available machine register" is
+  excluded by `Colorability.assignColors_no_unspillable_error` once the worklist phase is shown
+  to establish `Colorability.selectBound` (§2.1, using `reservedAdmissible` and `asmFits` for
+  pool sizes and inline-asm demand). "Missing color for an interference node" and "empty
+  machine register class" need node indices in range and
+  `registerPool_length_of_reservedWellFormed` (§2.2). -/
+  color : ∀ round spilled function reused l,
+    RoundReaches original round spilled function reused → analyzeLiveness function = .ok l →
+    ∀ m ∈ colorMessages, findColoring cfg context function l ≠ .error m
+
+/-- LTL emission (plan §5.7, §5.9): the emitter's semantic checks pass in the final round. -/
+structure EmissionObligation (cfg : CompilerConfig) (context : AllocationContext)
+    (original : XFunction) : Prop where
+  /-- When no spill is requested, `emitLTL` raises none of `ltlMessages` (its only failures on
+  well-formed XTL, `emitLTL_outcome`): no unresolved stack-to-stack move (`neededSpills` is
+  empty), operands needing a register have one, and parallel-move temporaries have the right
+  class and do not alias operands (from `Provenance.round_registers` and the coloring's
+  interference constraints, §5.7). -/
+  emit : ∀ round spilled function reused l coloring needed,
+    RoundReaches original round spilled function reused → analyzeLiveness function = .ok l →
+    findColoring cfg context function l = .ok coloring →
+    neededSpills function coloring = .ok needed → needed.isEmpty = true →
+    ∀ m ∈ ltlMessages, emitLTL function coloring ≠ .error m
+
+/-- All open allocator obligations for one function, at the type assignment `type_function`
+returns. -/
+structure Obligations (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) :
+    Prop where
+  color : ∀ env original dead, RTLtyping.type_function cfg f = .OK env →
+    IsOriginal cfg f env original dead → ColorabilityObligation cfg context original
+  emit : ∀ env original dead, RTLtyping.type_function cfg f = .OK env →
+    IsOriginal cfg f env original dead → EmissionObligation cfg context original
+  budget : ∀ env, RTLtyping.type_function cfg f = .OK env →
+    BudgetObligations.BudgetObligation cfg context f env
+
+/-! ## The spill loop terminates successfully -/
+
+theorem outcome_ok {α : Type} {allowed : List String} {Q : α → Prop} {x : Except String α}
+    (hx : Outcome allowed Q x) (hno : ∀ m ∈ allowed, x ≠ .error m) : ∃ a, x = .ok a ∧ Q a := by
+  cases x with
+  | ok a => exact ⟨a, rfl, hx⟩
+  | error m => exact absurd rfl (hno m hx)
+
+/-- Every round's function is well formed, and spill insertion succeeds. -/
+theorem round_function_ok (original : XFunction) (hwf : XWellFormed original)
+    (hno : NoSpillCode original) (round : Nat) (spilled : IndexSet) :
+    ∃ p, (if round == 0 then pure (original, 0) else insertSpills original spilled round) =
+      (.ok p : Except String (XFunction × Nat)) ∧ XWellFormed p.1 := by
+  by_cases hr : (round == 0) = true
+  · exact ⟨(original, 0), by simp only [hr, ite_true]; rfl, hwf⟩
+  · obtain ⟨p, hp, hq⟩ := outcome_ok (Allocator.insertSpills_spec original spilled round hwf hno)
+      (fun m hm => by simp at hm)
+    exact ⟨p, by simp only [hr, Bool.false_eq_true, ite_false]; exact hp, hq.1⟩
+
+/-- Under the colouring and emission obligations, the spill loop returns a result from every
+state satisfying its invariant. The recursion follows `allocationRounds`' measure; each retry
+is `SpillLoop.allocationRounds_retry`. -/
+theorem rounds_ok (cfg : CompilerConfig) (context : AllocationContext) (original : XFunction)
+    (dead : Nat) (hwf : XWellFormed original) (hno : NoSpillCode original)
+    (hready : SpillReady original) (hC : ColorabilityObligation cfg context original)
+    (hE : EmissionObligation cfg context original) :
+    ∀ m round spilled, original.variables.size - spilled.size = m →
+      RoundInv original round spilled →
+      ∃ r, allocationRounds cfg context original dead round spilled = .ok r := by
+  intro m
+  induction m using Nat.strongRecOn with
+  | ind m ih =>
+    intro round spilled hm hinv
+    obtain ⟨⟨function, reused⟩, h1, hwf1⟩ := round_function_ok original hwf hno round spilled
+    have hreach : RoundReaches original round spilled function reused := ⟨hinv, h1⟩
+    obtain ⟨l, h2⟩ := analyzeLiveness_ok function fun b hb q hq => (hwf1.2 b hb).1 q hq
+    obtain ⟨coloring, h3, hsize⟩ := outcome_ok (findColoring_outcome cfg context function l)
+      (hC.color round spilled function reused l hreach h2)
+    obtain ⟨needed, h4, -⟩ := outcome_ok (neededSpills_outcome function coloring hwf1
+      (Nat.le_of_eq hsize.symm)) (fun m hm he => by
+        have := (round_spills cfg context original dead round spilled function reused l coloring
+          hready h1 h2 h3).1 m he
+        simp at hm; exact this (hm.trans rfl))
+    cases hne : needed.isEmpty
+    · obtain ⟨⟨v, hv, hvs⟩, _, hinv', heq⟩ := allocationRounds_retry cfg context original dead
+        round spilled function reused l coloring needed hready hinv h1 h2 h3 h4 hne
+      rw [heq]
+      have hlt := size_lt_union hv hvs
+      have hle := size_le_of_lt (A := setUnion spilled needed) (n := original.variables.size)
+        fun x hx => hinv'.1 x (Std.TreeSet.mem_iff_contains.mp hx)
+      exact ih _ (by omega) (round + 1) _ rfl hinv'
+    · obtain ⟨⟨result, removed, words⟩, h5, -⟩ := outcome_ok
+        (emitLTL_outcome function coloring hwf1 (Nat.le_of_eq hsize.symm))
+        (hE.emit round spilled function reused l coloring needed hreach h2 h3 h4 hne)
+      refine ⟨(result, allocationStatistics function result coloring (round + 1) reused removed
+        words dead), ?_⟩
+      rw [allocationRounds]
+      by_cases hr : (round == 0) = true
+      · simp only [hr, ite_true] at h1 ⊢
+        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+        obtain ⟨rfl, rfl⟩ := h1
+        simp [Bind.bind, Except.bind, pure, Except.pure, h2, h3, h4, hne, h5]
+      · simp only [hr, ite_false, Bool.false_eq_true] at h1 ⊢
+        simp [Bind.bind, Except.bind, pure, Except.pure, h1, h2, h3, h4, hne, h5]
+
+/-! ## The allocator succeeds -/
+
+theorem allocate_ok (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
+    (env : regenv) (hwin : X86_64.Archi.win64 cfg = false) (hres : reservedAdmissible context)
+    (htype : RTLtyping.type_function cfg f = .OK env) (hasm : asmFits context env f = true)
+    (O : Obligations cfg context f) : ∃ r, allocate cfg context f = .ok r := by
+  have hwt := RTLtyping.type_function_correct cfg f env htype
+  obtain ⟨initial, hb, hinitial⟩ := outcome_ok (buildXTL_spec cfg f env hwt)
+    (fun m hm => by simp at hm)
+  obtain ⟨liveness, hl⟩ := analyzeLiveness_ok initial fun b hb q hq =>
+    (hinitial.1.2 b hb).1 q hq
+  obtain ⟨hwf, hno, -⟩ := eliminateDeadCode_wf initial liveness hinitial.1 hinitial.2.1
+  have hready := eliminateDeadCode_spillReady initial liveness hinitial.2.2.2.1
+  cases hd : eliminateDeadCode initial liveness with
+  | mk original dead =>
+    rw [hd] at hwf hno hready
+    have horig : IsOriginal cfg f env original dead := ⟨initial, liveness, hb, hl, hd⟩
+    obtain ⟨r, hr⟩ := rounds_ok cfg context original dead hwf hno hready
+      (O.color env original dead htype horig) (O.emit env original dead htype horig)
+      _ 0 {} rfl (roundInv_start original)
+    have hnone : asmOverflow context env f = none := by
+      simpa [asmFits, Option.isNone_iff_eq_none] using hasm
+    have hwf' : reservedWellFormed context = true := hres
+    refine ⟨r, ?_⟩
+    unfold allocate
+    simp [hwin, hwf', htype, hnone, hb, hl, hd, hr, Bind.bind, Except.bind, pure, Except.pure]
+
+/-- `asmFits` is the inline-assembly check `allocate` runs: when it fails, so does `allocate`. -/
+theorem allocate_requires_asmFits (cfg : CompilerConfig) (context : AllocationContext)
+    (f : RTL.function) (env : regenv) (hwin : X86_64.Archi.win64 cfg = false)
+    (hres : reservedAdmissible context) (htype : RTLtyping.type_function cfg f = .OK env)
+    (h : asmFits context env f = false) : ∃ m, allocate cfg context f = .error m := by
+  obtain ⟨⟨node, classId, needed, available⟩, hsome⟩ : ∃ x, asmOverflow context env f = some x := by
+    cases hx : asmOverflow context env f with
+    | none => simp [asmFits, hx] at h
+    | some x => exact ⟨x, rfl⟩
+  have hwf' : reservedWellFormed context = true := hres
+  unfold allocate
+  simp [hwin, hwf', htype, hsome, Bind.bind, Except.bind, pure, Except.pure, throw, throwThe,
+    MonadExceptOf.throw]
+
+/-! ## The final theorem -/
+
+/-- **Completeness of register allocation (§5.10).** On a well-typed RTL function, under the
+System V profile, an admissible reservation context and inline assembly that fits the register
+file, the allocator returns an LTL function and the unchanged `Allocation` checker accepts it.
+The open obligations are the fields of `Obligations`. -/
+theorem regalloc_complete (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
+    (hwin : X86_64.Archi.win64 cfg = false) (hres : reservedAdmissible context)
+    (hwt : ∃ env, wt_function cfg f env)
+    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env → asmFits context env f = true)
+    (O : Obligations cfg context f) :
+    ∃ env tf, RTLtyping.type_function cfg f = .OK env ∧ regalloc cfg context f = .OK tf ∧
+      Allocation.check_function cfg f tf env = .OK () := by
+  obtain ⟨env0, hw⟩ := hwt
+  obtain ⟨env, htype⟩ := RTLtyping.type_function_complete cfg f env0 hw
+  obtain ⟨⟨tf, stats⟩, ha⟩ := allocate_ok cfg context f env hwin hres htype (hasm env htype) O
+  have hreg : regalloc cfg context f = .OK tf := by simp [regalloc, ha]
+  obtain ⟨B⟩ := BudgetObligations.budget_of_obligations (O.budget env htype) htype hreg
+  exact ⟨env, tf, htype, hreg, AllocationComplete.check_function_of_budget B⟩
+
+/-- `Allocation.transf_function` with the allocator as oracle succeeds. -/
+theorem transf_function_complete (cfg : CompilerConfig) (context : AllocationContext)
+    (f : RTL.function) (hwin : X86_64.Archi.win64 cfg = false)
+    (hres : reservedAdmissible context) (hwt : ∃ env, wt_function cfg f env)
+    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env → asmFits context env f = true)
+    (O : Obligations cfg context f) :
+    ∃ tf, regalloc cfg context f = .OK tf ∧
+      Allocation.transf_function cfg (regalloc cfg context) f = .OK tf := by
+  obtain ⟨env, tf, htype, hreg, hcheck⟩ := regalloc_complete cfg context f hwin hres hwt hasm O
+  refine ⟨tf, hreg, ?_⟩
+  simp [Allocation.transf_function, Allocation.regalloc, htype, hreg, hcheck]
+
+theorem regalloc_of_transf_function {cfg : CompilerConfig} {oracle : Allocation.RegallocOracle}
+    {f : RTL.function} {tf : LTL.function}
+    (h : Allocation.transf_function cfg oracle f = .OK tf) : oracle f = .OK tf := by
+  unfold Allocation.transf_function at h
+  split at h
+  · cases h
+  · simp only [Allocation.regalloc] at h
+    split at h
+    · cases h
+    · next tf' heq =>
+      split at h
+      · cases h
+      · cases h; exact heq
+
+/-! ## The driver's configurations -/
+
+theorem reservedAdmissible_empty : reservedAdmissible AllocationContext.empty := by
+  unfold reservedAdmissible; decide
+
+theorem win64_cfg : X86_64.Archi.win64 Prototype.cfg = false := rfl
+
+theorem win64_optimizedCfg : X86_64.Archi.win64 Prototype.optimizedCfg = false := rfl
+
+/-- **Non-vacuity.** `regalloc_complete` at the configurations the driver uses
+(`Prototype.cfg` at `-O0`, `Prototype.optimizedCfg` at `-O2`) and its default reservation
+context (`AllocationContext.empty`, used when the input names no reserved registers): the
+profile and reservation premises hold, leaving typing, `asmFits` (the check `allocate` runs,
+`allocate_requires_asmFits`) and the open obligations. -/
+theorem regalloc_complete_driver (cfg : CompilerConfig)
+    (hcfg : cfg = Prototype.cfg ∨ cfg = Prototype.optimizedCfg) (f : RTL.function)
+    (hwt : ∃ env, wt_function cfg f env)
+    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env →
+      asmFits AllocationContext.empty env f = true)
+    (O : Obligations cfg AllocationContext.empty f) :
+    ∃ env tf, RTLtyping.type_function cfg f = .OK env ∧
+      regalloc cfg AllocationContext.empty f = .OK tf ∧
+      Allocation.check_function cfg f tf env = .OK () := by
+  have hwin : X86_64.Archi.win64 cfg = false := by
+    rcases hcfg with rfl | rfl
+    · exact win64_cfg
+    · exact win64_optimizedCfg
+  exact regalloc_complete cfg _ f hwin reservedAdmissible_empty hwt hasm O
+
+/-! ## The pipeline (§3.2, §5.11) -/
+
+section Pipeline
+
+open CompCert4Lean.Driver.Compiler CompCert4Lean.Driver.CompilerTyping
+open CompCert4Lean.Foundation.Numbers.Rocq.Coq
+open CompCert4Lean.Allocator.AsmgenReady (InternalIn FunctionHyps BridgeAccepts downstreamProgram)
+
+variable [binary64_certificate : Flocq.IEEE754.Binary.BinaryNormalizeCertificate
+  (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
+variable [binary32_certificate : Flocq.IEEE754.Binary.BinaryNormalizeCertificate
+  (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
+
+/-- The Asmgen-side facts for the allocator's output (plan §5.11). -/
+structure AsmgenObligation (cfg : CompilerConfig) (context : AllocationContext)
+    (service : Linearize.EnumerationService) (q : RTL.program) : Prop where
+  /-- Every allocated function meets `AsmgenReady.FunctionHyps`: the allocator's output is
+  `AsmgenReady` (alloc-asmgen track: from `RTLSupported`, derived from
+  `RTLSupportedOps.NoUnsupportedOps` and `NoCondOrSel` through the pipeline, plus the
+  allocator's register choices, `allocate_asmgenReady`), CFG enumeration succeeds, Debugvar
+  keeps code ready (`AsmgenDebugvar`), and the frame and code fit (`FrameFits`, `CodeFits`). -/
+  functionHyps : ∀ f tf, InternalIn q f → regalloc cfg context f = .OK tf →
+    FunctionHyps cfg service tf
+  /-- The bridge's builtin check accepts the Asm program (`BridgeCompat`, §5.11). -/
+  bridge : ∀ p', Allocation.transf_program cfg (regalloc cfg context) q = .OK p' →
+    BridgeAccepts cfg service p'
+
+omit binary64_certificate binary32_certificate in
+theorem wt_of_internal {cfg : CompilerConfig} {q : RTL.program} (hq : wt_program cfg q)
+    {f : RTL.function} (hf : InternalIn q f) : ∃ env, wt_function cfg f env := by
+  obtain ⟨id, hm⟩ := hf
+  cases hq id _ hm with
+  | wt_function_internal _ env hwt => exact ⟨env, hwt⟩
+
+/-- **Pipeline completeness (§3.2, §5.11).** For a well-typed RTL program whose runtime calls
+agree with their declarations, every
+function reaching register allocation is allocated and accepted by the checker, and every pass
+from Tunneling to Asmgen and the bridge check accept the result: `transf_rtl_program` succeeds
+once the prefix before allocation does. -/
+theorem pipeline_complete (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig)
+    (context : AllocationContext) (service : Linearize.EnumerationService)
+    (src q : RTL.program) (hwin : X86_64.Archi.win64 cfg = false)
+    (hres : reservedAdmissible context) (hwt : wt_program cfg src)
+    (hagree : RuntimeCalls.RuntimeCallsAgree src)
+    (hq : rtlPrefix cfg inlineCfg src = .OK q)
+    (hasm : ∀ f, InternalIn q f →
+      ∀ env, RTLtyping.type_function cfg f = .OK env → asmFits context env f = true)
+    (O : ∀ f, InternalIn q f → Obligations cfg context f)
+    (A : AsmgenObligation cfg context service q) :
+    ∃ asm, transf_rtl_program cfg inlineCfg (regalloc cfg context) service src = .OK asm ∧
+      BridgeCompat.asmProgramCompatible asm = true := by
+  have hwq := rtlPrefix_wt_of_agree_discharged cfg inlineCfg src q hwt hagree hq
+  obtain ⟨p', hp', hmem⟩ := AsmgenReady.transform_partial_ok
+    (Allocation.transf_function cfg (regalloc cfg context)) (InternalIn q)
+    (fun f hf => by
+      obtain ⟨tf, _, h⟩ := transf_function_complete cfg context f hwin hres (wt_of_internal hwq hf)
+        (hasm f hf) (O f hf)
+      exact ⟨tf, h⟩)
+    q (fun _ h => h)
+  have hp'' : Allocation.transf_program cfg (regalloc cfg context) q = .OK p' := hp'
+  obtain ⟨asm, hasm', hbridge⟩ := AsmgenReady.pipeline_accepts_program cfg service p'
+    (fun g hg => by
+      obtain ⟨f, hf, ht⟩ := hmem g hg
+      exact A.functionHyps f g hf (regalloc_of_transf_function ht))
+    (A.bridge p' hp'')
+  refine ⟨asm, ?_, hbridge⟩
+  rw [transf_rtl_program_prefix, hq]
+  unfold afterPrefix
+  rw [AsmgenReady.compiler_tail]
+  simp only [apply_partial, time, hp'', hasm']
+
+end Pipeline
+
+end CompCert4Lean.Allocator.RegallocComplete

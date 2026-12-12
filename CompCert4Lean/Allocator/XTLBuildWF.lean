@@ -51,10 +51,22 @@ theorem GoodIn.mono {a b : Array Variable} {x : Nat} (h : GoodIn a x) (he : Exte
 /-- The spill-readiness conditions of one instruction, relative to the variable table `vars`. -/
 def Ready (vars : Array Variable) (instruction : XInstruction) : Prop :=
   (∀ x ∈ Provenance.registerTemps instruction, GoodIn vars x) ∧
-    ∀ op args result, instruction = .op op args result → twoAddress op = true → GoodIn vars result
+    (∀ op args result, instruction = .op op args result → twoAddress op = true → GoodIn vars result) ∧
+    LTLReady.InsShapeIn vars instruction
+
+theorem InsShapeIn.mono {a b : Array Variable} {i : XInstruction} (h : LTLReady.InsShapeIn a i)
+    (he : Extends a b) : LTLReady.InsShapeIn b i := by
+  cases i with
+  | parmove sources destinations integerTemp floatTemp =>
+      obtain ⟨h1, h2, h3, h4, h5⟩ := h
+      refine ⟨Nat.lt_of_lt_of_le h1 he.1, Nat.lt_of_lt_of_le h2 he.1, h3, h4, ?_⟩
+      rw [he.2 _ h1, he.2 _ h2]; exact h5
+  | op operation arguments result => cases arguments <;> exact h
+  | _ => trivial
 
 theorem Ready.mono {a b : Array Variable} {i : XInstruction} (h : Ready a i) (he : Extends a b) :
-    Ready b i := ⟨fun x hx => (h.1 x hx).mono he, fun op args r hr ht => (h.2 op args r hr ht).mono he⟩
+    Ready b i := ⟨fun x hx => (h.1 x hx).mono he,
+      fun op args r hr ht => (h.2.1 op args r hr ht).mono he, InsShapeIn.mono h.2.2 he⟩
 
 theorem BuildOK.push {state : BuildState} (h : BuildOK state) (info : Variable)
     (locations : Option (Array (loc × Nat)))
@@ -177,8 +189,12 @@ theorem CodeWF.singleton {vars : Array Variable} {instruction : XInstruction}
 /-- An instruction with no register temporaries that is not an operation is ready. -/
 theorem Ready.plain {vars : Array Variable} {instruction : XInstruction}
     (htemps : Provenance.registerTemps instruction = [])
-    (hop : ∀ op args result, instruction ≠ .op op args result) : Ready vars instruction :=
-  ⟨by simp [htemps], fun op args result h => absurd h (hop op args result)⟩
+    (hop : ∀ op args result, instruction ≠ .op op args result) : Ready vars instruction := by
+  refine ⟨by simp [htemps], fun op args result h => absurd h (hop op args result), ?_⟩
+  cases instruction with
+  | parmove => simp [Provenance.registerTemps] at htemps
+  | op op args result => exact absurd rfl (hop op args result)
+  | _ => trivial
 
 theorem moveList_spec (sources destinations : List Nat) (vars : Array Variable)
     (hlen : sources.length = destinations.length) (hsources : ∀ v ∈ sources, v < vars.size)
@@ -197,6 +213,25 @@ theorem moveList_spec (sources destinations : List Nat) (vars : Array Variable)
     exact ⟨⟨by simp [instrVars, hs, hd], trivial⟩, rfl,
       Ready.plain rfl fun _ _ _ h => XInstruction.noConfusion h⟩
 
+theorem SOutcome.and {σ α : Type} {allowed : List String} {P : σ → Prop} {Q R : α → σ → Prop}
+    {x : StateT σ (Except String) α} (hq : SOutcome allowed P Q x) (hr : SOutcome allowed P R x) :
+    SOutcome allowed P (fun a s => Q a s ∧ R a s) x := by
+  intro s hs
+  have h1 := hq s hs; have h2 := hr s hs
+  revert h1 h2
+  cases x.run s with
+  | ok value => exact fun h1 h2 => ⟨h1, h2⟩
+  | error message => exact fun h1 _ => h1
+
+theorem fresh_exact (type : typ) (s0 : BuildState) :
+    SOutcome [] (fun s => s = s0) (fun index state => index = s0.variables.size ∧
+      state.variables = s0.variables.push { type }) (fresh type) := by
+  intro state hstate
+  subst hstate
+  simp only [fresh, StateT.run, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+    set, StateT.set, Except.bind, Except.pure, StateT.pure]
+  exact ⟨rfl, rfl⟩
+
 theorem parallel_spec (sources destinations : List Nat) (pre : Array Variable)
     (hlen : sources.length = destinations.length) (hsources : ∀ v ∈ sources, v < pre.size)
     (hdestinations : ∀ v ∈ destinations, v < pre.size) :
@@ -209,16 +244,24 @@ theorem parallel_spec (sources destinations : List Nat) (pre : Array Variable)
   · exact SOutcome.liftM (moveList_spec _ _ pre hlen hsources hdestinations)
       fun s hs code hcode => ⟨hs, hcode.mono hs.2⟩
   · refine SOutcome.of_forall fun s hs => ?_
-    refine SOutcome.bind (SOutcome.mono (fresh_spec s.variables .Tint) (fun _ h => h ▸ hs.self)
-      (fun _ h => h) fun _ _ h => h) fun integerTemp => ?_
+    refine SOutcome.bind (SOutcome.and (SOutcome.mono (fresh_spec s.variables .Tint)
+      (fun _ h => h ▸ hs.self) (fun _ h => h) fun _ _ h => h) (fresh_exact .Tint s)) fun integerTemp => ?_
     refine SOutcome.of_forall fun s1 hs1 => ?_
-    refine SOutcome.bind (SOutcome.mono (fresh_spec s1.variables .Tfloat)
-      (fun _ h => h ▸ hs1.1.self) (fun _ h => h) fun _ _ h => h) fun floatTemp => ?_
+    refine SOutcome.bind (SOutcome.and (SOutcome.mono (fresh_spec s1.variables .Tfloat)
+      (fun _ h => h ▸ hs1.1.1.self) (fun _ h => h) fun _ _ h => h) (fresh_exact .Tfloat s1))
+      fun floatTemp => ?_
     refine SOutcome.pure fun s2 hs2 => ?_
+    obtain ⟨hs1, hi, hv1⟩ := hs1
+    obtain ⟨hs2, hf, hv2⟩ := hs2
     have e1 := hs.2; have e2 := hs1.1.2; have e3 := hs2.1.2
     have g1 := hs1.2.mono e3; have g2 := hs2.2
+    have hsrc : ∀ v ∈ sources ++ destinations, v < s.variables.size := fun v hv => by
+      rcases List.mem_append.1 hv with hv | hv
+      · exact Nat.lt_of_lt_of_le (hsources v hv) e1.1
+      · exact Nat.lt_of_lt_of_le (hdestinations v hv) e1.1
+    have hfs : floatTemp = s.variables.size + 1 := by rw [hf, hv1]; simp
     refine ⟨⟨hs2.1.1, e1.trans (e2.trans e3)⟩, CodeWF.singleton ⟨fun v hv => ?_, hlen⟩ rfl
-      ⟨fun x hx => ?_, fun _ _ _ h => XInstruction.noConfusion h⟩⟩
+      ⟨fun x hx => ?_, fun _ _ _ h => XInstruction.noConfusion h, ?_⟩⟩
     · have := e1.1; have := e2.1; have := e3.1; have := g1.1; have := g2.1
       simp only [instrVars, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hv
       rcases hv with (hv | hv) | rfl | rfl
@@ -230,6 +273,20 @@ theorem parallel_spec (sources destinations : List Nat) (pre : Array Variable)
       rcases hx with rfl | rfl
       · exact g1
       · exact g2
+    · have hvars : s2.variables = (s.variables.push { type := .Tint }).push { type := .Tfloat } := by
+        rw [hv2, hv1]
+      refine ⟨g1.1, g2.1, fun h => ?_, fun h => ?_, ?_⟩
+      · have := hsrc _ h; omega
+      · have := hsrc _ h; omega
+      · rw [hvars, hi, hfs]
+        have h1 : ((s.variables.push { type := .Tint }).push { type := .Tfloat })[s.variables.size]? =
+            some { type := .Tint } := by
+          rw [Array.getElem?_push]; simp
+        have h2 : ((s.variables.push { type := .Tint }).push { type := .Tfloat })[s.variables.size + 1]? =
+            some { type := .Tfloat } := by
+          rw [Array.getElem?_push]; simp
+        rw [h1, h2]
+        exact ⟨rfl, rfl, rfl, rfl⟩
 
 /-- Every location pair is a single location (true of the x86-64 conventions). -/
 def AllOne (locations : List (rpair loc)) : Prop := ∀ pair ∈ locations, ∃ location, pair = .One location
@@ -732,6 +789,7 @@ theorem makeBlock_spec (configuration : Config.CompilerConfig) (source : RTL.fun
         rw [← hargs, List.eq_nil_of_length_eq_zero hzero]; rfl
       have K : ∀ (p : List Nat × Nat) (s1 : BuildState), BuildAt pre s1 →
           p.1.length = args.length → (∀ v ∈ p.1, GoodIn s1.variables v) → GoodIn s1.variables p.2 →
+          (∀ vars, LTLReady.InsShapeIn vars (.op op p.1 p.2)) →
           SOutcome [] (fun s => s = s1)
             (fun code state => BuildAt s1.variables state ∧ CodeWF state.variables code)
             (do
@@ -740,7 +798,7 @@ theorem makeBlock_spec (configuration : Config.CompilerConfig) (source : RTL.fun
               let b ← (liftM (moveList [p.2]
                 [rangeRoot ranges.parents ((info.definitions[regKey res]?).getD 0)]) : BuildM _)
               pure (a ++ [XInstruction.op op p.1 p.2] ++ b ++ [XInstruction.branch successor])) := by
-        intro p s1 hs1 q1 q2 q3
+        intro p s1 hs1 q1 q2 q3 q4
         refine SOutcome.at hs1 (code_append (fun pre' he => lift_moves _ _ (by simp [q1])
           (fun v hv => Nat.lt_of_lt_of_le (huses' args v hv).1 (hs1.2.trans he).1)
           (fun v hv => Nat.lt_of_lt_of_le (q2 v hv).1 he.1))
@@ -751,7 +809,7 @@ theorem makeBlock_spec (configuration : Config.CompilerConfig) (source : RTL.fun
         intro vars a b he ha hb
         refine ((ha.append (CodeWF.singleton (instruction := .op op p.1 p.2)
           ⟨fun v hv => ?_, fun htwo hnil => ?_⟩ rfl
-          ⟨by simp [Provenance.registerTemps], fun op' args' r' heq _ => ?_⟩)).append hb).append
+          ⟨by simp [Provenance.registerTemps], fun op' args' r' heq _ => ?_, q4 _⟩)).append hb).append
           ((hbranch successor).mono (hs1.2.trans he))
         · simp only [instrVars, List.mem_cons] at hv
           rcases hv with rfl | hv
@@ -763,7 +821,7 @@ theorem makeBlock_spec (configuration : Config.CompilerConfig) (source : RTL.fun
       · refine code_bind (Q := fun t s => GoodIn s.variables t) (fun pre' _ => fresh_spec pre' _) ?_
         intro t s1 hs1 ht
         rw [pure_bind]
-        refine K _ s1 hs1 ?_ ?_ ht
+        refine K _ s1 hs1 ?_ ?_ ht (fun _ _ => Or.inl rfl)
         · simp only [Bool.and_eq_true] at hcond
           have hne' : (constrainRegisters (args.map fun register =>
               rangeRoot ranges.parents ((info.before[regKey register]?).getD 0))
@@ -775,10 +833,24 @@ theorem makeBlock_spec (configuration : Config.CompilerConfig) (source : RTL.fun
           rcases List.mem_cons.mp hv with rfl | hv
           · exact ht
           · exact (gc v (List.mem_of_mem_tail hv)).mono hs1.2
-      · rw [pure_bind]
+      · rename_i hcond
+        rw [pure_bind]
         refine SOutcome.of_forall fun s1 hs1 => SOutcome.mono (K _ s1 hs1 hlen
-          (fun v hv => (gc v hv).mono hs1.2) (gcr.mono hs1.2)) (fun _ h => h) (fun _ h => h)
+          (fun v hv => (gc v hv).mono hs1.2) (gcr.mono hs1.2) ?_) (fun _ h => h) (fun _ h => h)
           fun _ _ h => ⟨h.1.mono hs1.2, h.2⟩
+        intro vars
+        generalize constrainRegisters (args.map fun register =>
+          rangeRoot ranges.parents ((info.before[regKey register]?).getD 0)) (operationConstraints op).1
+          = cargs at hcond ⊢
+        cases cargs with
+        | nil => trivial
+        | cons a rest =>
+            intro htwo
+            by_cases ha : a = (((operationConstraints op).2.map machineIndex).getD
+              (rangeRoot ranges.parents ((info.definitions[regKey res]?).getD 0)))
+            · exact Or.inl ha
+            · right; intro hmem; apply hcond
+              simp [htwo, ha, hmem]
     all_goals rename_i heq
     all_goals first
       | (cases heq; done)
@@ -828,7 +900,7 @@ spill-ready XTL whose predecessor lists mirror its successor lists. -/
 theorem buildXTL_spec (configuration : Config.CompilerConfig) (source : RTL.function)
     (types : RTLtyping.regenv) (hwt : RTLtyping.wt_function configuration source types) :
     Outcome [] (fun function => XWellFormed function ∧ NoSpillCode function ∧ PredWF function ∧
-        SpillReady function)
+        SpillReady function ∧ LTLReady.EmitShape function)
       (buildXTL configuration source types) := by
   have hclosed := cfgClosed_of_wt configuration source types hwt
   obtain ⟨entryIndex, hsplit⟩ := splitLiveRanges_eq source types hclosed
@@ -992,7 +1064,8 @@ theorem buildXTL_spec (configuration : Config.CompilerConfig) (source : RTL.func
     · have : k = instructions.size := by omega
       subst this; rw [hnp] at hp; simp at hp
   refine ⟨⟨by show blocks.size - 1 < blocks.size; omega, fun block hblock => ?_⟩,
-    fun block hblock i hi => (hcode block hblock i hi).2.1, ?_, ?_⟩
+    fun block hblock i hi => (hcode block hblock i hi).2.1, ?_, ?_,
+    fun block hblock i hi => (hcode block hblock i hi).2.2.2.2⟩
   · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hblock
     simp only [Array.length_toList] at hk
     simp only [Array.getElem_toList]
@@ -1015,6 +1088,6 @@ theorem buildXTL_spec (configuration : Config.CompilerConfig) (source : RTL.func
       exact hep
   · intro block hblock i hi
     obtain ⟨_, _, hready⟩ := hcode block hblock i hi
-    exact ⟨fun x hx => hready.1 x hx, fun op args r h ht => hready.2 op args r h ht⟩
+    exact ⟨fun x hx => hready.1 x hx, fun op args r h ht => hready.2.1 op args r h ht⟩
 
 end CompCert4Lean.Allocator

@@ -573,19 +573,38 @@ theorem spillInstruction_spec (maxAge : Nat) (ins : XInstruction) (hins : OrigRe
       exact Hoare.map _ (reload_spec orig cov spilled hW [] _)
     · exact Hoare.bind (Hoare.pure _ fun s h => h) fun _ =>
         Hoare.seq (plain [] _ rfl) (clearEquations_spec orig cov hW [])
-  · exact plain [] _ rfl
-  · exact plain [] _ rfl
-  · -- builtin
-    refine Hoare.bind (mapM_spec orig cov hW [] _ (reloadBuiltin_spec orig cov spilled hW []) _)
-      fun _ => ?_
-    refine Hoare.bind (saveBuiltin_spec orig cov spilled hW [] _) fun r => ?_
+  · refine Hoare.bind (saveBuiltin_spec orig cov spilled hW [] _) fun r => ?_
     obtain ⟨r, after⟩ := r
-    refine Hoare.seq (plain _ _ rfl) ?_
-    refine Hoare.seq (Hoare.mono (forM_emit_spec orig cov hW [] after)
-      (fun st h => ⟨by simpa using h.1, h.2⟩) (fun _ _ h => h)) ?_
+    exact Hoare.seq (plain _ _ rfl) (Hoare.mono (forM_emit_spec orig cov hW [] after)
+      (fun st h => ⟨by simpa using h.1, h.2⟩) (fun _ _ h => h))
+  · refine Hoare.bind (saveBuiltin_spec orig cov spilled hW [] _) fun r => ?_
+    obtain ⟨r, after⟩ := r
+    exact Hoare.seq (plain _ _ rfl) (Hoare.mono (forM_emit_spec orig cov hW [] after)
+      (fun st h => ⟨by simpa using h.1, h.2⟩) (fun _ _ h => h))
+  · -- builtin
+    dsimp only
     split
-    · exact clearEquations_spec orig cov hW []
-    · exact Hoare.pure _ fun s h => h
+    · refine Hoare.bind (clearEquations_spec orig cov hW []) fun _ => ?_
+      refine Hoare.bind (mapM_spec orig cov hW [] _ (reloadBuiltin_spec orig cov spilled hW []) _)
+        fun _ => ?_
+      refine Hoare.bind (saveBuiltin_spec orig cov spilled hW [] _) fun r => ?_
+      obtain ⟨r, after⟩ := r
+      refine Hoare.seq (plain _ _ rfl) ?_
+      refine Hoare.seq (Hoare.mono (forM_emit_spec orig cov hW [] after)
+        (fun st h => ⟨by simpa using h.1, h.2⟩) (fun _ _ h => h)) ?_
+      first
+        | exact clearEquations_spec orig cov hW []
+        | split <;> first | exact clearEquations_spec orig cov hW [] | exact Hoare.pure _ fun s h => h
+    · refine Hoare.bind (mapM_spec orig cov hW [] _ (reloadBuiltin_spec orig cov spilled hW []) _)
+        fun _ => ?_
+      refine Hoare.bind (saveBuiltin_spec orig cov spilled hW [] _) fun r => ?_
+      obtain ⟨r, after⟩ := r
+      refine Hoare.seq (plain _ _ rfl) ?_
+      refine Hoare.seq (Hoare.mono (forM_emit_spec orig cov hW [] after)
+        (fun st h => ⟨by simpa using h.1, h.2⟩) (fun _ _ h => h)) ?_
+      first
+        | exact clearEquations_spec orig cov hW []
+        | split <;> first | exact clearEquations_spec orig cov hW [] | exact Hoare.pure _ fun s h => h
   · refine Hoare.bind (reloads_spec orig cov spilled hW [] _) fun _ => plain [] _ rfl
   · exact Hoare.bind (reload_spec orig cov spilled hW [] _) fun _ => plain [] _ rfl
   · exact Hoare.seq (plain [] _ rfl) (clearEquations_spec orig cov hW [])

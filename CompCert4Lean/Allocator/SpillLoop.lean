@@ -380,22 +380,38 @@ theorem spillInstruction_clean (maxAge : Nat) (ins : XInstruction) :
         (Hoare.pure _ fun s h => ⟨h, by simp [targetUses]⟩) fun t => Hoare.intro fun ht => ?_
       exact Hoare.seq (emit_spec spilled _ (clean_of_requires spilled ht (by intro _ _ h; cases h)))
         (clear_spec spilled)
-  · exact emit_spec spilled _ (nomove (by intro _ _ h; cases h) rfl)
-  · exact emit_spec spilled _ (nomove (by intro _ _ h; cases h) rfl)
+  · refine Hoare.bind (saveBuiltin_unsp spilled hsp _) fun r => Hoare.intro fun hr => ?_
+    obtain ⟨r, after⟩ := r
+    refine Hoare.seq (emit_spec spilled _ (clean_of_requires spilled ?_ (by intro _ _ h; cases h)))
+      (emits_spec spilled after hr.2)
+    intro x hx
+    simp only [requiresRegister] at hx
+    exact hr.1 x hx
+  · refine Hoare.bind (saveBuiltin_unsp spilled hsp _) fun r => Hoare.intro fun hr => ?_
+    obtain ⟨r, after⟩ := r
+    refine Hoare.seq (emit_spec spilled _ (clean_of_requires spilled ?_ (by intro _ _ h; cases h)))
+      (emits_spec spilled after hr.2)
+    intro x hx
+    simp only [requiresRegister] at hx
+    exact hr.1 x hx
   · -- builtin
     next external arguments result _ _ =>
-    refine Hoare.bind (reloadBuiltins_unsp spilled hsp _) fun rs => Hoare.intro fun hrs => ?_
-    refine Hoare.bind (saveBuiltin_unsp spilled hsp _) fun r => Hoare.intro fun hr => ?_
-    obtain ⟨r, after⟩ := r
-    refine Hoare.seq (emit_spec spilled _ (clean_of_requires spilled ?_ (by intro _ _ h; cases h))) ?_
-    · intro x hx
-      rcases List.mem_append.mp (requiresRegister_builtin _ _ _ x hx) with hx | hx
-      · exact hrs x hx
-      · exact hr.1 x hx
-    refine Hoare.seq (emits_spec spilled after hr.2) ?_
+    dsimp only
     split
-    · exact clear_spec spilled
-    · exact Hoare.pure _ fun s h => h
+    refine Hoare.bind (clear_spec spilled) fun _ => ?_
+    all_goals
+      refine Hoare.bind (reloadBuiltins_unsp spilled hsp _) fun rs => Hoare.intro fun hrs => ?_
+      refine Hoare.bind (saveBuiltin_unsp spilled hsp _) fun r => Hoare.intro fun hr => ?_
+      obtain ⟨r, after⟩ := r
+      refine Hoare.seq (emit_spec spilled _ (clean_of_requires spilled ?_ (by intro _ _ h; cases h))) ?_
+      · intro x hx
+        rcases List.mem_append.mp (requiresRegister_builtin _ _ _ x hx) with hx | hx
+        · exact hrs x hx
+        · exact hr.1 x hx
+      refine Hoare.seq (emits_spec spilled after hr.2) ?_
+      first
+        | exact clear_spec spilled
+        | split <;> first | exact clear_spec spilled | exact Hoare.pure _ fun s h => h
   · refine Hoare.bind (reloads_unsp spilled hsp _) fun rs => Hoare.intro fun hrs =>
       emit_spec spilled _ (clean_of_requires spilled hrs (by intro _ _ h; cases h))
   · refine Hoare.bind (reload_unsp spilled hsp _) fun r => Hoare.intro fun hr =>

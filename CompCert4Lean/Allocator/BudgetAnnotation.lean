@@ -158,16 +158,16 @@ def holdsAtBlocks (t : Trace) (origin : Array (List Nat)) : Array Holds × Array
             pending := successor :: pending
   return (start, finish)
 
+/-- The equations at one program point: `key = location(x)` for each live variable `x` with a
+location and each RTL key it holds. Variables holding no key relate no RTL register to a
+location, so they contribute nothing. -/
 def equationsOf (t : Trace) (origin : Array (List Nat)) (holds : Holds) (live : IndexSet)
-    (where_ : String) : Except String eqs := do
+    (_where : String) : Except String eqs := do
   let mut e := empty_eqs
   for x in live.toList do
-    let some location := t.coloring.locations[x]? | throw s!"{where_}: variable {x} has no location"
-    match holdsOf origin holds x with
-    | [] => throw s!"{where_}: live variable {x} holds no RTL register"
-    | keys =>
-        for key in keys do
-          e := add_equation { ekind := .Full, ereg := PArith.BinPos.Pos.of_nat key, eloc := location } e
+    let some location := t.coloring.locations[x]? | continue
+    for key in holdsOf origin holds x do
+      e := add_equation { ekind := .Full, ereg := PArith.BinPos.Pos.of_nat key, eloc := location } e
   return e
 
 /-- The allocator's annotation: equation sets at the start and end of each
