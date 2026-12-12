@@ -2,6 +2,7 @@ import CompCert4Lean.Allocator.SpillIncoming
 import CompCert4Lean.Allocator.CoreFactsProof
 import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.SpillLiveness
+import CompCert4Lean.Allocator.KeyFinishLive
 
 set_option autoImplicit false
 set_option linter.unusedSimpArgs false
@@ -24,7 +25,7 @@ Plan:
 namespace CompCert4Lean.Allocator.LiveDestProof
 
 open CompCert4Lean.Allocator LivenessSound SpillIncoming
-open CompCert4Lean.Common.AST
+open CompCert4Lean.Common.AST CompCert4Lean.Backend
 
 /-! ## Incoming equations with a size-aware invariant -/
 
@@ -1856,5 +1857,206 @@ theorem good_direct {E : List Equation} {L : IndexSet} {w : Nat} (h : Good sp E 
     · exact absurd hv (hd e he)
 
 end Transfer
+
+/-! ## Round 0: elimination keeps what the initial function reads -/
+
+section Gap
+
+open EntryLiveRoots EntryBlockProof EntryPremises KeyFinishLive
+
+/-- A parallel move. -/
+def IsPM (y : XInstruction) : Prop := ∃ ss ds a b, y = .parmove ss ds a b
+
+/-- Every parallel move is followed by an instruction reading all its destinations. -/
+def ParmCall (xs : List XInstruction) : Prop :=
+  ∀ pre ss ds a b post, xs = pre ++ .parmove ss ds a b :: post → ss.length = ds.length ∧
+    ∃ y post', post = y :: post' ∧ ∀ (f : XFunction) (T : IndexSet), ∀ d ∈ ds, d ∈ liveBefore f y T
+
+theorem parmCall_noPM {xs : List XInstruction} (h : ∀ y ∈ xs, ¬ IsPM y) : ParmCall xs :=
+  fun pre ss ds a b post hx => absurd ⟨ss, ds, a, b, rfl⟩ (h _ (by rw [hx]; simp))
+
+theorem parmCall_tail {x : XInstruction} {xs : List XInstruction} (h : ParmCall (x :: xs)) :
+    ParmCall xs := fun pre ss ds a b post hx => h (x :: pre) ss ds a b post (by rw [hx]; rfl)
+
+theorem parmCall_core {P Q : List XInstruction} {y : XInstruction}
+    (hP : (∀ z ∈ P, ¬ IsPM z) ∨ ∃ ss ds a b, P = [.parmove ss ds a b] ∧ ss.length = ds.length ∧
+      ∀ (f : XFunction) (T : IndexSet), ∀ d ∈ ds, d ∈ liveBefore f y T)
+    (hy : ¬ IsPM y) (hQ : ∀ z ∈ Q, ¬ IsPM z) : ParmCall (P ++ y :: Q) := by
+  intro pre ss ds a b post h
+  rcases List.append_eq_append_iff.1 h with ⟨a', rfl, h2⟩ | ⟨c', rfl, h2⟩
+  · exfalso
+    have hm : XInstruction.parmove ss ds a b ∈ y :: Q := by rw [h2]; simp
+    rcases List.mem_cons.1 hm with h3 | h3
+    · exact hy ⟨_, _, _, _, h3.symm⟩
+    · exact hQ _ h3 ⟨_, _, _, _, rfl⟩
+  · cases c' with
+    | nil =>
+        simp only [List.nil_append, List.cons.injEq] at h2
+        exact absurd ⟨_, _, _, _, h2.1.symm⟩ hy
+    | cons z c'' =>
+        simp only [List.cons_append, List.cons.injEq] at h2
+        obtain ⟨rfl, rfl⟩ := h2
+        rcases hP with hP | ⟨ss', ds', a', b', hPe, hlen, hds⟩
+        · exact (hP (.parmove ss ds a b) (by simp) ⟨ss, ds, a, b, rfl⟩).elim
+        · cases pre with
+          | nil =>
+              simp only [List.nil_append, List.cons.injEq, XInstruction.parmove.injEq] at hPe
+              obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := hPe
+              exact ⟨hlen, y, Q, rfl, hds⟩
+          | cons _ _ => simp at hPe
+
+theorem moveList_noPM {S D : List Nat} {c : List XInstruction} (hm : moveList S D = .ok c) :
+    ∀ z ∈ c, ¬ IsPM z := fun z hz ⟨ss, ds, a, b, he⟩ => by
+  obtain ⟨_, _, h', -⟩ := movesFrom_moveList hm z hz
+  subst he; cases h'
+
+theorem parallel1_noPM {x y : Nat} {c : List XInstruction} {t t' : BuildState}
+    (h : (parallel [x] [y]).run t = .ok (c, t')) : ∀ z ∈ c, ¬ IsPM z := by
+  obtain ⟨-, -, hsh⟩ := run_parallel _ _ h
+  rcases hsh with ⟨h0, -⟩ | ⟨x', y', -, -, rfl⟩ | ⟨h2, -⟩
+  · cases h0
+  · split
+    · intro z hz; cases hz
+    · intro z hz ⟨ss, ds, a, b, he⟩; simp at hz; rw [hz] at he; cases he
+  · simp at h2
+
+theorem parallel_pm {as ls : List Nat} {c : List XInstruction} {t t' : BuildState} {y : XInstruction}
+    (h : (parallel as ls).run t = .ok (c, t'))
+    (hy : ∀ (f : XFunction) (T : IndexSet), ∀ d ∈ ls, d ∈ liveBefore f y T) :
+    (∀ z ∈ c, ¬ IsPM z) ∨ ∃ ss ds a b, c = [.parmove ss ds a b] ∧ ss.length = ds.length ∧
+      ∀ (f : XFunction) (T : IndexSet), ∀ d ∈ ds, d ∈ liveBefore f y T := by
+  obtain ⟨hlen, -, hsh⟩ := run_parallel _ _ h
+  rcases hsh with ⟨-, rfl⟩ | ⟨x', y', -, -, rfl⟩ | ⟨-, it, ft, rfl⟩
+  · exact .inl (by simp)
+  · refine .inl ?_
+    split
+    · intro z hz; cases hz
+    · intro z hz ⟨ss, ds, a, b, he⟩; simp at hz; rw [hz] at he; cases he
+  · exact .inr ⟨as, ls, it, ft, rfl, hlen, hy⟩
+
+theorem makeBlock_parmCall {cfg : Config.CompilerConfig} {sg : signature} {types : RTLtyping.regenv}
+    {R : RangeState} {info : RangeInfo} {ins : RTL.instruction} {s s' : BuildState}
+    {code : List XInstruction}
+    (h : (makeBlock cfg sg types R info ins).run s = .ok (code, s')) : ParmCall code := by
+  unfold makeBlock at h
+  dsimp only at h
+  split at h
+  rotate_left
+  · exfalso
+    obtain ⟨_, _, h1, _⟩ := run_bind h
+    exact run_throw h1
+  rename_i hchk
+  cases ins
+  all_goals try dsimp only at h
+  case Inop =>
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    exact parmCall_noPM (by simp [IsPM])
+  case Iload =>
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    exact parmCall_noPM (by simp [IsPM])
+  case Istore =>
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    exact parmCall_noPM (by simp [IsPM])
+  case Icond =>
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    exact parmCall_noPM (by simp [IsPM])
+  case Ijumptable =>
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    exact parmCall_noPM (by simp [IsPM])
+  case Ireturn res =>
+    cases res with
+    | none =>
+        obtain ⟨rfl, rfl⟩ := run_pure h
+        exact parmCall_noPM (by simp [IsPM])
+    | some arg =>
+        dsimp only at h
+        obtain ⟨m, hm⟩ := resultLocation_eq sg
+        rw [hm, pure_bind] at h
+        obtain ⟨c1, s1, h1, h⟩ := run_bind h
+        obtain ⟨rfl, rfl⟩ := run_pure h
+        have := parallel1_noPM h1
+        exact parmCall_noPM fun z hz => by
+          rcases List.mem_append.1 hz with hz | hz
+          · exact this z hz
+          · simp at hz; subst hz; simp [IsPM]
+  case Icall csg callee args dst succ =>
+    obtain ⟨locs, s1, h1, h⟩ := run_bind h
+    obtain ⟨m, hm⟩ := resultLocation_eq csg
+    rw [hm, pure_bind] at h
+    obtain ⟨c1, s2, h2, h⟩ := run_bind h
+    obtain ⟨c2, s3, h3, h⟩ := run_bind h
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    simp only [List.append_assoc, List.cons_append, List.nil_append]
+    refine parmCall_core (parallel_pm h2 fun f T d hd => ?_) (by simp [IsPM]) fun z hz => ?_
+    · simp only [liveBefore, mem_addUses]
+      exact .inr (List.mem_append_left _ hd)
+    · rcases List.mem_append.1 hz with hz | hz
+      · exact parallel1_noPM h3 z hz
+      · simp at hz; subst hz; simp [IsPM]
+  case Itailcall csg callee args =>
+    obtain ⟨locs, s1, h1, h⟩ := run_bind h
+    obtain ⟨c1, s2, h2, h⟩ := run_bind h
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    refine parmCall_core (Q := []) (parallel_pm h2 fun f T d hd => ?_) (by simp [IsPM]) (by simp)
+    simp only [liveBefore, mem_setOfList]
+    exact List.mem_append_left _ hd
+  case Iop op args dst succ =>
+    split at h
+    case h_2 _ a dst' succ' heq =>
+      cases heq
+      obtain ⟨c1, s1, h1, hrest⟩ := run_bind h
+      obtain ⟨hm1, rfl⟩ := run_liftM' h1
+      obtain ⟨rfl, rfl⟩ := run_pure hrest
+      exact parmCall_noPM fun z hz => by
+        rcases List.mem_append.1 hz with hz | hz
+        · exact moveList_noPM hm1 z hz
+        · simp at hz; subst hz; simp [IsPM]
+    case h_3 _ op' args' dst' succ' hnot heq =>
+      cases heq
+      have fin : ∀ (aa : List Nat) (ar : Nat) (S1 S2 : List Nat) (c1 c2 : List XInstruction),
+          moveList S1 aa = .ok c1 → moveList [ar] S2 = .ok c2 →
+          ParmCall (c1 ++ [XInstruction.op op aa ar] ++ c2 ++ [.branch succ]) := by
+        intro aa ar S1 S2 c1 c2 hm1 hm2
+        exact parmCall_noPM fun z hz => by
+          simp only [List.mem_append, List.mem_singleton] at hz
+          rcases hz with ((hz | rfl) | hz) | rfl
+          · exact moveList_noPM hm1 z hz
+          · simp [IsPM]
+          · exact moveList_noPM hm2 z hz
+          · simp [IsPM]
+      split at h
+      · obtain ⟨t, s1, h1, h2⟩ := run_bind h
+        obtain ⟨x, s2, h3, h4⟩ := run_bind h2
+        obtain ⟨rfl, rfl⟩ := run_pure h3
+        obtain ⟨c1, s3, h5, h6⟩ := run_bind h4
+        obtain ⟨hm1, rfl⟩ := run_liftM' h5
+        obtain ⟨c2, s4, h7, h8⟩ := run_bind h6
+        obtain ⟨hm2, rfl⟩ := run_liftM' h7
+        obtain ⟨rfl, rfl⟩ := run_pure h8
+        exact fin _ _ _ _ c1 c2 hm1 hm2
+      · obtain ⟨x, s2, h3, h4⟩ := run_bind h
+        obtain ⟨rfl, rfl⟩ := run_pure h3
+        obtain ⟨c1, s3, h5, h6⟩ := run_bind h4
+        obtain ⟨hm1, rfl⟩ := run_liftM' h5
+        obtain ⟨c2, s4, h7, h8⟩ := run_bind h6
+        obtain ⟨hm2, rfl⟩ := run_liftM' h7
+        obtain ⟨rfl, rfl⟩ := run_pure h8
+        exact fin _ _ _ _ c1 c2 hm1 hm2
+    all_goals (rename_i heq; cases heq)
+  case Ibuiltin ef ra rr succ =>
+    obtain ⟨c1, s1, h1, h2⟩ := run_bind h
+    obtain ⟨hm1, rfl⟩ := run_liftM' h1
+    obtain ⟨c2, s2, h3, h4⟩ := run_bind h2
+    obtain ⟨hm2, rfl⟩ := run_liftM' h3
+    obtain ⟨rfl, rfl⟩ := run_pure h4
+    exact parmCall_noPM fun z hz => by
+      simp only [List.mem_append, List.mem_singleton] at hz
+      rcases hz with ((hz | rfl) | hz) | rfl
+      · exact moveList_noPM hm1 z hz
+      · simp [IsPM]
+      · exact moveList_noPM hm2 z hz
+      · simp [IsPM]
+
+end Gap
 
 end CompCert4Lean.Allocator.LiveDestProof
