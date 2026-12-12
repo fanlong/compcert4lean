@@ -378,7 +378,18 @@ theorem spillInstruction_shape (hb : bound ≤ original.size) (spilled : IndexSe
         split
         · exact clear_shape
         · exact SOutcome.pure fun _ hs => hs
-      cases external <;> first | exact emitPlain_shape _ trivial | exact K
+      have K2 : SOutcome spillErrors (ShapeAt original bound NoAllow)
+          (fun _ state => ShapeAt original bound NoAllow state)
+          (do
+            let (result, after) ← saveBuiltin spilled result
+            emitSpill (.builtin external arguments result)
+            after.forM emitSpill : SpillM Unit) := by
+        refine SOutcome.bind (saveBuiltin_shape hb spilled result) fun saved => ?_
+        refine SOutcome.of_forall fun s' ⟨hs', hafter⟩ => ?_
+        refine SOutcome.mono (P := ShapeAt original bound NoAllow) ?_ (fun _ h => h ▸ hs') (fun _ h => h)
+          fun _ _ h => h
+        exact SOutcome.bind (emitPlain_shape _ trivial) fun _ => forM_plain_shape _ hafter
+      cases external <;> first | exact K | exact K2
   | cond condition arguments ifTrue ifFalse =>
       exact SOutcome.bind (SOutcome.mono (reloadValues_shape hb spilled arguments) (fun _ h => h)
         (fun _ h => h) fun _ _ h => h.2) fun _ => emitPlain_shape _ trivial
