@@ -2,6 +2,7 @@ import CompCert4Lean.Allocator.SpillTraversal
 import CompCert4Lean.Allocator.ShapeWebsProof
 import CompCert4Lean.Allocator.ElimOperandsProof
 import CompCert4Lean.Allocator.KeyFinishLive
+import CompCert4Lean.Allocator.KilledDeadProof
 import CompCert4Lean.Allocator.SpillReuse
 import CompCert4Lean.Allocator.SpillReuseTrace
 import CompCert4Lean.Allocator.StartCurrentProof
@@ -636,3 +637,4 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.KeyFinishProof.defChains
 #print axioms CompCert4Lean.Allocator.KeyFinishLive.terminal
 #print axioms CompCert4Lean.Allocator.KeyFinishLive.clobberDead
+#print axioms CompCert4Lean.Allocator.KilledDeadProof.killedDead
