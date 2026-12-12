@@ -31,7 +31,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     LivenessSound.lean, LivenessRounds.lean, InterferenceSound.lean,
     ColoringSound.lean, ColoringProper.lean, AnnotationEdges.lean,
     XTLFixed.lean, TraceConflicts.lean, SlotSeparation.lean, SlotShape.lean, SlotBuild.lean,
-    LiveLeast.lean, SpillTraversal.lean, SpillIncoming.lean, SpillOrder.lean, SpillDefs.lean, CrossingCount.lean, SpillWindows.lean, SpillReuse.lean, SpillReuseTrace.lean,
+    LiveLeast.lean, SpillTraversal.lean, SpillIncoming.lean, SpillOrder.lean, SpillDefs.lean, CrossingCount.lean, MemberOrigin.lean, SpillWindows.lean, SpillReuse.lean, SpillReuseTrace.lean,
     ConventionsFacts.lean, AsmgenReady.lean, AsmgenUnfold.lean, AsmgenPipeline.lean,
     AsmgenSupport.lean, AsmgenProgram.lean, AsmgenDebugvar.lean, BridgeCompat.lean,
     BridgeShapes.lean, AsmgenBuiltins.lean, BridgeLinear.lean, Errors.lean, ErrorsOnly.lean,
