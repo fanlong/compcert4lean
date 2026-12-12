@@ -40,7 +40,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     EntryLayoutProof.lean, SplitStable.lean, EntryLiveRoots.lean,
     MoveSideProof.lean, SpillPreserve.lean, IncomingProof.lean, XTLEdgeProof.lean,
     DstsNodupProof.lean, BudgetAssembly.lean, KeyTraceProof.lean, MoveBlockProof.lean,
-    OperandChains.lean,
+    OperandChains.lean, OperandChainsProof.lean,
     the allocator README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
     step; the solver it iterates keeps the INRIA terms), AllocationBounds.lean

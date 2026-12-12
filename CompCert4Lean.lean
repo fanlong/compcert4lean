@@ -78,6 +78,7 @@ import CompCert4Lean.Allocator.XTLEdgeProof
 import CompCert4Lean.Allocator.DstsNodupProof
 import CompCert4Lean.Allocator.MoveBlockProof
 import CompCert4Lean.Allocator.OperandChains
+import CompCert4Lean.Allocator.OperandChainsProof
 import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.SpillShape
 import CompCert4Lean.Allocator.LTLReady
