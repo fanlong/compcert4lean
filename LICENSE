@@ -36,8 +36,8 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     and AllocationMonotone.lean (the allocation checker's acceptance
     specification and monotonicity), and RTLtypingPreserve.lean,
     RTLtypingDeadcode.lean, RTLtypingConstprop.lean, CSEtyping.lean,
-    Inliningtyping.lean, CminorSeltyping.lean, RTLgentyping.lean and
-    RTLruntimeCalls.lean (well-typedness and runtime-call agreement
+    Inliningtyping.lean, CminorSeltyping.lean, Selectiontyping.lean,
+    RTLgentyping.lean and RTLruntimeCalls.lean (well-typedness and runtime-call agreement
     preservation, with no upstream counterpart), RTLSupportedOps.lean (the
     operations and chunks Asmgen supports), RTLSupportedOpsPasses.lean
     (their preservation by Constprop, CSE and Deadcode),
