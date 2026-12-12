@@ -366,15 +366,19 @@ theorem argsOK_of {V : Array Variable} : ∀ {L : List (rpair loc)} {xs : List N
 
 /-- A call or tail call passing exactly `locs`, through a target that is not an outgoing-slot
 variable. -/
-def CallI (V : Array Variable) : XInstruction → List Nat → Prop
-  | .call _ tgt args _, locs => args = locs ∧ ∀ v ∈ targetUses tgt, NotOutV V v
-  | .tailcall _ tgt args, locs => args = locs ∧ ∀ v ∈ targetUses tgt, NotOutV V v
+def CallI (cfg : Config.CompilerConfig) (V : Array Variable) : XInstruction → List Nat → Prop
+  | .call sg tgt args res, locs => args = locs ∧ (∀ v ∈ targetUses tgt, NotOutV V v) ∧
+      FixedList V (X86.Conventions1.loc_arguments cfg sg) locs ∧
+      ∃ m, X86.Conventions1.loc_result sg = .One m ∧ res = [machineIndex m]
+  | .tailcall sg tgt args, locs => args = locs ∧ (∀ v ∈ targetUses tgt, NotOutV V v) ∧
+      FixedList V (X86.Conventions1.loc_arguments cfg sg) locs
   | _, _ => False
 
-theorem callI_mono {a b : Array Variable} (he : Extends a b) {c : XInstruction} {locs : List Nat}
-    (h : CallI a c locs) : CallI b c locs := by
+theorem callI_mono {cfg : Config.CompilerConfig} {a b : Array Variable} (he : Extends a b)
+    {c : XInstruction} {locs : List Nat} (h : CallI cfg a c locs) : CallI cfg b c locs := by
   cases c <;> simp only [CallI] at h ⊢
-  all_goals exact ⟨h.1, fun v hv => notOut_mono he (h.2 v hv)⟩
+  · exact ⟨h.1, fun v hv => notOut_mono he (h.2.1 v hv), fixedList_mono he h.2.2.1, h.2.2.2⟩
+  · exact ⟨h.1, fun v hv => notOut_mono he (h.2.1 v hv), fixedList_mono he h.2.2⟩
 
 /-- The parallel move before a call: nothing (the arguments are already in place), one move, or
 one parallel move, defining exactly the argument variables. -/
@@ -392,13 +396,13 @@ theorem mvOK_mono {a b : Array Variable} (he : Extends a b) {mv : List XInstruct
 
 /-- A block `buildXTL` emits: plain instructions, or plain instructions after a call whose
 arguments a parallel move has just defined. -/
-def BlockOK (V : Array Variable) (code : List XInstruction) : Prop :=
+def BlockOK (cfg : Config.CompilerConfig) (V : Array Variable) (code : List XInstruction) : Prop :=
   (∀ ins ∈ code, Plain V ins) ∨
-    ∃ mv c post locs, code = mv ++ c :: post ∧ CallI V c locs ∧ ArgsOK V locs ∧ MvOK V mv locs ∧
+    ∃ mv c post locs, code = mv ++ c :: post ∧ CallI cfg V c locs ∧ ArgsOK V locs ∧ MvOK V mv locs ∧
       ∀ ins ∈ post, Plain V ins
 
-theorem blockOK_mono {a b : Array Variable} (he : Extends a b) {code : List XInstruction}
-    (h : BlockOK a code) : BlockOK b code := by
+theorem blockOK_mono {cfg : Config.CompilerConfig} {a b : Array Variable} (he : Extends a b) {code : List XInstruction}
+    (h : BlockOK cfg a code) : BlockOK cfg b code := by
   rcases h with h | ⟨mv, c, post, locs, h1, h2, h3, h4, h5⟩
   · exact .inl fun ins hi => plain_mono he (h ins hi)
   · exact .inr ⟨mv, c, post, locs, h1, callI_mono he h2, argsOK_mono he h3, mvOK_mono he h4,
@@ -409,7 +413,8 @@ theorem goodAll_of {f : XFunction} : ∀ {is : List XInstruction}, (∀ ins ∈ 
   | [], _ => trivial
   | i :: _, h => ⟨h i List.mem_cons_self _, goodAll_of fun ins hi => h ins (List.mem_cons_of_mem _ hi)⟩
 
-theorem blockOK_slot {f : XFunction} {code : List XInstruction} (h : BlockOK f.variables code) :
+theorem blockOK_slot {cfg : Config.CompilerConfig} {f : XFunction} {code : List XInstruction}
+    (h : BlockOK cfg f.variables code) :
     SlotList f code ∧ ∀ ins ∈ code, NoOutUse f ins := by
   rcases h with hp | ⟨mv, c, post, locs, rfl, hc, ha, hm, hp⟩
   · exact ⟨⟨not_pend_of fun ins hi v hv => outB_of_notOut ((hp ins hi).2.1 v hv),
@@ -425,7 +430,7 @@ theorem blockOK_slot {f : XFunction} {code : List XInstruction} (h : BlockOK f.v
     · refine ⟨?_, ho⟩
       cases c <;> simp only [CallI] at hc
       all_goals
-        obtain ⟨rfl, ht⟩ := hc
+        obtain ⟨rfl, ht, -⟩ := hc
         simp only [instructionUses, List.mem_append] at hu
         rcases hu with hu | hu
         · exact hu
@@ -513,9 +518,16 @@ theorem argsOK_args {V : Array Variable} {cfg : Config.CompilerConfig} {sg : sig
     obtain ⟨l', rfl, h'⟩ := loc_arguments_argLoc cfg sg p hp
     cases hl; exact h'
 
-theorem blockOK_call {V : Array Variable} {c1 c2 : List XInstruction} {ins : XInstruction}
-    {locs : List Nat} (hc : CallI V ins locs) (ha : ArgsOK V locs) (hm : MvOK V c1 locs)
-    (hp : ∀ i ∈ c2, Plain V i) : BlockOK V (c1 ++ [ins] ++ c2) :=
+theorem resultLocation_eq' (sign : signature) :
+    ∃ m, X86.Conventions1.loc_result sign = .One m ∧ resultLocation sign = pure (machineIndex m) := by
+  unfold resultLocation
+  simp only [X86.Conventions1.loc_result, X86_64.Archi.ptr64, ↓reduceIte,
+    X86.Conventions1.loc_result_64]
+  cases proj_sig_res sign <;> exact ⟨_, rfl, rfl⟩
+
+theorem blockOK_call {cfg : Config.CompilerConfig} {V : Array Variable} {c1 c2 : List XInstruction} {ins : XInstruction}
+    {locs : List Nat} (hc : CallI cfg V ins locs) (ha : ArgsOK V locs) (hm : MvOK V c1 locs)
+    (hp : ∀ i ∈ c2, Plain V i) : BlockOK cfg V (c1 ++ [ins] ++ c2) :=
   .inr ⟨c1, ins, c2, locs, by simp, hc, ha, hm, hp⟩
 
 theorem ht_makeBlock (cfg : Config.CompilerConfig) (sg : signature) (types : RTLtyping.regenv)
@@ -523,7 +535,7 @@ theorem ht_makeBlock (cfg : Config.CompilerConfig) (sg : signature) (types : RTL
     (huse : ∀ r, GoodIn V0 (rangeRoot ranges.parents ((info.before[regKey r]?).getD 0)))
     (hdef : ∀ r, GoodIn V0 (rangeRoot ranges.parents ((info.definitions[regKey r]?).getD 0)))
     (hm : ∀ m, GoodIn V0 (machineIndex m)) :
-    HT (Extends V0) (fun code V => BlockOK V code) (makeBlock cfg sg types ranges info ins) := by
+    HT (Extends V0) (fun code V => BlockOK cfg V code) (makeBlock cfg sg types ranges info ins) := by
   have hR : Mono (Extends V0) := fun _ _ h he => h.trans he
   have gu : ∀ V, Extends V0 V → ∀ r, GoodIn V (rangeRoot ranges.parents ((info.before[regKey r]?).getD 0)) :=
     fun V hV r => (huse r).mono hV
@@ -599,7 +611,7 @@ theorem ht_makeBlock (cfg : Config.CompilerConfig) (sg : signature) (types : RTL
         trivial⟩
   case h_6.isTrue =>
     rename_i sg' callee args dst succ _
-    obtain ⟨m, hm'⟩ := resultLocation_eq sg'
+    obtain ⟨m, hlr, hm'⟩ := resultLocation_eq' sg'
     refine ht_bind (ht_fixedPairs _ hR) fun locs => ?_
     rw [hm', pure_bind]
     refine ht_bind (ht_parallel (Inv := fun V => Extends V0 V ∧ FixedList V _ locs)
@@ -609,7 +621,7 @@ theorem ht_makeBlock (cfg : Config.CompilerConfig) (sg : signature) (types : RTL
         parShape_mono he h.2⟩) _ _) fun c2 => ?_
     refine ht_pure fun V h => ?_
     rw [List.append_assoc]
-    refine blockOK_call ⟨rfl, fun v hv => ?_⟩ (argsOK_args h.1.1.2)
+    refine blockOK_call ⟨rfl, fun v hv => ?_, h.1.1.2, m, hlr, rfl⟩ (argsOK_args h.1.1.2)
       (mvOK_of_par h.1.2 (fun v hv => goodIn_notOut (gus V h.1.1.1 _ v hv))) fun i hi => ?_
     · cases callee <;> simp only [targetUses, List.mem_singleton, List.not_mem_nil] at hv
       subst hv; exact goodIn_notOut (gu V h.1.1.1 _)
@@ -627,7 +639,7 @@ theorem ht_makeBlock (cfg : Config.CompilerConfig) (sg : signature) (types : RTL
       (fun V V' h he => ⟨h.1.trans he, fixedList_mono he h.2⟩) _ _) fun c1 => ?_
     refine ht_pure fun V h => ?_
     rw [← List.append_nil (c1 ++ _)]
-    refine blockOK_call ⟨rfl, fun v hv => ?_⟩ (argsOK_args h.1.2)
+    refine blockOK_call ⟨rfl, fun v hv => ?_, h.1.2⟩ (argsOK_args h.1.2)
       (mvOK_of_par h.2 (fun v hv => goodIn_notOut (gus V h.1.1 _ v hv))) fun i hi => by cases hi
     cases callee <;> simp only [targetUses, List.mem_singleton, List.not_mem_nil] at hv
     subst hv; exact goodIn_notOut (gu V h.1.1 _)
@@ -682,7 +694,7 @@ theorem ht_makeBlock (cfg : Config.CompilerConfig) (sg : signature) (types : RTL
       | some m => exact gm V hV m
     have K : ∀ (aa : List Nat) (ar : Nat) (Inv : Array Variable → Prop), (∀ V, Inv V → Extends V0 V) →
         (∀ V, Inv V → ∀ v ∈ aa, GoodIn V v) → (∀ V, Inv V → GoodIn V ar) →
-        HT Inv (fun code V => BlockOK V code) (do
+        HT Inv (fun code V => BlockOK cfg V code) (do
           let a ← (liftM (moveList (args.map fun r =>
             rangeRoot ranges.parents ((info.before[regKey r]?).getD 0)) aa) : BuildM _)
           let b ← (liftM (moveList [ar]
@@ -753,7 +765,7 @@ theorem notOut_params {V : Array Variable} {cfg : Config.CompilerConfig} {sg : s
 
 theorem buildXTL_blockOK {cfg : Config.CompilerConfig} {src : RTL.function}
     {types : RTLtyping.regenv} {f : XFunction} (h : buildXTL cfg src types = .ok f) :
-    ∀ b ∈ f.blocks.toList, BlockOK f.variables b.instructions := by
+    ∀ b ∈ f.blocks.toList, BlockOK cfg f.variables b.instructions := by
   unfold buildXTL at h
   obtain ⟨r, hr, h⟩ := ex_bind_eq_ok h
   obtain ⟨indices, hfacts⟩ := splitLiveRanges_facts hr
@@ -765,10 +777,10 @@ theorem buildXTL_blockOK {cfg : Config.CompilerConfig} {src : RTL.function}
   simp only [pure, Except.pure, Except.ok.injEq] at h
   subst h
   let Inv : Array XBlock → Array Variable → Prop := fun bs V =>
-    Extends R.variables V ∧ ∀ b ∈ bs.toList, BlockOK V b.instructions
+    Extends R.variables V ∧ ∀ b ∈ bs.toList, BlockOK cfg V b.instructions
   have hInv : ∀ bs, Mono (Inv bs) := fun bs V V' h he =>
     ⟨h.1.trans he, fun b hb => blockOK_mono he (h.2 b hb)⟩
-  refine ((?_ : HT (Inv #[]) (fun bs V => ∀ b ∈ bs.toList, BlockOK V b.instructions) _) _
+  refine ((?_ : HT (Inv #[]) (fun bs V => ∀ b ∈ bs.toList, BlockOK cfg V b.instructions) _) _
     (binv_init hV) ⟨Extends.refl _, by simp⟩ _ _ hx).2.2
   refine ht_bind (Q1 := Inv) ?_ fun bs => ?_
   · rw [Std.Legacy.Range.forIn'_eq_forIn'_range']
