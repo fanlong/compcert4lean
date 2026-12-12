@@ -38,7 +38,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     SpillingWF.lean, LTLWF.lean, ShapeMatching.lean, EmissionLocations.lean, NoFP0.lean,
     BuiltinFacts.lean, RangeTypes.lean, ParMoves.lean, ShapeObligations.lean, ShapeKeys.lean,
     ShapeProof.lean, ShapeWebs.lean, CallPremises.lean, CallSitesProof.lean, SpillIncoming.lean,
-    SpillOrder.lean, SpillDefs.lean, CrossingCount.lean, SpillWindows.lean,
+    SpillOrder.lean, SpillDefs.lean, CrossingCount.lean, SpillWindows.lean, MemberOrigin.lean,
     TailTargetsProof.lean, EmissionObligations.lean, MoveStep.lean, SpillLiveness.lean,
     EntryBlockProof.lean, ColourTypes.lean, FixedKinds.lean, EntryLayoutProof.lean,
     SplitStable.lean, EntryLiveRoots.lean, MoveSideProof.lean, SpillPreserve.lean,
