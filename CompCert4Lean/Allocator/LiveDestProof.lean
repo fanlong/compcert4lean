@@ -2057,6 +2057,154 @@ theorem makeBlock_parmCall {cfg : Config.CompilerConfig} {sg : signature} {types
       · exact moveList_noPM hm2 z hz
       · simp [IsPM]
 
+theorem fs_elim (f : XFunction) (L : Liveness) :
+    fixedStack (eliminateDeadCode f L).1 = fixedStack f := by
+  funext a
+  simp only [fixedStack, variableInfo, ShapeWebsProof.eliminateDeadCode_variables]
+
+theorem lb_elim (f : XFunction) (L : Liveness) :
+    liveBefore (eliminateDeadCode f L).1 = liveBefore f := by
+  funext x T
+  unfold liveBefore
+  rw [fs_elim]
+
+/-- Eliminating one instruction against `a` keeps what it reads from `T ⊆ a`. -/
+theorem elimI_sub (f : XFunction) (x : XInstruction) {T T' a : IndexSet} (hTT : Sub T T')
+    (hTa : Sub T a)
+    (hpm : ∀ ss ds i j, x = .parmove ss ds i j → ss.length = ds.length ∧ ∀ d ∈ ds, d ∈ T) :
+    Sub (liveBefore f x T) (LB f (eliminateInstruction f x a) T') := by
+  intro w hw
+  cases x with
+  | move s d =>
+      simp only [eliminateInstruction]
+      split
+      · exact liveBefore_mono f _ hTT w hw
+      · rename_i hc
+        rcases mem_lb_move hw with ⟨hc', rfl⟩ | ⟨hw, -⟩
+        · exfalso; apply hc
+          simp only [Bool.or_eq_true] at hc' ⊢
+          rcases hc' with h | h
+          · exact .inl (contains_iff.2 (hTa _ (contains_iff.1 h)))
+          · exact .inr h
+        · exact hTT w hw
+  | op o args d =>
+      simp only [eliminateInstruction]
+      split
+      · exact liveBefore_mono f _ hTT w hw
+      · rename_i hc
+        simp only [liveBefore] at hw
+        rcases mem_lb_def hw with ⟨hd, -⟩ | ⟨hw, -⟩
+        · exact absurd (contains_iff.2 (hTa d hd)) hc
+        · exact hTT w hw
+  | load c ad args d =>
+      simp only [eliminateInstruction]
+      split
+      · exact liveBefore_mono f _ hTT w hw
+      · rename_i hc
+        simp only [liveBefore] at hw
+        rcases mem_lb_def hw with ⟨hd, -⟩ | ⟨hw, -⟩
+        · exact absurd (contains_iff.2 (hTa d hd)) hc
+        · exact hTT w hw
+  | parmove ss ds i j =>
+      obtain ⟨hlen, hds⟩ := hpm ss ds i j rfl
+      have hfilt : (ss.zip ds).filter (fun (p : Nat × Nat) => a.contains p.2 || fixedStack f p.1) =
+          ss.zip ds := by
+        apply List.filter_eq_self.2
+        intro p hp
+        have := (List.of_mem_zip hp).2
+        simp [contains_iff.2 (hTa _ (hds _ this))]
+      simp only [eliminateInstruction, hfilt]
+      simp only [liveBefore, mem_addUses, mem_setRemove] at hw
+      split
+      · rename_i hz
+        have hss : ss = [] := by
+          cases ss with
+          | nil => rfl
+          | cons _ _ => cases ds with
+            | nil => simp at hlen
+            | cons _ _ => simp at hz
+        subst hss
+        rcases hw with ⟨hw, -⟩ | hw
+        · exact hTT w hw
+        · cases hw
+      · rename_i s0 d0 hz
+        obtain ⟨rfl, rfl⟩ : ss = [s0] ∧ ds = [d0] := by
+          cases ss with
+          | nil => simp at hz
+          | cons x xs => cases ds with
+            | nil => simp at hz
+            | cons y ys =>
+                simp only [List.zip_cons_cons, List.cons.injEq, Prod.mk.injEq] at hz
+                obtain ⟨⟨rfl, rfl⟩, hz⟩ := hz
+                have : xs = [] := by
+                  cases xs with
+                  | nil => rfl
+                  | cons _ _ => cases ys with
+                    | nil => simp at hlen
+                    | cons _ _ => simp at hz
+                subst this
+                have : ys = [] := by
+                  cases ys with
+                  | nil => rfl
+                  | cons _ _ => simp at hlen
+                subst this
+                exact ⟨rfl, rfl⟩
+        have hd0 : d0 ∈ T' := hTT _ (hds d0 List.mem_cons_self)
+        rcases hw with ⟨hw, hne⟩ | hw
+        · exact liveBefore_keep f _ (hTT w hw) (by simpa [SpillLiveness.LKill] using hne)
+        · simp only [List.mem_singleton] at hw; subst hw
+          exact lb_move_mem f hd0
+      · rw [List.map_fst_zip (by omega), List.map_snd_zip (by omega)]
+        simp only [LB, List.foldr_cons, List.foldr_nil, liveBefore, mem_addUses, mem_setRemove]
+        rcases hw with ⟨hw, h⟩ | hw
+        · exact .inl ⟨hTT w hw, h⟩
+        · exact .inr hw
+  | builtin ef args res =>
+      cases ef <;> simp only [eliminateInstruction] <;> first
+        | exact liveBefore_mono f _ hTT w hw
+        | (simp only [LB, List.foldr_cons, List.foldr_nil, liveBefore, mem_setRemove] at hw ⊢
+           exact ⟨hTT w hw.1, hw.2⟩)
+  | _ => simp only [eliminateInstruction]; exact liveBefore_mono f _ hTT w hw
+
+/-- Elimination of a block whose parallel moves feed calls keeps what it reads. -/
+theorem gap_block (f : XFunction) (A0 : IndexSet) : ∀ xs : List XInstruction, ParmCall xs →
+    ∀ S : IndexSet, Sub S A0 → Sub (LB f xs S) (LB f (eliminateBlock f xs A0) S)
+  | [], _, S, _ => by simp only [eliminateBlock, List.foldr_nil]; exact Sub.refl _
+  | x :: xs, hp, S, hS => by
+      rw [KeyFinishProof.elimBlock_cons]
+      intro w hw
+      rw [lb_append]
+      refine elimI_sub f x (gap_block f A0 xs (parmCall_tail hp) S hS) (lb_mono f xs hS)
+        (fun ss ds i j hx => ?_) w hw
+      subst hx
+      obtain ⟨hlen, y, post', hpost, hds⟩ := hp [] ss ds i j xs rfl
+      refine ⟨hlen, fun d hd => ?_⟩
+      rw [hpost]
+      exact hds f _ d hd
+
+/-- **The round-0 gap.** Outside the entry block, what is live in the initial function is live
+in its dead-code-eliminated form. -/
+theorem gap (I : XFunction) (L0 : Liveness) (hpf : PostFixpoint I L0) (hpred : PredWF I)
+    (hentry : ∀ b, I.blocks[I.entry]? = some b → b.predecessors = [])
+    (hpc : ∀ j b, I.blocks[j]? = some b → j ≠ I.entry → ParmCall b.instructions) :
+    ∀ j w, LiveLeast.LiveB I j w → j ≠ I.entry → LiveLeast.LiveB (eliminateDeadCode I L0).1 j w := by
+  intro j w h
+  induction h with
+  | step j b hb S succ hsucc hS v hv ih =>
+      intro hj
+      have hbD : (eliminateDeadCode I L0).1.blocks[j]? = some (eliminatedBlock I L0 j b) := by
+        rw [eliminateDeadCode_blocks, hb]; rfl
+      refine LiveLeast.LiveB.step j _ hbD S succ hsucc (fun u hu => ih u hu ?_) v ?_
+      · intro he
+        obtain ⟨bk, hbk⟩ := liveB_block (hS u hu)
+        have := hpred j b hb (succ u) (hsucc u hu) bk hbk
+        rw [he] at hbk
+        rw [hentry bk hbk] at this
+        cases this
+      · rw [lb_elim]
+        exact gap_block I _ b.instructions (hpc j b hb hj) S (fun u hu =>
+          (hpf j b hb).1 (succ u) (hsucc u hu) u (liveB_post hpf (hS u hu))) v hv
+
 end Gap
 
 end CompCert4Lean.Allocator.LiveDestProof
