@@ -1331,4 +1331,181 @@ theorem il_parmove (sp : IndexSet) (D g : XFunction) (N age : Nat) (ss ds : List
     exact ⟨e, h1, hv, rfl, by simp [SpillLiveness.LKill, h3]⟩
   · exact .inl ((mem_addUses _ _ _).2 (.inr hw))
 
+theorem rl_target (sp : IndexSet) (g : XFunction) (n v : Nat) :
+    Run (Sum.inl <$> reloadValue sp v : SpillM (Sum Nat ident))
+      (fun s t s1 => ∃ u, t = .inl u ∧ RLR sp g n [v] s [u] s1) := by
+  rw [← bind_pure_comp]
+  exact (Run.bind (rl_one sp g n v) fun _ => Run.pure _).mono
+    fun s _ s' ⟨u, s1, h1, h2, h3⟩ => by subst h3; exact ⟨u, h2, h1⟩
+
+theorem inv_nil (sp : IndexSet) (s : SpillState) : Inv sp { s with equations := [] } :=
+  fun e he => by simp at he
+
+theorem il_call (sp : IndexSet) (D g : XFunction) (N age : Nat) (sg : signature)
+    (tgt : Sum Nat ident) (args rs : List Nat) (htg : ∀ v ∈ targetUses tgt, v < N)
+    (hargs : ∀ a ∈ args, a < N) :
+    Run (spillInstruction sp age (.call sg tgt args rs))
+      (fun s _ s' => ILc sp D g N (.call sg tgt args rs) s s') := by
+  unfold spillInstruction
+  refine il_trim ?_
+  cases tgt with
+  | inl v =>
+      dsimp only
+      have hv : v < N := htg v (by simp [targetUses])
+      refine (Run.bind (Run.modify _) fun _ => Run.bind (rl_target sp g N v) fun t =>
+        Run.bind (run_emitSpill _) fun _ => Run.modify _).mono
+        fun s _ s' ⟨_, s0, h0, t, s1, ⟨u, ht, h1⟩, _, s2, h2, h3⟩ => ?_
+      subst h0 h2 h3 ht
+      intro hI hN
+      obtain ⟨hI1, hs1, R, hc1, hf1, he1, ho1, hu1⟩ :=
+        h1 (inv_nil sp s) (by simpa using hv) (by simpa using hN)
+      simp only at hs1 hc1 hf1
+      refine ⟨inv_nil sp _, by simpa using hs1, R ++ [.call sg (.inl u) args rs], by simp [hc1],
+        opShape_none (noOp_append (T := [.call sg (.inl u) args rs]) (fresh_noOp hf1)
+          (by simp [OpLoad])), fun L A hA hG w hw => .inl ?_⟩
+      rw [lb_append]
+      simp only [liveBefore, targetUses, mem_addUses, mem_setRemove, List.mem_append,
+        List.mem_singleton] at hw
+      rcases hw with ⟨hw, hnr⟩ | hw | rfl
+      · exact fresh_keep hf1 ((mem_addUses _ _ _).2 (.inl ((mem_setRemove _ _ _).2
+          ⟨good_nil (hG w hw), hnr⟩))) (by have := hA w hw; omega)
+      · exact fresh_keep hf1 ((mem_addUses _ _ _).2 (.inr (List.mem_append_left _ hw)))
+          (by have := hargs w hw; omega)
+      · exact good_nil (hu1 _ (fun a' ha' => by
+          simp at ha'; subst ha'
+          exact (mem_addUses _ _ _).2 (.inr (by simp [targetUses]))) w List.mem_cons_self)
+  | inr sym =>
+      dsimp only
+      refine (Run.bind (Run.modify _) fun _ => Run.bind (Run.pure _) fun t =>
+        Run.bind (run_emitSpill _) fun _ => Run.modify _).mono
+        fun s _ s' ⟨_, s0, h0, t, s1, ⟨ht, h1⟩, _, s2, h2, h3⟩ => ?_
+      subst h0 h1 h2 h3 ht
+      intro hI hN
+      refine ⟨inv_nil sp _, by simp, [.call sg (.inr sym) args rs], by simp,
+        opShape_none (by simp [OpLoad]), fun L A hA hG w hw => .inl ?_⟩
+      simp only [liveBefore, targetUses, mem_addUses, mem_setRemove, List.mem_append,
+        List.not_mem_nil, or_false] at hw
+      rcases hw with ⟨hw, hnr⟩ | hw
+      · exact (mem_addUses _ _ _).2 (.inl ((mem_setRemove _ _ _).2 ⟨good_nil (hG w hw), hnr⟩))
+      · exact (mem_addUses _ _ _).2 (.inr (List.mem_append_left _ hw))
+
+theorem il_tailcall (sp : IndexSet) (D g : XFunction) (N age : Nat) (sg : signature)
+    (tgt : Sum Nat ident) (args : List Nat) (htg : ∀ v ∈ targetUses tgt, v < N)
+    (hargs : ∀ a ∈ args, a < N) :
+    Run (spillInstruction sp age (.tailcall sg tgt args))
+      (fun s _ s' => ILc sp D g N (.tailcall sg tgt args) s s') := by
+  unfold spillInstruction
+  refine il_trim ?_
+  cases tgt with
+  | inl v =>
+      dsimp only
+      have hv : v < N := htg v (by simp [targetUses])
+      refine (Run.bind (Run.modify _) fun _ => Run.bind (rl_target sp g N v) fun t =>
+        Run.bind (run_emitSpill _) fun _ => Run.modify _).mono
+        fun s _ s' ⟨_, s0, h0, t, s1, ⟨u, ht, h1⟩, _, s2, h2, h3⟩ => ?_
+      subst h0 h2 h3 ht
+      intro hI hN
+      obtain ⟨hI1, hs1, R, hc1, hf1, he1, ho1, hu1⟩ :=
+        h1 (inv_nil sp s) (by simpa using hv) (by simpa using hN)
+      simp only at hs1 hc1 hf1
+      refine ⟨inv_nil sp _, by simpa using hs1, R ++ [.tailcall sg (.inl u) args], by simp [hc1],
+        opShape_none (noOp_append (T := [.tailcall sg (.inl u) args]) (fresh_noOp hf1)
+          (by simp [OpLoad])), fun L A hA hG w hw => .inl ?_⟩
+      rw [lb_append]
+      simp only [liveBefore, targetUses, mem_setOfList, List.mem_append,
+        List.mem_singleton] at hw
+      rcases hw with hw | rfl
+      · exact fresh_keep hf1 ((mem_setOfList _ _).2 (List.mem_append_left _ hw))
+          (by have := hargs w hw; omega)
+      · exact good_nil (hu1 _ (fun a' ha' => by
+          simp at ha'; subst ha'
+          exact (mem_setOfList _ _).2 (by simp [targetUses])) w List.mem_cons_self)
+  | inr sym =>
+      dsimp only
+      refine (Run.bind (Run.modify _) fun _ => Run.bind (Run.pure _) fun t =>
+        Run.bind (run_emitSpill _) fun _ => Run.modify _).mono
+        fun s _ s' ⟨_, s0, h0, t, s1, ⟨ht, h1⟩, _, s2, h2, h3⟩ => ?_
+      subst h0 h1 h2 h3 ht
+      intro hI hN
+      refine ⟨inv_nil sp _, by simp, [.tailcall sg (.inr sym) args], by simp,
+        opShape_none (by simp [OpLoad]), fun L A hA hG w hw => .inl ?_⟩
+      simpa [LB, liveBefore, targetUses, mem_setOfList] using hw
+
+/-! ### Builtins -/
+
+theorem mem_lb_builtin {f : XFunction} {ef : external_function} {args : List (builtin_arg Nat)}
+    {res : builtin_res Nat} {A : IndexSet} {w : Nat} (h : w ∈ liveBefore f (.builtin ef args res) A) :
+    (w ∈ A ∧ w ∉ params_of_builtin_res res) ∨
+      (w ∈ params_of_builtin_args args ∧ ∀ k t ty, ef ≠ .EF_debug k t ty) := by
+  cases ef <;> simp only [liveBefore, mem_addUses, mem_setRemove] at h <;>
+    first
+    | exact .inl h
+    | (rcases h with h | h
+       · exact .inl h
+       · exact .inr ⟨h, fun _ _ _ => nofun⟩)
+
+theorem lb_builtin_keep (g : XFunction) {ef : external_function} {args : List (builtin_arg Nat)}
+    {res : builtin_res Nat} {X : IndexSet} {w : Nat} (hw : w ∈ X)
+    (hn : w ∉ params_of_builtin_res res) : w ∈ liveBefore g (.builtin ef args res) X :=
+  liveBefore_keep g _ hw (by simpa [SpillLiveness.LKill] using hn)
+
+theorem lb_builtin_use (g : XFunction) {ef : external_function} {args : List (builtin_arg Nat)}
+    {res : builtin_res Nat} {X : IndexSet} {w : Nat} (hef : ∀ k t ty, ef ≠ .EF_debug k t ty)
+    (hw : w ∈ params_of_builtin_args args) : w ∈ liveBefore g (.builtin ef args res) X := by
+  cases ef <;> simp only [liveBefore, mem_addUses] <;> first
+    | exact .inr hw
+    | exact absurd rfl (hef _ _ _)
+
+theorem lb_spills (g : XFunction) {P : List Nat} {after : List XInstruction}
+    (ha : ∀ y ∈ after, ∃ t v, y = .spill t v ∧ v ∈ P) {X : IndexSet} {w : Nat} (hw : w ∈ X)
+    (hn : w ∉ P) : w ∈ LB g after X :=
+  lb_keep g after hw fun y hy => by
+    obtain ⟨t, v, rfl, hv⟩ := ha y hy
+    simp only [SpillLiveness.LKill]
+    rintro rfl; exact hn hv
+
+theorem spills_noOp {P : List Nat} {after : List XInstruction}
+    (ha : ∀ y ∈ after, ∃ t v, y = .spill t v ∧ v ∈ P) : ∀ z ∈ after, ¬ OpLoad z := fun z hz => by
+  obtain ⟨t, v, rfl, -⟩ := ha z hz
+  exact id
+
+/-- Annotations and debug information: no reloads, only the result is saved. -/
+theorem il_bsave (sp : IndexSet) (D g : XFunction) (N : Nat) (ef : external_function)
+    (args : List (builtin_arg Nat)) (res : builtin_res Nat)
+    (hres : ∀ v ∈ params_of_builtin_res res, v < N) :
+    Run (do
+        let p ← saveBuiltin sp res
+        emitSpill (.builtin ef args p.1)
+        p.2.forM emitSpill) (fun s _ s' => ILc sp D g N (.builtin ef args res) s s') := by
+  refine (Run.bind (sb sp res) fun p => Run.bind (run_emitSpill _) fun _ => run_forM_emit p.2).mono
+    fun s _ s' ⟨p, s1, h1, _, s2, h2, h3⟩ => ?_
+  subst h2 h3
+  intro hI hN
+  obtain ⟨hI1, hc1, hs1, he1, hr1, ha1⟩ := h1 hI
+  refine ⟨hI1, by simpa using hs1, .builtin ef args p.1 :: p.2, by simp [hc1],
+    opShape_none fun z hz => ?_, fun L A hA hG w hw => ?_⟩
+  · rcases List.mem_cons.1 hz with rfl | hz
+    · exact id
+    · exact spills_noOp ha1 z hz
+  have hres' : ∀ x, x < s.variables.size → x ∉ params_of_builtin_res res →
+      x ∉ params_of_builtin_res p.1 := fun x hx hn hp => by
+    rcases hr1 x hp with h | h
+    · exact hn h
+    · omega
+  rcases mem_lb_builtin hw with ⟨hw, hn⟩ | ⟨hw, hef⟩
+  · have hwN := hA w hw
+    refine good_keep (.builtin ef args p.1 :: p.2) (fun y hy => ?_) (fun e he hv ht => ?_) (hG w hw)
+    · rcases List.mem_cons.1 hy with rfl | hy
+      · simpa [SpillLiveness.LKill] using hres' w (by omega) hn
+      · obtain ⟨t, v, rfl, hv⟩ := ha1 y hy
+        simp only [SpillLiveness.LKill]; rintro rfl; exact hn hv
+    · rcases he1 e he with ⟨hm, hnv, hnt⟩ | hv'
+      · refine ⟨e, hm, hv, rfl, fun y hy => ?_⟩
+        rcases List.mem_cons.1 hy with rfl | hy
+        · simpa [SpillLiveness.LKill] using hres' _ (hI e hm).1 hnt
+        · obtain ⟨t, v, rfl, hv⟩ := ha1 y hy
+          simp only [SpillLiveness.LKill]; rintro rfl; exact hnt hv
+      · exact absurd (hv ▸ hv') hn
+  · exact .inl (lb_builtin_use g hef hw)
+
 end CompCert4Lean.Allocator.LiveDestProof
