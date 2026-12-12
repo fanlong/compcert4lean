@@ -66,6 +66,7 @@ import CompCert4Lean.Allocator.EntryPremises
 import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.EntryLayout
 import CompCert4Lean.Allocator.EntryBlockProof
+import CompCert4Lean.Allocator.SpillLiveness
 import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.EmissionObligations
