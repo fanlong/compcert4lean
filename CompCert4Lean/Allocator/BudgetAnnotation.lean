@@ -1,6 +1,7 @@
 import CompCert4Lean.Allocator.Allocator
 import CompCert4Lean.Backend.AllocationMonotone
 import CompCert4Lean.Allocator.LivenessSound
+import CompCert4Lean.Allocator.ColoringSound
 
 /-!
 # Equation budgets read off the allocator
@@ -304,6 +305,7 @@ def checkAllocation (cfg : CompilerConfig) (context : AllocationContext) (source
   if problems.isEmpty != annotationOk cfg source t.target types (get before) (get after) then
     throw "annotationProblems and annotationOk disagree"
   return LivenessSound.predWFProblems t.initial ++
+    ColoringSound.coloringProblems cfg t.function t.liveness t.coloring ++
     LivenessSound.livenessProblems t.initial t.initialLiveness ++
     LivenessSound.livenessProblems t.function t.liveness ++ problems
 

@@ -332,6 +332,25 @@ Entry-live values interfere with `destroyed_at_function_entry`. Combined with
 §5.3 this holds at the final round's liveness. The three allocator-weaker
 §1.4 cases are not graph edges, so they are not in `requiredEdges`.
 
+**§5.4 progress** (`Allocator/ColoringSound.lean`). `rangeRoot_root`:
+`rangeRoot` returns a root of any union-find forest (`Forest`, stated as
+reachability, since `combineNodes` can point a parent to a larger index).
+`conflicts_disjoint`, `killed_disjoint` and `entry_disjoint` take a proper
+coloring (`Proper`, with `Loc.diff` so typed slot overlap counts) that keeps
+machine registers fixed (`FixedColored`). Under that hypothesis they turn
+§5.2's edges into the validator's register-conflict conditions: at every
+instruction a defined variable avoids everything live across it, and nothing
+live across, or live at entry, sits in a killed register. These are the
+conflict parts of `transfer_use_def`'s `reg_loc_unconstrained`/`can_undef` and
+of the `can_undef` guards (store, cond, jumptable, builtin) and
+`no_caller_saves`, at XTL instruction granularity. Still open: proving that
+`findColoring` keeps `Forest` and returns a `Proper`, `FixedColored`
+coloring. Also open: carrying the instruction-level facts through the emitted
+moves to the block-boundary annotation (§5.6–§5.7). `coloringProblems`
+checks the coloring premises and the three allocator-weaker §1.4 cases in
+`allocatorTests` and `--allocator-report`. The small-test corpus (7,849
+functions, O0 and O2) has no violations.
+
 **Strictness hazards** (places where the checker demands more than semantic
 correctness):
 - Typed slot overlap in moves. `subst_loc` fails if an equation partially
