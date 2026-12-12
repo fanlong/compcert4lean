@@ -5,6 +5,7 @@ import CompCert4Lean.Allocator.MoveSideProof
 import CompCert4Lean.Allocator.IncomingProof
 import CompCert4Lean.Allocator.DstsNodupProof
 import CompCert4Lean.Allocator.TempsDeadProof
+import CompCert4Lean.Allocator.MoveBlockProof
 
 /-!
 # `BudgetObligation` from the proved fields and the remaining premises
@@ -12,7 +13,8 @@ import CompCert4Lean.Allocator.TempsDeadProof
 `budget_of_open` assembles `BudgetObligations.BudgetObligation` from
 
 * `EmissionObligations.pairs`, `XTLEdge.xtl_edge` and `EmissionObligations.split_long`;
-* the thirteen `ShapeProof` `_field` theorems, with `MoveStepFacts` from `MoveStep`, and
+* `MoveBlock.move_ok` for `BSmove` and the thirteen `ShapeProof` `_field` theorems, with
+  `MoveStepFacts` from `MoveStep`, and
   `MoveSideFacts` from `MoveSideProof` (`TempsDead` for I-c, `DstsNodup` for I-d);
 * the open premises collected in `OpenBudget`.
 -/
@@ -27,17 +29,15 @@ open CompCert4Lean.Config (CompilerConfig)
 /-- The premises `BudgetObligation` still rests on. -/
 structure OpenBudget (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
     (env : regenv) : Prop where
-  /-- The key trace of the non-call blocks. Owner: alloc-shapes (`KeyTraceProof`). -/
+  /-- The key trace of the non-call blocks. -/
   keys : ShapeKeys.ShapeKeys cfg context f env
-  /-- The key part of call, tail-call and builtin blocks. Owner: alloc-shapes (`KeyTraceProof`). -/
+  /-- The key part of call, tail-call and builtin blocks. -/
   callKeys : CallPremises.CallKeys cfg context f env
-  /-- The `BSmove` field (RTL `Omove` blocks), which `ShapeKeys` does not cover. Owner:
-  alloc-shapes. -/
-  move : ∀ (A : Annotated cfg context f) n src dst mv s, A.code n = some (.BSmove src dst mv s) →
-    ∃ M, MapWithin (subst_reg dst src) (A.after n) M ∧ MovesWithin env mv M (A.before n)
+  /-- The renaming key trace of RTL `Omove` blocks (`MoveBlock.move_ok`). -/
+  moveKeys : MoveBlock.MoveKeys cfg context f env
 
-theorem moveSideFacts {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function} :
-    ShapeKeys.MoveSideFacts cfg context f :=
+theorem moveSideFacts {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
+    : ShapeKeys.MoveSideFacts cfg context f :=
   MoveSideProof.moveSideFacts_of MoveSideProof.liveAvoidFacts'
     (MoveSideProof.mentionAvoidFacts IncomingProof.incomingFacts MoveSideProof.unfixedColourFacts
       MoveSideProof.fixedKindsFacts) TempsDead.tempsDeadFacts DstsNodup.dstsNodupFacts MoveSideProof.moveRegFacts
@@ -53,7 +53,7 @@ theorem budget_of_open {cfg : CompilerConfig} {context : AllocationContext} {f :
     { pairs := EmissionObligations.pairs cfg context f
       xtl_edge := XTLEdge.xtl_edge
       nop := ShapeProof.nop_field P
-      move := O.move
+      move := MoveBlock.move_ok P.moves P.side O.moveKeys
       op := ShapeProof.op_field P
       opdead := ShapeProof.opdead_field P
       load := ShapeProof.load_field P
