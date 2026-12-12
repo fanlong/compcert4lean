@@ -567,6 +567,152 @@ theorem final_block {cfg : CompilerConfig} {context : AllocationContext} {f : RT
       · exact .inl h
       · exact .inr ⟨s0, s1, spilled, maxAge, h1, h2, h3, h4⟩
 
+/-- Code made only of moves was appended, and the variables grew. -/
+def MvApp (s s' : SpillState) : Prop :=
+  s.variables.size ≤ s'.variables.size ∧
+    ∃ o, s'.code.toList = s.code.toList ++ o ∧ ∀ y ∈ o, xtok y = .mv
+
+theorem MvApp.refl (s : SpillState) : MvApp s s := ⟨Nat.le_refl _, [], by simp, by simp⟩
+
+theorem MvApp.trans {s1 s2 s3 : SpillState} (h1 : MvApp s1 s2) (h2 : MvApp s2 s3) : MvApp s1 s3 := by
+  obtain ⟨a1, o1, e1, m1⟩ := h1
+  obtain ⟨a2, o2, e2, m2⟩ := h2
+  refine ⟨Nat.le_trans a1 a2, o1 ++ o2, by rw [e2, e1, List.append_assoc], fun y hy => ?_⟩
+  rcases List.mem_append.mp hy with hy | hy
+  · exact m1 y hy
+  · exact m2 y hy
+
+theorem run_reload_mv (sp : IndexSet) (v : Nat) :
+    Run (reloadValue sp v) (fun s _ s' => MvApp s s') := by
+  refine (run_reloadValue sp v).mono fun s r s' ⟨h1, h2⟩ => ⟨h1, ?_⟩
+  rcases h2 with ⟨hc, -, -⟩ | ⟨hc, -, -⟩
+  · exact ⟨[], by rw [hc]; simp, by simp⟩
+  · exact ⟨[.reload v r], by rw [hc]; simp, by simp [xtok]⟩
+
+theorem run_reloadBuiltin_mv (sp : IndexSet) :
+    ∀ a : builtin_arg Nat, Run (reloadBuiltin sp a) (fun s _ s' => MvApp s s')
+  | .BA v => by
+      unfold reloadBuiltin
+      exact (Run.bind (run_reload_mv sp v) fun _ => Run.pure _).mono
+        fun s _ s' ⟨_, s1, h1, _, h2⟩ => h2 ▸ h1
+  | .BA_splitlong h l => by
+      unfold reloadBuiltin
+      exact (Run.bind (run_reloadBuiltin_mv sp h) fun _ => Run.bind (run_reloadBuiltin_mv sp l)
+        fun _ => Run.pure _).mono fun s _ s' ⟨_, s1, h1, _, s2, h2, _, h3⟩ => h3 ▸ h1.trans h2
+  | .BA_addptr h l => by
+      unfold reloadBuiltin
+      exact (Run.bind (run_reloadBuiltin_mv sp h) fun _ => Run.bind (run_reloadBuiltin_mv sp l)
+        fun _ => Run.pure _).mono fun s _ s' ⟨_, s1, h1, _, s2, h2, _, h3⟩ => h3 ▸ h1.trans h2
+  | .BA_int _ | .BA_long _ | .BA_float _ | .BA_single _ | .BA_loadstack _ _ | .BA_addrstack _
+  | .BA_loadglobal _ _ _ | .BA_addrglobal _ _ => by
+      unfold reloadBuiltin
+      exact (Run.pure _).mono fun s _ s' ⟨_, h⟩ => h ▸ MvApp.refl s
+
+theorem run_reloadBuiltins_mv (sp : IndexSet) :
+    ∀ l : List (builtin_arg Nat), Run (l.mapM (reloadBuiltin sp)) (fun s _ s' => MvApp s s')
+  | [] => (Run.pure _).mono fun s _ s' ⟨_, h⟩ => h ▸ MvApp.refl s
+  | a :: l => by
+      simp only [List.mapM_cons]
+      exact (Run.bind (run_reloadBuiltin_mv sp a) fun _ => Run.bind (run_reloadBuiltins_mv sp l)
+        fun _ => Run.pure _).mono fun s _ s' ⟨_, s1, h1, _, s2, h2, _, h3⟩ => h3 ▸ h1.trans h2
+
+theorem MvApp.trim (s : SpillState) (E : List Equation) : MvApp s { s with equations := E } :=
+  ⟨Nat.le_refl _, [], by simp, by simp⟩
+
+theorem run_spill_call (sp : IndexSet) (age : Nat) (sg : signature) (tgt : Sum Nat ident)
+    (args rs : List Nat) :
+    Run (spillInstruction sp age (.call sg tgt args rs)) (fun s _ s' =>
+      ∃ s1 tgt', MvApp s s1 ∧ s'.code.toList = s1.code.toList ++ [.call sg tgt' args rs]) := by
+  unfold spillInstruction
+  refine (Run.bind (R' := fun _ s0 _ s' => ∃ s1 tgt', MvApp s0 s1 ∧
+      s'.code.toList = s1.code.toList ++ [.call sg tgt' args rs]) (run_trim age) fun _ => ?_).mono
+    fun s _ s' ⟨_, s0, h0, s1, tg, h1, h2⟩ => ⟨s1, tg, (h0 ▸ MvApp.trim s _ : MvApp s s0).trans h1, h2⟩
+  dsimp only
+  have fin : ∀ (m : SpillM (Sum Nat ident)), Run m (fun s _ s' => MvApp s s') →
+      Run (do let target ← m; emitSpill (.call sg target args rs)
+              modify fun state => { state with equations := [] }) (fun s0 _ s' => ∃ s1 tgt',
+        MvApp s0 s1 ∧ s'.code.toList = s1.code.toList ++ [.call sg tgt' args rs]) := by
+    intro m hm
+    refine (Run.bind hm fun tg => Run.bind (run_emitSpill _) fun _ => Run.modify _).mono
+      fun s _ s' ⟨tg, s1, h1, _, s2, h2, h3⟩ => ⟨s1, tg, h1, ?_⟩
+    subst h2 h3; simp
+  cases tgt with
+  | inl v =>
+      refine fin _ ?_
+      rw [← bind_pure_comp]
+      exact (Run.bind (run_reload_mv sp v) fun _ => Run.pure _).mono
+        fun s _ s' ⟨_, s1, h1, _, h2⟩ => h2 ▸ h1
+  | inr g => exact fin _ ((Run.pure _).mono fun s _ s' ⟨_, h⟩ => h ▸ MvApp.refl s)
+
+/-- What saving a simple builtin result produces. -/
+def SaveR (n : Nat) : builtin_res Nat → builtin_res Nat → List XInstruction → Prop
+  | .BR c, r, a => (r = .BR c ∧ a = []) ∨ ∃ t, n ≤ t ∧ r = .BR t ∧ a = [.spill t c]
+  | .BR_none, r, a => r = .BR_none ∧ a = []
+  | .BR_splitlong .., _, _ => True
+
+theorem run_saveBuiltin (sp : IndexSet) : ∀ r : builtin_res Nat,
+    Run (saveBuiltin sp r) (fun s p s' => s'.code = s.code ∧ s.variables.size ≤ s'.variables.size ∧
+      SaveR s.variables.size r p.1 p.2)
+  | .BR c => by
+      unfold saveBuiltin
+      refine (Run.bind (run_saveValue sp c) fun _ => Run.pure _).mono
+        fun s p s' ⟨q, s1, ⟨hc, hs, hq⟩, hp, h2⟩ => ?_
+      subst h2 hp
+      refine ⟨hc, hs, ?_⟩
+      rcases hq with ⟨rfl, -⟩ | ⟨rfl, -⟩
+      · exact .inl ⟨rfl, rfl⟩
+      · exact .inr ⟨_, Nat.le_refl _, rfl, rfl⟩
+  | .BR_none => by
+      unfold saveBuiltin
+      exact (Run.pure _).mono fun s p s' ⟨hp, h⟩ => by subst hp h; exact ⟨rfl, Nat.le_refl _, rfl, rfl⟩
+  | .BR_splitlong hi lo => by
+      unfold saveBuiltin
+      refine (Run.bind (run_saveBuiltin sp hi) fun _ => Run.bind (run_saveBuiltin sp lo) fun _ =>
+        Run.pure _).mono fun s p s' ⟨_, s1, ⟨c1, z1, _⟩, _, s2, ⟨c2, z2, _⟩, _, h3⟩ => ?_
+      subst h3
+      exact ⟨c2.trans c1, Nat.le_trans z1 z2, trivial⟩
+
+theorem run_spill_builtin (sp : IndexSet) (age : Nat) (ef : external_function)
+    (args : List (builtin_arg Nat)) (res : builtin_res Nat)
+    (hd : X86.Machregs.destroyed_by_builtin ef ≠ []) :
+    Run (spillInstruction sp age (.builtin ef args res)) (fun s _ s' =>
+      ∃ s1 args' res' after, MvApp s s1 ∧
+        s'.code.toList = s1.code.toList ++ [.builtin ef args' res'] ++ after ∧
+        SaveR s1.variables.size res res' after) := by
+  unfold spillInstruction
+  refine (Run.bind (R' := fun _ s0 _ s' => ∃ s1 args' res' after, MvApp s0 s1 ∧
+      s'.code.toList = s1.code.toList ++ [.builtin ef args' res'] ++ after ∧
+      SaveR s1.variables.size res res' after) (run_trim age) fun _ => ?_).mono
+    fun s _ s' ⟨_, s0, h0, s1, a, r, af, h1, h2⟩ =>
+      ⟨s1, a, r, af, (h0 ▸ MvApp.trim s _ : MvApp s s0).trans h1, h2⟩
+  dsimp only
+  split
+  all_goals first
+    | (rename_i heq; cases heq; done)
+    | skip
+  · rename_i heq; cases heq; exact absurd rfl hd
+  · rename_i heq; cases heq; exact absurd rfl hd
+  ·
+    rename_i heq; cases heq
+    have fin : ∀ (m : SpillM Unit), Run m (fun s _ s' => s'.code = s.code) →
+        Run (do let arguments ← args.mapM (reloadBuiltin sp)
+                let (result, after) ← saveBuiltin sp res
+                emitSpill (.builtin ef arguments result)
+                after.forM emitSpill
+                m) (fun s0 _ s' => ∃ s1 args' res' after, MvApp s0 s1 ∧
+          s'.code.toList = s1.code.toList ++ [.builtin ef args' res'] ++ after ∧
+          SaveR s1.variables.size res res' after) := by
+      intro m hm
+      refine (Run.bind (run_reloadBuiltins_mv sp args) fun a => Run.bind (run_saveBuiltin sp res)
+        fun p => Run.bind (run_emitSpill _) fun _ => Run.bind (run_forM_emit _) fun _ => hm).mono
+        fun s _ s' ⟨a, s1, h1, p, s2, ⟨c2, z2, h2⟩, _, s3, h3, _, s4, h4, h5⟩ => ?_
+      refine ⟨s1, a, p.1, p.2, h1, ?_, h2⟩
+      rw [h5, h4, h3]
+      simp [c2]
+    split
+    · exact fin _ ((Run.modify _).mono fun s _ s' h => by subst h; rfl)
+    · exact fin _ ((Run.pure _).mono fun s _ s' ⟨_, h⟩ => by subst h; rfl)
+
 end Final
 
 end CompCert4Lean.Allocator.KeyFinishLive
