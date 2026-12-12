@@ -805,7 +805,7 @@ theorem insertSpills_varsG {original : XFunction} {spilled : IndexSet} {round : 
         (fun x hx => pr_spill_good hG spilled _ x (hgood k b hb hk x hx))
         s0 ⟨hS0, hE0, fun y hy => by simp [hc0] at hy⟩ () s1 hrun
       exact ⟨this.1.1, this.1.2.1, fun _ => this.1.2.2⟩
-  obtain ⟨_, -, hruns⟩ := insertSpills_runs (step := fun H _ => H) (close := fun _ H => H) (I := I)
+  obtain ⟨_, -, -, hruns⟩ := insertSpills_runs (step := fun H _ => H) (close := fun _ H => H) (I := I)
     (S := S) (R := fun _ _ => True) round hpred
     (fun H _ => by simp [I]) (fun s E hs => hs) (fun _ => trivial) (fun _ _ _ _ _ => trivial)
     (fun _ _ => trivial) (fun _ _ _ _ _ h => h)

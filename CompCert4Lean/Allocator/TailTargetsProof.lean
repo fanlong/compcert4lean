@@ -397,7 +397,7 @@ theorem tailTargets (cfg : CompilerConfig) (context : AllocationContext) (f : RT
       j_spillInstruction sp _ x (hd index block hblock x hx))) s0 h0 _ s1 hrun
   have hinit : 32 ≤ (eliminateDeadCode t.initial t.initialLiveness).1.variables.size := by
     rw [XTLFixed.eliminateDeadCode_vars]; exact size_ge hbx
-  obtain ⟨fin, -, hdone⟩ := SpillTraversal.insertSpills_runs
+  obtain ⟨fin, -, -, hdone⟩ := SpillTraversal.insertSpills_runs
     (step := fun H _ => H) (close := fun _ H => H)
     (I := fun E _ _ => ∀ e ∈ E, 32 ≤ e.temporary) (S := fun s => 32 ≤ s.variables.size)
     (R := fun _ _ => True) rd hpred (fun _ _ e he => by cases he) (fun _ _ h => h)
