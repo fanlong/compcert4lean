@@ -28,6 +28,7 @@ import CompCert4Lean.Backend.AllocationMonotone
 import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.ShapeMatching
 import CompCert4Lean.Allocator.EmissionLocations
+import CompCert4Lean.Allocator.NoFP0
 import CompCert4Lean.Allocator.ColorabilityProof
 import CompCert4Lean.Backend.RTLgenSupportedOps
 import CompCert4Lean.Backend.RTLSupportedOpsPreserve
@@ -156,6 +157,10 @@ import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 #print axioms CompCert4Lean.Allocator.EmissionLocations.emitInstruction_locs
 #print axioms CompCert4Lean.Allocator.EmissionLocations.emitLTL_forall
 #print axioms CompCert4Lean.Allocator.EmissionLocations.emitLTL_locs
+#print axioms CompCert4Lean.Allocator.NoFP0.initialMoves_finv
+#print axioms CompCert4Lean.Allocator.NoFP0.colorWorklists_finv
+#print axioms CompCert4Lean.Allocator.NoFP0.assignColors_good
+#print axioms CompCert4Lean.Allocator.NoFP0.findColoring_good
 #print axioms CompCert4Lean.Allocator.LivenessSound.analyzeLiveness_post
 #print axioms CompCert4Lean.Allocator.LivenessSound.eliminateDeadCode_blocks
 #print axioms CompCert4Lean.Allocator.LivenessSound.roundsTrace_liveness
