@@ -447,19 +447,19 @@ earlier passes' success or typing; (iii) needs a premise.
 | SimplExpr | `is_bitfield_access` unknown composite / field, non-composite `Efield` | assignment or `++`/`--` through a bad field | (i) | `CWellTyped p` (§7.1): `Efield r f` has `r : Tstruct/Tunion id`, `id ∈ prog_comp_env`, `f` a member |
 | SimplLocals | `transf_function` `assertion_failed` | a parameter name is also a temporary | (i) | `FreshIdents ctx p`: every identifier of `p` is below `first_unused_ident ctx`, so SimplExpr's temporaries (`gensym`) are fresh |
 | SimplLocals | `check_temp` (`Sset`, `Scall`, `Sbuiltin` result) | temporary collides with a lifted local | (i) | `FreshIdents ctx p` |
-| Cshmgen | `sizeof`/`alignof` "incomplete type" (`Esizeof`, `Ealignof`, pointer `+`/`-`, struct copy, local variable) | incomplete type | (i) | `CWellTyped p` with completeness side conditions |
-| Cshmgen | `make_cast` default | cast between non-scalar types | (i) | `CWellTyped p` |
-| Cshmgen | `make_notbool`/`make_neg`/`make_absfloat`/`make_notint` default | operator on a bad operand type | (i) | `CWellTyped p` |
-| Cshmgen | `make_binarith`, `make_binarith_int`, `make_shl`, `make_shr` default | bad operand types | (i) | `CWellTyped p` |
+| Cshmgen | `sizeof`/`alignof` "incomplete type" (`Esizeof`, `Ealignof`, pointer `+`/`-`, struct copy, local variable) | incomplete type | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
+| Cshmgen | `make_cast` default | cast between non-scalar types | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
+| Cshmgen | `make_notbool`/`make_neg`/`make_absfloat`/`make_notint` default | operator on a bad operand type | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
+| Cshmgen | `make_binarith`, `make_binarith_int`, `make_shl`, `make_shr` default | bad operand types | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
 | Cshmgen | `make_extract_bitfield`, `make_store_bitfield` | bitfield position/width out of carrier | (ii) | composite layout (`Ctypes.field_offset` yields in-range `Bits`) |
-| Cshmgen | `make_load` `By_nothing` | load at `void` type | (i) | `CWellTyped p` |
-| Cshmgen | `make_store` non-`By_value`/`By_copy` | assignment to array/function/void | (i) | `CWellTyped p` |
-| Cshmgen | `make_field_access` undefined struct/union, missing field, non-composite | bad field access | (i) | `CWellTyped p` |
-| Cshmgen | `transl_expr` addrof bitfield | `&bitfield` | (i) | `CWellTyped p` |
+| Cshmgen | `make_load` `By_nothing` | load at `void` type | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
+| Cshmgen | `make_store` non-`By_value`/`By_copy` | assignment to array/function/void | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
+| Cshmgen | `make_field_access` undefined struct/union, missing field, non-composite | bad field access | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
+| Cshmgen | `transl_expr` addrof bitfield | `&bitfield` | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
 | Cshmgen | `transl_lvalue` other | address/assignment of a non-lvalue | (ii)/(i) | SimplExpr emits lvalue forms where `CWellTyped p` has lvalues |
-| Cshmgen | `transl_arglist` arity | fewer arguments than parameters | (i) | `CWellTyped p` |
-| Cshmgen | `transl_statement` call of non-function | callee type not `Tfunction`/pointer to it | (i) | `CWellTyped p` |
-| Cshmgen | `transl_statement` switch on non-integer | | (i) | `CWellTyped p` |
+| Cshmgen | `transl_arglist` arity | fewer arguments than parameters | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
+| Cshmgen | `transl_statement` call of non-function | callee type not `Tfunction`/pointer to it | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
+| Cshmgen | `transl_statement` switch on non-integer | | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
 | Cshmgen | `transl_fundef` "wrong external signature" | `ef_sig ef ≠ signature_of_type args res cc` | (i) | `ExtSigs p`: decidable on Csyntax `External` definitions |
 | Cminorgen | `transl_function` "stack size exceeded" | addressable locals exceed `Ptrofs.max_unsigned` | (i) | `StackFits p`: aligned sum of all local variable sizes ≤ `Ptrofs.max_unsigned` (sufficient; lifting only removes variables) |
 | Selection | `type_function` (unification/arity failure) | inconsistent Cminor variable types | (ii) | Cshmgen/Cminorgen produce Cminor consistent with Clight types, from `CWellTyped p` (§7.4) |
