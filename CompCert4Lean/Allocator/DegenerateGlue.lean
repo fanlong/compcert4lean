@@ -1,4 +1,5 @@
 import CompCert4Lean.Allocator.CrossingCount
+import CompCert4Lean.Allocator.SpillChains
 
 set_option autoImplicit false
 
@@ -130,5 +131,43 @@ theorem degenerate_of_windows (context : AllocationContext) (cfg : Config.Compil
     exact ⟨u, huS, by have := hK u (hS u huS); omega⟩
 
 end
+
+/-- **`Degenerate` on a spill frame.** `degenerate_of_windows` with the window facts (W1, W2, W4,
+W5) discharged by `SpillChains`; W4 leaves `LiveReaders O F L`. -/
+theorem degenerate_of_frame (context : AllocationContext) (cfg : Config.CompilerConfig)
+    {O F : XFunction} {spilled : IndexSet} {maxAge : Nat} (fr : SpillChains.Frame O F spilled maxAge)
+    {L : Liveness} (hr : analyzeLiveness F = .ok L)
+    (hpred : PredWF O) (hcfg : SameCFG F.blocks O.blocks) (hO : OrigVars O)
+    (hmach : ∀ m, machineIndex m < O.variables.size)
+    (hLR : SpillChains.LiveReaders O F L)
+    (N : Nat) (hbound : ∀ u : Nat, Members F (buildInterference cfg F L) u → u < N)
+    (hirr : ∀ u : Nat, u ∉ (buildInterference cfg F L).adjacency[u]?.getD {})
+    (hK : ∀ u : Nat, Members F (buildInterference cfg F L) u →
+      9 ≤ (selectPool context (nodeClass F (buildInterference cfg F L) u)).length)
+    (hclass : ∀ u : Nat, Members F (buildInterference cfg F L) u →
+      O.variables.size ≤ u ∨ LocalSomewhere O F spilled maxAge fr.runs L u)
+    (hD1 : ∀ u : Nat, Members F (buildInterference cfg F L) u →
+      LocalSomewhere O F spilled maxAge fr.runs L u →
+      ∃ W : List Nat, W.Nodup ∧
+        W.length < (selectPool context (nodeClass F (buildInterference cfg F L) u)).length ∧
+        ∀ rank w, Adj (buildInterference cfg F L) u w →
+          competes context F (buildInterference cfg F L) rank
+            (nodeClass F (buildInterference cfg F L) u) u w = true → w ∈ W)
+    (hD2 : ∀ u : Nat, Members F (buildInterference cfg F L) u → O.variables.size ≤ u →
+      ∀ (i : Nat) pre J rest Fpre seg Fpost s s',
+      Win O F spilled maxAge fr.runs i pre J rest Fpre seg Fpost s s' → In s s' u →
+      u ∈ Fpost.foldr (liveBefore F) (L.after[i]?.getD {}) →
+      ∀ w ∈ (buildInterference cfg F L).adjacency[u]?.getD {}, ∀ r,
+        (variableInfo F w).fixed = some (.R r) →
+        machineClass r = nodeClass F (buildInterference cfg F L) u →
+        context.reserved.any (regEqual r) = false → w ∈ [mreg.AX, .CX, .DX].map machineIndex) :
+    Degenerate context F (buildInterference cfg F L) := by
+  have hpost : PostFixpoint F L :=
+    analyzeLiveness_post F (predWF_of_sameCFG hcfg hpred) L hr
+  exact degenerate_of_windows context cfg hr fr.rec_ok hpred hcfg hO
+    (fun i hi => (fr.eqsLt hO hi).1) fr.covers fr.disjoint hmach N hbound hirr hK hclass hD1
+    (fun u hm hV => fr.window_created hO cfg L hm hV)
+    (fun _ _ _ _ _ _ _ _ _ _ hw hin hV hdead =>
+      fr.window_local hO hpred hcfg hr hpost hLR hmach hw hin hV hdead) hD2
 
 end CompCert4Lean.Allocator.DegenerateGlue
