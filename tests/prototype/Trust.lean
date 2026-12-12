@@ -4,6 +4,7 @@ import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.EntryBlockProof
 import CompCert4Lean.Allocator.EntryLayoutProof
 import CompCert4Lean.Allocator.SplitStable
+import CompCert4Lean.Allocator.EntryLiveRoots
 import CompCert4Lean.Allocator.EntryShapes
 import CompCert4Lean.Allocator.AnnotationEdges
 import CompCert4Lean.Allocator.XTLFixed
@@ -356,3 +357,5 @@ import CompCert4Lean.Allocator.MoveStep
 #print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs
 #print axioms CompCert4Lean.Allocator.ShapeWebsProof.run_spill_op
 #print axioms CompCert4Lean.Allocator.SplitStable.splitRanges_stable
+#print axioms CompCert4Lean.Allocator.EntryLiveRoots.live_roots
+#print axioms CompCert4Lean.Allocator.EntryLiveRoots.entryLiveRootsFacts
