@@ -88,10 +88,84 @@ def TailTarget (cfg : CompilerConfig) (t : Trace) (tgt : Sum Nat ident) : Prop :
     (X86_64.Archi.win64 cfg = true → ∀ m, t.coloring.locations[v]? = some (.R m) →
       m ∉ [.SI, .DI, .X8, .X9, .X10, .X11, .X12, .X13, .X14, .X15])
 
+/-- A builtin operand of the RTL instruction and its XTL counterpart: the same shape and
+constants, with each register leaf held by a live XTL operand. -/
+inductive ArgMatch (K : Nat → List Nat) (L : IndexSet) : builtin_arg reg → builtin_arg Nat → Prop
+  | ba {r : reg} {v : Nat} : v ∈ L → regKey r ∈ K v → ArgMatch K L (.BA r) (.BA v)
+  | int (n : Lib.Integers.int) : ArgMatch K L (.BA_int n) (.BA_int n)
+  | long (n : Lib.Integers.int64) : ArgMatch K L (.BA_long n) (.BA_long n)
+  | float (x : Lib.Floats.float) : ArgMatch K L (.BA_float x) (.BA_float x)
+  | single (x : Lib.Floats.float32) : ArgMatch K L (.BA_single x) (.BA_single x)
+  | loadstack (c : memory_chunk) (o : Lib.Integers.ptrofs) :
+      ArgMatch K L (.BA_loadstack c o) (.BA_loadstack c o)
+  | addrstack (o : Lib.Integers.ptrofs) : ArgMatch K L (.BA_addrstack o) (.BA_addrstack o)
+  | loadglobal (c : memory_chunk) (id : ident) (o : Lib.Integers.ptrofs) :
+      ArgMatch K L (.BA_loadglobal c id o) (.BA_loadglobal c id o)
+  | addrglobal (id : ident) (o : Lib.Integers.ptrofs) :
+      ArgMatch K L (.BA_addrglobal id o) (.BA_addrglobal id o)
+  | splitlong {hi lo : builtin_arg reg} {hi' lo' : builtin_arg Nat} :
+      ArgMatch K L hi hi' → ArgMatch K L lo lo' → ArgMatch K L (.BA_splitlong hi lo) (.BA_splitlong hi' lo')
+  | addptr {a b : builtin_arg reg} {a' b' : builtin_arg Nat} :
+      ArgMatch K L a a' → ArgMatch K L b b' → ArgMatch K L (.BA_addptr a b) (.BA_addptr a' b')
+
+/-- A decision as a Boolean. -/
+def sb {P Q : Prop} : Foundation.Logic.Support.Sumbool P Q → Bool
+  | .left _ => true
+  | .right _ => false
+
+/-- Operand lists matched elementwise. -/
+inductive ArgsMatch (K : Nat → List Nat) (L : IndexSet) :
+    List (builtin_arg reg) → List (builtin_arg Nat) → Prop
+  | nil : ArgsMatch K L [] []
+  | cons {a x args xs} : ArgMatch K L a x → ArgsMatch K L args xs → ArgsMatch K L (a :: args) (x :: xs)
+
+/-- Whether the validator's `add_equations_builtin_arg` can match RTL operand `a` against an
+emitted operand of the shape of XTL operand `x` (it does not depend on the locations). -/
+def shapeFits (env : regenv) : builtin_arg reg → builtin_arg Nat → Bool
+  | .BA _, .BA _ => true
+  | .BA r, .BA_splitlong (.BA _) (.BA _) => decide (env r = .Tlong) && X86_64.Archi.splitlong
+  | .BA_int n, .BA_int n' => Lib.Integers.Int.eq n n'
+  | .BA_long n, .BA_long n' => Lib.Integers.Int64.eq n n'
+  | .BA_float x, .BA_float x' => sb (Lib.Floats.Float.eq_dec x x')
+  | .BA_single x, .BA_single x' => sb (Lib.Floats.Float32.eq_dec x x')
+  | .BA_loadstack c o, .BA_loadstack c' o' =>
+      sb (chunk_eq c c') && Lib.Integers.Ptrofs.eq o o'
+  | .BA_addrstack o, .BA_addrstack o' => Lib.Integers.Ptrofs.eq o o'
+  | .BA_loadglobal c id o, .BA_loadglobal c' id' o' =>
+      sb (chunk_eq c c') && sb (ident_eq id id') &&
+        Lib.Integers.Ptrofs.eq o o'
+  | .BA_addrglobal id o, .BA_addrglobal id' o' =>
+      sb (ident_eq id id') && Lib.Integers.Ptrofs.eq o o'
+  | .BA_splitlong hi lo, .BA_splitlong hi' lo' => shapeFits env hi hi' && shapeFits env lo lo'
+  | .BA_addptr a b, .BA_addptr a' b' => shapeFits env a a' && shapeFits env b b'
+  | _, _ => false
+
+/-- The kept operands of a debug annotation against the RTL operands, as the validator's greedy
+`add_equations_debug_args` pairs them: each kept XTL operand matches the first remaining RTL
+operand it fits, and the RTL operands skipped on the way do not fit it. -/
+inductive DebugMatch (env : regenv) (K : Nat → List Nat) (L : IndexSet) :
+    List (builtin_arg reg) → List (builtin_arg Nat) → Prop
+  | done (args : List (builtin_arg reg)) : DebugMatch env K L args []
+  | keep {a : builtin_arg reg} {x : builtin_arg Nat} {args xs} :
+      ArgMatch K L a x → DebugMatch env K L args xs → DebugMatch env K L (a :: args) (x :: xs)
+  | skip {a : builtin_arg reg} {x : builtin_arg Nat} {args xs} :
+      shapeFits env a x = false → DebugMatch env K L args (x :: xs) →
+        DebugMatch env K L (a :: args) (x :: xs)
+
+/-- The result of a builtin: a register result is held only by its XTL result after the builtin
+and by nothing else live; other live variables pass. -/
+def ResKeys (res : builtin_res reg) (xres : builtin_res Nat) (K K' : Nat → List Nat) (L' : IndexSet) :
+    Prop :=
+  match res, xres with
+  | .BR r, .BR v => (∀ k ∈ K' v, PArith.BinPos.Pos.of_nat k = r) ∧
+      ∀ z ∈ L', z ≠ v → ∀ k ∈ K' z, PArith.BinPos.Pos.of_nat k ≠ r ∧ k ∈ K z
+  | .BR_none, .BR_none => Pass K K' L'
+  | _, _ => False
+
 /-- The key relation and fixed-operand facts at the core instruction `x` of the block of RTL
 instruction `ins` (`fsg` is the signature of the function being allocated); `True` for other
 instructions. -/
-def CallCore (cfg : CompilerConfig) (t : Trace) (fsg : signature) (ins : RTL.instruction)
+def CallCore (cfg : CompilerConfig) (env : regenv) (t : Trace) (fsg : signature) (ins : RTL.instruction)
     (x : XInstruction) (K K' : Nat → List Nat) (L' L : IndexSet) : Prop :=
   match x, ins with
   | .call sg tgt locs results, .Icall _ ros args res _ =>
@@ -103,11 +177,17 @@ def CallCore (cfg : CompilerConfig) (t : Trace) (fsg : signature) (ins : RTL.ins
       ArgKeys args locs K L ∧ ArgLocs cfg t sg locs ∧ TargetKeys ros tgt K L ∧
         Conventions.tailcall_is_possible cfg sg = true ∧ sg.sig_res = fsg.sig_res ∧
         TailTarget cfg t tgt
+  | .builtin ef xargs xres, .Ibuiltin _ args res _ =>
+      ResKeys res xres K K' L' ∧
+        Killed (destroyed_by_builtin ef) (match xres with | .BR v => some v | _ => none) K' L' ∧
+        match ef with
+        | .EF_debug .. => DebugMatch env K L args xargs
+        | _ => ArgsMatch K L args xargs
   | _, _ => True
 
 /-- The RTL instructions whose blocks this file covers. -/
 def CallLike : RTL.instruction → Prop
-  | .Icall .. | .Itailcall .. => True
+  | .Icall .. | .Itailcall .. | .Ibuiltin .. => True
   | _ => False
 
 /-- **Allocator statement.** Every non-entry call or tail-call block of the final round has a
@@ -119,7 +199,7 @@ def CallKeys (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.funct
     ∀ ins, PTree.get b.source f.fn_code = some ins → CallLike ins →
       ∃ K, Trail env t origin i b.instructions K ∧
         ∀ p (hp : p < b.instructions.length),
-          CallCore cfg t f.fn_sig ins b.instructions[p] (K p) (K (p + 1))
+          CallCore cfg env t f.fn_sig ins b.instructions[p] (K p) (K (p + 1))
             (liveAt t i b.instructions (p + 1)) (liveAt t i b.instructions p)
 
 end CompCert4Lean.Allocator.CallPremises

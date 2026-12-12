@@ -370,6 +370,303 @@ theorem call_step {cfg : CompilerConfig} {t : Trace} {K K' : Nat → List Nat} {
   · obtain ⟨z, hz, hzd, l, hl, key, hkey, rfl⟩ := hrest q hq
     exact ⟨z, hlive z hz hzd, l, hl, key, (hother z hz hzd key hkey).2, rfl⟩
 
+/-! ## Builtin operands -/
+
+theorem chunk_refl (c : memory_chunk) : ∃ h, chunk_eq c c = .left h :=
+  ShapeMatching.sumbool_refl _ rfl
+
+theorem ident_refl (id : ident) : ∃ h, ident_eq id id = .left h :=
+  ShapeMatching.sumbool_refl _ rfl
+
+/-- A matched builtin operand adds equations below the key map. -/
+theorem barg_step {env : regenv} {t : Trace} {K : Nat → List Nat} {L : IndexSet} :
+    ∀ {a : builtin_arg reg} {x : builtin_arg Nat}, CallPremises.ArgMatch K L a x →
+      ∀ {x' : builtin_arg loc}, allocatedBuiltinArg t.coloring x = .ok x' →
+      ∀ {e : eqs}, Below t K L e →
+        ∃ e', add_equations_builtin_arg env a x' e = some e' ∧ Below t K L e'
+  | _, _, .ba (r := r) (v := v) hv hk, x', hx, e, hb => by
+      simp only [allocatedBuiltinArg, bind, Except.bind] at hx
+      cases hl : t.coloring.locations[v]? with
+      | none => simp [allocatedLocation, hl] at hx
+      | some l =>
+        simp only [allocatedLocation, hl, pure, Except.pure, Except.ok.injEq] at hx
+        subst hx
+        refine ⟨_, rfl, fun q hq => ?_⟩
+        rcases (mem_add_equation _ q e).1 hq with rfl | hq
+        · exact ⟨v, hv, l, hl, _, hk, (eqOf_regKey _ _).symm⟩
+        · exact hb q hq
+  | _, _, .int n, x', hx, e, hb => by
+      simp only [allocatedBuiltinArg, pure, Except.pure, Except.ok.injEq] at hx; subst hx
+      exact ⟨e, by simp [add_equations_builtin_arg, Lib.Integers.Int.eq_true_proof n], hb⟩
+  | _, _, .long n, x', hx, e, hb => by
+      simp only [allocatedBuiltinArg, pure, Except.pure, Except.ok.injEq] at hx; subst hx
+      exact ⟨e, by simp [add_equations_builtin_arg, Lib.Integers.Int64.eq_true_proof n], hb⟩
+  | _, _, .float x, x', hx, e, hb => by
+      simp only [allocatedBuiltinArg, pure, Except.pure, Except.ok.injEq] at hx; subst hx
+      obtain ⟨_, h⟩ := ShapeMatching.sumbool_refl (Lib.Floats.Float.eq_dec x x) rfl
+      exact ⟨e, by simp only [add_equations_builtin_arg, h]; rfl, hb⟩
+  | _, _, .single x, x', hx, e, hb => by
+      simp only [allocatedBuiltinArg, pure, Except.pure, Except.ok.injEq] at hx; subst hx
+      obtain ⟨_, h⟩ := ShapeMatching.sumbool_refl (Lib.Floats.Float32.eq_dec x x) rfl
+      exact ⟨e, by simp only [add_equations_builtin_arg, h]; rfl, hb⟩
+  | _, _, .loadstack c o, x', hx, e, hb => by
+      simp only [allocatedBuiltinArg, pure, Except.pure, Except.ok.injEq] at hx; subst hx
+      obtain ⟨_, h⟩ := chunk_refl c
+      exact ⟨e, by simp only [add_equations_builtin_arg, h, Lib.Integers.Ptrofs.eq_true_proof o]; rfl, hb⟩
+  | _, _, .addrstack o, x', hx, e, hb => by
+      simp only [allocatedBuiltinArg, pure, Except.pure, Except.ok.injEq] at hx; subst hx
+      exact ⟨e, by simp [add_equations_builtin_arg, Lib.Integers.Ptrofs.eq_true_proof o], hb⟩
+  | _, _, .loadglobal c id o, x', hx, e, hb => by
+      simp only [allocatedBuiltinArg, pure, Except.pure, Except.ok.injEq] at hx; subst hx
+      obtain ⟨_, h⟩ := chunk_refl c
+      obtain ⟨_, h2⟩ := ident_refl id
+      exact ⟨e, by simp only [add_equations_builtin_arg, h, h2, Lib.Integers.Ptrofs.eq_true_proof o]; rfl, hb⟩
+  | _, _, .addrglobal id o, x', hx, e, hb => by
+      simp only [allocatedBuiltinArg, pure, Except.pure, Except.ok.injEq] at hx; subst hx
+      obtain ⟨_, h2⟩ := ident_refl id
+      exact ⟨e, by simp only [add_equations_builtin_arg, h2, Lib.Integers.Ptrofs.eq_true_proof o]; rfl, hb⟩
+  | _, _, .splitlong h1 h2, x', hx, e, hb => by
+      simp only [allocatedBuiltinArg, bind, Except.bind] at hx
+      split at hx
+      · cases hx
+      rename_i a1 ha1
+      split at hx
+      · cases hx
+      rename_i a2 ha2
+      simp only [pure, Except.pure, Except.ok.injEq] at hx
+      subst hx
+      obtain ⟨e1, he1, hb1⟩ := barg_step (env := env) h1 ha1 hb
+      obtain ⟨e2, he2, hb2⟩ := barg_step (env := env) h2 ha2 hb1
+      exact ⟨e2, by simp only [add_equations_builtin_arg, he1, he2], hb2⟩
+  | _, _, .addptr h1 h2, x', hx, e, hb => by
+      simp only [allocatedBuiltinArg, bind, Except.bind] at hx
+      split at hx
+      · cases hx
+      rename_i a1 ha1
+      split at hx
+      · cases hx
+      rename_i a2 ha2
+      simp only [pure, Except.pure, Except.ok.injEq] at hx
+      subst hx
+      obtain ⟨e1, he1, hb1⟩ := barg_step (env := env) h1 ha1 hb
+      obtain ⟨e2, he2, hb2⟩ := barg_step (env := env) h2 ha2 hb1
+      exact ⟨e2, by simp only [add_equations_builtin_arg, he1, he2], hb2⟩
+
+theorem mapM_barg_cons {c : Coloring} {x : builtin_arg Nat} {xs : List (builtin_arg Nat)}
+    {ys : List (builtin_arg loc)} (h : (x :: xs).mapM (allocatedBuiltinArg c) = .ok ys) :
+    ∃ y ys', ys = y :: ys' ∧ allocatedBuiltinArg c x = .ok y ∧
+      xs.mapM (allocatedBuiltinArg c) = .ok ys' := by
+  simp only [List.mapM_cons, bind, Except.bind] at h
+  split at h
+  · cases h
+  rename_i y hy
+  split at h
+  · cases h
+  rename_i ys' hys
+  simp only [pure, Except.pure, Except.ok.injEq] at h
+  exact ⟨y, ys', h.symm, hy, hys⟩
+
+theorem mapM_barg_nil {c : Coloring} {ys : List (builtin_arg loc)}
+    (h : ([] : List (builtin_arg Nat)).mapM (allocatedBuiltinArg c) = .ok ys) : ys = [] := by
+  simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at h
+  exact h.symm
+
+theorem bargs_step {env : regenv} {t : Trace} {K : Nat → List Nat} {L : IndexSet} :
+    ∀ {args : List (builtin_arg reg)} {xs : List (builtin_arg Nat)},
+      CallPremises.ArgsMatch K L args xs →
+      ∀ {ys : List (builtin_arg loc)}, xs.mapM (allocatedBuiltinArg t.coloring) = .ok ys →
+      ∀ {e : eqs}, Below t K L e →
+        ∃ e', add_equations_builtin_args env args ys e = some e' ∧ Below t K L e'
+  | _, _, .nil, ys, hy, e, hb => by
+      rw [mapM_barg_nil hy]; exact ⟨e, rfl, hb⟩
+  | _, _, .cons ha hr, ys, hy, e, hb => by
+      obtain ⟨y, ys', rfl, hy1, hys⟩ := mapM_barg_cons hy
+      obtain ⟨e1, he1, hb1⟩ := barg_step (env := env) ha hy1 hb
+      obtain ⟨e2, he2, hb2⟩ := bargs_step (env := env) hr hys hb1
+      exact ⟨e2, by simp only [add_equations_builtin_args, he1, he2], hb2⟩
+
+theorem barg_shape {c : Coloring} {x : builtin_arg Nat} {x' : builtin_arg loc}
+    (h : allocatedBuiltinArg c x = .ok x') :
+    match x, x' with
+    | .BA _, .BA _ => True
+    | .BA_int n, .BA_int n' => n = n'
+    | .BA_long n, .BA_long n' => n = n'
+    | .BA_float n, .BA_float n' => n = n'
+    | .BA_single n, .BA_single n' => n = n'
+    | .BA_loadstack c o, .BA_loadstack c' o' => c = c' ∧ o = o'
+    | .BA_addrstack o, .BA_addrstack o' => o = o'
+    | .BA_loadglobal c id o, .BA_loadglobal c' id' o' => c = c' ∧ id = id' ∧ o = o'
+    | .BA_addrglobal id o, .BA_addrglobal id' o' => id = id' ∧ o = o'
+    | .BA_splitlong hi lo, .BA_splitlong hi' lo' =>
+        allocatedBuiltinArg c hi = .ok hi' ∧ allocatedBuiltinArg c lo = .ok lo'
+    | .BA_addptr a b, .BA_addptr a' b' =>
+        allocatedBuiltinArg c a = .ok a' ∧ allocatedBuiltinArg c b = .ok b'
+    | _, _ => False := by
+  cases x <;> simp only [allocatedBuiltinArg, bind, Except.bind, pure, Except.pure] at h
+  · split at h
+    · cases h
+    · cases h; trivial
+  all_goals first
+    | (cases h; simp)
+    | (split at h
+       · cases h
+       rename_i a1 ha1
+       split at h
+       · cases h
+       rename_i a2 ha2
+       cases h
+       exact ⟨ha1, ha2⟩)
+
+/-- An RTL operand that does not fit an XTL operand's shape does not fit its emitted operand. -/
+theorem fits_false {env : regenv} {c : Coloring} :
+    ∀ (x : builtin_arg Nat) (a : builtin_arg reg) (x' : builtin_arg loc) (e : eqs),
+      CallPremises.shapeFits env a x = false → allocatedBuiltinArg c x = .ok x' →
+      add_equations_builtin_arg env a x' e = none
+  | x, a, x', e, hf, hx => by
+      induction x generalizing a x' e with
+      | BA_splitlong hi lo ih1 ih2 =>
+          have hs := barg_shape hx
+          cases x' <;> simp only at hs
+          obtain ⟨h1, h2⟩ := hs
+          cases a with
+          | BA r =>
+              rename_i hi' lo'
+              have s1 := barg_shape h1
+              have s2 := barg_shape h2
+              cases hi <;> cases hi' <;> simp only at s1 <;> cases lo <;> cases lo' <;>
+                simp only at s2 <;> simp only [add_equations_builtin_arg] <;>
+                simp only [CallPremises.shapeFits] at hf <;> simp [hf]
+          | BA_splitlong ha la =>
+              simp only [CallPremises.shapeFits, Bool.and_eq_false_iff] at hf
+              simp only [add_equations_builtin_arg]
+              rcases hf with hf | hf
+              · rw [ih1 ha _ e hf h1]
+              · cases hq : add_equations_builtin_arg env ha _ e with
+                | none => rfl
+                | some e1 => exact ih2 la _ e1 hf h2
+          | _ => simp [add_equations_builtin_arg]
+      | BA_addptr a1 a2 ih1 ih2 =>
+          have hs := barg_shape hx
+          cases x' <;> simp only at hs
+          obtain ⟨h1, h2⟩ := hs
+          cases a with
+          | BA_addptr ha la =>
+              simp only [CallPremises.shapeFits, Bool.and_eq_false_iff] at hf
+              simp only [add_equations_builtin_arg]
+              rcases hf with hf | hf
+              · rw [ih1 ha _ e hf h1]
+              · cases hq : add_equations_builtin_arg env ha _ e with
+                | none => rfl
+                | some e1 => exact ih2 la _ e1 hf h2
+          | _ => simp [add_equations_builtin_arg]
+      | BA_float f =>
+          have hs := barg_shape hx
+          cases x' <;> simp only at hs
+          subst hs
+          cases a with
+          | BA_float g =>
+              simp only [add_equations_builtin_arg]
+              split
+              · rename_i h
+                simp only [CallPremises.shapeFits] at hf
+                revert h hf
+                cases Lib.Floats.Float.eq_dec g f <;> intro hf h
+                · cases hf
+                · cases h
+              · rfl
+          | _ => simp [add_equations_builtin_arg]
+      | BA_single f =>
+          have hs := barg_shape hx
+          cases x' <;> simp only at hs
+          subst hs
+          cases a with
+          | BA_single g =>
+              simp only [add_equations_builtin_arg]
+              split
+              · rename_i h
+                simp only [CallPremises.shapeFits] at hf
+                revert h hf
+                cases Lib.Floats.Float32.eq_dec g f <;> intro hf h
+                · cases hf
+                · cases h
+              · rfl
+          | _ => simp [add_equations_builtin_arg]
+      | BA_loadstack c o =>
+          have hs := barg_shape hx
+          cases x' <;> simp only at hs
+          obtain ⟨rfl, rfl⟩ := hs
+          cases a with
+          | BA_loadstack c' o' =>
+              simp only [add_equations_builtin_arg]
+              split
+              · rename_i h
+                simp only [CallPremises.shapeFits] at hf
+                revert h hf
+                cases chunk_eq c' c <;> intro hf h
+                · exact absurd ((show Lib.Integers.Ptrofs.eq o' o = true from h).symm.trans
+                    (show Lib.Integers.Ptrofs.eq o' o = false from hf)) (by simp)
+                · cases h
+              · rfl
+          | _ => simp [add_equations_builtin_arg]
+      | BA_loadglobal c id o =>
+          have hs := barg_shape hx
+          cases x' <;> simp only at hs
+          obtain ⟨rfl, rfl, rfl⟩ := hs
+          cases a with
+          | BA_loadglobal c' id' o' =>
+              simp only [add_equations_builtin_arg]
+              split
+              · rename_i h
+                simp only [CallPremises.shapeFits] at hf
+                revert h hf
+                cases chunk_eq c' c <;> cases ident_eq id' id <;> intro hf h
+                · exact absurd ((show Lib.Integers.Ptrofs.eq o' o = true from h).symm.trans
+                    (show Lib.Integers.Ptrofs.eq o' o = false from hf)) (by simp)
+                all_goals cases h
+              · rfl
+          | _ => simp [add_equations_builtin_arg]
+      | BA_addrglobal id o =>
+          have hs := barg_shape hx
+          cases x' <;> simp only at hs
+          obtain ⟨rfl, rfl⟩ := hs
+          cases a with
+          | BA_addrglobal id' o' =>
+              simp only [add_equations_builtin_arg]
+              split
+              · rename_i h
+                simp only [CallPremises.shapeFits] at hf
+                revert h hf
+                cases ident_eq id' id <;> intro hf h
+                · exact absurd ((show Lib.Integers.Ptrofs.eq o' o = true from h).symm.trans
+                    (show Lib.Integers.Ptrofs.eq o' o = false from hf)) (by simp)
+                · cases h
+              · rfl
+          | _ => simp [add_equations_builtin_arg]
+      | _ =>
+          have hs := barg_shape hx
+          cases x' <;> simp only at hs <;> cases a <;>
+            simp_all [CallPremises.shapeFits, add_equations_builtin_arg]
+
+theorem debug_step {env : regenv} {t : Trace} {K : Nat → List Nat} {L : IndexSet} :
+    ∀ {args : List (builtin_arg reg)} {xs : List (builtin_arg Nat)},
+      CallPremises.DebugMatch env K L args xs →
+      ∀ {ys : List (builtin_arg loc)}, xs.mapM (allocatedBuiltinArg t.coloring) = .ok ys →
+      ∀ {e : eqs}, Below t K L e →
+        ∃ e', add_equations_debug_args env args ys e = some e' ∧ Below t K L e'
+  | _, _, .done args, ys, hy, e, hb => by
+      rw [mapM_barg_nil hy]
+      exact ⟨e, by cases args <;> rfl, hb⟩
+  | _, _, .keep ha hr, ys, hy, e, hb => by
+      obtain ⟨y, ys', rfl, hy1, hys⟩ := mapM_barg_cons hy
+      obtain ⟨e1, he1, hb1⟩ := barg_step (env := env) ha hy1 hb
+      obtain ⟨e2, he2, hb2⟩ := debug_step hr hys hb1
+      exact ⟨e2, by simp only [add_equations_debug_args, he1, he2], hb2⟩
+  | _, _, .skip (a := a) (x := x) hf hr, ys, hy, e, hb => by
+      have hy' := hy
+      obtain ⟨y, ys', rfl, hy1, hys⟩ := mapM_barg_cons hy
+      obtain ⟨e2, he2, hb2⟩ := debug_step hr hy' hb
+      exact ⟨e2, by simp only [add_equations_debug_args, fits_false x a y e hf hy1, he2], hb2⟩
+
 /-! ## The final round's blocks and their emitted code -/
 
 open ShapeMatching EntryPremises EntryBlockProof in
@@ -1901,7 +2198,7 @@ theorem callKeys (C : CallPremises.CallKeys cfg context f env) (N : NodeBlock A 
     (hc : CallPremises.CallLike N.ins) :
     ∃ K, Trail env A.trace A.origin N.idx N.block.instructions K ∧
       ∀ p (hp : p < N.block.instructions.length),
-        CallPremises.CallCore cfg A.trace f.fn_sig N.ins N.block.instructions[p] (K p) (K (p + 1))
+        CallPremises.CallCore cfg env A.trace f.fn_sig N.ins N.block.instructions[p] (K p) (K (p + 1))
           (liveAt A.trace N.idx N.block.instructions (p + 1))
           (liveAt A.trace N.idx N.block.instructions p) :=
   C A.trace A.origin A.trace_ok A.origin_ok N.idx N.block N.block_get N.not_entry N.ins
