@@ -128,6 +128,7 @@ import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.ShapeObligations
 import CompCert4Lean.Allocator.ShapeProof
 import CompCert4Lean.Allocator.KeyFinishField
+import CompCert4Lean.Allocator.KeyFinishProof
 import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.EmitReady
@@ -591,3 +592,4 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.ShapeWebsProof.run_spill_op
 #print axioms CompCert4Lean.Allocator.BudgetAssembly.moveSideFacts
 #print axioms CompCert4Lean.Allocator.StartArgs.startArgs_of
+#print axioms CompCert4Lean.Allocator.KeyFinishProof.rootDefs
