@@ -1,3 +1,4 @@
+import CompCert4Lean.Allocator.SpillTraversal
 import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.EntryBlockProof
 import CompCert4Lean.Allocator.EntryLayoutProof
@@ -428,3 +429,4 @@ import CompCert4Lean.Allocator.SpillPreserve
 #print axioms CompCert4Lean.Allocator.SpillPreserve.eliminateInstruction_cases
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
 #print axioms CompCert4Lean.Allocator.ColourSlots.findColoring_aligned
+#print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs
