@@ -14,7 +14,8 @@ interchange files (`csyntax.json`). For each rejected function it prints the
 innermost subexpressions that are neither a well-typed rvalue nor a well-typed
 lvalue. On accepted files it checks `FrontendFresh.FreshIdents`,
 `FrontendForms.SourceForm`, `FrontendForms.StackFits`,
-`FrontendHelpers.HelpersDeclared`, `FrontendHelpers.HelperUnique` and the builtin premise
+`FrontendHelpers.HelpersDeclared`, `FrontendHelpers.HelperUnique`,
+`FrontendHelpers.NoHelperRefs` and the builtin premise
 `BuiltinShapesSimplExpr.CsyntaxReadyProgram` and the control check
 `SimplExprReady.cxProgramReady`, runs SimplExpr and checks
 `SimplLocalsTy.functionPre` and the freshness hypothesis
@@ -153,6 +154,9 @@ def main (args : List String) : IO UInt32 := do
       unless FrontendHelpers.helperUniqueB p do
         rejected := rejected + 1
         IO.println "  HelperUnique rejected"
+      unless FrontendHelpers.noHelperRefsB p do
+        rejected := rejected + 1
+        IO.println "  NoHelperRefs rejected"
       unless Allocator.BuiltinShapesSimplExpr.csyntaxReadyB p do
         rejected := rejected + 1
         IO.println "  CsyntaxReadyProgram rejected"

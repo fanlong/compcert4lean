@@ -571,7 +571,7 @@ earlier passes' success or typing; (iii) needs a premise.
 | --- | --- |
 | no `Stailcall` | proved: Csharpminor has none, `CminorgenPremises.transl_program_noTailcall` |
 | `helper_unique` | from the Csyntax predicate `FrontendHelpers.HelperUnique p` (`selectionPremises_of_source`): each runtime-helper declaration is the one its name maps to. A genuine source hypothesis (a program may redeclare a helper's identifier); checker `helperUniqueB`, run by the frontend corpus test (113/113) |
-| helpers not address-taken except as direct callees with the declared signature; `helpers` (the `get_helpers` helpers Selection calls agree with their declarations); `vars` | proved from decidable Csyntax predicates `NoHelperRefs` and `HelperUnique`: `FrontendHelpers.selectionPremises_of_source` (§7.5) |
+| helpers not address-taken except as direct callees with the declared signature; `helpers` (the `get_helpers` helpers Selection calls agree with their declarations); `vars` | proved from decidable Csyntax predicates `NoHelperRefs` and `HelperUnique`: `FrontendHelpers.selectionPremises_of_source` (§7.5); checkers `noHelperRefsB` and `helperUniqueB`, run by the frontend corpus test (113/113) |
 | builtin calls use the builtin's signature | removed: `sel_stmt` makes a builtin call only when `ef_sig ef = sg`, and otherwise keeps the ordinary call |
 | `SwitchOk` | proved for the prototype oracle: `Prototype.selectionFor_switchOk` (the jumptable guard is `span < 2^30 - 1`, so `4 * length ≤ Int.max_unsigned`) |
 
@@ -580,6 +580,16 @@ Builtin premise of `pipeline_complete_csyntax`:
 | Premise | Status |
 | --- | --- |
 | `CsyntaxReadyProgram` (`hready`) | (i) a genuine source check, not implied by `programOk`/`programTy`: it asks that each builtin and inlined external call match the x86 builtin table (operand shapes against `builtin_constraints`, simple results, signature classes of named builtins, arities), which C typing does not see. Checker `csyntaxReadyB` (`csyntaxReady_of_check`), run by the frontend corpus test (113/113) and by `AllocationReport` |
+
+
+Remaining non-allocator premises of `pipeline_complete_csyntax` / `pipeline_complete_source` (audit, 2026-12-12; (i) derivable from the existing source checks, (ii) a genuine C-source property with an executable checker, (iii) a resource or oracle hypothesis):
+
+| Premise | Class | Status |
+| --- | --- | --- |
+| `SelectionPremises (selectionFor cfg) p3` (`hsel`) | (i)/(ii)/(iii) | discharged in `pipeline_complete_source`: `frontend_inputs` derives it (`FrontendHelpers.selectionPremises_of_source_prototype`). Its parts: no `Stailcall` (i), proved; helper premises from the source checks `NoHelperRefs` and `HelperUnique` (ii), checkers `noHelperRefsB`/`helperUniqueB` run by the frontend corpus test (113/113); `SwitchOk` (iii) is a property of the switch oracle, proved for the prototype oracle (`selectionFor_switchOk`) |
+| `VariadicNoinline inlineCfg src` (`hvar`) | (iii) | an oracle hypothesis on the inlining configuration: every variadic internal function has inline status `noinline`. Upstream `C2C` sets this (`fd_vararg`, CompCert PR#15) and the bridge passes `C2C.atom_inline` through as `inlineStatus`, so it constrains the bridge-supplied `inlineCfg`, not the C program. Checker `variadicNoinlineB` (`variadicNoinline_of_check`), `AllocationReport` field `variadicNoinline` (7,849/7,849) |
+| `basesReadyB f env` for `type_function f = .OK env` (`hbases`) | (i), proof pending | not a C-source property: `BA_addptr` arguments are built by Selection's addressing modes, whose base is a pointer-valued Cminor expression, so it follows in principle from the typing checks (`programTy`) via Selection and the RTL passes. Principal typing is proved (`BuiltinBasesPrincipal.basesReady_of_typing`: any well-typing that gives the bases an integer class gives it for the inferred `env`); the remaining step is carrying an environment-free well-typing of `BA_addptr` bases from Selection through RTLgen and the seven RTL passes, which RTL typing does not constrain (as upstream). Checker `basesReadyB` (`basesReady_of_check`), `AllocationReport` field `builtinBasesOK` (7,849/7,849) |
+| `rtlPrefix cfg inlineCfg src = .OK q` (`hq`) | (iii), one (ii) site | the failure sites of the passes before allocation: Tailcall, Renumber and Constprop are total; Inlining fails only when the inlined stack frame reaches `Ptrofs.max_unsigned` ("stack too big", a resource bound like `StackFits`); CSE, Deadcode and Unusedglob fail only when their fixpoint (`Kildall` / `PrimIter.iterate`, bounded by `num_iterations`) runs out of iterations (resource). The one non-resource site is Unusedglob's "reference to undefined global": every global a function references must be defined or declared, which holds for C (every identifier used is declared, and Selection's runtime helpers are declared by `HelpersDeclared`) but is not yet stated as a source check carried through the passes. Exercised by the pipeline on every corpus unit (all units pass) |
 
 ## Integration 4 (2026-12-12)
 

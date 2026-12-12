@@ -6,7 +6,7 @@ holds on real C. They must also pass the CompCert C typing check
 `CsyntaxTy.programTy` and `FrontendFresh.FreshIdents` (and, as a cross-check,
 `FrontendForms.SourceForm`, which `programOk` implies), and the Cminorgen
 stack-size premise `FrontendForms.StackFits`, and Selection's helper premises
-`FrontendHelpers.HelpersDeclared` and `HelperUnique`, the builtin premise
+`FrontendHelpers.HelpersDeclared`, `HelperUnique` and `NoHelperRefs`, the builtin premise
 `BuiltinShapesSimplExpr.CsyntaxReadyProgram`, the control check
 `SimplExprReady.cxProgramReady` (`break`, `continue` and `return e` placement,
 distinct and defined labels), the hypotheses of
