@@ -65,6 +65,7 @@ import CompCert4Lean.Backend.RTLSigsNAPasses
 import CompCert4Lean.Backend.RTLgenSigsNA
 import CompCert4Lean.Backend.SelectionSigsNA
 import CompCert4Lean.Cfrontend.CminorSigsNA
+import CompCert4Lean.Allocator.NoAny32Pipeline
 import CompCert4Lean.Allocator.BridgeShapes
 import CompCert4Lean.Allocator.AsmgenBuiltins
 import CompCert4Lean.Allocator.BridgeLinear
@@ -326,6 +327,9 @@ import CompCert4Lean.Allocator.EmissionObligations
 #print axioms CompCert4Lean.Backend.RTLgenSigsNA.transl_program_na
 #print axioms CompCert4Lean.Backend.SelectionSigsNA.sel_program_na
 #print axioms CompCert4Lean.Cfrontend.CminorSigsNA.cminor_na
+#print axioms CompCert4Lean.Allocator.NoAny32Pipeline.noAny32_of
+#print axioms CompCert4Lean.Allocator.NoAny32Pipeline.rtlPrefix_sigsNA
+#print axioms CompCert4Lean.Allocator.NoAny32Pipeline.pipeline_noAny32
 #print axioms CompCert4Lean.Allocator.BridgeCompat.builtinCompatible_eraseOfs
 #print axioms CompCert4Lean.Allocator.AsmgenBuiltins.transf_function_builtins
 #print axioms CompCert4Lean.Allocator.BridgeLinear.asmFunctionCompatible_of_linear

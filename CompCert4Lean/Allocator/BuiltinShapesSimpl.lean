@@ -22,7 +22,8 @@ open CompCert4Lean.Allocator.BuiltinShapesClight
 theorem debug_ready (v : Bool) (k i tys) (n : Nat) :
     FrontReady v (.EF_debug k i tys) n none = true := by
   simp [FrontReady, BuiltinShapesSelection.lowered, BuiltinShapesSelection.DefaultReady,
-    BuiltinReadiness.ShapeReady, BuiltinReadiness.SigReady, BuiltinShapesRTLgen.resShape, ef_sig,
+    BuiltinReadiness.ShapeReady, BuiltinReadiness.SigReady, BuiltinReadiness.SigClassReady,
+    CompCert4Lean.Backend.RTLSupportedOps.xtypeNA, xtype_of_chunk, BuiltinShapesRTLgen.resShape, ef_sig,
     BuiltinReadiness.needsShapes, BridgeAllocation.simpleRes,
     CompCert4Lean.Backend.Selection.sel_builtin_res]
 
