@@ -795,6 +795,135 @@ theorem return_ok (P : Premises cfg context f env) {arg : Option reg} {mv : move
       simp only [transfer_aux, add_equations_res, hres]
       exact he'
 
+theorem mapM_allocatedRegister {c : Coloring} :
+    ∀ {xs : List Nat} {rs : List mreg}, xs.mapM (allocatedRegister c) = .ok rs →
+      rs.length = xs.length ∧ ∀ j (h1 : j < xs.length) (h2 : j < rs.length),
+        c.locations[xs[j]]? = some (.R rs[j])
+  | [], rs, h => by
+      simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at h
+      subst h; exact ⟨rfl, fun j h1 => by simp at h1⟩
+  | x :: xs, rs, h => by
+      rw [List.mapM_cons] at h
+      obtain ⟨r, hr, h⟩ := XTLFixed.ex_bind_eq_ok h
+      obtain ⟨rs', hrs', h⟩ := XTLFixed.ex_bind_eq_ok h
+      simp only [pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      obtain ⟨hlen, hloc⟩ := mapM_allocatedRegister hrs'
+      have hx : c.locations[x]? = some (.R r) := by
+        unfold allocatedRegister allocatedLocation at hr
+        revert hr
+        cases c.locations[x]? with
+        | none => intro hr; cases hr
+        | some l =>
+            cases l <;> simp [bind, Except.bind, pure, Except.pure, throw, throwThe,
+              MonadExceptOf.throw] <;> intro h <;> rw [h]
+      refine ⟨by simp [hlen], fun j h1 h2 => ?_⟩
+      cases j with
+      | zero => simpa using hx
+      | succ j => simpa using hloc j (by simpa using h1) (by simpa using h2)
+
+/-- Nothing live after a store, condition or jump table sits in a register it destroys, unless it
+is that register's own variable. -/
+theorem killed_at {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
+    {t : Trace} (ht : allocateTrace cfg context f = .ok t) {i : Nat} {b : XBlock}
+    (hb : t.function.blocks[i]? = some b) {pre : List XInstruction} {x : XInstruction}
+    {post : List XInstruction} (hsplit : b.instructions = pre ++ x :: post) {ms : List mreg}
+    (hedges : ∀ m ∈ ms, (machineIndex m,
+      post.foldr (liveBefore t.function) (t.liveness.after[i]?.getD {})) ∈
+        InterferenceSound.requiredEdges cfg x
+          (post.foldr (liveBefore t.function) (t.liveness.after[i]?.getD {}))) :
+    ∀ m ∈ ms, ∀ y ∈ post.foldr (liveBefore t.function) (t.liveness.after[i]?.getD {}),
+      machineIndex m ≠ y → Loc.diff (.R m) (ColoringSound.locOf t.coloring y) :=
+  fun m hm y hy hne => TraceConflicts.trace_killed ht i b hb pre x post hsplit m _ (hedges m hm) y hy hne
+
+/-- The last instruction `y` of a block: the end annotation is below the key map after it, and
+the key relation of `y` holds. -/
+theorem last_setup (N : NodeBlock A n sh) {K : Nat → Nat → List Nat}
+    (hK : KeyTrace env A.trace A.origin f.fn_sig N.ins N.idx N.block.instructions K)
+    {xa : List XInstruction} {y : XInstruction} (hsplit : N.block.instructions = xa ++ [y]) :
+    Below A.trace (K (xa.length + 1)) (A.trace.liveness.after[N.idx]?.getD {}) (A.after n) ∧
+      liveAt A.trace N.idx N.block.instructions xa.length =
+        liveBefore A.trace.function y (A.trace.liveness.after[N.idx]?.getD {}) ∧
+      LocalKeys A.trace f.fn_sig N.ins y (K xa.length) (K (xa.length + 1))
+        (A.trace.liveness.after[N.idx]?.getD {})
+        (liveBefore A.trace.function y (A.trace.liveness.after[N.idx]?.getD {})) := by
+  have hlen : xa.length < N.block.instructions.length := by rw [hsplit]; simp
+  have hstep := hK.step xa.length hlen
+  have hxb : N.block.instructions[xa.length] = y := by simp [hsplit]
+  rw [hxb] at hstep
+  obtain ⟨hl0, hl1⟩ := liveAt_split (t := A.trace) (i := N.idx) (pre := xa) (x := y) (rest := [])
+  rw [← hsplit] at hl0 hl1
+  simp only [List.foldr_nil] at hl0 hl1
+  have hend := end_below N hK
+  have hlenxs : N.block.instructions.length = xa.length + 1 := by rw [hsplit]; simp
+  rw [hlenxs] at hend
+  rw [hl0, hl1] at hstep
+  rw [hl1] at hend
+  exact ⟨hend, hl0, hstep⟩
+
+theorem pair_cond {ins : RTL.instruction} {b : List LTL.instruction} {cond : X86.Op.condition}
+    {args : List reg} {mv : moves} {args' : List mreg} {s1 s2 : RTL.node}
+    (h : pair_instr_block ins b = some (.BScond cond args mv args' s1 s2)) :
+    ins = .Icond cond args s1 s2 := by
+  cases ins <;> simp only [pair_instr_block, pair_Iop_block] at h <;> (repeat' split at h) <;>
+    simp_all
+
+theorem xtok_cond {x : XInstruction} {cond : X86.Op.condition} {s1 s2 : RTL.node}
+    (h : ShapeMatching.xtok x = .cond cond s1 s2) : ∃ xs, x = .cond cond xs s1 s2 := by
+  cases x <;> simp_all [ShapeMatching.xtok]
+
+theorem emits_one {c : Coloring} {x : XInstruction} {slot slot' : Nat}
+    {code : List LTL.instruction} (h : EmitsAll c [x] slot code slot') :
+    emitInstruction c x slot = .ok (code, slot') := by
+  cases h with
+  | cons _ _ _ _ _ first others he hn => cases hn; simpa using he
+
+/-- **Condition blocks.** -/
+theorem cond_ok (P : Premises cfg context f env) {cond : X86.Op.condition} {args : List reg}
+    {mv : moves} {args' : List mreg} {s1 s2 : RTL.node}
+    (hsh : A.code n = some (.BScond cond args mv args' s1 s2)) :
+    ShapeObligations.TransferOK cfg f env (.BScond cond args mv args' s1 s2) (A.after n)
+      (A.before n) := by
+  obtain ⟨N⟩ := nodeBlock A hsh
+  have hins : N.ins = .Icond cond args s1 s2 := pair_cond N.pair
+  obtain ⟨K, hK⟩ := keyTrace P N (by rw [hins]; trivial)
+  have ht := block_tshaped N
+  rw [hins] at ht
+  obtain ⟨ms, hms, htok⟩ := ht
+  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, htr⟩ := prefix_moves P N hK hms htok
+  obtain ⟨y, rfl, hy⟩ := single_of_map hbtok
+  obtain ⟨xargs, rfl⟩ := xtok_cond hy
+  have he := emits_one heb
+  simp only [emitInstruction, bind, Except.bind] at he
+  split at he
+  · cases he
+  rename_i args'' hargs''
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+  obtain ⟨rfl, -⟩ := he
+  have hpair := N.pair
+  rw [hins] at hpair
+  simp only [pair_instr_block, (hext []).1, List.append_nil] at hpair
+  simp only [extract_moves, List.reverse_reverse] at hpair
+  split at hpair
+  · rename_i hc
+    simp only [Option.some.injEq] at hpair
+    injection hpair with _ _ hmv hargs
+    subst hmv hargs
+    obtain ⟨hend, hl0, hstep⟩ := last_setup N hK hsplit
+    rw [hins] at hstep
+    obtain ⟨hpass, hak, hkilled⟩ := hstep
+    obtain ⟨hlen, hloc⟩ := mapM_allocatedRegister hargs''
+    have hsplit' : N.block.instructions = xa ++ .cond cond xargs s1 s2 :: [] := hsplit
+    have hkill := killed_at A.trace_ok N.block_get hsplit' (ms := destroyed_by_cond cond)
+      (fun m hm => by simp [InterferenceSound.requiredEdges]; exact ⟨m, hm, rfl⟩)
+    obtain ⟨hcu, e1, he1, hb1⟩ := args_step hpass
+      (fun z hz => by simp [liveBefore, mem_addUses, hz]) hak hkilled (by simpa using hkill) hlen hloc hend
+    obtain ⟨e', he', hle⟩ := htr e1 (by rw [hl0]; exact hb1)
+    refine ⟨e', ?_, hle⟩
+    simp only [transfer_aux, hcu, ↓reduceIte, he1]
+    exact he'
+  · cases hpair
+
 end Shapes
 
 end CompCert4Lean.Allocator.ShapeProof
