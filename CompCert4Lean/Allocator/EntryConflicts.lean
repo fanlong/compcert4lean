@@ -1,4 +1,5 @@
 import CompCert4Lean.Allocator.TraceConflicts
+import CompCert4Lean.Allocator.SlotBuild
 
 /-!
 # Parallel-move conflicts beyond `requiredEdges` (completeness plan §5.8)
@@ -175,12 +176,11 @@ theorem extraEdges_snd (f : XFunction) (ins : XInstruction) (A : IndexSet) (p : 
 /-- At every instruction of the final round, the parallel-move edges hold in the coloring. -/
 theorem trace_extra {cfg : Config.CompilerConfig} {context : AllocationContext}
     {source : Backend.RTL.function} {t : Trace} (h : allocateTrace cfg context source = .ok t)
-    (hslot : SlotEdgesSeparated (buildInterference cfg t.function t.liveness) t.function)
     (i : Nat) (b : XBlock) (hb : t.function.blocks[i]? = some b) (pre : List XInstruction)
     (ins : XInstruction) (post : List XInstruction) (hsplit : b.instructions = pre ++ ins :: post) :
     ∀ p ∈ extraEdges t.function ins (post.foldr (liveBefore t.function) (t.liveness.after[i]?.getD {})),
       ∀ y ∈ p.2, p.1 ≠ y → Loc.diff (locOf t.coloring p.1) (locOf t.coloring y) := by
-  obtain ⟨hsz, hp, _, _⟩ := trace_coloring h hslot
+  obtain ⟨hsz, hp, _, _⟩ := trace_coloring h
   obtain ⟨hins, hA⟩ := trace_live_bnd h i b hb pre ins post hsplit
   intro p hp' y hy hne
   have h1 : p.1 < t.function.variables.size := by
