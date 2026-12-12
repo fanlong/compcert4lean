@@ -71,11 +71,15 @@ Proofs not started.
        - Every written instruction is well typed in any function with the same signature whose code holds its successors.
        - Successors are written, or pending (a reserved loop head or label node).
        - Label nodes are filled because `transl_stmt` visits each `Slabel` that `reserve_labels` reserved. A duplicate label makes `update_instr` fail.
-     - *Selection half* (Cminor `wt_function` → CminorSel judgement): one lemma per SelectOp/SelectLong/SelectDiv smart constructor, then `sel_expr`/`sel_stmt` by induction. `SplitLong` is unused on x86-64.
+     - *Selection half* (Cminor `wt_function` → CminorSel judgement) — **DONE**, `Selectiontyping.sel_program_wt`; composed with RTLgen in `selection_rtlgen_wt`.
+       - A checker `ck ok ext env le` for CminorSel expressions is sound for the judgement. `ok` lists the globals whose address may be taken and `ext` the allowed `Eexternal` calls.
+       - Each SelectOp/SelectLong/SelectDiv constructor has a conditional `@[simp]` lemma `X_ck`, proved by `unfold X; repeat' split; simp_all`. Later constructors discharge earlier ones by `simp`.
+       - On x86-64 the only `Eexternal` calls are SplitLong's unsigned long/float conversions (`i64_dtou`, `i64_utod`, `i64_utof`). `get_helpers_correct` and helper uniqueness give their `SigAgrees`.
+       - The Cminor typing comes from `type_function_sound` on the `type_function` result Selection already computes.
      - *Premises the Cminor typing does not give*, found while designing:
-       - `classify_call` turns `Scall sg` into `Sbuiltin ef` with no check that `ef_sig ef = sg`. This needs a guard, like the Inlining one, or a frontend premise.
-       - `Stailcall` needs `tailcall_possible`. Cshmgen emits no `Stailcall`, so Cminor input has none.
-       - The jumptable size bound in `wt_Ijumptable` follows from Selection's switch compilation, or a premise.
+       - `classify_call` turns `Scall sg` into `Sbuiltin ef` with no check that `ef_sig ef = sg`. Upstream C2C declares each builtin `EF_builtin name sg` with its declared type, so direct calls agree. A call through a cast of a builtin's address does not, so this is not a frontend fact. Carried as a premise (`SelPrem`). A guard (fall back to `Call_imm` when the signatures differ) would remove it; it is not added, and a rough search of the small-tests corpus found no such call.
+       - `Stailcall` needs `tailcall_possible`. Cshmgen emits no `Stailcall`, so the premise is that Cminor input has none.
+       - `validate_switch` checks jumptable entries, not their number, so the `wt_Ijumptable` bound is a premise on the switch oracle (`SwitchOk`).
      - *Agreement at the RTL entry.*
        - Upstream, C2C prepends the `__compcert_i64_*` declarations. A user declaration or implicit declaration of such a name shadows the `EF_runtime` entry in `prog_defmap`, and Selection's `get_helpers` then rejects the program. User code cannot name an undeclared identifier, so it can neither take a helper's address nor call one.
        - This enforcement lives in upstream OCaml, before the Lean pipeline's Csyntax input. It is carried as a premise on the Cminor program: no `Oaddrsymbol`/`Init_addrof` names a helper, and every `EF_runtime` entry is the `prog_defmap` entry for its name (so signatures are unique).

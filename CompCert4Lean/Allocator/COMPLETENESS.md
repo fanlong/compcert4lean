@@ -463,7 +463,7 @@ allocator premises:
 | Premise | Source | Status |
 | --- | --- | --- |
 | `CfgClosed` | `cfgClosed_of_wt` from `wt_function` | discharged by §3 |
-| RTL well-typedness at allocation | §3.2: CSE (`CSEtyping.transf_program_wt`, under `RuntimeCallsAgree`), Inlining (`Inliningtyping.transf_program_wt`, `transf_program_agree`), Constprop (guarded; `constprop_transf_program_wt`, `constprop_transf_program_agree`), Deadcode, Tailcall, Renumber, Unusedglob proved; composition `rtlPrefix_wt_of_agree_discharged` proved with every pass hypothesis discharged | RTLgen from a CminorSel typing judgement proved (`RTLgentyping.transl_program_wt`, also yielding `FunAgrees`); open: Selection into that judgement (from Selection's Cminor typing witness), agreement at Selection |
+| RTL well-typedness at allocation | §3.2: CSE (`CSEtyping.transf_program_wt`, under `RuntimeCallsAgree`), Inlining (`Inliningtyping.transf_program_wt`, `transf_program_agree`), Constprop (guarded; `constprop_transf_program_wt`, `constprop_transf_program_agree`), Deadcode, Tailcall, Renumber, Unusedglob proved; composition `rtlPrefix_wt_of_agree_discharged` proved with every pass hypothesis discharged | Selection + RTLgen proved (`Selectiontyping.selection_rtlgen_wt`: RTL `wt_program` ∧ `RuntimeCallsAgree`; `CompilerTyping.cminorPrefix_wt` composes with the prefix) under `SelectionPremises` on the Cminor program (helpers neither address-taken nor redeclared, no `Stailcall`, builtin calls use the builtin's signature, bounded switch jumptables) |
 | `RTLSupported` (no `Omakelong`/`Ohighlong`, float `Osel`, `Many32`/`Many64`, `Cond_or` `Osel`) | §5.11 | open; `Cond_or` case is decision 1 (CSE guard) |
 | `DebugvarConverges` (`-g` only) | §5.11 `debugvar_preserves` | open (needs fuel-free Debugvar analysis) |
 | `BridgeAccepts` (OCaml `check_builtin`, restated as `asmProgramCompatible`) | §5.11 | open |
@@ -482,6 +482,11 @@ Findings:
   folding (no C-visible change). Constprop also turns indirect calls direct;
   a second guard will refuse direct calls to runtime helpers, avoiding a
   value-analysis soundness proof.
+- Selection turns a call whose callee is a builtin's address into the builtin
+  without checking the call's signature, so a call through a cast of a
+  builtin's address yields an ill-typed builtin. The frontend does not exclude
+  this (the call is undefined behaviour, but typing is static). Carried as a
+  premise (`SelPrem`); a guard in `sel_stmt` would remove it.
 - CSE folds `c == 0` on a float comparison into an `Osel` on `Cnotcompf`,
   which Asmgen cannot emit: CompCert 3.17 fails at `-O2` with
   `Asmgen.mk_sel` (decision 1).
