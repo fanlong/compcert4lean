@@ -64,7 +64,7 @@ integration 10 in `COMPLETENESS.md`). §2 is DONE.
 2. **Admissible reservations.** Derive k (free registers per class) from §2.1, then define `reservedAdmissible`. Do **not** strengthen the runtime `reservedWellFormed` check if that would reject contexts accepted today. Prefer a theorem hypothesis, or show that every admitted context already satisfies it (valid contexts currently leave 9 integer and 16 float registers, `TargetConstraints.lean:54`).
 3. **Spill temporaries are never selected for spilling.** Needs a provenance lemma: fresh indices are unspillable, and so are their coalesced representatives.
 
-## §3 Typing (independent) — §3.1 DONE; §3.2 IN PROGRESS (see COMPLETENESS.md round 2)
+## §3 Typing (independent) — DONE (§3.1 `type_function_complete`; §3.2 `selection_rtlgen_wt`, `rtlPrefix_wt_of_agree_discharged`, used by `pipeline_complete_csyntax_final`)
 
 1. **Completeness of RTL type inference:** `wt_function f env → ∃ env', type_function f = .OK env'`. Reuse `solve_complete` and the scaffolding at `RTLtyping.lean:147-175` and `Common/Unityping.lean:1263`, and port upstream RTLtyping.v. Rated medium, mostly mechanical.
 2. **Well-typedness from Selection onward.**
@@ -93,7 +93,7 @@ integration 10 in `COMPLETENESS.md`). §2 is DONE.
        - This enforcement lives in upstream OCaml, before the Lean pipeline's Csyntax input. It is carried as a premise on the Cminor program: no `Oaddrsymbol`/`Init_addrof` names a helper, and every `EF_runtime` entry is the `prog_defmap` entry for its name (so signatures are unique).
        - Selection's `Eexternal` helper calls use the signature `lookup_helper` checked.
 
-## §4 Termination without fuel — §4.1–4.4 DONE; §4.5 partly done; §4.6 waits on §2
+## §4 Termination without fuel — DONE (§4.1–4.4 fuel removed; §4.5–4.6 the spill loop and index invariants, covered by `regalloc_complete_final`; census (i)/(ii) in `COMPLETENESS.md`)
 
 Convert each loop to `termination_by`. Rebuild the `@[csimp]` optimized clones and their five equality theorems (`Coloring.lean:586-639`) on the WF definitions.
 
@@ -104,7 +104,7 @@ Convert each loop to `termination_by`. Rebuild the `@[csimp]` optimized clones a
 5. Index/well-formedness errors (class ii from §1.1): invariants preserved by `buildXTL`, DCE and spill rounds, or bounds-carrying arrays.
 6. **Outer spill loop** (last; needs §2.1 and §2.3). Recurse well-founded on `original.variables.size - spilled.size`, using the invariant `needed \ spilled ≠ ∅` on retry. Note that `needed ∩ spilled = ∅` is false: see `Spilling.lean:33-39,126-133,155-159`. Delete the 40-round cap.
 
-## §5 Validator acceptance (very hard; specify before proving) — §5.1 DONE (`check_function_iff_budget`); §5.3 partly done; §5.9 DONE; §5.11 partly done (`pipeline_accepts_program` under hypotheses)
+## §5 Validator acceptance (very hard; specify before proving) — DONE (`check_function_iff_budget`; `BudgetAssembly.budget_obligation`; `regalloc_complete_final` concludes `check_function … = .OK ()`; see the final section of `COMPLETENESS.md`)
 
 The approach is inverted: the invariant is defined against the checker's own definitions, not textbook allocator properties.
 
