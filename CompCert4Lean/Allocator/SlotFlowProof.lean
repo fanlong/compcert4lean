@@ -484,8 +484,8 @@ theorem St.congr {M : Nat → typ} {s s' : SpillState} (hI : St env X sv ins sp 
 /-- **Reloading** keeps the invariant; a spilled value is replaced by a variable whose bound fits
 it. -/
 theorem reload_st {M : Nat → typ} {v u : Nat} {s s' : SpillState}
-    (h : (reloadValue sp v).run s = .ok (u, s')) (hG : Guard X sv s')
-    (hI : St env X sv ins sp V M s) :
+    (h : (reloadValue sp v).run s = .ok (u, s'))
+    (hG : CompCert4Lean.Allocator.EntryBlockProof.Prefix s'.variables X.variables) (hI : St env X sv ins sp V M s) :
     St env X sv ins sp V M s' ∧ Ext s s' ∧ (sp.contains v = false → u = v) ∧
       (sp.contains v = true → subtype (M u) (own X v) = true) := by
   rcases run_reload' (sp := sp) h with ⟨hc, rfl, rfl⟩ | ⟨hc, e, he, hev, rfl, hcd, heq, hvr⟩ |
@@ -498,7 +498,7 @@ theorem reload_st {M : Nat → typ} {v u : Nat} {s s' : SpillState}
       (fun h => by rw [hc] at h; cases h), fun _ => ?_⟩
     rw [← hev]; exact hI.eqs e he
   · have hP : CompCert4Lean.Allocator.EntryBlockProof.Prefix (s.variables.push { type := info.type }) X.variables := by
-      rw [← hvr]; exact hG.1
+      rw [← hvr]; exact hG
     obtain ⟨ho, hm⟩ := fresh_own hinfo hP
     have hMt : M s.variables.size = own X s.variables.size := hI.fresh _ (Nat.le_refl _) hm
     have hMv : M v = own X v := hI.spown v hc
@@ -539,18 +539,6 @@ theorem reloads_ext :
       obtain ⟨rfl, rfl⟩ := run_pure h
       exact (reload_ext h1).trans (reloads_ext vs h2)
 
-theorem reloads_st {M : Nat → typ} :
-    ∀ (vs : List Nat) {s s' : SpillState} {us : List Nat},
-      (vs.mapM (reloadValue sp)).run s = .ok (us, s') → Guard X sv s' →
-      St env X sv ins sp V M s → St env X sv ins sp V M s'
-  | [], s, s', us, h, _, hI => by obtain ⟨rfl, rfl⟩ := run_pure h; exact hI
-  | v :: vs, s, s', us, h, hG, hI => by
-      rw [List.mapM_cons] at h
-      obtain ⟨u, s1, h1, h⟩ := run_bind h
-      obtain ⟨us', s2, h2, h⟩ := run_bind h
-      obtain ⟨rfl, rfl⟩ := run_pure h
-      have hG1 := (reloads_ext vs h2).guard hG
-      exact reloads_st vs h2 hG (reload_st h1 hG1 hI).1
 
 
 /-! ### Reload runs -/
@@ -563,7 +551,7 @@ def FE (X : XFunction) (V : Nat) (e : Equation) : Prop :=
 only. -/
 def RL (env : RTLtyping.regenv) (X : XFunction) (sv : Nat → Bool) (ins : RTL.instruction)
     (sp : IndexSet) (V : Nat) (s s' : SpillState) : Prop :=
-  Ext s s' ∧ (Guard X sv s' → (∀ M, St env X sv ins sp V M s → St env X sv ins sp V M s') ∧
+  Ext s s' ∧ (CompCert4Lean.Allocator.EntryBlockProof.Prefix s'.variables X.variables → (∀ M, St env X sv ins sp V M s → St env X sv ins sp V M s') ∧
     (V ≤ s.variables.size → ∀ e ∈ s'.equations, e ∈ s.equations ∨
       (FE X V e ∧ s.variables.size ≤ e.temporary)))
 
@@ -576,7 +564,7 @@ theorem Ext.size {s s' : SpillState} (h : Ext s s') : s.variables.size ≤ s'.va
 theorem RL.trans {s1 s2 s3 : SpillState} (h1 : RL env X sv ins sp V s1 s2)
     (h2 : RL env X sv ins sp V s2 s3) : RL env X sv ins sp V s1 s3 := by
   refine ⟨h1.1.trans h2.1, fun hG => ?_⟩
-  have hG2 := h2.1.guard hG
+  have hG2 := h2.1.1.trans hG
   refine ⟨fun M hI => (h2.2 hG).1 M ((h1.2 hG2).1 M hI), fun hV e he => ?_⟩
   rcases (h2.2 hG).2 (Nat.le_trans hV h1.1.size) e he with he | ⟨he, hs⟩
   · exact (h1.2 hG2).2 hV e he
@@ -592,7 +580,7 @@ theorem reload_rl {v u : Nat} {s s' : SpillState}
   · rw [heq] at he
     rcases List.mem_cons.1 he with rfl | he
     · have hP : CompCert4Lean.Allocator.EntryBlockProof.Prefix
-          (s.variables.push { type := info.type }) X.variables := by rw [← hvr]; exact hG.1
+          (s.variables.push { type := info.type }) X.variables := by rw [← hvr]; exact hG
       exact .inr ⟨⟨hV, (fresh_own hinfo hP).1⟩, Nat.le_refl _⟩
     · exact .inl he
 
@@ -651,8 +639,8 @@ theorem RL.apply {s s' : SpillState} (h : RL env X sv ins sp V s s') (hG : Guard
     {M : Nat → typ} (hI : St env X sv ins sp V M s) {P : Equation → Prop}
     (hP : ∀ e, FE X V e → P e) (hE : ∀ e ∈ s.equations, P e) :
     St env X sv ins sp V M s' ∧ ∀ e ∈ s'.equations, P e := by
-  refine ⟨(h.2 hG).1 M hI, fun e he => ?_⟩
-  rcases (h.2 hG).2 hI.size e he with he | he
+  refine ⟨(h.2 hG.1).1 M hI, fun e he => ?_⟩
+  rcases (h.2 hG.1).2 hI.size e he with he | he
   · exact hE e he
   · exact hP e he.1
 
@@ -923,7 +911,8 @@ theorem upd_le_mStep {Mo : Nat → typ} {y : XInstruction} {r : Nat} (hMo : MOwn
 
 /-- The operand a spilled value reloads into. -/
 theorem reload_u {v u : Nat} {s s' : SpillState} (h : (reloadValue sp v).run s = .ok (u, s'))
-    (hc : sp.contains v = true) (hG : Guard X sv s') :
+    (hc : sp.contains v = true)
+    (hG : CompCert4Lean.Allocator.EntryBlockProof.Prefix s'.variables X.variables) :
     (∃ e ∈ s.equations, e.value = v ∧ e.temporary = u) ∨
       (u = s.variables.size ∧ own X u = own X v ∧ s'.variables.size = s.variables.size + 1) := by
   rcases run_reload' (sp := sp) h with ⟨hc', -, -⟩ | ⟨-, e, he, hev, rfl, -, -, -⟩ |
@@ -931,7 +920,7 @@ theorem reload_u {v u : Nat} {s s' : SpillState} (h : (reloadValue sp v).run s =
   · rw [hc] at hc'; cases hc'
   · exact .inl ⟨e, he, hev, rfl⟩
   · have hP : CompCert4Lean.Allocator.EntryBlockProof.Prefix
-        (s.variables.push { type := info.type }) X.variables := by rw [← hvr]; exact hG.1
+        (s.variables.push { type := info.type }) X.variables := by rw [← hvr]; exact hG
     exact .inr ⟨rfl, (fresh_own hinfo hP).1, by rw [hvr]; simp⟩
 
 /-- **Spilling from a temporary holding a key**: emit the spill and record the equation. -/
@@ -1110,7 +1099,7 @@ theorem spill_st (C : Ctx X sv sp V) {Mo : Nat → typ} {age : Nat} {s s' : Spil
         have hma : mach X a = false := C.hsp a hcs.1
         have hmd : mach X d = false := C.hsp d hcs.2
         have hum : V ≤ u ∧ subtype (own X u) (own X a) = true ∧ u < s2.variables.size := by
-          rcases reload_u h2 hcs.1 hG2 with ⟨e, he, hev, rfl⟩ | ⟨rfl, ho, hsz⟩
+          rcases reload_u h2 hcs.1 hG2.1 with ⟨e, he, hev, rfl⟩ | ⟨rfl, ho, hsz⟩
           · refine ⟨(hE1 e he).1, hev ▸ (hE1 e he).2, ?_⟩
             have := hI1.eqlt e he
             have := (reload_ext h2).size
@@ -1300,7 +1289,7 @@ theorem spill_st (C : Ctx X sv sp V) {Mo : Nat → typ} {age : Nat} {s s' : Spil
               have := hrl.1.size; simp at this; omega
             have hne : ∀ e ∈ s3.equations, e.temporary ≠ s1.variables.size := by
               intro e he
-              rcases (hrl.2 hG3).2 (by simp; omega) e he with he | ⟨-, hs⟩
+              rcases (hrl.2 hG3.1).2 (by simp; omega) e he with he | ⟨-, hs⟩
               · have := hI1.eqlt e he; omega
               · simp at hs; omega
             let T := s1.variables.size
@@ -1608,6 +1597,392 @@ theorem spill_st (C : Ctx X sv sp V) {Mo : Nat → typ} {age : Nat} {s s' : Spil
       dsimp only at h
       have := run_emit h; subst this
       exact ⟨hI1.agree C hMo hE1' hty hno (Agree.refl _), hE1⟩
+
+/-! ### The equations alone, for any block -/
+
+theorem pfx {α : Type} {m : SpillM α} (hm : ∀ v0, XTLFixed.Pres (XTLFixed.SInv v0) m)
+    {s s' : SpillState} {a : α} (h : m.run s = .ok (a, s')) :
+    CompCert4Lean.Allocator.EntryBlockProof.Prefix s.variables s'.variables :=
+  let e := XTLFixed.pres_unfold.1 (hm s.variables) s (XTLFixed.Ext.refl _) a s' h
+  ⟨e.1, e.2.1⟩
+
+theorem forM_emit_eqs : ∀ (l : List XInstruction) {s s' : SpillState} {u : PUnit},
+    (l.forM emitSpill).run s = .ok (u, s') → s'.equations = s.equations
+  | [], s, s', u, h => by obtain ⟨-, rfl⟩ := run_pure h; rfl
+  | x :: l, s, s', u, h => by
+      obtain ⟨_, s1, h1, h⟩ := run_bind h
+      have := run_emit h1; subst this
+      exact (forM_emit_eqs l h).trans rfl
+
+theorem save_eqs {v : Nat} {s s2 : SpillState} {p : Nat × List XInstruction}
+    (h : (saveValue sp v).run s = .ok (p, s2))
+    (hP : CompCert4Lean.Allocator.EntryBlockProof.Prefix s2.variables X.variables)
+    (hV : V ≤ s.variables.size) : ∀ e ∈ s2.equations, e ∈ s.equations ∨ FE X V e := by
+  unfold saveValue at h
+  obtain ⟨_, s1, h1, h⟩ := run_bind h
+  have := run_kill h1; subst this
+  by_cases hc : sp.contains v
+  · simp only [hc, Bool.not_true, Bool.false_eq_true, ite_false] at h
+    obtain ⟨T, s5, h5, h⟩ := run_bind h
+    obtain ⟨info, hinfo, rfl, rfl⟩ := run_spillTemp h5
+    obtain ⟨_, s6, h6, h⟩ := run_bind h
+    have := run_remember h6; subst this
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    intro e he
+    rcases List.mem_cons.1 he with rfl | he
+    · exact .inr ⟨hV, (fresh_own hinfo hP).1⟩
+    · exact .inl (OperandChainsProof.mem_killEquation he).1
+  · simp only [hc, Bool.not_false, ite_true] at h
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    exact fun e he => .inl (OperandChainsProof.mem_killEquation he).1
+
+theorem saveB_eqs : ∀ (r : builtin_res Nat) {s s2 : SpillState}
+    {p : builtin_res Nat × List XInstruction},
+    (saveBuiltin sp r).run s = .ok (p, s2) →
+    CompCert4Lean.Allocator.EntryBlockProof.Prefix s2.variables X.variables →
+    V ≤ s.variables.size → ∀ e ∈ s2.equations, e ∈ s.equations ∨ FE X V e
+  | .BR v, s, s2, p, h, hP, hV => by
+      unfold saveBuiltin at h
+      obtain ⟨q, s4, h4, h⟩ := run_bind h
+      obtain ⟨-, rfl⟩ := run_pure h
+      exact save_eqs h4 hP hV
+  | .BR_none, s, s2, p, h, _, _ => by
+      unfold saveBuiltin at h
+      obtain ⟨-, rfl⟩ := run_pure h
+      exact fun e he => .inl he
+  | .BR_splitlong hi lo, s, s2, p, h, hP, hV => by
+      unfold saveBuiltin at h
+      obtain ⟨q, s4, h4, h⟩ := run_bind h
+      obtain ⟨q', s5, h5, h⟩ := run_bind h
+      obtain ⟨-, rfl⟩ := run_pure h
+      have p45 := pfx (XTLFixed.pres_saveBuiltin · sp lo) h5
+      have e1 := saveB_eqs hi h4 (p45.trans hP) hV
+      have e2 := saveB_eqs lo h5 hP (Nat.le_trans hV (pfx (XTLFixed.pres_saveBuiltin · sp hi) h4).1)
+      intro e he
+      rcases e2 e he with he | he
+      · exact e1 e he
+      · exact .inr he
+
+/-- A typed move for the equations: a move between spilled variables keeps the type. -/
+def MT (X : XFunction) (sp : IndexSet) (y : XInstruction) : Prop :=
+  ∀ a d, y = .move a d → sp.contains a = true → sp.contains d = true →
+    subtype (own X a) (own X d) = true
+
+section EqsOnly
+
+variable (X : XFunction) (sp : IndexSet) (V : Nat)
+
+theorem reloads_eq {vs : List Nat} {s s' : SpillState} {us : List Nat}
+    (h : (vs.mapM (reloadValue sp)).run s = .ok (us, s'))
+    (hP : CompCert4Lean.Allocator.EntryBlockProof.Prefix s'.variables X.variables)
+    (hV : V ≤ s.variables.size) :
+    Ext s s' ∧ ∀ e ∈ s'.equations, e ∈ s.equations ∨ (FE X V e ∧ s.variables.size ≤ e.temporary) :=
+  have r := reloads_rl (env := fun _ => .Tint) (X := X) (sv := fun _ => false)
+    (ins := .Ireturn none) (V := V) vs h
+  ⟨r.1, (r.2 hP).2 hV⟩
+
+theorem reload_eq {v : Nat} {s s' : SpillState} {u : Nat}
+    (h : (reloadValue sp v).run s = .ok (u, s'))
+    (hP : CompCert4Lean.Allocator.EntryBlockProof.Prefix s'.variables X.variables)
+    (hV : V ≤ s.variables.size) :
+    Ext s s' ∧ ∀ e ∈ s'.equations, e ∈ s.equations ∨ (FE X V e ∧ s.variables.size ≤ e.temporary) :=
+  have r := reload_rl (env := fun _ => .Tint) (X := X) (sv := fun _ => false)
+    (ins := .Ireturn none) (V := V) h
+  ⟨r.1, (r.2 hP).2 hV⟩
+
+theorem reloadBs_eq {as : List (builtin_arg Nat)} {s s' : SpillState}
+    {as' : List (builtin_arg Nat)} (h : (as.mapM (reloadBuiltin sp)).run s = .ok (as', s'))
+    (hP : CompCert4Lean.Allocator.EntryBlockProof.Prefix s'.variables X.variables)
+    (hV : V ≤ s.variables.size) :
+    Ext s s' ∧ ∀ e ∈ s'.equations, e ∈ s.equations ∨ (FE X V e ∧ s.variables.size ≤ e.temporary) :=
+  have r := reloadBuiltins_rl (env := fun _ => .Tint) (X := X) (sv := fun _ => false)
+    (ins := .Ireturn none) (V := V) as h
+  ⟨r.1, (r.2 hP).2 hV⟩
+
+variable {X sp V}
+
+theorem eo_step {E E' : List Equation} (hE : ∀ e ∈ E, EO X V e)
+    (h : ∀ e ∈ E', e ∈ E ∨ FE X V e) : ∀ e ∈ E', EO X V e := fun e he =>
+  (h e he).elim (hE e) eo_of_fe
+
+theorem eo_kill {E : List Equation} {d : Nat} (hE : ∀ e ∈ E, EO X V e) :
+    ∀ e ∈ killEquation d E, EO X V e := fun e he =>
+  hE e (OperandChainsProof.mem_killEquation he).1
+
+/-- **One spill-round instruction** keeps the reload equations typed, in any block. -/
+theorem spill_eo {age : Nat} {s s' : SpillState} {y : XInstruction}
+    (hV : V ≤ s.variables.size) (hE : ∀ e ∈ s.equations, EO X V e) (hmt : MT X sp y)
+    (hP : CompCert4Lean.Allocator.EntryBlockProof.Prefix s'.variables X.variables)
+    (h : (spillInstruction sp age y).run s = .ok ((), s')) :
+    ∀ e ∈ s'.equations, EO X V e := by
+  unfold spillInstruction at h
+  obtain ⟨_, s1, h1, h⟩ := run_bind h
+  have hs1 := run_modify h1
+  have hV1 : V ≤ s1.variables.size := by subst hs1; exact hV
+  have hE1 : ∀ e ∈ s1.equations, EO X V e := by
+    subst hs1
+    intro e he
+    obtain ⟨e', he', h1, h2⟩ := KeyTypesEnd.trim_mem _ _ _ e he
+    exact ⟨h2 ▸ (hE e' he').1, by rw [h1, h2]; exact (hE e' he').2⟩
+  clear h1 hs1 hE hV
+  have rq := fun {vs : List Nat} {sa sb : SpillState} {us : List Nat}
+    (hh : (vs.mapM (reloadValue sp)).run sa = .ok (us, sb)) => reloads_eq X sp V hh
+  have fs := fun {E E' : List Equation} (hE : ∀ e ∈ E, EO X V e)
+    (h : ∀ e ∈ E', e ∈ E ∨ (FE X V e ∧ True)) => eo_step hE fun e he => (h e he).imp id And.left
+  cases y with
+  | move a d =>
+      dsimp only at h
+      split at h
+      · obtain ⟨_, s2, h2, h⟩ := run_bind h
+        have := run_modify h2; subst this
+        obtain ⟨_, s3, h3, h⟩ := run_bind h
+        have := run_emit h3; subst this
+        have := run_modify h; subst this
+        exact fun e he => nomatch he
+      split at h
+      · rename_i _ hcs
+        simp only [Bool.and_eq_true] at hcs
+        obtain ⟨u, s2, h2, h⟩ := run_bind h
+        obtain ⟨_, s3, h3, h⟩ := run_bind h
+        have := run_emit h3; subst this
+        obtain ⟨_, s4, h4, h⟩ := run_bind h
+        have := run_kill h4; subst this
+        have := run_remember h; subst this
+        have r2 := reload_eq X sp V h2 hP hV1
+        have had := hmt a d rfl hcs.1 hcs.2
+        intro e he
+        rcases List.mem_cons.1 he with rfl | he
+        · rcases reload_u h2 hcs.1 hP with ⟨e', he', hev, rfl⟩ | ⟨rfl, ho, -⟩
+          · exact ⟨(hE1 e' he').1, subtype_trans (hev ▸ (hE1 e' he').2) had⟩
+          · exact ⟨hV1, by rw [ho]; exact had⟩
+        · exact eo_step hE1 (fun e he => (r2.2 e he).imp id And.left) e
+            (OperandChainsProof.mem_killEquation he).1
+      · obtain ⟨_, s3, h3, h⟩ := run_bind h
+        have := run_emit h3; subst this
+        have := run_kill h; subst this
+        exact eo_kill hE1
+  | parmove ss ds it ft =>
+      dsimp only at h
+      obtain ⟨_, s3, h3, h⟩ := run_bind h
+      have := run_emit h3; subst this
+      obtain ⟨-, -, he4⟩ := run_forM_kill ds h
+      exact fun e he => hE1 e (he4 e he).1
+  | reload a d =>
+      simp [throw, throwThe, MonadExceptOf.throw, StateT.run, StateT.lift, Except.bind, bind] at h
+  | spill a d =>
+      simp [throw, throwThe, MonadExceptOf.throw, StateT.run, StateT.lift, Except.bind, bind] at h
+  | op o args r =>
+      dsimp only at h
+      have gen : ((do
+          let arguments ← args.mapM (reloadValue sp)
+          let (result, after) ← saveValue sp r
+          emitSpill (.op o arguments result)
+          after.forM emitSpill : SpillM Unit)).run s1 = .ok ((), s') →
+          ∀ e ∈ s'.equations, EO X V e := by
+        intro h
+        obtain ⟨us, s2, h2, h⟩ := run_bind h
+        obtain ⟨⟨r', after⟩, s3, h3, h⟩ := run_bind h
+        obtain ⟨_, s4, h4, h⟩ := run_bind h
+        have := run_emit h4; subst this
+        have he5 := forM_emit_eqs _ h
+        obtain ⟨-, hv5⟩ := run_forM_emit _ h
+        have hP3 : CompCert4Lean.Allocator.EntryBlockProof.Prefix s3.variables X.variables := by
+          rw [← hv5]; exact hP
+        have r2 := rq h2 ((pfx (XTLFixed.pres_saveValue · sp r) h3).trans hP3) hV1
+        have e3 := save_eqs h3 hP3 (Nat.le_trans hV1 r2.1.size)
+        rw [he5]
+        exact eo_step (eo_step hE1 fun e he => (r2.2 e he).imp id And.left) e3
+      cases hta : twoAddress o
+      · simp only [hta] at h
+        exact gen h
+      cases args with
+      | nil => simp only [hta] at h; exact gen h
+      | cons first rest =>
+          simp only [hta] at h
+          cases hcr : sp.contains r <;> cases hcf : sp.contains first <;>
+            simp only [hcr, hcf] at h
+          · obtain ⟨us, s2, h2, h⟩ := run_bind h
+            obtain ⟨_, s3, h3, h⟩ := run_bind h
+            have := run_emit h3; subst this
+            have := run_kill h; subst this
+            have r2 := rq h2 hP hV1
+            exact eo_kill (eo_step hE1 fun e he => (r2.2 e he).imp id And.left)
+          · obtain ⟨_, s2, h2, h⟩ := run_bind h
+            have := run_kill h2; subst this
+            obtain ⟨_, s3, h3, h⟩ := run_bind h
+            have := run_remember h3; subst this
+            obtain ⟨_, s4, h4, h⟩ := run_bind h
+            have := run_emit h4; subst this
+            obtain ⟨us, s5, h5, h⟩ := run_bind h
+            obtain ⟨_, s6, h6, h⟩ := run_bind h
+            have := run_emit h6; subst this
+            have := run_kill h; subst this
+            have r5 := rq h5 hP hV1
+            intro e he
+            obtain ⟨he, -, ht⟩ := OperandChainsProof.mem_killEquation he
+            rcases r5.2 e he with he | he
+            · rcases List.mem_cons.1 he with rfl | he
+              · exact absurd rfl ht
+              · exact eo_kill hE1 e he
+            · exact eo_of_fe he.1
+          · obtain ⟨T, s2, h2, h⟩ := run_bind h
+            obtain ⟨info, hinfo, rfl, rfl⟩ := run_spillTemp h2
+            obtain ⟨us, s3, h3, h⟩ := run_bind h
+            obtain ⟨_, s4, h4, h⟩ := run_bind h
+            have := run_emit h4; subst this
+            obtain ⟨_, s5, h5, h⟩ := run_bind h
+            have := run_emit h5; subst this
+            obtain ⟨_, s6, h6, h⟩ := run_bind h
+            have := run_emit h6; subst this
+            obtain ⟨_, s7, h7, h⟩ := run_bind h
+            have := run_kill h7; subst this
+            have := run_remember h; subst this
+            have r3 := rq h3 hP (by simp; omega)
+            have ho := (fresh_own hinfo (r3.1.1.trans hP)).1
+            intro e he
+            rcases List.mem_cons.1 he with rfl | he
+            · exact ⟨hV1, by rw [ho]; exact subtype_refl _⟩
+            · exact eo_step hE1 (fun e he => (r3.2 e he).imp id And.left) e
+                (OperandChainsProof.mem_killEquation he).1
+          · obtain ⟨T, s2, h2, h⟩ := run_bind h
+            obtain ⟨info, hinfo, rfl, rfl⟩ := run_spillTemp h2
+            obtain ⟨_, s3, h3, h⟩ := run_bind h
+            have := run_remember h3; subst this
+            obtain ⟨_, s4, h4, h⟩ := run_bind h
+            have := run_emit h4; subst this
+            obtain ⟨us, s5, h5, h⟩ := run_bind h
+            obtain ⟨_, s6, h6, h⟩ := run_bind h
+            have := run_emit h6; subst this
+            obtain ⟨_, s7, h7, h⟩ := run_bind h
+            have := run_emit h7; subst this
+            obtain ⟨_, s8, h8, h⟩ := run_bind h
+            have := run_kill h8; subst this
+            obtain ⟨_, s9, h9, h⟩ := run_bind h
+            have := run_kill h9; subst this
+            have := run_remember h; subst this
+            have r5 := rq h5 hP (by simp; omega)
+            have ho := (fresh_own hinfo (r5.1.1.trans hP)).1
+            intro e he
+            rcases List.mem_cons.1 he with rfl | he
+            · exact ⟨hV1, by rw [ho]; exact subtype_refl _⟩
+            · obtain ⟨he, -, ht⟩ := OperandChainsProof.mem_killEquation he
+              have he := (OperandChainsProof.mem_killEquation he).1
+              rcases r5.2 e he with he | he
+              · rcases List.mem_cons.1 he with rfl | he
+                · exact absurd rfl ht
+                · exact hE1 e he
+              · exact eo_of_fe he.1
+  | load c a args r =>
+      dsimp only at h
+      obtain ⟨us, s2, h2, h⟩ := run_bind h
+      obtain ⟨⟨r', after⟩, s3, h3, h⟩ := run_bind h
+      obtain ⟨_, s4, h4, h⟩ := run_bind h
+      have := run_emit h4; subst this
+      have he5 := forM_emit_eqs _ h
+      obtain ⟨-, hv5⟩ := run_forM_emit _ h
+      have hP3 : CompCert4Lean.Allocator.EntryBlockProof.Prefix s3.variables X.variables := by
+        rw [← hv5]; exact hP
+      have r2 := rq h2 ((pfx (XTLFixed.pres_saveValue · sp r) h3).trans hP3) hV1
+      have e3 := save_eqs h3 hP3 (Nat.le_trans hV1 r2.1.size)
+      rw [he5]
+      exact eo_step (eo_step hE1 fun e he => (r2.2 e he).imp id And.left) e3
+  | store c a args src =>
+      dsimp only at h
+      obtain ⟨us, s2, h2, h⟩ := run_bind h
+      obtain ⟨u, s3, h3, h⟩ := run_bind h
+      have := run_emit h; subst this
+      have r3 := reload_eq X sp V h3 hP (Nat.le_trans hV1 (rq h2 (pfx (XTLFixed.pres_reloadValue · sp src) h3 |>.trans hP) hV1).1.size)
+      have r2 := rq h2 ((pfx (XTLFixed.pres_reloadValue · sp src) h3).trans hP) hV1
+      exact eo_step (eo_step hE1 fun e he => (r2.2 e he).imp id And.left)
+        fun e he => (r3.2 e he).imp id And.left
+  | call sg tgt args res =>
+      cases tgt <;> dsimp only at h <;>
+      · obtain ⟨_, s2, h2, h⟩ := run_bind h
+        obtain ⟨_, s3, h3, h⟩ := run_bind h
+        obtain ⟨_, s4, h4, h⟩ := run_bind h
+        have := run_modify h; subst this
+        exact fun e he => nomatch he
+  | tailcall sg tgt args =>
+      cases tgt <;> dsimp only at h <;>
+      · obtain ⟨_, s2, h2, h⟩ := run_bind h
+        obtain ⟨_, s3, h3, h⟩ := run_bind h
+        obtain ⟨_, s4, h4, h⟩ := run_bind h
+        have := run_modify h; subst this
+        exact fun e he => nomatch he
+  | cond c args s1' s2' =>
+      dsimp only at h
+      obtain ⟨us, s2, h2, h⟩ := run_bind h
+      have := run_emit h; subst this
+      have r2 := rq h2 hP hV1
+      exact eo_step hE1 fun e he => (r2.2 e he).imp id And.left
+  | jumptable a tbl =>
+      dsimp only at h
+      obtain ⟨u, s2, h2, h⟩ := run_bind h
+      have := run_emit h; subst this
+      have r2 := reload_eq X sp V h2 hP hV1
+      exact eo_step hE1 fun e he => (r2.2 e he).imp id And.left
+  | ret args =>
+      dsimp only at h
+      obtain ⟨_, s2, h2, h⟩ := run_bind h
+      have := run_emit h2; subst this
+      have := run_modify h; subst this
+      exact fun e he => nomatch he
+  | branch t =>
+      dsimp only at h
+      have := run_emit h; subst this
+      exact hE1
+  | builtin e args r =>
+      have tl : ∀ {s2 s3 s4 s5 : SpillState} {us : List (builtin_arg Nat)}
+          {q : builtin_res Nat × List XInstruction},
+          V ≤ s2.variables.size → (∀ e ∈ s2.equations, EO X V e) →
+          (saveBuiltin sp r).run s2 = .ok (q, s3) →
+          (emitSpill (.builtin e us q.1)).run s3 = .ok ((), s4) →
+          (q.2.forM emitSpill).run s4 = .ok ((), s5) →
+          CompCert4Lean.Allocator.EntryBlockProof.Prefix s5.variables X.variables →
+          ∀ e ∈ s5.equations, EO X V e := by
+        intro s2 s3 s4 s5 us q hV2 hE2 h3 h4 h5 hP5
+        have := run_emit h4; subst this
+        have he5 := forM_emit_eqs _ h5
+        obtain ⟨-, hv5⟩ := run_forM_emit _ h5
+        have hv : s5.variables = s3.variables := hv5
+        have he : s5.equations = s3.equations := he5
+        rw [he]
+        exact eo_step hE2 (saveB_eqs r h3 (by rw [← hv]; exact hP5) hV2)
+      have tlP : ∀ {s3 s4 s5 : SpillState} {us : List (builtin_arg Nat)}
+          {q : builtin_res Nat × List XInstruction},
+          (emitSpill (.builtin e us q.1)).run s3 = .ok ((), s4) →
+          (q.2.forM emitSpill).run s4 = .ok ((), s5) → s5.variables = s3.variables := by
+        intro s3 s4 s5 us q h4 h5
+        have := run_emit h4; subst this
+        exact (run_forM_emit _ h5).2
+      cases e
+      all_goals simp only [clearsAroundBuiltin, Bool.false_eq_true, ↓reduceIte] at h
+      all_goals first
+        | (obtain ⟨q, s3, h3, h⟩ := run_bind h
+           obtain ⟨_, s4, h4, h⟩ := run_bind h
+           exact tl hV1 hE1 h3 h4 h hP)
+        | (obtain ⟨us, s2, h2, h⟩ := run_bind h
+           obtain ⟨q, s3, h3, h⟩ := run_bind h
+           obtain ⟨_, s4, h4, h⟩ := run_bind h
+           obtain ⟨_, s5, h5, h⟩ := run_bind h
+           obtain ⟨-, rfl⟩ := run_pure h
+           have hP3 : CompCert4Lean.Allocator.EntryBlockProof.Prefix s3.variables X.variables := by
+             rw [← tlP h4 h5]; exact hP
+           have r2 := reloadBs_eq X sp V h2 ((pfx (XTLFixed.pres_saveBuiltin · sp r) h3).trans hP3)
+             hV1
+           exact tl (Nat.le_trans hV1 r2.1.size)
+             (eo_step hE1 fun e he => (r2.2 e he).imp id And.left) h3 h4 h5 hP)
+        | (obtain ⟨_, s1', h1', h⟩ := run_bind h
+           have hs := run_modify h1'
+           subst hs
+           obtain ⟨us, s2, h2, h⟩ := run_bind h
+           obtain ⟨q, s3, h3, h⟩ := run_bind h
+           obtain ⟨_, s4, h4, h⟩ := run_bind h
+           obtain ⟨_, s5, h5, h⟩ := run_bind h
+           have := run_modify h; subst this
+           exact fun e he => nomatch he)
+
+end EqsOnly
 
 end Spill
 
