@@ -842,4 +842,211 @@ theorem exists_types :
 
 end Builtin
 
+/-! ## Statements -/
+
+section Stmt
+
+variable {cfg : Cfg} {rsig : signature} {venv : ident → typ} {H : ident → signature → Prop}
+
+theorem inv_mono_P {s : RTLgen.state} {env : regenv} {P Q : node → Prop}
+    (h : Inv cfg rsig H s env P) (hPQ : ∀ m, P m → Reach s Q m) : Inv cfg rsig H s env Q := by
+  refine ⟨h.good, h.regs, fun n i hi m hm => ?_⟩
+  rcases h.succ n i hi m hm with h1 | h1
+  · exact Or.inl h1
+  · exact hPQ m h1
+
+theorem update_instr_inv {n : node} {i : instruction} {s s' : RTLgen.state} {u : Unit}
+    {inc : state_incr s s'} (h : update_instr n i s = .OK u s' inc) :
+    s'.st_code = PTree.set n i s.st_code ∧ s'.st_nextreg = s.st_nextreg ∧
+      PTree.get n s.st_code = none := by
+  unfold update_instr at h
+  split at h
+  · rename_i hlt hempty _ _
+    cases h
+    exact ⟨rfl, rfl, hempty⟩
+  · cases h
+
+theorem reserve_instr_inv {n : node} {s s' : RTLgen.state} {inc : state_incr s s'}
+    (h : reserve_instr s = .OK n s' inc) :
+    s'.st_code = s.st_code ∧ s'.st_nextreg = s.st_nextreg := by
+  simp only [reserve_instr] at h
+  cases h
+  exact ⟨rfl, rfl⟩
+
+theorem transl_exit_inv {nexits : List node} {k : Nat} {n : node} {s s' : RTLgen.state}
+    {inc : state_incr s s'} (h : transl_exit nexits k s = .OK n s' inc) :
+    n ∈ nexits ∧ s' = s := by
+  unfold transl_exit at h
+  cases hg : nexits[k]? with
+  | none => simp only [hg] at h; simp [RTLgen.error] at h
+  | some ne =>
+      simp only [hg] at h
+      obtain ⟨rfl, rfl⟩ := ret_inv h
+      exact ⟨List.mem_of_getElem? hg, rfl⟩
+
+theorem transl_jumptable_inv {nexits : List node} :
+    ∀ {tbl : List Nat} {ns : List node} {s s' : RTLgen.state} {inc : state_incr s s'},
+      transl_jumptable nexits tbl s = .OK ns s' inc →
+      (∀ m, m ∈ ns → m ∈ nexits) ∧ ns.length = tbl.length ∧ s' = s
+  | [], ns, s, s', inc, h => by
+      simp only [transl_jumptable] at h
+      obtain ⟨rfl, rfl⟩ := ret_inv h
+      exact ⟨(fun _ h => by cases h), rfl, rfl⟩
+  | t :: tl, ns, s, s', inc, h => by
+      simp only [transl_jumptable] at h
+      obtain ⟨n1, s1, i1, _, h1, h⟩ := bind_inv h
+      obtain ⟨nl, s2, i2, _, h2, h⟩ := bind_inv h
+      obtain ⟨rfl, rfl⟩ := ret_inv h
+      obtain ⟨hn1, rfl⟩ := transl_exit_inv h1
+      obtain ⟨hnl, hlen, rfl⟩ := transl_jumptable_inv h2
+      refine ⟨fun m hm => ?_, by simp [hlen], rfl⟩
+      rcases List.mem_cons.mp hm with rfl | hm
+      · exact hn1
+      · exact hnl m hm
+
+theorem llz_aux_eq {A B : Type} :
+    ∀ (l1 : List A) (l2 : List B) (acc : Z), l1.length = l2.length →
+      list_length_z_aux l1 acc = list_length_z_aux l2 acc
+  | [], [], _, _ => rfl
+  | _ :: l1, _ :: l2, acc, h => by
+      simp only [list_length_z_aux]
+      exact llz_aux_eq l1 l2 _ (by simpa using h)
+  | [], _ :: _, _, h => by cases h
+  | _ :: _, [], _, h => by cases h
+
+theorem llz_eq {A B : Type} {l1 : List A} {l2 : List B} (h : l1.length = l2.length) :
+    list_length_z l1 = list_length_z l2 := by
+  unfold list_length_z; exact llz_aux_eq l1 l2 _ h
+
+theorem reach_of_code {s s' : RTLgen.state} {P : node → Prop} {m : node}
+    (hc : s'.st_code = s.st_code) (h : Reach s P m) : Reach s' P m := by
+  rcases h with h | h
+  · left; rw [hc]; exact h
+  · exact Or.inr h
+
+theorem exitexpr_ok : ∀ (a : CminorSel.exitexpr) {le : List typ} {map : mapping}
+    {nexits : List node} {n : node} {s s' : RTLgen.state} {inc : state_incr s s'}
+    {env : regenv} {P : node → Prop},
+    wt_exitexpr venv H le a → transl_exitexpr map a nexits s = .OK n s' inc →
+    Inv cfg rsig H s env P → MapOK venv env le map s.st_nextreg →
+    (∀ m, m ∈ nexits → Reach s P m) → Res cfg rsig H env s s' P n
+  | .XEexit k, le, map, nexits, n, s, s', inc, env, P, hwt, h, hinv, hm, hex => by
+      simp only [transl_exitexpr] at h
+      obtain ⟨hn, rfl⟩ := transl_exit_inv h
+      exact ⟨env, hinv, fun _ _ => rfl, hex n hn, Nat.le_refl _⟩
+  | .XEjumptable a tbl, le, map, nexits, n, s, s', inc, env, P, hwt, h, hinv, hm, hex => by
+      simp only [transl_exitexpr] at h
+      obtain ⟨r, s1, i1, _, h1, h⟩ := bind_inv h
+      obtain ⟨tbl', s2, i2, _, h2, h⟩ := bind_inv h
+      obtain ⟨n1, s3, i3, _, h3, h4⟩ := bind_inv h
+      obtain ⟨htbl, hlen, rfl⟩ := transl_jumptable_inv h2
+      cases hwt with
+      | wt_XEjumptable _ _ _ ha hsize =>
+          obtain ⟨env1, hag1, hr1, hlt1, hc1, hple1⟩ := alloc_reg_ok ha h1 hm
+          have hinv1 := inv_regs_mono (inv_extend hinv hag1) hc1 hple1
+          obtain ⟨hinv2, hreach2, hreg2⟩ := emit_ok hag1 hple1 hinv1 h3
+            ⟨noaddr_call (fun _ _ _ _ _ he => by cases he) (fun _ _ _ he => by cases he)
+                (fun id hid => by simp [addr_globals] at hid),
+              fun g _ hs => wt_Ijumptable r tbl' hr1 (fun m hm' => hs m (by simpa [successors_instr]))
+                (by
+                  have : list_length_z tbl' = list_length_z tbl := llz_eq hlen
+                  rw [this]; exact hsize)⟩
+            (fun r' hr => by
+              simp [instr_regs, instr_uses, instr_defs] at hr
+              subst hr; exact hlt1)
+            (fun m hm' => by
+              simp [successors_instr] at hm'
+              exact reach_of_code hc1 (hex m (htbl m hm')))
+          refine res_trans hag1 hple1 ?_
+          refine res_trans (fun _ _ => rfl) (by rw [hreg2]; exact Nat.le_refl _) ?_
+          exact expr_ok a ha h4 hinv2 (mapok_transport hm hag1 (by rw [hreg2]; exact hple1))
+            hr1 (by rw [hreg2]; exact hlt1) hreach2
+  | .XEcondition c a b, le, map, nexits, n, s, s', inc, env, P, hwt, h, hinv, hm, hex => by
+      simp only [transl_exitexpr] at h
+      obtain ⟨nc, s1, i1, _, h1, h⟩ := bind_inv h
+      obtain ⟨nb, s2, i2, _, h2, h3⟩ := bind_inv h
+      cases hwt with
+      | wt_XEcondition _ _ _ _ hc ha hb =>
+          obtain ⟨env1, hinv1, hag1, hr1, hple1⟩ := exitexpr_ok b hb h1 hinv hm hex
+          refine res_trans hag1 hple1 ?_
+          obtain ⟨env2, hinv2, hag2, hr2, hple2⟩ := exitexpr_ok a ha h2 hinv1
+            (mapok_transport hm hag1 hple1) (fun m hm' => incr_reach i1 (hex m hm'))
+          refine res_trans hag2 hple2 ?_
+          exact cond_ok c hc h3 hinv2 (mapok_transport (mapok_transport hm hag1 hple1) hag2 hple2)
+            hr2 (incr_reach i2 hr1)
+  | .XElet a b, le, map, nexits, n, s, s', inc, env, P, hwt, h, hinv, hm, hex => by
+      simp only [transl_exitexpr] at h
+      obtain ⟨r, s1, i1, _, h1, h⟩ := bind_inv h
+      obtain ⟨n1, s2, i2, _, h2, h3⟩ := bind_inv h
+      cases hwt with
+      | wt_XElet _ _ _ t1 ha hb =>
+          obtain ⟨rfl, hc1, hr1⟩ := new_reg_inv h1
+          let env1 := tset env s.st_nextreg t1
+          have hag1 : ∀ x, Plt x s.st_nextreg → env1 x = env x := fun x hx => tset_below hx
+          have hple1 : Ple s.st_nextreg s1.st_nextreg := by
+            rw [hr1]; exact Nat.le_of_lt (plt_succ _)
+          have hlt1 : Plt s.st_nextreg s1.st_nextreg := by rw [hr1]; exact plt_succ _
+          have hinv1 := inv_regs_mono (inv_extend hinv hag1) hc1 hple1
+          refine res_trans hag1 hple1 ?_
+          obtain ⟨env2, hinv2, hag2, hr2, hple2⟩ := exitexpr_ok b hb h2 hinv1
+            (mapok_letvar (mapok_transport hm hag1 (Nat.le_refl _)) (tset_same _ _ _) hlt1 hple1)
+            (fun m hm' => reach_of_code hc1 (hex m hm'))
+          refine res_trans hag2 hple2 ?_
+          exact expr_ok a ha h3 hinv2 (mapok_transport (mapok_transport hm hag1 hple1) hag2 hple2)
+            ((hag2 _ hlt1).trans (tset_same _ _ _)) (plt_ple hlt1 hple2) hr2
+
+theorem alloc_optreg_ok {optid : Option ident} {sg : signature} {map : mapping} {le : List typ}
+    {env : regenv} {s s1 : RTLgen.state} {r : reg} {inc : state_incr s s1}
+    (hwt : wt_optid venv optid sg) (h : alloc_optreg map optid s = .OK r s1 inc)
+    (hm : MapOK venv env le map s.st_nextreg) : AllocOK env s s1 r (proj_sig_res sg) := by
+  cases optid with
+  | some id =>
+      simp only [alloc_optreg] at h
+      obtain ⟨hr, rfl⟩ := find_var_inv h
+      obtain ⟨h1, h2⟩ := hm.vars id r hr
+      exact ⟨env, fun _ _ => rfl, h1.trans hwt, h2, rfl, Nat.le_refl _⟩
+  | none =>
+      simp only [alloc_optreg] at h
+      obtain ⟨rfl, hc, hr⟩ := new_reg_inv h
+      refine ⟨tset env s.st_nextreg _, fun x hx => tset_below hx, tset_same _ _ _, ?_, hc, ?_⟩
+      · rw [hr]; exact plt_succ _
+      · rw [hr]; exact Nat.le_of_lt (plt_succ _)
+
+theorem bres_ok {ef : external_function} {res : builtin_res ident} {map : mapping}
+    {le : List typ} {env : regenv} {s s1 : RTLgen.state} {res' : builtin_res reg}
+    {inc : state_incr s s1}
+    (hwt : wt_bres venv ef res) (h : convert_builtin_res map (ef_sig ef).sig_res res s = .OK res' s1 inc)
+    (hm : MapOK venv env le map s.st_nextreg) :
+    ∃ env1 : regenv, (∀ x, Plt x s.st_nextreg → env1 x = env x) ∧
+      type_of_builtin_res env1 res' = proj_sig_res (ef_sig ef) ∧
+      (∀ r, instr_defs (Ibuiltin ef [] res' xH) = some r → Plt r s1.st_nextreg) ∧
+      s1.st_code = s.st_code ∧ Ple s.st_nextreg s1.st_nextreg := by
+  cases res with
+  | BR id =>
+      simp only [convert_builtin_res] at h
+      obtain ⟨r, s2, i2, _, h1, h2⟩ := bind_inv h
+      obtain ⟨hr, rfl⟩ := find_var_inv h1
+      obtain ⟨rfl, rfl⟩ := ret_inv h2
+      obtain ⟨e1, e2⟩ := hm.vars id r hr
+      exact ⟨env, fun _ _ => rfl, e1.trans hwt, fun r' hr' => by
+        simp [instr_defs] at hr'; subst hr'; exact e2, rfl, Nat.le_refl _⟩
+  | BR_none =>
+      simp only [convert_builtin_res] at h
+      split at h
+      · rename_i hv
+        obtain ⟨rfl, rfl⟩ := ret_inv h
+        refine ⟨env, fun _ _ => rfl, ?_, fun r' hr' => by simp [instr_defs] at hr',
+          rfl, Nat.le_refl _⟩
+        simp [type_of_builtin_res, proj_sig_res, hv, proj_xtype]
+      · obtain ⟨r, s2, i2, _, h1, h2⟩ := bind_inv h
+        obtain ⟨rfl, rfl⟩ := ret_inv h2
+        obtain ⟨rfl, hc, hr⟩ := new_reg_inv h1
+        refine ⟨tset env s.st_nextreg (proj_sig_res (ef_sig ef)), fun x hx => tset_below hx,
+          tset_same _ _ _, fun r' hr' => ?_, hc, ?_⟩
+        · simp only [instr_defs] at hr'; cases hr'; rw [hr]; exact plt_succ _
+        · rw [hr]; exact Nat.le_of_lt (plt_succ _)
+  | BR_splitlong _ _ => exact absurd hwt id
+
+end Stmt
+
 end CompCert4Lean.Backend.RTLgentyping
