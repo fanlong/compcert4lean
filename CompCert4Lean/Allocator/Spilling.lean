@@ -198,6 +198,10 @@ def spillInstruction (spilled : IndexSet) (maxAge : Nat) (instruction : XInstruc
       modify fun state => { state with equations := [] }
   | .builtin (.EF_annot ..) _ _ | .builtin (.EF_debug ..) _ _ => emitSpill instruction
   | .builtin external arguments result =>
+      -- Inline assembly reloads its operands afresh: a reload reused from before it could reach
+      -- several statements whose clobbers together cover the whole class.
+      if let .EF_inline_asm .. := external then
+        modify fun state => { state with equations := [] }
       let arguments ← arguments.mapM (reloadBuiltin spilled)
       let (result, after) ← saveBuiltin spilled result
       emitSpill (.builtin external arguments result)

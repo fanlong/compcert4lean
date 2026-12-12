@@ -196,7 +196,11 @@ Checked in `allocate` right after RTL typing (it needs register types). For each
 `max(distinct arg regs, distinct result regs) + |clobbers in pool| ≤ |pool \ reserved|`.
 Sound only together with an allocator change in `Spilling.lean`: reload-reuse
 equations are cleared after inline asm, as they are after calls, so no
-unspillable temporary is live across an asm. The check is not tight when
+unspillable temporary is live across an asm. They are also cleared before it
+(round 4). Otherwise a reload before a branch reaches the asm in both
+single-predecessor arms, and the two clobber sets together can cover the class
+(`tests/allocator/demand/asm_branches.c`, fixture `testAsmBranches`; upstream
+`Regalloc.ml:771` also fails). Corpus assembly is unchanged. The check is not tight when
 distinct RTL registers get coalesced. On the corpus it rejected nothing that
 was accepted before. Tests: `testInlineAsmFits`.
 

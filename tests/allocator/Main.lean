@@ -339,6 +339,28 @@ def inlineAsm (count : Nat) (float : Bool := false) (result : Bool := false)
   linear (sign [] type) [] ((List.range count).map (fun index => define (index + 1)) ++
     [asm] ++ after ++ [ret 1])
 
+/-- Two single-predecessor arms each feed the same parameter to inline assembly that clobbers
+every integer register but one, a different one in each arm. Every statement fits
+(`asmFits`), but the parameter conflicts with all 15 integer registers, so it is spilled. The
+reload placed before the branch must not be reused by both statements. -/
+def asmBranches : RTL.function :=
+  let integerNames := ["RAX", "RBX", "RCX", "RDX", "RSI", "RDI", "RBP", "R8", "R9", "R10", "R11",
+    "R12", "R13", "R14", "R15"]
+  let asm (keep : String) (next : Nat) : RTL.instruction :=
+    .Ibuiltin (.EF_inline_asm (text "nop") (sign [.Xint] .Xvoid)
+        ((integerNames.filter (· != keep)).map text))
+      [.BA (positiveOf 1)] .BR_none (positiveOf next)
+  let code : List (Nat × RTL.instruction) := [
+    (1, .Icond (.Ccompimm .Ceq Int.zero) [positiveOf 1] (positiveOf 2) (positiveOf 3)),
+    (2, asm "RAX" 4), (3, asm "RCX" 4), (4, .Ireturn none)]
+  { fn_sig := sign [.Xint] .Xvoid, fn_params := [positiveOf 1], fn_stacksize := number 0
+    fn_entrypoint := positiveOf 1
+    fn_code := code.foldl (fun code (node, instruction) => PTree.set (positiveOf node) instruction code)
+      (PTree.empty RTL.instruction) }
+
+def testAsmBranches : Except String Unit := do
+  let _ ← validate "inline asm in both arms of a branch" asmBranches
+
 def testInlineAsmFits : Except String Unit := do
   let reserved : AllocationContext := { reserved := integerRemaining }
   let accepted : List (String × RTL.function × AllocationContext) := [
@@ -865,6 +887,7 @@ def tests : Except String (List (String × AllocationStats)) := do
   testCallsAndConstraints
   testBuiltins
   testInlineAsmFits
+  testAsmBranches
   testClobberModel
   testReloadReuse
   testMoveActivation
