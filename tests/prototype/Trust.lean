@@ -151,6 +151,7 @@ import CompCert4Lean.Allocator.MoveBlockProof
 import CompCert4Lean.Allocator.KeyTypesProof
 import CompCert4Lean.Allocator.KeyTypesFacts
 import CompCert4Lean.Allocator.KeyTypesStart
+import CompCert4Lean.Allocator.KeyTypesMovesProof
 import CompCert4Lean.Allocator.KeyTypesShapes
 import CompCert4Lean.Allocator.OperandChainsProof
 
@@ -622,3 +623,4 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.KeyFinishLive.terminal
 #print axioms CompCert4Lean.Allocator.KeyFinishProof.rootDefs
 #print axioms CompCert4Lean.Allocator.KeyFinishProof.defChains
+#print axioms CompCert4Lean.Allocator.KeyTypesMovesProof.movesTyped
