@@ -52,6 +52,11 @@ import CompCert4Lean.Allocator.ShapeKeys
 import CompCert4Lean.Allocator.ShapeWebs
 import CompCert4Lean.Allocator.ShapeWebsProof
 import CompCert4Lean.Allocator.ShapeProof
+import CompCert4Lean.Allocator.CallPremises
+import CompCert4Lean.Allocator.CallSitesProof
+import CompCert4Lean.Allocator.TailTargetsProof
+import CompCert4Lean.Allocator.BudgetAssembly
+import CompCert4Lean.Allocator.KeyTraceProof
 import CompCert4Lean.Allocator.EntryPremises
 import CompCert4Lean.Allocator.SpillLiveness
 import CompCert4Lean.Allocator.EntryBlockProof
@@ -67,6 +72,13 @@ import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.EmissionObligations
 import CompCert4Lean.Allocator.MoveStep
+import CompCert4Lean.Allocator.MoveSideProof
+import CompCert4Lean.Allocator.SpillPreserve
+import CompCert4Lean.Allocator.IncomingProof
+import CompCert4Lean.Allocator.XTLEdgeProof
+import CompCert4Lean.Allocator.DstsNodupProof
+import CompCert4Lean.Allocator.MoveBlockProof
+import CompCert4Lean.Allocator.OperandChains
 import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.SpillShape
 import CompCert4Lean.Allocator.LTLReady
@@ -118,6 +130,8 @@ import CompCert4Lean.Allocator.TraceConflicts
 import CompCert4Lean.Allocator.SlotSeparation
 import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.SpillTraversal
+import CompCert4Lean.Allocator.SpillReuse
+import CompCert4Lean.Allocator.SpillReuseTrace
 import CompCert4Lean.Allocator.SlotShape
 import CompCert4Lean.Allocator.SlotBuild
 import CompCert4Lean.Allocator.ConventionsFacts
