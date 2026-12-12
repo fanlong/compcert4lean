@@ -69,6 +69,54 @@ def checkFn (cfg : Config.CompilerConfig) (ctx : AllocationContext) (f : RTL.fun
         let L := fun p => liveAt t i xs p
         let loc := fun z => t.coloring.locations[z]?
         let tag := s!"block {i} rtl {regKey b.source}"
+        -- Candidate premises for the `finish` proof.
+        let h0 := st[i]?.getD {}
+        let hs := fun p => (xs.take p).foldl (holdsStep origin) h0
+        let rk : List Nat := ((resKey ins).map regKey).toList
+        let isRoot := fun z => !(origin[z]?.getD []).isEmpty
+        for p in [:n] do
+          let x := xs[p]!
+          for z in xtlDefs x do
+            if isRoot z && !(sub (origin[z]?.getD []) rk) then
+              let src := flowSrc x z
+              let srcOk := match x with
+                | .move .. | .reload .. | .spill .. | .parmove .. =>
+                    sub ((origin[z]?.getD []).filter (!rk.contains ·)) (holdsOf origin (hs p) src)
+                | _ => false
+              out := out ++ [s!"PREM-ROOTDEF {tag} pos {p} z={z} origin={origin[z]?.getD []} rk={rk} srcOk={srcOk}"]
+          if let .parmove _ ds _ _ := x then
+            unless ds.eraseDups.length == ds.length do out := out ++ [s!"PREM-NODUP {tag} pos {p}"]
+        for p in [:n] do
+          match xs[p]! with
+          | .ret _ | .tailcall .. =>
+              unless (L (p+1)).toList.isEmpty do out := out ++ [s!"PREM-TERMINAL {tag} pos {p}"]
+          | _ => pure ()
+        -- the invariant: live non-result keys of the annotation are in K
+        for p in [:n+1] do
+          for z in (L p).toList do
+            for k in holdsOf origin (hs p) z do
+              unless rk.contains k || (K p z).contains k do
+                out := out ++ [s!"PREM-INV {tag} pos {p} z={z} k={k}"]
+        -- the core: first instruction carrying the result
+        let coreIdx := xs.findIdx? fun x => match x with
+          | .op .. | .load .. | .call .. | .builtin _ _ (.BR _) => true | _ => false
+        if let some c := coreIdx then
+          let post := xs.drop (c+1)
+          let dvar : Option Nat := match xs[c]! with
+            | .op _ _ d | .load _ _ _ d | .call _ _ _ [d] | .builtin _ _ (.BR d) => some d | _ => none
+          if !rk.isEmpty then
+            for z in (t.liveness.after[i]?.getD {}).toList do
+              if (holdsOf origin (fi[i]?.getD {}) z).any rk.contains then
+                unless some (post.foldr flowSrc z) == dvar && post.all (fun y => (match ShapeMatching.xtok y with | .mv => true | _ => false) || (match y with | .branch _ => true | _ => false)) do
+                  out := out ++ [s!"PREM-DEFCHAIN {tag} z={z}"]
+          match xs[c]! with
+          | .call _ _ _ rs =>
+              for z in (L (c+1)).toList do
+                if !(rs.contains z) && callClobbered cfg t z then out := out ++ [s!"PREM-CLOB {tag} z={z}"]
+          | .builtin ef _ res =>
+              for z in (L (c+1)).toList do
+                if !((params_of_builtin_res res).contains z) && builtinClobbered ef z then out := out ++ [s!"PREM-CLOB {tag} z={z}"]
+          | _ => pure ()
         for z in (t.liveness.after[i]?.getD {}).toList do
           unless sub (holdsOf origin (fi[i]?.getD {}) z) (K n z) do
             out := out ++ [s!"FINISH {tag} z={z} fin={holdsOf origin (fi[i]?.getD {}) z} K={K n z}"]
