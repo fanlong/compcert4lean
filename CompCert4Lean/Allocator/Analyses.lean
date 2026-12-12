@@ -564,8 +564,12 @@ def instructionCosts (function : XFunction) (instruction : XInstruction)
   | .builtin external arguments result =>
       let args := params_of_builtin_args arguments
       let results := params_of_builtin_res result
+      -- Upstream (`Regalloc.ml`, `EF_vstore`/`EF_memcpy`) makes these results unspillable
+      -- ("result is not used but should not be spilled"). We charge them like any builtin
+      -- result: well-typed RTL may give them a `BR` result with an arbitrary live range (the
+      -- pipeline only produces `BR_none`), and an unspillable one live across a call can
+      -- exhaust the callee-saved registers. A spilled result gets a short spill temporary.
       match external with
-      | .EF_vstore _ | .EF_memcpy .. => charge results 0 0 true false (charge args 10 1 false false graph)
       | .EF_annot_val .. => charge (args ++ results) 1 1 false false graph
       | _ => charge (args ++ results) 10 1 false false graph
   | .cond _ arguments _ _ => charge arguments 10 1 false false graph
