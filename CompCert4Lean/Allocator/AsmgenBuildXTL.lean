@@ -302,3 +302,100 @@ theorem buildXTL_cx (hw : X86_64.Archi.win64 cfg = false) {f : RTL.function}
         exact fun x hx => ((hI.2.2 b0 hb0 x hx).mono hp1).mono hp2
       · exact mem_two hc2 (cx_branch _)
     · exact h_throw _ _ _
+
+/-! ## Dead-code elimination -/
+
+theorem one_cx {V : Array Variable} {x : XInstruction} (h : CX cfg V x) : ∀ y ∈ [x], CX cfg V y := by
+  intro y hy
+  simp only [List.mem_singleton] at hy
+  subst hy
+  exact h
+
+theorem eliminateInstruction_cx (F : XFunction) (x : XInstruction) (after : IndexSet)
+    {V : Array Variable} (h : CX cfg V x) : ∀ y ∈ eliminateInstruction F x after, CX cfg V y := by
+  cases x
+  case parmove ss ds t1 t2 =>
+    obtain ⟨hb, hp, g1, g2⟩ := h
+    have hsub : ∀ p ∈ (ss.zip ds).filter (fun (pair : Nat × Nat) =>
+        after.contains pair.2 || fixedStack F pair.1), p ∈ ss.zip ds :=
+      fun p hp => (List.mem_filter.mp hp).1
+    have hbs : ∀ v ∈ ss, v < V.size := fun v hv => hb v (by simp [instrVars, hv])
+    have hbd : ∀ v ∈ ds, v < V.size := fun v hv => hb v (by simp [instrVars, hv])
+    simp only [eliminateInstruction]
+    split
+    · intro y hy; cases hy
+    · rename_i s d heq
+      have hm : (s, d) ∈ ss.zip ds := hsub _ (by rw [heq]; exact List.mem_singleton_self _)
+      refine one_cx ⟨?_, hp _ hm⟩
+      intro v hv
+      simp only [instrVars, List.mem_cons, List.not_mem_nil, or_false] at hv
+      rcases hv with rfl | rfl
+      · exact hbs _ (List.of_mem_zip hm).1
+      · exact hbd _ (List.of_mem_zip hm).2
+    · refine one_cx ⟨?_, ?_, g1, g2⟩
+      · intro v hv
+        simp only [instrVars, List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil,
+          or_false] at hv
+        rcases hv with (⟨p, hpm, rfl⟩ | ⟨p, hpm, rfl⟩) | rfl | rfl
+        · exact hbs _ (List.of_mem_zip (hsub p hpm)).1
+        · exact hbd _ (List.of_mem_zip (hsub p hpm)).2
+        · exact hb _ (by simp [instrVars])
+        · exact hb _ (by simp [instrVars])
+      · intro p hpm
+        rw [← List.unzip_fst, ← List.unzip_snd, List.zip_unzip] at hpm
+        exact hp p (hsub p hpm)
+  case builtin ef args res =>
+    cases ef
+    case EF_debug kind text types =>
+      simp only [eliminateInstruction, keepDebugArguments]
+      obtain ⟨hb, hx⟩ := h
+      have hk : ∀ v ∈ params_of_builtin_args (keepDebugArguments.go
+          (fun argument => (params_of_builtin_arg argument).all
+            (setRemove (params_of_builtin_res res) after).contains) [] args),
+          v ∈ params_of_builtin_args args := by
+        intro v hv
+        obtain ⟨a, ha, hva⟩ := NoFP0.mem_params_args hv
+        exact NoFP0.mem_params_args' (NoFP0.keepDebug_sub _ _ _ a ha) hva
+      refine one_cx ⟨fun v hv => ?_, fun v hv => hx v (hk v hv)⟩
+      simp only [instrVars, List.mem_append] at hv
+      rcases hv with hv | hv
+      · exact hb v (by simp only [instrVars, List.mem_append]; exact .inl (hk v hv))
+      · exact hb v (by simp only [instrVars, List.mem_append]; exact .inr hv)
+    all_goals (simp only [eliminateInstruction]; exact one_cx h)
+  all_goals simp only [eliminateInstruction]
+  all_goals first
+    | exact one_cx h
+    | (split
+       · exact one_cx h
+       · intro y hy; cases hy)
+
+theorem eliminateBlock_cx (F : XFunction) (A : IndexSet) {V : Array Variable} :
+    ∀ (is : List XInstruction), (∀ x ∈ is, CX cfg V x) →
+      ∀ y ∈ LivenessSound.eliminateBlock F is A, CX cfg V y
+  | [], _ => by simp [LivenessSound.eliminateBlock]
+  | x :: is, h => by
+      have ih := eliminateBlock_cx F A is (fun y hy => h y (List.mem_cons_of_mem _ hy))
+      unfold LivenessSound.eliminateBlock at ih ⊢
+      simp only [List.foldr_cons]
+      intro y hy
+      rcases List.mem_append.mp hy with hy | hy
+      · exact eliminateInstruction_cx F x _ (h x List.mem_cons_self) y hy
+      · exact ih y hy
+
+/-- Dead-code elimination keeps `CX`. -/
+theorem eliminateDeadCode_cx (F : XFunction) (L : Liveness)
+    (h : ∀ blk ∈ F.blocks.toList, ∀ x ∈ blk.instructions, CX cfg F.variables x) :
+    ∀ blk ∈ (eliminateDeadCode F L).1.blocks.toList, ∀ x ∈ blk.instructions,
+      CX cfg (eliminateDeadCode F L).1.variables x := by
+  rw [XTLFixed.eliminateDeadCode_vars]
+  intro b hb
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hb
+  have := LivenessSound.eliminateDeadCode_blocks F L i
+  rw [Array.getElem?_eq_getElem (by simpa using hi)] at this
+  cases h0 : F.blocks[i]? with
+  | none => rw [h0] at this; cases this
+  | some b0 =>
+      rw [h0] at this
+      simp only [Option.map_some, Option.some.injEq] at this
+      rw [Array.getElem_toList, this]
+      exact eliminateBlock_cx F _ _ (h b0 (Array.mem_toList_iff.mpr (Array.mem_of_getElem? h0)))

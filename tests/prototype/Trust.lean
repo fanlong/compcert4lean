@@ -318,6 +318,7 @@ import CompCert4Lean.Allocator.MoveStep
 #print axioms CompCert4Lean.Allocator.AsmgenColours.xl_of_xc
 #print axioms CompCert4Lean.Allocator.AsmgenBuild.makeBlock_cx
 #print axioms CompCert4Lean.Allocator.AsmgenBuildXTL.buildXTL_cx
+#print axioms CompCert4Lean.Allocator.AsmgenBuildXTL.eliminateDeadCode_cx
 #print axioms CompCert4Lean.Cfrontend.CshmgenSupportedOps.transl_program_ok
 #print axioms CompCert4Lean.Cfrontend.CminorgenSupportedOps.transl_program_ok
 #print axioms CompCert4Lean.Allocator.Colorability.assignColors_no_unspillable_error
