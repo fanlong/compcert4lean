@@ -51,6 +51,40 @@ theorem foot_sides (cfg : Config.CompilerConfig) (f : XFunction) (ins : XInstruc
       List.not_mem_nil, mem_erase', mem_setRemove, mem_setOfList, mem_addUses] at h ⊢
   all_goals grind
 
+/-- Machine registers an instruction's footprint attaches to what is live after it. -/
+def liveClobbers (cfg : Config.CompilerConfig) (f : XFunction) : XInstruction → List mreg
+  | .move s _ | .reload s _ | .spill s _ => if incoming f s then [temp_for_parent_frame] else []
+  | .parmove srcs .. => if srcs.any (incoming f) then [temp_for_parent_frame] else []
+  | .op op _ _ => destroyed_by_op op
+  | .load chunk addr _ _ => destroyed_by_load chunk addr
+  | .store chunk addr _ _ => destroyed_by_store chunk addr
+  | .call .. => X86.Conventions1.destroyed_at_call cfg
+  | .builtin ext _ _ => destroyed_by_builtin ext
+  | .cond c _ _ _ => destroyed_by_cond c
+  | .jumptable .. => destroyed_by_jumptable
+  | _ => []
+
+/-- Machine registers an instruction's footprint attaches to its own operands. -/
+def operandClobbers (f : XFunction) : XInstruction → List mreg
+  | .parmove srcs .. => if srcs.any (incoming f) then [temp_for_parent_frame] else []
+  | .call .. => [.AX]
+  | .tailcall .. => .AX :: integerRemaining
+  | .builtin (.EF_inline_asm _ _ clobbers) _ _ => destroyed_by_clobber clobbers
+  | _ => []
+
+/-- The precise sides of a footprint edge: between operands (or an operand and what is live
+after), a live-clobbered register and what is live after, or an operand-clobbered register and
+an operand. -/
+theorem foot_cases (cfg : Config.CompilerConfig) (f : XFunction) (ins : XInstruction)
+    (A : IndexSet) {x y : Nat} (h : Foot cfg f ins A x y) :
+    (x ∈ instrVars ins ∧ (y ∈ A ∨ y ∈ instrVars ins)) ∨
+      (∃ m ∈ liveClobbers cfg f ins, x = machineIndex m ∧ y ∈ A) ∨
+      (∃ m ∈ operandClobbers f ins, x = machineIndex m ∧ y ∈ instrVars ins) := by
+  cases ins <;> simp only [Foot] at h <;>
+    simp only [liveClobbers, operandClobbers, instrVars, List.mem_append, List.mem_cons,
+      List.not_mem_nil, mem_erase', mem_setRemove, mem_setOfList, mem_addUses] at h ⊢
+  all_goals grind
+
 /-! ## Positions in a block -/
 
 theorem split_append {pre post X Y : List XInstruction} {ins : XInstruction}

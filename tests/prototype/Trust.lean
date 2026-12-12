@@ -98,6 +98,7 @@ import CompCert4Lean.Allocator.UnspillableOrigin
 import CompCert4Lean.Allocator.BoundaryRegisters
 import CompCert4Lean.Allocator.DegenerateOfPeeling
 import CompCert4Lean.Allocator.LocalCompetitors
+import CompCert4Lean.Allocator.WindowCounts
 import CompCert4Lean.Allocator.BuiltinShapesPipeline
 import CompCert4Lean.Allocator.BuiltinBasesPrincipal
 import CompCert4Lean.Allocator.BuiltinShapesFront
@@ -424,6 +425,8 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.DegenerateOfPeeling.degenerate_of_peel
 #print axioms CompCert4Lean.Allocator.LocalCompetitors.local_neighbours
 #print axioms CompCert4Lean.Allocator.LocalCompetitors.local_foot
+#print axioms CompCert4Lean.Allocator.LocalCompetitors.foot_cases
+#print axioms CompCert4Lean.Allocator.WindowCounts.cut_registers
 #print axioms CompCert4Lean.Allocator.Provenance.findColoring_registerTemp
 #print axioms CompCert4Lean.Allocator.Provenance.insertSpills_spec
 #print axioms CompCert4Lean.Allocator.Provenance.round_registers
