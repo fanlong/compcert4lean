@@ -7,6 +7,7 @@ import CompCert4Lean.Allocator.AsmgenSupport
 import CompCert4Lean.Allocator.BridgeCompat
 import CompCert4Lean.Allocator.BuiltinReadiness
 import CompCert4Lean.Allocator.BuiltinShapesPipeline
+import CompCert4Lean.Allocator.BuiltinShapesSimplExpr
 
 namespace CompCert4Lean.Prototype
 
@@ -17,8 +18,9 @@ def reportResult {α : Type} : Common.Errors.res α → Except String α
   | .Error errors => .error (errorText errors)
 
 /-- Per-function frontend premises of the builtin-readiness chain:
-`cminorReady` (`FrontReady`), `cminorOK` (`CminorProgramOK`) and `variadicNoinline`. -/
-abbrev FrontFlags := Lib.Maps.PTree.t (Bool × Bool × Bool)
+`cminorReady` (`FrontReady`), `cminorOK` (`CminorProgramOK`), `variadicNoinline` and
+`csyntaxReady` (`CsyntaxReadyProgram`). -/
+abbrev FrontFlags := Lib.Maps.PTree.t (Bool × Bool × Bool × Bool)
 
 def reportPipeline (configuration : Config.CompilerConfig) (inlining : Inlining.InliningConfig)
     (source : Csyntax.program) (fresh : SimplExpr.FreshIdentContext) :
@@ -31,6 +33,7 @@ def reportPipeline (configuration : Config.CompilerConfig) (inlining : Inlining.
   let selected ← reportResult (Selection.sel_program configuration (selectionFor configuration) cminor)
   let rtl ← reportResult (RTLgen.transl_program selected)
   let defmap := prog_defmap cminor
+  let sourceDefmap := prog_defmap (Ctypes.program_of_program source)
   let flags : FrontFlags := cminor.prog_defs.foldl (fun flags (identifier, definition) =>
     match definition with
     | .Gfun (.Internal function) =>
@@ -38,9 +41,14 @@ def reportPipeline (configuration : Config.CompilerConfig) (inlining : Inlining.
           | some (.Gfun (.Internal rtlFunction)) =>
               Allocator.BuiltinShapesPipeline.variadicNoinlineFun inlining identifier rtlFunction
           | _ => true
+        let csyntax := match Lib.Maps.PTree.get identifier sourceDefmap with
+          | some (.Gfun (.Internal sourceFunction)) =>
+              Allocator.BuiltinShapesSimplExpr.cyStmtReady sourceDefmap
+                sourceFunction.fn_callconv.cc_vararg.isSome sourceFunction.fn_body
+          | _ => true
         Lib.Maps.PTree.set identifier
           (Allocator.BuiltinShapesPipeline.cminorFunReady defmap function,
-            SelectionSupportedOps.cminorStmtOK function.fn_body, variadic) flags
+            SelectionSupportedOps.cminorStmtOK function.fn_body, variadic, csyntax) flags
     | _ => flags) (Lib.Maps.PTree.empty _)
   let rtl := if options.optimTailcalls then Tailcall.transf_program configuration rtl else rtl
   let rtl ← reportResult (Inlining.transf_program inlining rtl)
@@ -79,9 +87,11 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
   for (identifier, definition) in rtl.prog_defs do
     if let .Gfun (.Internal function) := definition then
       let front := match Lib.Maps.PTree.get identifier flags with
-        | some (ready, ok, variadic) => [("cminorReady", toJson ready), ("cminorOK", toJson ok),
-            ("variadicNoinline", toJson variadic)]
-        | none => [("cminorReady", Json.null), ("cminorOK", Json.null), ("variadicNoinline", Json.null)]
+        | some (ready, ok, variadic, csyntax) => [("cminorReady", toJson ready),
+            ("cminorOK", toJson ok), ("variadicNoinline", toJson variadic),
+            ("csyntaxReady", toJson csyntax)]
+        | none => [("cminorReady", Json.null), ("cminorOK", Json.null),
+            ("variadicNoinline", Json.null), ("csyntaxReady", Json.null)]
       let (target, stats) ← Allocator.allocate configuration context function
       let types ← reportResult (RTLtyping.type_function configuration function)
       let _ ← reportResult (Allocation.check_function configuration function target types)
