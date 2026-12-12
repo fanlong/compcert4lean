@@ -3,6 +3,7 @@ import CompCert4Lean.Allocator.EmissionObligations
 import CompCert4Lean.Allocator.XTLEdgeProof
 import CompCert4Lean.Allocator.MoveSideProof
 import CompCert4Lean.Allocator.IncomingProof
+import CompCert4Lean.Allocator.DstsNodupProof
 
 /-!
 # `BudgetObligation` from the proved fields and the remaining premises
@@ -11,7 +12,7 @@ import CompCert4Lean.Allocator.IncomingProof
 
 * `EmissionObligations.pairs`, `XTLEdge.xtl_edge` and `EmissionObligations.split_long`;
 * the thirteen `ShapeProof` `_field` theorems, with `MoveStepFacts` from `MoveStep`, and
-  `MoveSideFacts` from `MoveSideProof` except its parallel-move facts;
+  `MoveSideFacts` from `MoveSideProof` (`DstsNodup` for I-d) except I-c;
 * the open premises collected in `OpenBudget`.
 -/
 
@@ -31,18 +32,15 @@ structure OpenBudget (cfg : CompilerConfig) (context : AllocationContext) (f : R
   callKeys : CallPremises.CallKeys cfg context f env
   /-- Parallel-move temporaries are dead after the move (`MoveSideFacts`, I-c). -/
   tempsDead : MoveSideProof.TempsDeadFacts cfg context f
-  /-- Parallel-move destinations are distinct (`MoveSideFacts`, I-d). -/
-  dstsNodup : MoveSideProof.DstsNodupFacts cfg context f
   /-- The `BSmove` field (RTL `Omove` blocks), which `ShapeKeys` does not cover. -/
   move : ∀ (A : Annotated cfg context f) n src dst mv s, A.code n = some (.BSmove src dst mv s) →
     ∃ M, MapWithin (subst_reg dst src) (A.after n) M ∧ MovesWithin env mv M (A.before n)
 
 theorem moveSideFacts {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
-    (htemps : MoveSideProof.TempsDeadFacts cfg context f)
-    (hnodup : MoveSideProof.DstsNodupFacts cfg context f) : ShapeKeys.MoveSideFacts cfg context f :=
+    (htemps : MoveSideProof.TempsDeadFacts cfg context f) : ShapeKeys.MoveSideFacts cfg context f :=
   MoveSideProof.moveSideFacts_of MoveSideProof.liveAvoidFacts'
     (MoveSideProof.mentionAvoidFacts IncomingProof.incomingFacts MoveSideProof.unfixedColourFacts
-      MoveSideProof.fixedKindsFacts) htemps hnodup MoveSideProof.moveRegFacts
+      MoveSideProof.fixedKindsFacts) htemps DstsNodup.dstsNodupFacts MoveSideProof.moveRegFacts
 
 /-- **`BudgetObligation` from the open premises.** -/
 theorem budget_of_open {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
@@ -50,7 +48,7 @@ theorem budget_of_open {cfg : CompilerConfig} {context : AllocationContext} {f :
     (htype : RTLtyping.type_function cfg f = .OK env) (O : OpenBudget cfg context f env) :
     BudgetObligation cfg context f env := by
   have hwt := RTLtyping.type_function_correct cfg f env htype
-  have P := ShapeProof.Premises.of (moveSideFacts O.tempsDead O.dstsNodup) O.keys
+  have P := ShapeProof.Premises.of (moveSideFacts O.tempsDead) O.keys
   exact
     { pairs := EmissionObligations.pairs cfg context f
       xtl_edge := XTLEdge.xtl_edge
