@@ -1904,23 +1904,34 @@ structure GOK (n : Nat) (g : Interference) : Prop where
   sym : ∀ a b, (adj g a).contains b = true → (adj g b).contains a = true
   irr : ∀ a, (adj g a).contains a = false
   present : ∀ a, g.present.contains a = true → a < n
+  psize : g.preferences.size = n
+  csize : g.costs.size = n
+  ppres : ∀ (l r : Nat), (g.preferences[l]?.getD {}).contains r = true → g.present.contains r = true
+  apres : ∀ a b, (adj g a).contains b = true → g.present.contains b = true
 
 theorem GOK.graphOK {n : Nat} {g : Interference} (h : GOK n g) : GraphOK g :=
   ⟨h.sym, h.irr, fun a ha => h.size ▸ h.present a ha⟩
 
 theorem GOK.touch {n i : Nat} {g : Interference} (h : GOK n g) (hi : i < n) :
     GOK n (graphTouch i g) := by
-  refine ⟨h.size, h.bnd, h.sym, h.irr, fun a ha => ?_⟩
-  unfold graphTouch at ha; rw [contains_ins] at ha
-  by_cases e : a = i
-  · rw [e]; exact hi
-  · simp [e] at ha; exact h.present a ha
+  refine ⟨h.size, h.bnd, h.sym, h.irr, fun a ha => ?_, h.psize, h.csize, fun l r hr => ?_,
+    fun a b hab => ?_⟩
+  · unfold graphTouch at ha; rw [contains_ins] at ha
+    by_cases e : a = i
+    · rw [e]; exact hi
+    · simp [e] at ha; exact h.present a ha
+  · unfold graphTouch; rw [contains_ins, h.ppres l r hr]; simp
+  · unfold graphTouch; rw [contains_ins, h.apres a b hab]; simp
 
 theorem GOK.adjacency {n : Nat} {g g' : Interference} (h : GOK n g) (ha : g'.adjacency = g.adjacency)
-    (hp : ∀ a, g'.present.contains a = true → g.present.contains a = true ∨ a < n) : GOK n g' := by
+    (hp : ∀ a, g'.present.contains a = true → g.present.contains a = true ∨ a < n)
+    (hmono : ∀ a, g.present.contains a = true → g'.present.contains a = true)
+    (hpp : g'.preferences = g.preferences) (hcs : g'.costs.size = g.costs.size) : GOK n g' := by
   have e : ∀ y, adj g' y = adj g y := fun y => by unfold adj; rw [ha]
   refine ⟨ha ▸ h.size, fun a b => by rw [e]; exact h.bnd a b, fun a b => by rw [e, e]; exact h.sym a b,
-    fun a => by rw [e]; exact h.irr a, fun a hx => ?_⟩
+    fun a => by rw [e]; exact h.irr a, fun a hx => ?_, by rw [hpp]; exact h.psize,
+    by rw [hcs]; exact h.csize, fun l r hr => hmono r (h.ppres l r (by rw [← hpp]; exact hr)),
+    fun a b hab => hmono b (h.apres a b (by rw [← e]; exact hab))⟩
   rcases hp a hx with hx | hx
   · exact h.present a hx
   · exact hx
@@ -1931,7 +1942,10 @@ theorem GOK.edgeCore {n a b : Nat} {g : Interference} (h : GOK n g) (ha : a < n)
       if y = a ∧ a < g.adjacency.size then (adj g a).insert b
       else if y = b ∧ b < g.adjacency.size then (adj g b).insert a else adj g y)
     (hsz : g'.adjacency.size = g.adjacency.size)
-    (hp : ∀ x, g'.present.contains x = true → g.present.contains x = true ∨ x < n) : GOK n g' := by
+    (hp : ∀ x, g'.present.contains x = true → g.present.contains x = true ∨ x < n)
+    (hmono : ∀ x, g.present.contains x = true → g'.present.contains x = true)
+    (hpa : g'.present.contains a = true) (hpb : g'.present.contains b = true)
+    (hpp : g'.preferences = g.preferences) (hcs : g'.costs.size = g.costs.size) : GOK n g' := by
   have hs := h.size
   have ha' : a < g.adjacency.size := hs ▸ ha
   have hb' : b < g.adjacency.size := hs ▸ hb
@@ -1946,7 +1960,9 @@ theorem GOK.edgeCore {n a b : Nat} {g : Interference} (h : GOK n g) (ha : a < n)
       · subst e2
         rw [if_neg (fun h => e1 h.1), if_pos ⟨rfl, hb'⟩, if_neg e1, if_pos rfl, contains_ins]
       · rw [if_neg (fun h => e1 h.1), if_neg (fun h => e2 h.1), if_neg e1, if_neg e2]
-  refine ⟨hsz.trans hs, fun x y hxy => ?_, fun x y hxy => ?_, fun x => ?_, fun x hx => ?_⟩
+  refine ⟨hsz.trans hs, fun x y hxy => ?_, fun x y hxy => ?_, fun x => ?_, fun x hx => ?_,
+    by rw [hpp]; exact h.psize, by rw [hcs]; exact h.csize,
+    fun l r hr => hmono r (h.ppres l r (by rw [← hpp]; exact hr)), fun x y hxy => ?_⟩
   · rw [hm] at hxy
     have := h.bnd x y
     have := h.bnd
@@ -1970,6 +1986,21 @@ theorem GOK.edgeCore {n a b : Nat} {g : Interference} (h : GOK n g) (ha : a < n)
   · rcases hp x hx with hx | hx
     · exact h.present x hx
     · exact hx
+  · rw [hm] at hxy
+    by_cases e1 : x = a
+    · rw [if_pos e1] at hxy
+      by_cases e3 : y = b
+      · rw [e3]; exact hpb
+      · have e4 : (y == b) = false := by simpa using e3
+        rw [e4, Bool.false_or] at hxy; exact hmono y (h.apres a y hxy)
+    · rw [if_neg e1] at hxy
+      by_cases e2 : x = b
+      · rw [if_pos e2] at hxy
+        by_cases e3 : y = a
+        · rw [e3]; exact hpa
+        · have e4 : (y == a) = false := by simpa using e3
+          rw [e4, Bool.false_or] at hxy; exact hmono y (h.apres b y hxy)
+      · rw [if_neg e2] at hxy; exact hmono y (h.apres x y hxy)
 
 
 theorem graphEdgeFromTouched_adjacency (l r : Nat) (g : Interference) :
@@ -2005,6 +2036,29 @@ theorem graphEdgeFromTouched_present (l r : Nat) (g : Interference) (x : Nat)
   · exact .inr e2
   · simp [e2] at this; exact .inl this
 
+theorem graphEdge_mono (l r : Nat) (g : Interference) (x : Nat) :
+    (graphEdge l r g).present.contains x = ((x == r) || (x == l) || g.present.contains x) := by
+  unfold graphEdge graphTouch
+  split
+  · simp only [contains_ins, Bool.or_assoc]
+  · dsimp only; simp only [contains_ins, Bool.or_assoc]
+
+theorem graphEdgeFromTouched_mono (l r : Nat) (g : Interference) (x : Nat) :
+    (graphEdgeFromTouched l r g).present.contains x = ((x == r) || g.present.contains x) := by
+  unfold graphEdgeFromTouched graphTouch
+  split
+  · simp only [contains_ins]
+  · dsimp only; simp only [contains_ins]
+
+theorem graphEdge_prefs (l r : Nat) (g : Interference) :
+    (graphEdge l r g).preferences = g.preferences ∧ (graphEdge l r g).costs = g.costs := by
+  unfold graphEdge graphTouch; split <;> exact ⟨rfl, rfl⟩
+
+theorem graphEdgeFromTouched_prefs (l r : Nat) (g : Interference) :
+    (graphEdgeFromTouched l r g).preferences = g.preferences ∧
+      (graphEdgeFromTouched l r g).costs = g.costs := by
+  unfold graphEdgeFromTouched graphTouch; split <;> exact ⟨rfl, rfl⟩
+
 theorem GOK.edge {n a b : Nat} {g : Interference} (h : GOK n g) (ha : a < n) (hb : b < n) :
     GOK n (graphEdge a b g) := by
   have hp : ∀ x, (graphEdge a b g).present.contains x = true → g.present.contains x = true ∨ x < n :=
@@ -2013,19 +2067,36 @@ theorem GOK.edge {n a b : Nat} {g : Interference} (h : GOK n g) (ha : a < n) (hb
       · exact .inl h
       · exact .inr (h ▸ ha)
       · exact .inr (h ▸ hb)
+  have hmono : ∀ x, g.present.contains x = true → (graphEdge a b g).present.contains x = true :=
+    fun x hx => by rw [graphEdge_mono]; simp [hx]
+  obtain ⟨hpp, hcs⟩ := graphEdge_prefs a b g
   by_cases hab : a = b
   · subst hab
-    refine h.adjacency ?_ hp
+    refine h.adjacency ?_ hp hmono hpp (by rw [hcs])
     unfold graphEdge graphTouch; simp
-  · exact h.edgeCore ha hb hab _ (graphEdge_adj a b g hab) (graphEdge_size a b g) hp
+  · exact h.edgeCore ha hb hab _ (graphEdge_adj a b g hab) (graphEdge_size a b g) hp hmono
+      (by rw [graphEdge_mono]; simp) (by rw [graphEdge_mono]; simp) hpp (by rw [hcs])
 
-theorem GOK.edgeT {n a b : Nat} {g : Interference} (h : GOK n g) (ha : a < n) (hb : b < n) :
-    GOK n (graphEdgeFromTouched a b g) := by
-  have h2 := h.edge ha hb
-  refine h2.adjacency (graphEdgeFromTouched_adjacency a b g) fun x hx => ?_
-  rcases graphEdgeFromTouched_present a b g x hx with h' | h'
-  · exact .inr (h.present x h')
-  · exact .inr (h' ▸ hb)
+theorem GOK.edgeT {n a b : Nat} {g : Interference} (h : GOK n g) (ha : a < n) (hb : b < n)
+    (hat : g.present.contains a = true) : GOK n (graphEdgeFromTouched a b g) := by
+  have hp : ∀ x, (graphEdgeFromTouched a b g).present.contains x = true →
+      g.present.contains x = true ∨ x < n := fun x hx => by
+    rcases graphEdgeFromTouched_present a b g x hx with h' | h'
+    · exact .inl h'
+    · exact .inr (h' ▸ hb)
+  have hmono : ∀ x, g.present.contains x = true →
+      (graphEdgeFromTouched a b g).present.contains x = true :=
+    fun x hx => by rw [graphEdgeFromTouched_mono]; simp [hx]
+  obtain ⟨hpp, hcs⟩ := graphEdgeFromTouched_prefs a b g
+  by_cases hab : a = b
+  · subst hab
+    refine h.adjacency ?_ hp hmono hpp (by rw [hcs])
+    unfold graphEdgeFromTouched graphTouch; simp
+  · have hadj : ∀ y, adj (graphEdgeFromTouched a b g) y = adj (graphEdge a b g) y := fun y => by
+      unfold adj; rw [graphEdgeFromTouched_adjacency]
+    refine h.edgeCore ha hb hab _ (fun y => by rw [hadj]; exact graphEdge_adj a b g hab y)
+      (by rw [graphEdgeFromTouched_adjacency]; exact graphEdge_size a b g) hp hmono (hmono a hat)
+      (by rw [graphEdgeFromTouched_mono]; simp) hpp (by rw [hcs])
 
 
 /-- Every element of `S` is below `n`. -/
@@ -2065,8 +2136,10 @@ theorem GOK.live {n i : Nat} {live : IndexSet} {g : Interference} (h : GOK n g) 
     (hl : Below n live) : GOK n (graphLive i live g) := by
   unfold graphLive
   rw [Std.TreeSet.foldl_eq_foldl_toList]
-  exact foldl_inv (GOK n) _ _ (fun x hx g hg => hg.edgeT hi (hl x ((mem_toList_contains _ _).mp hx)))
-    _ (h.touch hi)
+  refine (foldl_inv (fun g => GOK n g ∧ g.present.contains i = true) _ _
+    (fun x hx g hg => ⟨hg.1.edgeT hi (hl x ((mem_toList_contains _ _).mp hx)) hg.2, ?_⟩) _
+    ⟨h.touch hi, by unfold graphTouch; rw [contains_ins]; simp⟩).1
+  rw [graphEdgeFromTouched_mono, hg.2]; simp
 
 theorem GOK.destroyed {n : Nat} {live : IndexSet} {g : Interference} (h : GOK n g)
     (hm : ∀ m : mreg, machineIndex m < n) (rs : List mreg) (hl : Below n live) :
@@ -2081,25 +2154,74 @@ theorem GOK.pairwise {n : Nat} {g : Interference} (h : GOK n g) (l : List Nat)
 
 theorem GOK.pref {n a b : Nat} {g : Interference} (h : GOK n g) (ha : a < n) (hb : b < n) :
     GOK n (graphPreference a b g) := by
-  refine h.adjacency (graphPreference_adjacency a b g) fun x hx => ?_
-  unfold graphPreference graphTouch at hx
-  have : ((g.present.insert a).insert b).contains x = true := by
-    split at hx
-    · exact hx
-    · dsimp only at hx; exact hx
-  rw [contains_ins, contains_ins] at this
-  by_cases e1 : x = a
-  · exact .inr (e1 ▸ ha)
-  · by_cases e2 : x = b
-    · exact .inr (e2 ▸ hb)
-    · simp [e1, e2] at this; exact .inl this
+  have hpres : ∀ x, (graphPreference a b g).present.contains x =
+      ((x == b) || (x == a) || g.present.contains x) := by
+    intro x
+    unfold graphPreference graphTouch
+    split
+    · simp only [contains_ins, Bool.or_assoc]
+    · dsimp only; simp only [contains_ins, Bool.or_assoc]
+  have hprefs : ∀ (l r : Nat), ((graphPreference a b g).preferences[l]?.getD {}).contains r = true →
+      (g.preferences[l]?.getD {}).contains r = true ∨ r = a ∨ r = b := by
+    intro l r hr
+    unfold graphPreference graphTouch at hr
+    split at hr
+    · exact .inl hr
+    · dsimp only at hr
+      rw [getD_modify, getD_modify] at hr
+      simp only [Array.size_modify] at hr
+      split at hr
+      · rw [contains_ins] at hr
+        split at hr
+        · rw [contains_ins] at hr
+          simp only [Bool.or_eq_true, beq_iff_eq] at hr
+          rcases hr with rfl | rfl | hr
+          · first | exact .inr (.inr rfl) | exact .inr (.inl rfl)
+          · first | exact .inr (.inl rfl) | exact .inr (.inr rfl)
+          · exact .inl hr
+        · simp only [Bool.or_eq_true, beq_iff_eq] at hr
+          rcases hr with rfl | hr
+          · first | exact .inr (.inl rfl) | exact .inr (.inr rfl)
+          · exact .inl hr
+      · split at hr
+        · rw [contains_ins] at hr
+          simp only [Bool.or_eq_true, beq_iff_eq] at hr
+          rcases hr with rfl | hr
+          · first | exact .inr (.inr rfl) | exact .inr (.inl rfl)
+          · exact .inl hr
+        · exact .inl hr
+  have hpsize : (graphPreference a b g).preferences.size = g.preferences.size := by
+    unfold graphPreference graphTouch; split
+    · rfl
+    · simp
+  have hcs : (graphPreference a b g).costs = g.costs := by
+    unfold graphPreference graphTouch; split <;> rfl
+  have e : ∀ y, adj (graphPreference a b g) y = adj g y := fun y => by
+    unfold adj; rw [graphPreference_adjacency]
+  refine ⟨by rw [graphPreference_adjacency]; exact h.size, fun x y => by rw [e]; exact h.bnd x y,
+    fun x y => by rw [e, e]; exact h.sym x y, fun x => by rw [e]; exact h.irr x, fun x hx => ?_,
+    by rw [hpsize]; exact h.psize, by rw [hcs]; exact h.csize, fun l r hr => ?_,
+    fun x y hxy => ?_⟩
+  · rw [hpres] at hx
+    simp only [Bool.or_eq_true, beq_iff_eq] at hx
+    rcases hx with (rfl | rfl) | hx
+    · exact hb
+    · exact ha
+    · exact h.present x hx
+  · rw [hpres]
+    rcases hprefs l r hr with hr | rfl | rfl
+    · simp [h.ppres l r hr]
+    · simp
+    · simp
+  · rw [e] at hxy; rw [hpres, h.apres x y hxy]; simp
 
 theorem GOK.charged {n : Nat} {g : Interference} (h : GOK n g) (l : List Nat) (hl : ∀ x ∈ l, x < n)
     (amount accesses : Nat) (unspillable stackOnly : Bool) :
     GOK n (charge l amount accesses unspillable stackOnly g) := by
   unfold CompCert4Lean.Allocator.charge
   refine foldl_inv (GOK n) _ _ (fun x hx g hg => ?_) _ h
-  refine hg.adjacency rfl fun y hy => ?_
+  refine hg.adjacency rfl (fun y hy => ?_) (fun y hy => by simp only; rw [contains_ins, hy]; simp)
+    rfl (by simp)
   simp only at hy
   rw [contains_ins] at hy
   by_cases e : y = x
@@ -2218,7 +2340,8 @@ theorem buildInterference_gok (cfg : Config.CompilerConfig) (f : XFunction) (L :
   simp only [Id.run_bind]
   refine GOK.destroyed ?_ hb.machine _ hb.entry
   rw [Std.Legacy.Range.forIn_eq_forIn_range']
-  refine forIn_id_inv (GOK f.variables.size) _ _ (fun i _ g hg => ?_) _ ⟨by simp, ?_, ?_, ?_, ?_⟩
+  refine forIn_id_inv (GOK f.variables.size) _ _ (fun i _ g hg => ?_) _
+    ⟨by simp, ?_, ?_, ?_, ?_, by simp, by simp, ?_, ?_⟩
   · split
     · next block hblock =>
       exact ⟨_, rfl, (GOK.block cfg f hb.machine block.instructions (hb.operands i block hblock)
@@ -2228,6 +2351,8 @@ theorem buildInterference_gok (cfg : Config.CompilerConfig) (f : XFunction) (L :
   · intro a b h; simp only [adj, Array.getElem?_replicate] at h; split at h <;> simp at h
   · intro a; simp only [adj, Array.getElem?_replicate]; split <;> simp
   · intro a h; simp at h
+  · intro l r h; simp only [Array.getElem?_replicate] at h; split at h <;> simp at h
+  · intro a b h; simp only [adj, Array.getElem?_replicate] at h; split at h <;> simp at h
 
 
 /-- **Step 2.** Throughout the worklist phase, the degree cache is exact on active nodes. -/

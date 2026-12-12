@@ -1232,6 +1232,29 @@ def SpillPicksSpillable (context : AllocationContext) (function : XFunction) (g0
   ∀ s first, SInv context function g0 s → SpillBranch s first →
     unsp s (spillChoice function s first) = false
 
+theorem sInv_simplifyStep {context : AllocationContext} {function : XFunction}
+    {g0 : Interference} {index : Nat} {s : ColoringState} (hmin : s.simplify.min? = some index)
+    (h : SInv context function g0 s) : SInv context function g0 (removeNode context function index s) := by
+  have hs := Std.TreeSet.contains_min? hmin
+  have hact := h.work index (by simp [hs])
+  exact sInv_removeNode h index hact (simplify_clear h hs) fun _ => (h.mem index hact).2.1 hs
+
+theorem sInv_spillStep {context : AllocationContext} {function : XFunction}
+    {g0 : Interference} (h7 : SpillPicksSpillable context function g0) {first : Nat}
+    {s : ColoringState} (hb : SpillBranch s first) (h : SInv context function g0 s) :
+    SInv context function g0 (removeNode context function (spillChoice function s first)
+      (freezeMoves context function (spillChoice function s first) s)) := by
+  have hsp := foldl_select_mem s.spill (fun candidate best =>
+    cheaperSpill function s candidate best) first (Std.TreeSet.contains_min? hb.2.2.2)
+  have hact : s.active.contains (spillChoice function s first) = true :=
+    h.work _ (by simp [spillChoice] at hsp ⊢; simp [hsp])
+  have h2 := sInv_freezeMoves h (spillChoice function s first)
+  refine sInv_removeNode h2 _ (by rw [freezeMoves_active]; exact hact)
+    (freezeMoves_clears h _) fun hu => ?_
+  have hg := (freezeMoves_frame context function (spillChoice function s first) s).1
+  have : unsp s (spillChoice function s first) = true := by simpa [unsp, hg] using hu
+  rw [h7 s first h hb] at this; cases this
+
 theorem sInv_colorWorklists {context : AllocationContext} {function : XFunction}
     {g0 : Interference} (hsize : g0.costs.size = function.variables.size)
     (h7 : SpillPicksSpillable context function g0) :
@@ -1239,24 +1262,13 @@ theorem sInv_colorWorklists {context : AllocationContext} {function : XFunction}
       SInv context function g0 (colorWorklists context function s hinv) := by
   apply colorWorklists_preserves_branch context function
   · intro index s hmin h
-    have hs := Std.TreeSet.contains_min? hmin
-    have hact := h.work index (by simp [hs])
-    exact sInv_removeNode h index hact (simplify_clear h hs) fun _ => (h.mem index hact).2.1 hs
+    exact sInv_simplifyStep hmin h
   · intro move s _ hmin h
     exact sInv_coalesceMove h hsize hmin
   · intro index s h
     exact sInv_freezeMoves h index
   · intro first s hb h
-    have hsp := foldl_select_mem s.spill (fun candidate best =>
-      cheaperSpill function s candidate best) first (Std.TreeSet.contains_min? hb.2.2.2)
-    have hact : s.active.contains (spillChoice function s first) = true :=
-      h.work _ (by simp [spillChoice] at hsp ⊢; simp [hsp])
-    have h2 := sInv_freezeMoves h (spillChoice function s first)
-    refine sInv_removeNode h2 _ (by rw [freezeMoves_active]; exact hact)
-      (freezeMoves_clears h _) fun hu => ?_
-    have hg := (freezeMoves_frame context function (spillChoice function s first) s).1
-    have : unsp s (spillChoice function s first) = true := by simpa [unsp, hg] using hu
-    rw [h7 s first h hb] at this; cases this
+    exact sInv_spillStep h7 hb h
 
 /-! ## The initial state -/
 
@@ -1442,5 +1454,144 @@ theorem selectBound_findColoring_state (context : AllocationContext) (function :
       (initialColoring context function graph) (initialColoring_work context function graph)) = true := by
   have h := sInv_colorWorklists hcosts h7 _ (initialColoring_work context function graph) (sInv_initial context function graph hg hasz hpref hpres)
   exact selectBound_of_sInv h (colorWorklists_inactive context function _ _ h.mem)
+
+/-- `selectBound_findColoring_state` for the graph the allocator builds, given in-range indices. -/
+theorem selectBound_buildInterference (cfg : Config.CompilerConfig) (context : AllocationContext)
+    (function : XFunction) (L : Liveness) (hb : IndexBounds function L)
+    (h7 : SpillPicksSpillable context function (buildInterference cfg function L)) :
+    let graph := buildInterference cfg function L
+    selectBound context function (colorWorklists context function
+      (initialColoring context function graph) (initialColoring_work context function graph)) = true := by
+  have hg := buildInterference_gok cfg function L hb
+  exact selectBound_findColoring_state context function _ hg.graphOK hg.size hg.psize hg.csize
+    hg.ppres h7
+
+/-! ## The other colouring errors -/
+
+theorem forIn_except_ok_prefix {α σ ε : Type} (P : List α → σ → Prop)
+    (g : α → σ → Except ε (ForInStep σ))
+    (hstep : ∀ pre x s s', P pre s → g x s = .ok (.yield s') → P (pre ++ [x]) s')
+    (hdone : ∀ x s s', g x s ≠ .ok (.done s')) :
+    ∀ (l pre : List α) (s s' : σ), P pre s → forIn l s g = .ok s' → P (pre ++ l) s'
+  | [], pre, s, s', hP, h => by simp at h; cases h; simpa using hP
+  | x :: rest, pre, s, s', hP, h => by
+      rw [List.forIn_cons] at h
+      cases hg : g x s with
+      | error e => rw [hg] at h; cases h
+      | ok step =>
+          rw [hg] at h
+          cases step with
+          | done s'' => exact (hdone x s s'' hg).elim
+          | yield s'' =>
+              have := forIn_except_ok_prefix P g hstep hdone rest (pre ++ [x]) s'' s'
+                (hstep pre x s s'' hP hg) h
+              simpa using this
+
+theorem registerPool_ne_nil {context : AllocationContext} (hadm : reservedAdmissible context)
+    (t : typ) : (registerPool context (registerClass t)).head? ≠ none := by
+  obtain ⟨h0, h1⟩ := registerPool_length_of_reservedWellFormed context hadm
+  have : 0 < (registerPool context (registerClass t)).length := by
+    simp only [selectPool, show ((0 : Nat) == 2) = false from rfl,
+      show ((1 : Nat) == 2) = false from rfl, Bool.false_eq_true, ite_false] at h0 h1
+    cases t <;> simp only [registerClass] <;> omega
+  intro h
+  rw [List.head?_eq_none_iff] at h
+  rw [h] at this; simp at this
+
+/-- With an admissible reservation, and every present node represented by a stacked or
+precolored node, `assignColors` can only fail on an unspillable node. -/
+theorem assignColors_only_unspillable (context : AllocationContext) (function : XFunction)
+    (state : ColoringState) (hadm : reservedAdmissible context)
+    (hcov : ∀ x, state.graph.present.contains x = true →
+      (rangeRoot state.parents x ∈ state.stack ∧ rangeRoot state.parents x < function.variables.size) ∨
+        precolored function (rangeRoot state.parents x) = true) :
+    ∀ e, assignColors context function state = .error e → e = unspillableError := by
+  intro e h
+  unfold assignColors at h
+  rcases except_bind_error h with h1 | ⟨s1, h1ok, h2⟩
+  · refine forIn_except_only (fun e => e = unspillableError) _ ?_ _ _ e h1
+    intro x s e he
+    obtain ⟨colors, starts⟩ := s
+    revert he
+    dsimp only
+    repeat' split
+    all_goals simp [pure, Except.pure, bind, Except.bind, throw, throwThe, MonadExceptOf.throw,
+      unspillableError]
+    all_goals (intro h; exact h.symm)
+  · -- every stacked or precolored node has a colour after the first loop
+    have hcol : ∀ y, (precolored function y = true ∨ (y ∈ state.stack ∧ y < function.variables.size)) →
+        ∃ l, s1.1[y]? = some (some l) := by
+      have := forIn_except_ok_prefix (fun pre (s : Array (Option loc) × Array Nat) =>
+          s.1.size = function.variables.size ∧
+          ∀ y, (precolored function y = true ∨ (y ∈ pre ∧ y < function.variables.size)) →
+            ∃ l, s.1[y]? = some (some l)) _ ?_ ?_ state.stack [] _ s1 ?_ h1ok
+      · intro y hy; exact (this.2 y (by simpa using hy))
+      · intro pre x s s' hs hstep
+        obtain ⟨colors, starts⟩ := s
+        revert hstep
+        dsimp only
+        repeat' split
+        all_goals
+          simp [pure, Except.pure, bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
+        all_goals
+          intro hs'
+          subst hs'
+          refine ⟨by simp [hs.1], fun y hy => ?_⟩
+          simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
+          by_cases hxy : x = y
+          · subst hxy
+            have hxlt : x < colors.size := by
+              rw [hs.1]
+              rcases hy with hy | ⟨_, hy⟩
+              · exact precolored_lt hy
+              · exact hy
+            simp [hxlt]
+          · simp only [hxy, ite_false]
+            refine hs.2 y ?_
+            rcases hy with hy | ⟨hy, hlt⟩
+            · exact .inl hy
+            · rcases hy with hy | hy
+              · exact .inr ⟨hy, hlt⟩
+              · exact absurd hy.symm hxy
+      · intro x s s' hstep
+        obtain ⟨colors, starts⟩ := s
+        revert hstep
+        dsimp only
+        repeat' split
+        all_goals simp [pure, Except.pure, bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
+      · refine ⟨by simp, fun y hy => ?_⟩
+        have hy' : precolored function y = true := by simpa using hy
+        have hlt := precolored_lt hy'
+        unfold precolored variableInfo at hy'
+        rw [Array.getElem?_map]
+        cases hv : function.variables[y]? with
+        | none => rw [hv] at hy'; simp at hy'
+        | some v =>
+          rw [hv] at hy'
+          simp only [Option.getD_some, Option.isSome_iff_exists] at hy'
+          obtain ⟨l, hl⟩ := hy'
+          exact ⟨l, by simp [hl]⟩
+    exfalso
+    dsimp only at h2
+    rcases except_bind_error h2 with h3 | ⟨s2, _, h4⟩
+    · rw [Std.Legacy.Range.forIn_eq_forIn_range'] at h3
+      refine forIn_except_only (fun _ => False) _ ?_ _ _ e h3
+      intro x s e he
+      revert he
+      split
+      · simp [pure, Except.pure, bind, Except.bind]
+      · next hnone =>
+        split
+        · next hp =>
+          exfalso
+          rcases hcov x hp with hc | hc
+          · obtain ⟨l, hl⟩ := hcol _ (.inr hc)
+            rw [hl] at hnone; simp at hnone
+          · obtain ⟨l, hl⟩ := hcol _ (.inl hc)
+            rw [hl] at hnone; simp at hnone
+        · split
+          · simp [pure, Except.pure, bind, Except.bind]
+          · next hhead => exact absurd hhead (registerPool_ne_nil hadm _)
+    · simp [pure, Except.pure] at h4
 
 end CompCert4Lean.Allocator.SelectBoundProof

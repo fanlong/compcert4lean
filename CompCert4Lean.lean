@@ -49,6 +49,7 @@ import CompCert4Lean.Allocator.ColorabilityProof
 import CompCert4Lean.Allocator.ColoringInvariants
 import CompCert4Lean.Allocator.ProvenanceProof
 import CompCert4Lean.Allocator.SelectBoundProof
+import CompCert4Lean.Allocator.ColorCoverProof
 import CompCert4Lean.Allocator.SpillProvenance
 import CompCert4Lean.Allocator.SpillLoop
 import CompCert4Lean.Allocator.Errors
