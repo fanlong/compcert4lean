@@ -46,8 +46,8 @@ def addrShape0 : builtin_arg Reg → Bool
 /-- The shape an operand under Selection's constraint `c` must have. -/
 def shapeOK : builtin_arg_constraint → builtin_arg Reg → Bool
   | .OK_addressing, a | .OK_addrstack, a => addrShape0 a
-  | .OK_all, _ => true
-  | _, a => isBA a
+  | .OK_all, _ | .OK_const, _ => true
+  | .OK_default, a => isBA a
 
 /-- `shapeOK` along a constraint list, padded with `OK_default` (as Selection
 and Constprop read it). -/
@@ -76,10 +76,16 @@ def inlineShape (name : CompCert4Lean.Foundation.RocqString.Rocq.Coq.Strings.Str
     (named name writeNames && args.length == 2) ||
     (named name nopNames && args.isEmpty))
 
+/-- Builtins whose operands the bridge checks. -/
+def needsShapes : external_function → Bool
+  | .EF_annot .. | .EF_debug .. | .EF_inline_asm .. => false
+  | _ => true
+
 /-- The `env`-free part of `RTLBuiltinReady`. -/
 def ShapeReady (v : Bool) (ef : external_function) (args : List (builtin_arg Reg))
     (res : builtin_res Reg) : Bool :=
-  simpleRes res && shapesOK (CompCert4Lean.X86.Machregs.builtin_constraints ef) args &&
+  simpleRes res &&
+  (!needsShapes ef || shapesOK (CompCert4Lean.X86.Machregs.builtin_constraints ef) args) &&
   match ef with
   | .EF_memcpy size _ =>
       0 ≤ CompCert4Lean.Foundation.Numbers.Rocq.Coq.intOfZ size && args.length == 2 && isNone res
@@ -240,7 +246,8 @@ theorem ready_of_shape {cfg f} {v : Bool} {env : Env} {ef : external_function}
       obtain ⟨⟨hz, hl⟩, hn⟩ := hs
       match args, hl, res, hn with
       | [d, s'], _, .BR_none, _ =>
-        simp only [CompCert4Lean.X86.Machregs.builtin_constraints, shapesOK, shapeOK,
+        simp only [needsShapes, Bool.not_true, Bool.false_or,
+          CompCert4Lean.X86.Machregs.builtin_constraints, shapesOK, shapeOK,
           List.headD, List.tail, Bool.and_true, Bool.and_eq_true] at hsh
         simp only [List.map, proj_sig_args, ef_sig, proj_xtype, List.cons.injEq] at hargs
         refine ⟨hz, ?_⟩
@@ -252,7 +259,8 @@ theorem ready_of_shape {cfg f} {v : Bool} {env : Env} {ef : external_function}
       obtain ⟨hl, hn⟩ := hs
       match args, hl, res, hn with
       | [a], _, .BR r, _ =>
-        simp only [CompCert4Lean.X86.Machregs.builtin_constraints, shapesOK, shapeOK,
+        simp only [needsShapes, Bool.not_true, Bool.false_or,
+          CompCert4Lean.X86.Machregs.builtin_constraints, shapesOK, shapeOK,
           List.headD, List.tail, Bool.and_true] at hsh
         simp only [List.map, proj_sig_args, ef_sig, proj_xtype, List.cons.injEq] at hargs
         simp only [type_of_builtin_res, proj_sig_res, ef_sig] at hres
@@ -264,7 +272,8 @@ theorem ready_of_shape {cfg f} {v : Bool} {env : Env} {ef : external_function}
       obtain ⟨hl, hn⟩ := hs
       match args, hl, res, hn with
       | [a, b], _, .BR_none, _ =>
-        simp only [CompCert4Lean.X86.Machregs.builtin_constraints, shapesOK, shapeOK,
+        simp only [needsShapes, Bool.not_true, Bool.false_or,
+          CompCert4Lean.X86.Machregs.builtin_constraints, shapesOK, shapeOK,
           List.headD, List.tail, Bool.and_true, Bool.and_eq_true] at hsh
         simp only [List.map, proj_sig_args, ef_sig, List.cons.injEq] at hargs
         obtain ⟨ha, hbs⟩ := hsh
