@@ -44,6 +44,8 @@ import CompCert4Lean.Backend.Conventions
 import CompCert4Lean.Backend.Deadcode
 import CompCert4Lean.Backend.Deadcodeproof
 import CompCert4Lean.Backend.Debugvar
+import CompCert4Lean.Backend.DebugvarWF
+import CompCert4Lean.Backend.DebugvarTermination
 import CompCert4Lean.Backend.Debugvarproof
 import CompCert4Lean.Backend.Inlining
 import CompCert4Lean.Backend.Inliningproof

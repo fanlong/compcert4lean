@@ -37,7 +37,9 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     (their preservation by Constprop, CSE and Deadcode),
     SelectionSupportedOps.lean, RTLgenSupportedOps.lean,
     RTLSupportedOpsPreserve.lean and InliningSupportedOps.lean (Selection and
-    RTLgen establish them, and the remaining RTL passes keep them);
+    RTLgen establish them, and the remaining RTL passes keep them), and
+    DebugvarWF.lean and DebugvarTermination.lean (the fuel-free iteration of
+    Debugvar's analysis and its termination proof);
   - Driver/CompilerTyping.lean, which composes those proofs along the RTL
     pipeline.
   The short round loops replaying the allocator's spill rounds in Demand.lean

@@ -1,4 +1,5 @@
 import CompCert4Lean.Allocator.AsmgenPipeline
+import CompCert4Lean.Backend.DebugvarTermination
 
 /-!
 # Debugvar keeps code ready
