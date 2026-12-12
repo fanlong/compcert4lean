@@ -1,4 +1,4 @@
-import CompCert4Lean.Allocator.EntryBlockProof
+import CompCert4Lean.Allocator.EntryLayoutProof
 import CompCert4Lean.Allocator.SplitStable
 import CompCert4Lean.Allocator.BuiltinFacts
 
@@ -685,5 +685,108 @@ theorem live_roots {cfg : Config.CompilerConfig} {src : RTL.function} {types : R
   · exact ((getD_mapIdx_filt _ _ _ _).1 ((hb k).2 x hx)).2 hk key hkey
 
 end Layer2
+
+/-! ## The entry index -/
+
+def CI (done : List (RTL.node × RTL.instruction)) (m : Std.HashMap Nat Nat) : Prop :=
+  m.size = done.length ∧ (∀ k, k ∈ m ↔ k ∈ done.map fun p => regKey p.1) ∧
+    ∀ k v, m[k]? = some v → ∃ hv : v < done.length, regKey done[v].1 = k
+
+theorem ci_fold : ∀ (rest done : List (RTL.node × RTL.instruction)) (m : Std.HashMap Nat Nat),
+    ((done ++ rest).map fun p => regKey p.1).Nodup → CI done m →
+    CI (done ++ rest) (rest.foldl (fun result pair => result.insert (regKey pair.1) result.size) m)
+  | [], done, m, _, h => by simpa using h
+  | pair :: rest, done, m, hnd, ⟨hs, hmem, hget⟩ => by
+      simp only [List.foldl_cons]
+      have hnd' : ((done ++ [pair] ++ rest).map fun p => regKey p.1).Nodup := by simpa using hnd
+      have hnot : regKey pair.1 ∉ m := by
+        rw [hmem]
+        intro h
+        have : ((done ++ [pair]).map fun p => regKey p.1).Nodup :=
+          (List.nodup_append.mp (by simpa only [List.map_append] using hnd')).1
+        simp only [List.map_append, List.map_cons, List.map_nil] at this
+        exact (List.nodup_append.mp this).2.2 (regKey pair.1) h (regKey pair.1) (List.mem_singleton_self _) rfl
+      have := ci_fold rest (done ++ [pair]) (m.insert (regKey pair.1) m.size) (by simpa using hnd) ⟨?_, ?_, ?_⟩
+      · simpa using this
+      · simp [Std.HashMap.size_insert, hnot, hs]
+      · intro k
+        rw [Std.HashMap.mem_insert, hmem]
+        simp only [List.map_append, List.mem_append, List.map_cons, List.map_nil, List.mem_singleton,
+          beq_iff_eq]
+        constructor
+        · rintro (h | h)
+          · exact .inr h.symm
+          · exact .inl h
+        · rintro (h | h)
+          · exact .inr h
+          · exact .inl h.symm
+      · intro k v hk
+        rw [Std.HashMap.getElem?_insert] at hk
+        split at hk
+        · rename_i he
+          cases hk
+          refine ⟨by simp [hs], ?_⟩
+          rw [List.getElem_append_right (by omega)]
+          simpa [hs] using he
+        · obtain ⟨hv, hk'⟩ := hget k v hk
+          exact ⟨by simp; omega, by rw [List.getElem_append_left hv]; exact hk'⟩
+
+theorem compactIndices_get (I : Array (RTL.node × RTL.instruction))
+    (hnd : (I.toList.map fun p => regKey p.1).Nodup) (key v : Nat)
+    (h : (compactIndices I)[key]? = some v) : ∃ hv : v < I.size, regKey I[v].1 = key := by
+  unfold compactIndices at h
+  rw [← Array.foldl_toList] at h
+  have := ci_fold I.toList [] {} (by simpa using hnd) ⟨by simp, by simp, by simp⟩
+  obtain ⟨hv, hk⟩ := this.2.2 key v (by simpa using h)
+  exact ⟨by simpa using hv, by simpa using hk⟩
+
+/-! ## E4 -/
+
+open SpillLiveness in
+/-- **E4.** At the start of the RTL entry block, a live range of a parameter is the parameter's
+root. -/
+theorem entryLiveRootsFacts (cfg : Config.CompilerConfig) (context : AllocationContext)
+    (f : RTL.function) : EntryLiveRootsFacts cfg context f := by
+  intro t ht j bj hbj hsrc x hx r hr hRO
+  obtain ⟨types, htypes, hinit, hL0, instrs, hsplitT⟩ := trace_initial ht
+  have hwt := RTLtyping.type_function_correct cfg f _ htypes
+  obtain ⟨-, -, hpred0, -⟩ := Outcome.of_ok (buildXTL_spec cfg f _ hwt) hinit
+  obtain ⟨hpost0, -, hcfg⟩ := trace_liveness cfg context f t ht hpred0
+  have hcl := cfgClosed_of_wt cfg f _ hwt
+  obtain ⟨owner, hown, hgood⟩ := RangeOrigins.splitLiveRanges_owned hsplitT
+  obtain ⟨m, hm, i, hi, rfl⟩ := hRO
+  have hoi := EntryLayoutProof.rangeOf_owner hown hgood hm hi
+  have hox : owner (rangeRoot t.ranges.parents i) = some (regKey r) := by
+    rw [RangeOrigins.owner_rangeRoot hown, hoi]
+  obtain ⟨hlt, -⟩ := root_unfixed hown hoi
+  obtain ⟨R0, P0, I0, -, -, -, hsplit0, -, -, -, -, -, hRV, -⟩ := buildXTL_entry hinit
+  rw [hsplitT] at hsplit0
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hsplit0
+  obtain ⟨hR0, -, -⟩ := hsplit0
+  rw [← hR0] at hRV
+  have hx0 := (trace_live_original ht j _ (Nat.lt_of_lt_of_le hlt hRV)).1 hx
+  obtain ⟨y, hy, hys, -⟩ := sameCFG_get' hcfg hbj
+  obtain ⟨e, hI, he, hsr⟩ := splitLiveRanges_unfold hsplitT
+  have hnd : (instrs.toList.map fun p => regKey p.1).Nodup := by
+    have hnodup : (instrs.toList.map Prod.fst).Nodup := by
+      rw [hI]; exact nodup_of_norepet (Lib.Maps.PTree.elements_keys_norepet f.fn_code)
+    have hp : instrs.toList.Pairwise (fun a b => a.1 ≠ b.1) := _root_.List.pairwise_map.mp hnodup
+    exact _root_.List.Pairwise.map (R := fun (a b : RTL.node × RTL.instruction) => a.1 ≠ b.1) (S := fun x y : Nat => x ≠ y) (fun (p : RTL.node × RTL.instruction) => regKey p.1) (fun a b hab => (fun he => hab (regKey_inj he) : regKey a.1 ≠ regKey b.1)) hp
+  obtain ⟨hev, hek⟩ := compactIndices_get instrs hnd _ e he
+  obtain ⟨R', P', I', hs', -, hblk⟩ := buildXTL_blocks hinit
+  rw [hsplitT] at hs'
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hs'
+  obtain ⟨rfl, rfl, rfl⟩ := hs'
+  obtain ⟨b, -, -, -, hbe, hbsrc, -⟩ := hblk e hev
+  have hje : j = e := buildXTL_sources_unique hinit j e y b hy hbe
+    (by rw [← hys, hsrc, hbsrc, regKey_inj hek])
+  subst hje
+  obtain ⟨i0, h0, hr0⟩ := (live_roots hinit hsplitT hL0 hpost0 hcl hown j hev _ _ hox).1 hx0
+  have hst := SplitStable.splitRanges_stable f types instrs (compactIndices instrs) j
+  rw [hsr] at hst
+  obtain ⟨p, hp⟩ := splitLiveRanges_params hsplitT r hr
+  have hpe := hst.2.2 (regKey r) p i0 hp h0
+  unfold paramRoot
+  rw [hp, Option.getD_some, hpe, hr0]
 
 end CompCert4Lean.Allocator.EntryLiveRoots
