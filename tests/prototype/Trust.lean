@@ -14,6 +14,7 @@ import CompCert4Lean.Backend.RTLgentyping
 import CompCert4Lean.Driver.CompilerTyping
 import CompCert4Lean.Backend.RTLtypingDeadcode
 import CompCert4Lean.Backend.RTLtypingConstprop
+import CompCert4Lean.Backend.RTLSupportedOpsPasses
 import CompCert4Lean.Backend.AllocationComplete
 import CompCert4Lean.Backend.AllocationMonotone
 import CompCert4Lean.Allocator.BudgetAnnotation
@@ -92,6 +93,9 @@ import CompCert4Lean.Allocator.ColorabilityProof
 #print axioms CompCert4Lean.Backend.RTLtyping.constprop_transf_program_wt
 #print axioms CompCert4Lean.Backend.RTLtyping.constprop_transf_program_agree
 #print axioms CompCert4Lean.Backend.RTLtyping.constprop_transf_instr_tailcall
+#print axioms CompCert4Lean.Backend.RTLSupportedOps.constprop_transf_program_ok
+#print axioms CompCert4Lean.Backend.RTLSupportedOps.cse_transf_program_ok
+#print axioms CompCert4Lean.Backend.RTLSupportedOps.deadcode_transf_program_ok
 #print axioms CompCert4Lean.Backend.KildallWF.Indexed.backward_invariant
 #print axioms CompCert4Lean.Backend.AllocationComplete.check_function_of_budget
 #print axioms CompCert4Lean.Backend.AllocationComplete.budget_of_check_function
