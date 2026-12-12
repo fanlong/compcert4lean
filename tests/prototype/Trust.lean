@@ -108,6 +108,7 @@ import CompCert4Lean.Allocator.SpillDefs
 import CompCert4Lean.Allocator.CrossingCount
 import CompCert4Lean.Allocator.DegenerateGlue
 import CompCert4Lean.Allocator.MemberOrigin
+import CompCert4Lean.Allocator.SpillChains
 import CompCert4Lean.Allocator.BuiltinShapesPipeline
 import CompCert4Lean.Allocator.BuiltinBasesPrincipal
 import CompCert4Lean.Allocator.BuiltinShapesFront
@@ -454,12 +455,20 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.CrossingCount.crossing_peel
 #print axioms CompCert4Lean.Allocator.DegenerateGlue.peel_le_of_competitors
 #print axioms CompCert4Lean.Allocator.DegenerateGlue.degenerate_of_windows
+#print axioms CompCert4Lean.Allocator.DegenerateGlue.degenerate_of_frame
 #print axioms CompCert4Lean.Allocator.MemberOrigin.origVars
 #print axioms CompCert4Lean.Allocator.MemberOrigin.machine_lt
 #print axioms CompCert4Lean.Allocator.MemberOrigin.buildXTL_hp
 #print axioms CompCert4Lean.Allocator.MemberOrigin.insertSpills_rf
 #print axioms CompCert4Lean.Allocator.MemberOrigin.unsp_origin
 #print axioms CompCert4Lean.Allocator.MemberOrigin.scratch_local
+#print axioms CompCert4Lean.Allocator.SpillChains.spill_shape
+#print axioms CompCert4Lean.Allocator.SpillChains.frame_of
+#print axioms CompCert4Lean.Allocator.SpillChains.Frame.covers
+#print axioms CompCert4Lean.Allocator.SpillChains.Frame.disjoint
+#print axioms CompCert4Lean.Allocator.SpillChains.Frame.window_chain
+#print axioms CompCert4Lean.Allocator.SpillChains.Frame.window_created
+#print axioms CompCert4Lean.Allocator.SpillChains.Frame.window_local
 #print axioms CompCert4Lean.Allocator.Provenance.findColoring_registerTemp
 #print axioms CompCert4Lean.Allocator.Provenance.insertSpills_spec
 #print axioms CompCert4Lean.Allocator.Provenance.round_registers
