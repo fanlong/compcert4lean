@@ -12,6 +12,10 @@ General facts about `colorWorklists` and its steps, shared by the completeness p
   `rangeRoot` always returns a root despite its fuel. `Forest.set` shows that linking one root
   under another keeps a forest.
 * `colorWorklists_preserves`: an invariant preserved by every step holds of the result.
+* `coalesceMove_cases`: a coalescing step either changes nothing `Frame` tracks, or merges two
+  distinct roots of a recorded move, the right one not precolored.
+* `ClassInv`, `nodeClass_findColoring_state`: node classes never change during the worklist
+  phase (initial moves join same-class nodes, so `combineGraph`'s `stackOnly` OR is harmless).
 -/
 
 namespace CompCert4Lean.Allocator.ColoringInvariants
@@ -360,5 +364,199 @@ theorem colorWorklists_preserves (context : AllocationContext) (function : XFunc
           · split
             · next hi => rw [hsp] at hi; cases hi
             · exact h
+
+/-- The two outcomes of `coalesceMove`: nothing tracked by `Frame` changes, or two distinct roots
+of a recorded move are merged, the right one not precolored. -/
+theorem coalesceMove_cases (context : AllocationContext) (function : XFunction) (move : Nat)
+    (s : ColoringState) :
+    Frame s (coalesceMove context function move s) ∨
+      ∃ a b left right, s.moves[move]? = some (a, b) ∧
+        ((left = rangeRoot s.parents b ∧ right = rangeRoot s.parents a) ∨
+          (left = rangeRoot s.parents a ∧ right = rangeRoot s.parents b)) ∧
+        left ≠ right ∧ precolored function right = false ∧
+        coalesceMove context function move s =
+          combineNodes context function left right { s with workMoves := s.workMoves.erase move } := by
+  unfold coalesceMove
+  dsimp only
+  cases hm : s.moves[move]? with
+  | none =>
+      left
+      rw [show ((none : Option (Nat × Nat)).getD (0, 0)) = (0, 0) from rfl]
+      generalize hp : (if precolored function (rangeRoot s.parents (0, 0).snd) = true then
+        (rangeRoot s.parents (0, 0).snd, rangeRoot s.parents (0, 0).fst) else
+        (rangeRoot s.parents (0, 0).fst, rangeRoot s.parents (0, 0).snd)) = pr
+      obtain ⟨l, r⟩ := pr
+      have hlr : l = r := by split at hp <;> cases hp <;> rfl
+      subst hlr
+      dsimp only
+      simp only [beq_self_eq_true, Bool.true_or, ite_true]
+      exact Frame.trans ⟨rfl, rfl, rfl, rfl⟩ (refreshNodes_frame _ _ _ _)
+  | some ab =>
+      obtain ⟨a, b⟩ := ab
+      simp only [Option.getD_some]
+      generalize hp : (if precolored function (rangeRoot s.parents b) = true then
+        (rangeRoot s.parents b, rangeRoot s.parents a) else
+        (rangeRoot s.parents a, rangeRoot s.parents b)) = pr
+      obtain ⟨l, r⟩ := pr
+      have hlr : (l = rangeRoot s.parents b ∧ r = rangeRoot s.parents a) ∨
+          (l = rangeRoot s.parents a ∧ r = rangeRoot s.parents b) := by
+        split at hp
+        · cases hp; exact .inl ⟨rfl, rfl⟩
+        · cases hp; exact .inr ⟨rfl, rfl⟩
+      dsimp only
+      split
+      · exact .inl (Frame.trans ⟨rfl, rfl, rfl, rfl⟩ (refreshNodes_frame _ _ _ _))
+      · next hc =>
+        split
+        · simp only [Bool.or_eq_true, beq_iff_eq, not_or] at hc
+          exact .inr ⟨a, b, l, r, rfl, hlr, hc.1.1, Bool.eq_false_iff.mpr hc.1.2, rfl⟩
+        · exact .inl ⟨rfl, rfl, rfl, rfl⟩
+
+/-! ## Step 1: node classes never change -/
+
+/-- The class invariant: every node keeps its initial class, links join same-class nodes, and
+every recorded move joins same-class nodes. -/
+structure ClassInv (function : XFunction) (g0 : Interference) (s : ColoringState) : Prop where
+  cls : ∀ x, nodeClass function s.graph x = nodeClass function g0 x
+  link : ∀ x, nodeClass function g0 (step s.parents x) = nodeClass function g0 x
+  moves : ∀ (m a b : Nat), s.moves[m]? = some (a, b) →
+    nodeClass function g0 a = nodeClass function g0 b
+
+theorem ClassInv.frame {function : XFunction} {g0 : Interference} {s s' : ColoringState}
+    (h : ClassInv function g0 s) (hf : Frame s s') : ClassInv function g0 s' := by
+  obtain ⟨h1, h2, _, h4⟩ := hf
+  exact ⟨by rw [h1]; exact h.cls, by rw [h2]; exact h.link, by rw [h4]; exact h.moves⟩
+
+theorem nodeClass_combineGraph (function : XFunction) (left right x : Nat) (graph : Interference)
+    (hcls : nodeClass function graph left = nodeClass function graph right)
+    (hright : precolored function right = false) :
+    nodeClass function (combineGraph left right graph) x = nodeClass function graph x := by
+  have hc : ∀ y, ((combineGraph left right graph).costs[y]?.getD {}).stackOnly =
+      if y = left ∧ left < graph.costs.size then
+        ((graph.costs[left]?.getD {}).stackOnly || (graph.costs[right]?.getD {}).stackOnly)
+      else (graph.costs[y]?.getD {}).stackOnly := by
+    intro y
+    rw [combineGraph_costs, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
+    by_cases hy : left = y
+    · subst hy
+      by_cases hl : left < graph.costs.size <;> simp [hl]
+    · simp [hy, Ne.symm hy]
+  unfold nodeClass at hcls ⊢
+  have hrf : (variableInfo function right).fixed = none := by
+    unfold precolored at hright; simpa using hright
+  rw [hrf] at hcls
+  simp only at hcls
+  split
+  · rfl
+  · rw [hc x]
+    split
+    · next hx =>
+      obtain ⟨rfl, _⟩ := hx
+      revert hcls
+      split
+      · next hfix => intro _; simp_all
+      · cases hsl : (graph.costs[x]?.getD {}).stackOnly <;>
+          cases hsr : (graph.costs[right]?.getD {}).stackOnly <;> simp
+        exact fun h => h.symm
+    · rfl
+
+theorem classInv_coalesceMove (context : AllocationContext) {function : XFunction}
+    {g0 : Interference} {s : ColoringState} (h : ClassInv function g0 s) (move : Nat) :
+    ClassInv function g0 (coalesceMove context function move s) := by
+  have h1 : ClassInv function g0 { s with workMoves := s.workMoves.erase move } :=
+    h.frame ⟨rfl, rfl, rfl, rfl⟩
+  rcases coalesceMove_cases context function move s with hf | ⟨a, b, left, right, hm, hlr, hne, hpre, he⟩
+  · exact h.frame hf
+  · rw [he]
+    have hroot : ∀ y, nodeClass function g0 (rangeRoot s.parents y) = nodeClass function g0 y :=
+      fun y => rangeRoot_closed (fun z => nodeClass function g0 z = nodeClass function g0 y)
+        s.parents (fun z hz => (h.link z).trans hz) y rfl
+    have hab := h.moves move a b hm
+    have hcls0 : nodeClass function g0 left = nodeClass function g0 right := by
+      rcases hlr with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · rw [hroot, hroot]; exact hab.symm
+      · rw [hroot, hroot]; exact hab
+    obtain ⟨e1, e2, _, e4⟩ := combineNodes_fields context function left right
+      { s with workMoves := s.workMoves.erase move }
+    refine ⟨?_, ?_, ?_⟩
+    · intro x
+      rw [e1, nodeClass_combineGraph function left right x _ (by rw [h.cls, h.cls]; exact hcls0) hpre]
+      exact h.cls x
+    · intro x
+      rw [e2, step_set]
+      split
+      · next hx => obtain ⟨rfl, _⟩ := hx; exact hcls0
+      · exact h.link x
+    · rw [e4]; exact h.moves
+
+theorem classInv_colorWorklists (context : AllocationContext) (function : XFunction)
+    (g0 : Interference) (s : ColoringState) (hinv : WorkInv s) (h : ClassInv function g0 s) :
+    ClassInv function g0 (colorWorklists context function s hinv) :=
+  colorWorklists_preserves context function (ClassInv function g0)
+    (fun _ _ h => h.frame (removeNode_frame _ _ _ _))
+    (fun move _ h => classInv_coalesceMove context h move)
+    (fun _ _ h => h.frame (freezeMoves_frame _ _ _ _)) s hinv h
+
+/-! ## The initial state -/
+
+/-- What `initialMoves` sets up: the given graph, identity parent links, no merges, and moves
+that start at a node with a preference entry and join same-class register nodes. -/
+def InitMoves (function : XFunction) (graph : Interference) (s : ColoringState) : Prop :=
+  s.graph = graph ∧ s.parents = (List.range function.variables.size).toArray ∧ s.coalesced = 0 ∧
+    ∀ (m a b : Nat), s.moves[m]? = some (a, b) →
+      a < graph.preferences.size ∧ registerNode function a = true ∧
+        registerNode function b = true ∧ nodeClass function graph a = nodeClass function graph b
+
+theorem initialMoves_spec (context : AllocationContext) (function : XFunction)
+    (graph : Interference) : InitMoves function graph (initialMoves context function graph) := by
+  have key : ∀ (X : ColoringState) (d : Array Nat), InitMoves function graph X →
+      InitMoves function graph { X with degrees := d } := fun X d h => h
+  unfold initialMoves
+  simp only [Id.run_bind]
+  refine key _ _ ?_
+  refine forIn_id_inv (InitMoves function graph) _ _ ?_ _ ⟨rfl, rfl, rfl, fun m a b h => by simp at h⟩
+  intro left hleft s hs
+  refine ⟨_, rfl, ?_⟩
+  refine forIn_id_inv (InitMoves function graph) _ _ ?_ _ hs
+  intro right hright s hs
+  split
+  · next hc =>
+    repeat' split
+    all_goals first
+      | exact ⟨_, rfl, hs⟩
+      | skip
+    all_goals
+      refine ⟨_, rfl, hs.1, hs.2.1, hs.2.2.1, ?_⟩
+      intro m a b hm
+      simp only [Array.getElem?_push] at hm
+      split at hm
+      · cases hm
+        simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hc
+        refine ⟨?_, hc.1.1.2, hc.1.2, hc.1.1.1.2⟩
+        cases hp : graph.preferences[left]? with
+        | none => rw [hp] at hright; simp at hright
+        | some _ => exact (Array.getElem?_eq_some_iff.mp hp).1
+      · exact hs.2.2.2 m a b hm
+  · exact ⟨_, rfl, hs⟩
+
+theorem initialColoring_frame (context : AllocationContext) (function : XFunction)
+    (graph : Interference) :
+    Frame (initialMoves context function graph) (initialColoring context function graph) := by
+  unfold initialColoring
+  exact Frame.trans ⟨rfl, rfl, rfl, rfl⟩ (refreshNodes_frame _ _ _ _)
+
+theorem classInv_initial (context : AllocationContext) (function : XFunction)
+    (graph : Interference) : ClassInv function graph (initialColoring context function graph) := by
+  obtain ⟨h1, h2, _, h4⟩ := initialMoves_spec context function graph
+  refine ClassInv.frame ?_ (initialColoring_frame context function graph)
+  exact ⟨fun x => by rw [h1], fun x => by rw [h2, step_range], fun m a b hm => (h4 m a b hm).2.2.2⟩
+
+/-- **Step 1.** Coalescing never changes a node's class: initial moves join same-class nodes,
+so the `stackOnly` flag `combineGraph` ORs into a merged node never moves it to another class. -/
+theorem nodeClass_findColoring_state (context : AllocationContext) (function : XFunction)
+    (graph : Interference) (x : Nat) :
+    nodeClass function (colorWorklists context function (initialColoring context function graph)
+      (initialColoring_work context function graph)).graph x = nodeClass function graph x :=
+  (classInv_colorWorklists context function graph _ _ (classInv_initial context function graph)).cls x
 
 end CompCert4Lean.Allocator.ColoringInvariants

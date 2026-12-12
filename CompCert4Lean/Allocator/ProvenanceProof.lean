@@ -694,36 +694,10 @@ def InitShape (function : XFunction) (graph : Interference) (s : ColoringState) 
 theorem initialMoves_shape (context : AllocationContext) (function : XFunction)
     (graph : Interference) (hpref : graph.preferences.size = function.variables.size) :
     InitShape function graph (initialMoves context function graph) := by
-  have key : ∀ (X : ColoringState) (d : Array Nat), InitShape function graph X →
-      InitShape function graph { X with degrees := d } := fun X d h => h
-  unfold initialMoves
-  simp only [Id.run_bind]
-  refine key _ _ ?_
-  refine forIn_id_inv (InitShape function graph) _ _ ?_ _ ⟨rfl, rfl, rfl, fun m a b h => by simp at h⟩
-  intro left hleft s hs
-  refine ⟨_, rfl, ?_⟩
-  refine forIn_id_inv (InitShape function graph) _ _ ?_ _ hs
-  intro right hright s hs
-  split
-  · next hc =>
-    repeat' split
-    all_goals first
-      | exact ⟨_, rfl, hs⟩
-      | skip
-    all_goals
-      refine ⟨_, rfl, hs.1, hs.2.1, hs.2.2.1, ?_⟩
-      intro m a b hm
-      simp only [Array.getElem?_push] at hm
-      split at hm
-      · cases hm
-        simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-        refine ⟨?_, hc.1.1.2, hc.1.2⟩
-        rw [← hpref]
-        cases hp : graph.preferences[left]? with
-        | none => rw [hp] at hright; simp at hright
-        | some _ => exact (Array.getElem?_eq_some_iff.mp hp).1
-      · exact hs.2.2.2 m a b hm
-  · exact ⟨_, rfl, hs⟩
+  obtain ⟨h1, h2, h3, h4⟩ := initialMoves_spec context function graph
+  exact ⟨h1, h2, h3, fun m a b hm => by
+    obtain ⟨ha, hra, hrb, _⟩ := h4 m a b hm
+    exact ⟨hpref ▸ ha, hra, hrb⟩⟩
 
 theorem initialColoring_inv (context : AllocationContext) (function : XFunction)
     (graph : Interference) (hpref : graph.preferences.size = function.variables.size) :
