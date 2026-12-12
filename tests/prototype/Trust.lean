@@ -12,6 +12,7 @@ import CompCert4Lean.Allocator.LivenessRounds
 import CompCert4Lean.Prototype.Main
 import CompCert4Lean.Allocator.AsmgenPipeline
 import CompCert4Lean.Allocator.AsmgenSupport
+import CompCert4Lean.Allocator.CSECondOrSel
 import CompCert4Lean.Allocator.AsmgenProgram
 import CompCert4Lean.Allocator.AsmgenDebugvar
 import CompCert4Lean.Backend.Allocproof
@@ -418,3 +419,4 @@ import CompCert4Lean.Allocator.EmissionObligations
 #print axioms CompCert4Lean.Allocator.ParMoves.parmoveTrack
 #print axioms CompCert4Lean.Allocator.EmissionObligations.pairs
 #print axioms CompCert4Lean.Allocator.EmissionObligations.split_long
+#print axioms CompCert4Lean.Allocator.AsmgenReady.cse_transf_function_noCondOrSel
