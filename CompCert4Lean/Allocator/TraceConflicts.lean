@@ -101,16 +101,18 @@ theorem trace_final {cfg : Config.CompilerConfig} {context : AllocationContext}
     exact roundsTrace_final _ _ _ _ _ _ _ hr
   · obtain ⟨_, h, _⟩ := ex_bind_eq_ok h; cases h
 
-/-- The final coloring is proper and keeps machine registers in place, given that interfering
+/-- The final coloring is proper, keeps machine registers in place and colors every fixed variable
+(including slot-fixed ones) to its location, given that interfering
 stack-fixed variables have disjoint slots. -/
 theorem trace_coloring {cfg : Config.CompilerConfig} {context : AllocationContext}
     {source : Backend.RTL.function} {t : Trace} (h : allocateTrace cfg context source = .ok t)
     (hslot : SlotEdgesSeparated (buildInterference cfg t.function t.liveness) t.function) :
     t.coloring.locations.size = t.function.variables.size ∧
-      Proper (buildInterference cfg t.function t.liveness) t.coloring ∧ FixedColored t.coloring := by
-  obtain ⟨hsz, hp, hfix⟩ := findColoring_proper cfg context _ _ _ (trace_final h).2.2.1
+      Proper (buildInterference cfg t.function t.liveness) t.coloring ∧ FixedColored t.coloring ∧
+      FixedKept t.function t.coloring := by
+  obtain ⟨hsz, hp, hfix, hkept⟩ := findColoring_proper cfg context _ _ _ (trace_final h).2.2.1
     (trace_fixedSeparated h) hslot
-  exact ⟨hsz, hp, hfix (trace_machineFixed h)⟩
+  exact ⟨hsz, hp, hfix (trace_machineFixed h), hkept⟩
 
 /-- At every instruction of the final round, each required conflict holds in the coloring. -/
 theorem trace_conflicts {cfg : Config.CompilerConfig} {context : AllocationContext}
@@ -121,7 +123,7 @@ theorem trace_conflicts {cfg : Config.CompilerConfig} {context : AllocationConte
     ∀ p ∈ requiredEdges cfg ins (post.foldr (liveBefore t.function) (t.liveness.after[i]?.getD {})),
       ∀ y ∈ p.2, p.1 ≠ y → p.1 < t.function.variables.size → y < t.function.variables.size →
         Loc.diff (locOf t.coloring p.1) (locOf t.coloring y) := by
-  obtain ⟨hsz, hp, _⟩ := trace_coloring h hslot
+  obtain ⟨hsz, hp, _, _⟩ := trace_coloring h hslot
   intro p hp' y hy hne h1 h2
   exact conflicts_disjoint cfg _ _ _ hp (hsz.trans (buildInterference_good ..).2.symm) i b hb pre ins
     post hsplit p hp' y hy hne (hsz ▸ h1) (hsz ▸ h2)
@@ -137,7 +139,7 @@ theorem trace_killed {cfg : Config.CompilerConfig} {context : AllocationContext}
       requiredEdges cfg ins (post.foldr (liveBefore t.function) (t.liveness.after[i]?.getD {})))
     (x : Nat) (hx : x ∈ S) (hne : machineIndex m ≠ x) (hx' : x < t.function.variables.size) :
     Loc.diff (.R m) (locOf t.coloring x) := by
-  obtain ⟨hsz, hp, hfix⟩ := trace_coloring h hslot
+  obtain ⟨hsz, hp, hfix, _⟩ := trace_coloring h hslot
   have hm' : machineIndex m < t.coloring.locations.size := hsz ▸ ((trace_fixedV h).2 m).1
   exact killed_disjoint cfg _ _ _ hp hfix (hsz.trans (buildInterference_good ..).2.symm) i b hb pre
     ins post hsplit m S hm x hx hne hm' (hsz ▸ hx')
@@ -150,7 +152,7 @@ theorem trace_entry {cfg : Config.CompilerConfig} {context : AllocationContext}
     (hx : x ∈ t.liveness.before[t.function.entry]?.getD {}) (hne : machineIndex m ≠ x)
     (hx' : x < t.function.variables.size) :
     Loc.diff (.R m) (locOf t.coloring x) := by
-  obtain ⟨hsz, hp, hfix⟩ := trace_coloring h hslot
+  obtain ⟨hsz, hp, hfix, _⟩ := trace_coloring h hslot
   have hm' : machineIndex m < t.coloring.locations.size := hsz ▸ ((trace_fixedV h).2 m).1
   exact entry_disjoint cfg _ _ _ hp hfix (hsz.trans (buildInterference_good ..).2.symm) m hm x hx
     hne hm' (hsz ▸ hx')

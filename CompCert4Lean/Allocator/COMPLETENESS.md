@@ -376,7 +376,8 @@ post-fixpoint, and holds flow only into single-predecessor blocks
 `Allocator/TraceConflicts.lean` puts §5.2–§5.4 together on the final round of
 `allocateTrace`. `trace_final` records that the round's coloring comes from
 `findColoring` and its target from `emitLTL`. `trace_coloring` shows the
-coloring is `Proper` and `FixedColored`. `trace_conflicts`, `trace_killed` and
+coloring is `Proper`, `FixedColored` and `FixedKept` (slot-fixed variables
+keep their slot). `trace_conflicts`, `trace_killed` and
 `trace_entry` give, for every XTL instruction class, the register conflicts
 that `ShapeObligation` and `EntryObligation` check: the defined location
 avoids what is live across, and destroyed registers avoid what is live across
@@ -395,9 +396,9 @@ emission track (§5.5–§5.8):
 - `MovesWithin` for every emitted move list, including sequentialised
   parallel moves and their temporaries;
 - `add_equations*`, `add_equation_ros` and `remove_equations_*`: argument and
-  result locations are the colored ones. Call arguments and results must sit
-  at `loc_arguments`/`loc_result`, which needs stack-fixed variables colored
-  to their slot (`FixedColored` covers registers only);
+  result locations are the colored ones. Call arguments and results sit at
+  `loc_arguments`/`loc_result` because every fixed variable, register or
+  slot, keeps its location (`FixedKept`, in `trace_coloring`);
 - `callResultGuard`, `builtinResultGuard`, the tailcall checks, and the
   dead-op/dead-load `reg_unconstrained` guards;
 - `EntryObligation`: `pair_entrypoints`, `compat_entry` with
