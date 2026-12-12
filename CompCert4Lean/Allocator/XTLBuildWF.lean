@@ -426,7 +426,7 @@ theorem constrainBuiltinResult_spec : ∀ (result : builtin_res Nat) (constraint
 
 theorem pure_code {pre : Array Variable} {code : List XInstruction} (h : CodeWF pre code) :
     SOutcome [] (BuildAt pre) (fun code state => BuildAt pre state ∧ CodeWF state.variables code)
-      (pure code) := SOutcome.pure fun s hs => ⟨hs, h.mono hs.2⟩
+      (pure code) := SOutcome.pure fun _ hs => ⟨hs, h.mono hs.2⟩
 
 theorem pure_single {pre : Array Variable} {instruction : XInstruction} (hwf : InstrWF pre.size instruction)
     (hno : isSpillCode instruction = false) (hready : Ready pre instruction) :
@@ -519,5 +519,269 @@ theorem code_append {pre : Array Variable} {x y : BuildM (List XInstruction)}
 theorem twoAddress_arguments (op : X86.Op.operation) (h : twoAddress op = true) :
     (X86.Op.type_of_operation op).1 ≠ [] := by
   cases op <;> simp_all [twoAddress, X86.Op.type_of_operation]
+
+theorem makeBlock_spec (configuration : Config.CompilerConfig) (source : RTL.function)
+    (types : RTLtyping.regenv) (ranges : RangeState) (info : RangeInfo) (instruction : RTL.instruction)
+    (hok : RangeOK ranges) (hinfo : InfoBound ranges.variables.size info)
+    (huses : ∀ register ∈ RTL.instr_uses instruction, info.before.contains (regKey register) = true)
+    (hdefs : ∀ register ∈ (RTL.instr_defs instruction).toList,
+      info.definitions.contains (regKey register) = true)
+    (hwt : RTLtyping.wt_instr configuration source types instruction)
+    (pre : Array Variable) (hpre : Extends ranges.variables pre) :
+    SOutcome [] (BuildAt pre)
+      (fun code state => BuildAt pre state ∧ CodeWF state.variables code)
+      (makeBlock configuration source.fn_sig types ranges info instruction) := by
+  unfold makeBlock
+  have hcheck : ((RTL.instr_uses instruction).all (fun register => info.before.contains (regKey register)) &&
+      (RTL.instr_defs instruction).toList.all
+        (fun register => info.definitions.contains (regKey register))) = true := by
+    simp only [Bool.and_eq_true, List.all_eq_true]
+    exact ⟨huses, hdefs⟩
+  simp only [hcheck, ↓reduceIte]
+  have huse : ∀ register, GoodIn pre
+      (rangeRoot ranges.parents ((info.before[regKey register]?).getD 0)) :=
+    fun register => (hok.root_good hinfo.1 _).mono hpre
+  have hdefine : ∀ register, GoodIn pre
+      (rangeRoot ranges.parents ((info.definitions[regKey register]?).getD 0)) :=
+    fun register => (hok.root_good hinfo.2.2.2 _).mono hpre
+  have hm : ∀ register, GoodIn pre (machineIndex register) := fun register => (hok.machine_good register).mono hpre
+  have huses' : ∀ registers : List Registers.reg, ∀ v ∈ registers.map
+      (fun register => rangeRoot ranges.parents ((info.before[regKey register]?).getD 0)),
+      GoodIn pre v := by
+    intro registers v hv
+    obtain ⟨register, _, rfl⟩ := List.mem_map.mp hv
+    exact huse register
+  have hbranch : ∀ successor, CodeWF pre [.branch successor] := fun successor =>
+    CodeWF.singleton ⟨by simp [instrVars], trivial⟩ rfl (Ready.plain rfl fun _ _ _ h => XInstruction.noConfusion h)
+  cases hwt
+  case wt_Inop successor _ =>
+    exact pure_code (hbranch successor)
+  case wt_Iopmove r1 r successor _ _ =>
+    dsimp only
+    refine SOutcome.bind (lift_moves _ _ rfl (by simpa using (huse r1).1) (by simpa using (hdefine r).1))
+      fun code => SOutcome.pure fun s h => ⟨h.1, h.2.append ((hbranch successor).mono h.1.2)⟩
+  case wt_Iload chunk addr args dst successor _ _ _ =>
+    dsimp only
+    refine pure_code (CodeWF.append (CodeWF.singleton ⟨fun v hv => ?_, ?_⟩ rfl
+      (Ready.plain rfl fun _ _ _ h => XInstruction.noConfusion h)) (hbranch successor))
+    rotate_left; · trivial
+    simp only [instrVars, List.mem_cons] at hv
+    rcases hv with rfl | hv
+    · exact (hdefine dst).1
+    · exact (huses' args v hv).1
+  case wt_Istore chunk addr args src successor _ _ _ =>
+    dsimp only
+    refine pure_code (CodeWF.append (CodeWF.singleton ⟨fun v hv => ?_, ?_⟩ rfl
+      (Ready.plain rfl fun _ _ _ h => XInstruction.noConfusion h)) (hbranch successor))
+    rotate_left; · trivial
+    simp only [instrVars, List.mem_cons] at hv
+    rcases hv with rfl | hv
+    · exact (huse src).1
+    · exact (huses' args v hv).1
+  case wt_Icond cond args s1 s2 _ _ _ =>
+    dsimp only
+    exact pure_single ⟨fun v hv => (huses' args v hv).1, trivial⟩ rfl
+      (Ready.plain rfl fun _ _ _ h => XInstruction.noConfusion h)
+  case wt_Ijumptable arg tbl _ _ _ =>
+    dsimp only
+    refine pure_single ⟨fun v hv => ?_, trivial⟩ rfl (Ready.plain rfl fun _ _ _ h => XInstruction.noConfusion h)
+    simp only [instrVars, List.mem_singleton] at hv
+    subst hv
+    exact (huse arg).1
+  case wt_Ireturn_some arg _ _ _ _ =>
+    dsimp only
+    obtain ⟨m, hm'⟩ := resultLocation_eq source.fn_sig
+    rw [hm', pure_bind]
+    refine SOutcome.of_forall fun s1 hs1 => SOutcome.at hs1 ?_
+    refine SOutcome.bind (parallel_spec _ [machineIndex m] s1.variables rfl (by
+      simpa using Nat.lt_of_lt_of_le (huse arg).1 hs1.2.1) (by
+      simpa using Nat.lt_of_lt_of_le (hm m).1 hs1.2.1)) fun code => SOutcome.pure fun s h => ?_
+    refine ⟨h.1.mono hs1.2, h.2.append (CodeWF.singleton ⟨?_, trivial⟩ rfl
+      (Ready.plain rfl fun _ _ _ h => XInstruction.noConfusion h))⟩
+    simpa [instrVars] using Nat.lt_of_lt_of_le (hm m).1 (hs1.2.trans h.1.2).1
+  case wt_Itailcall sg ros args _ hargs _ _ =>
+    have hlen : (args.map (fun register => rangeRoot ranges.parents
+        ((info.before[regKey register]?).getD 0))).length =
+        (X86.Conventions1.loc_arguments configuration sg).length := by
+      rw [(loc_arguments_allOne configuration sg).2, ← hargs, List.length_map]
+      exact (List.length_map (f := fun r => types r) (as := args)).symm
+    refine code_bind (Q := fun locations s => locations.length =
+        (X86.Conventions1.loc_arguments configuration sg).length ∧
+        ∀ r ∈ locations, r < s.variables.size)
+      (fun pre' _ => fixedPairs_spec _ pre' (loc_arguments_allOne configuration sg).1) ?_
+    intro locations s1 hs1 hq
+    refine SOutcome.at hs1 (SOutcome.bind (parallel_spec _ locations s1.variables (hlen.trans hq.1.symm)
+      (fun v hv => Nat.lt_of_lt_of_le (huses' args v hv).1 hs1.2.1) hq.2) fun code => ?_)
+    refine SOutcome.pure fun s h => ⟨h.1, h.2.append (CodeWF.singleton ⟨fun v hv => ?_, trivial⟩ rfl
+      (Ready.plain rfl fun _ _ _ h => XInstruction.noConfusion h))⟩
+    have e := h.1.2
+    cases ros with
+    | inl r =>
+        simp only [instrVars, targetUses, List.mem_append, List.mem_singleton] at hv
+        rcases hv with rfl | hv
+        · exact Nat.lt_of_lt_of_le (huse r).1 (hs1.2.trans e).1
+        · exact Nat.lt_of_lt_of_le (hq.2 v hv) e.1
+    | inr i =>
+        simp only [instrVars, targetUses, List.nil_append] at hv
+        exact Nat.lt_of_lt_of_le (hq.2 v hv) e.1
+  case wt_Icall sg ros args res successor _ hargs _ _ =>
+    have hlen : (args.map (fun register => rangeRoot ranges.parents
+        ((info.before[regKey register]?).getD 0))).length =
+        (X86.Conventions1.loc_arguments configuration sg).length := by
+      rw [(loc_arguments_allOne configuration sg).2, ← hargs, List.length_map]
+      exact (List.length_map (f := fun r => types r) (as := args)).symm
+    refine code_bind (Q := fun locations s => locations.length =
+        (X86.Conventions1.loc_arguments configuration sg).length ∧
+        ∀ r ∈ locations, r < s.variables.size)
+      (fun pre' _ => fixedPairs_spec _ pre' (loc_arguments_allOne configuration sg).1) ?_
+    intro locations s1 hs1 hq
+    obtain ⟨m, hm'⟩ := resultLocation_eq sg
+    rw [hm', pure_bind]
+    refine SOutcome.at hs1 (code_append (fun pre' he => parallel_spec _ locations pre'
+      (hlen.trans hq.1.symm) (fun v hv => Nat.lt_of_lt_of_le (huses' args v hv).1 (hs1.2.trans he).1)
+      fun v hv => Nat.lt_of_lt_of_le (hq.2 v hv) he.1)
+      (fun pre' he => parallel_spec [machineIndex m]
+        [rangeRoot ranges.parents ((info.definitions[regKey res]?).getD 0)] pre' rfl
+        (by simpa using Nat.lt_of_lt_of_le (hm m).1 (hs1.2.trans he).1)
+        (by simpa using Nat.lt_of_lt_of_le (hdefine res).1 (hs1.2.trans he).1)) _ ?_)
+    intro vars a b he ha hb
+    refine ((ha.append (CodeWF.singleton ⟨fun v hv => ?_, ?_⟩ rfl
+      (Ready.plain rfl fun _ _ _ h => XInstruction.noConfusion h))).append hb).append
+      ((hbranch successor).mono (hs1.2.trans he))
+    rotate_left; · cases ros <;> trivial
+    cases ros with
+    | inl r =>
+        simp only [instrVars, targetUses, List.mem_append, List.mem_singleton] at hv
+        rcases hv with (rfl | hv) | rfl
+        · exact Nat.lt_of_lt_of_le (huse r).1 (hs1.2.trans he).1
+        · exact Nat.lt_of_lt_of_le (hq.2 v hv) he.1
+        · exact Nat.lt_of_lt_of_le (hm m).1 (hs1.2.trans he).1
+    | inr i =>
+        simp only [instrVars, targetUses, List.nil_append, List.mem_append, List.mem_singleton] at hv
+        rcases hv with hv | rfl
+        · exact Nat.lt_of_lt_of_le (hq.2 v hv) he.1
+        · exact Nat.lt_of_lt_of_le (hm m).1 (hs1.2.trans he).1
+  case wt_Ireturn_none =>
+    dsimp only
+    exact pure_single ⟨by simp [instrVars], trivial⟩ rfl
+      (Ready.plain rfl fun _ _ _ h => XInstruction.noConfusion h)
+  case wt_Ibuiltin ef args res successor _ _ _ =>
+    dsimp only
+    have hparams := params_of_map_builtin_args
+      (fun register => rangeRoot ranges.parents ((info.before[regKey register]?).getD 0)) args
+    have hres := params_of_map_builtin_res
+      (fun register => rangeRoot ranges.parents ((info.definitions[regKey register]?).getD 0)) res
+    obtain ⟨c1, c2⟩ := constrainBuiltinArgs_spec (args.map (map_builtin_arg
+      fun register => rangeRoot ranges.parents ((info.before[regKey register]?).getD 0)))
+      (builtinConstraints ef).1
+    obtain ⟨r1, r2⟩ := constrainBuiltinResult_spec (map_builtin_res
+      (fun register => rangeRoot ranges.parents ((info.definitions[regKey register]?).getD 0)) res)
+      (builtinConstraints ef).2
+    have gargs : ∀ v ∈ params_of_builtin_args (args.map (map_builtin_arg
+        fun register => rangeRoot ranges.parents ((info.before[regKey register]?).getD 0))),
+        GoodIn pre v := by
+      intro v hv; rw [hparams] at hv
+      obtain ⟨register, _, rfl⟩ := List.mem_map.mp hv
+      exact huse register
+    have gres : ∀ v ∈ params_of_builtin_res (map_builtin_res
+        (fun register => rangeRoot ranges.parents ((info.definitions[regKey register]?).getD 0)) res),
+        GoodIn pre v := by
+      intro v hv; rw [hres] at hv
+      obtain ⟨register, _, rfl⟩ := List.mem_map.mp hv
+      exact hdefine register
+    have gcargs := fun v hv => (c2 v hv).elim (gargs v) fun ⟨m, hv⟩ => hv ▸ hm m
+    have gcres := fun v hv => (r2 v hv).elim (gres v) fun ⟨m, hv⟩ => hv ▸ hm m
+    refine code_append (fun pre' he => lift_moves _ _ c1.symm
+      (fun v hv => Nat.lt_of_lt_of_le (gargs v hv).1 he.1)
+      (fun v hv => Nat.lt_of_lt_of_le (gcargs v hv).1 he.1))
+      (fun pre' he => lift_moves _ _ r1
+      (fun v hv => Nat.lt_of_lt_of_le (gcres v hv).1 he.1)
+      (fun v hv => Nat.lt_of_lt_of_le (gres v hv).1 he.1)) _ ?_
+    intro vars a b he ha hb
+    refine ((ha.append (CodeWF.singleton ⟨fun v hv => ?_, ?_⟩ rfl
+      (Ready.plain rfl fun _ _ _ h => XInstruction.noConfusion h))).append hb).append
+      ((hbranch successor).mono he)
+    rotate_left; · trivial
+    simp only [instrVars, List.mem_append] at hv
+    rcases hv with hv | hv
+    · exact Nat.lt_of_lt_of_le (gcargs v hv).1 he.1
+    · exact Nat.lt_of_lt_of_le (gcres v hv).1 he.1
+  case wt_Iop op args res successor hop hargs _ _ =>
+    split
+    case h_3 =>
+      rename_i heq
+      cases heq
+      have hc := constrainRegisters_spec (args.map fun register =>
+        rangeRoot ranges.parents ((info.before[regKey register]?).getD 0)) (operationConstraints op).1
+      have gc : ∀ v ∈ constrainRegisters (args.map fun register =>
+          rangeRoot ranges.parents ((info.before[regKey register]?).getD 0)) (operationConstraints op).1,
+          GoodIn pre v := fun v hv =>
+        (hc.2 v hv).elim (huses' args v) fun ⟨m, hv⟩ => hv ▸ hm m
+      have gcr : GoodIn pre (((operationConstraints op).2.map machineIndex).getD
+          (rangeRoot ranges.parents ((info.definitions[regKey res]?).getD 0))) := by
+        cases (operationConstraints op).2 with
+        | none => exact hdefine res
+        | some m => exact hm m
+      have hlen : (constrainRegisters (args.map fun register =>
+          rangeRoot ranges.parents ((info.before[regKey register]?).getD 0))
+          (operationConstraints op).1).length = args.length := by
+        rw [hc.1, List.length_map]
+      have hne : twoAddress op = true → args.length ≠ 0 := by
+        intro htwo hzero
+        apply twoAddress_arguments op htwo
+        rw [← hargs, List.eq_nil_of_length_eq_zero hzero]; rfl
+      have K : ∀ (p : List Nat × Nat) (s1 : BuildState), BuildAt pre s1 →
+          p.1.length = args.length → (∀ v ∈ p.1, GoodIn s1.variables v) → GoodIn s1.variables p.2 →
+          SOutcome [] (fun s => s = s1)
+            (fun code state => BuildAt s1.variables state ∧ CodeWF state.variables code)
+            (do
+              let a ← (liftM (moveList (args.map fun register =>
+                rangeRoot ranges.parents ((info.before[regKey register]?).getD 0)) p.1) : BuildM _)
+              let b ← (liftM (moveList [p.2]
+                [rangeRoot ranges.parents ((info.definitions[regKey res]?).getD 0)]) : BuildM _)
+              pure (a ++ [XInstruction.op op p.1 p.2] ++ b ++ [XInstruction.branch successor])) := by
+        intro p s1 hs1 q1 q2 q3
+        refine SOutcome.at hs1 (code_append (fun pre' he => lift_moves _ _ (by simp [q1])
+          (fun v hv => Nat.lt_of_lt_of_le (huses' args v hv).1 (hs1.2.trans he).1)
+          (fun v hv => Nat.lt_of_lt_of_le (q2 v hv).1 he.1))
+          (fun pre' he => lift_moves [p.2]
+            [rangeRoot ranges.parents ((info.definitions[regKey res]?).getD 0)] rfl
+          (by simpa using Nat.lt_of_lt_of_le q3.1 he.1)
+          (by simpa using Nat.lt_of_lt_of_le (hdefine res).1 (hs1.2.trans he).1)) _ ?_)
+        intro vars a b he ha hb
+        refine ((ha.append (CodeWF.singleton (instruction := .op op p.1 p.2)
+          ⟨fun v hv => ?_, fun htwo hnil => ?_⟩ rfl
+          ⟨by simp [Provenance.registerTemps], fun op' args' r' heq _ => ?_⟩)).append hb).append
+          ((hbranch successor).mono (hs1.2.trans he))
+        · simp only [instrVars, List.mem_cons] at hv
+          rcases hv with rfl | hv
+          · exact Nat.lt_of_lt_of_le q3.1 he.1
+          · exact Nat.lt_of_lt_of_le (q2 v hv).1 he.1
+        · rw [hnil] at q1; exact hne htwo q1.symm
+        · cases heq; exact q3.mono he
+      refine SOutcome.ite (fun hcond => ?_) (fun _ => ?_)
+      · refine code_bind (Q := fun t s => GoodIn s.variables t) (fun pre' _ => fresh_spec pre' _) ?_
+        intro t s1 hs1 ht
+        rw [pure_bind]
+        refine K _ s1 hs1 ?_ ?_ ht
+        · simp only [Bool.and_eq_true] at hcond
+          have hne' : (constrainRegisters (args.map fun register =>
+              rangeRoot ranges.parents ((info.before[regKey register]?).getD 0))
+              (operationConstraints op).1) ≠ [] := by
+            intro hnil; rw [hnil] at hcond; simp at hcond
+          rw [← hlen]; simp only [List.length_cons, List.length_tail]
+          have := List.length_pos_iff.mpr hne'; omega
+        · intro v hv
+          rcases List.mem_cons.mp hv with rfl | hv
+          · exact ht
+          · exact (gc v (List.mem_of_mem_tail hv)).mono hs1.2
+      · rw [pure_bind]
+        refine SOutcome.of_forall fun s1 hs1 => SOutcome.mono (K _ s1 hs1 hlen
+          (fun v hv => (gc v hv).mono hs1.2) (gcr.mono hs1.2)) (fun _ h => h) (fun _ h => h)
+          fun _ _ h => ⟨h.1.mono hs1.2, h.2⟩
+    all_goals rename_i heq
+    all_goals first
+      | (cases heq; done)
+      | (cases heq; exact absurd rfl hop)
 
 end CompCert4Lean.Allocator
