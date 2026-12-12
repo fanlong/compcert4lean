@@ -1172,8 +1172,29 @@ structure Coloring where
   locations : Array loc
   coalesced : Nat
 
+/-- The join of two types for a shared stack slot: equal types stay, mixed types widen to
+`Tany64`, which every x86-64 type is a subtype of. -/
+def joinSlotType (left right : typ) : typ := if left == right then left else .Tany64
+
+/-- For each range root, the join of its members' types: a coalesced class's stack slot must
+hold a value of any member's type (a two-address operation can coalesce `Tint` with `Tlong`). -/
+def classTypes (function : XFunction) (parents : Array Nat) : Array (Option typ) := Id.run do
+  let mut types : Array (Option typ) := Array.replicate function.variables.size none
+  for index in [:function.variables.size] do
+    let root := rangeRoot parents index
+    let own := (variableInfo function index).type
+    types := types.modify root fun
+      | some type => some (joinSlotType type own)
+      | none => some own
+  return types
+
+/-- The slot type of the class rooted at `index`. -/
+@[inline] def classSlotType (types : Array (Option typ)) (function : XFunction) (index : Nat) : typ :=
+  (types[index]?).join.getD (variableInfo function index).type
+
 def assignColors (context : AllocationContext) (function : XFunction)
     (state : ColoringState) : Except String Coloring := do
+  let slotTypes := classTypes function state.parents
   let mut colors := function.variables.map Variable.fixed
   let mut starts : Array Nat := #[0, 0]
   for index in state.stack do
@@ -1196,12 +1217,12 @@ def assignColors (context : AllocationContext) (function : XFunction)
           let reused := (state.graph.preferences[index]?.getD {}).toList.findSome? fun neighbor =>
             match (colors[rangeRoot state.parents neighbor]?).join with
             | some (.S .Local offset type) =>
-                let ownType := (variableInfo function index).type
+                let ownType := classSlotType slotTypes function index
                 let location := loc.S .Local offset ownType
                 if slotWords ownType <= slotWords type &&
                     (intOfZ offset).toNat % slotAlignment ownType == 0 && availableLocation location then some location else none
             | _ => none
-          pure (reused.getD (lowestSlot conflicts (variableInfo function index).type))
+          pure (reused.getD (lowestSlot conflicts (classSlotType slotTypes function index)))
     colors := colors.set! index (some location)
   let mut locations := #[]
   for index in [:function.variables.size] do

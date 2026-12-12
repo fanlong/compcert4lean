@@ -2,6 +2,8 @@ import CompCert4Lean.Allocator.AnnotationEdges
 import CompCert4Lean.Allocator.XTLBuildWF
 import CompCert4Lean.Allocator.RangeOrigins
 
+set_option autoImplicit false
+
 /-!
 # The equation budget, reduced to emission obligations (plan §5.7–§5.10)
 
@@ -287,13 +289,17 @@ structure BudgetObligation (cfg : CompilerConfig) (context : AllocationContext)
   /-- Split-long shapes, if any: the raw transfer. -/
   split_long : ∀ (A : Annotated cfg context f) n sh, A.code n = some sh → isSplitLong sh = true →
     Within (transfer_aux cfg f env sh) (A.after n) (A.before n)
-  /-- The entry moves, tracked back from the annotation at the RTL entry, establish the
-  parameter equations and leave nothing in registers destroyed at function entry. (Pointwise
-  form of `EntryObligation`'s moves and guard; `entry_within` gives the `Within` form.) -/
-  entry : ∀ (A : Annotated cfg context f) mv, pair_entrypoints f A.trace.target = some mv →
+
+/-- The entry moves, tracked back from the annotation at the RTL entry, establish the parameter
+equations and leave nothing in registers destroyed at function entry. (Pointwise form of
+`EntryObligation`'s moves and guard; `entry_within` gives the `Within` form.) Proved from the entry
+premises by `EntryShapes.entry_obligation`, so it is kept apart from `BudgetObligation`. -/
+def EntryCondition (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
+    (env : regenv) : Prop :=
+  ∀ (A : Annotated cfg context f) mv, pair_entrypoints f A.trace.target = some mv →
     ∃ M, track_moves env mv (A.before f.fn_entrypoint) = some M ∧
       (compat_entry f.fn_params (Conventions.loc_parameters cfg f.fn_sig) M &&
-        can_undef destroyed_at_function_entry M) = true
+        can_undef X86.Machregs.destroyed_at_function_entry M) = true
 
 /-! ## The budget -/
 
@@ -301,10 +307,10 @@ structure BudgetObligation (cfg : CompilerConfig) (context : AllocationContext)
 theorem entry_within {cfg : CompilerConfig} {f : RTL.function} {env : regenv} {mv : moves}
     {A M : eqs} (hM : track_moves env mv A = some M)
     (hg : (compat_entry f.fn_params (Conventions.loc_parameters cfg f.fn_sig) M &&
-      can_undef destroyed_at_function_entry M) = true) :
+      can_undef X86.Machregs.destroyed_at_function_entry M) = true) :
     MovesWithin env mv A M ∧ GuardWithin (fun e =>
       compat_entry f.fn_params (Conventions.loc_parameters cfg f.fn_sig) e &&
-        can_undef destroyed_at_function_entry e) M := by
+        can_undef X86.Machregs.destroyed_at_function_entry e) M := by
   refine ⟨fun e he => track_moves_mono env mv e A M he hM, fun e he => ?_⟩
   simp only [Bool.and_eq_true] at hg ⊢
   exact ⟨compat_entry_anti _ _ _ _ he hg.1, can_undef_anti _ _ _ he hg.2⟩
@@ -350,6 +356,7 @@ theorem pair_codes_source {f : RTL.function} {tf : LTL.function} {n : RTL.node}
 /-- **The budget from the emission obligations.** -/
 theorem budget_of_obligations {cfg : CompilerConfig} {context : AllocationContext}
     {f : RTL.function} {env : regenv} (B : BudgetObligation cfg context f env)
+    (hentry : EntryCondition cfg context f env)
     (htype : RTLtyping.type_function cfg f = .OK env) {tf : LTL.function}
     (h : regalloc cfg context f = .OK tf) : Nonempty (AllocationBudget cfg f tf env) := by
   obtain ⟨s, ha⟩ := allocate_of_regalloc h
@@ -389,7 +396,7 @@ theorem budget_of_obligations {cfg : CompilerConfig} {context : AllocationContex
     obtain ⟨i, j, bi, wi, wj, hbi, hj, hej, hei⟩ := B.xtl_edge A n sh s' hsh hs
     exact AnnotationEdges.trace_annotation_edge cfg context f t ht hpred origin hbi hj hej hei
   · obtain ⟨mv, hmv⟩ := P.2.1
-    obtain ⟨M, hM, hg⟩ := B.entry A mv hmv
+    obtain ⟨M, hM, hg⟩ := hentry A mv hmv
     obtain ⟨hW, hG⟩ := entry_within hM hg
     exact ⟨mv, M, hmv, hW, hG, P.2.2.1, P.2.2.2⟩
 

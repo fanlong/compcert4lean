@@ -37,6 +37,8 @@ structure Owned (owner : Nat → Option Nat) (s : RangeState) : Prop where
   bound : ∀ i (h : i < s.parents.size), s.parents[i] < s.parents.size
   fresh : ∀ i : Nat, s.parents.size ≤ i → owner i = none
   entries : ∀ j : Nat, EntryGood owner (s.entries[j]?.getD {})
+  /-- Owned indices are range variables, which are not fixed. -/
+  unfixed : ∀ i k (v : Variable), owner i = some k → s.variables[i]? = some v → v.fixed = none
 
 def Extends (owner owner' : Nat → Option Nat) : Prop := ∀ i k, owner i = some k → owner' i = some k
 
@@ -131,7 +133,7 @@ theorem unify_owned {owner : Nat → Option Nat} {s : RangeState} (h : Owned own
   · exact h
   · have ha := owner_rangeRoot h l
     have hb := owner_rangeRoot h r
-    refine ⟨?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
     · simp [h.sizes]
     · intro i
       simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
@@ -159,6 +161,7 @@ theorem unify_owned {owner : Nat → Option Nat} {s : RangeState} (h : Owned own
       simp only [Array.set!_eq_setIfInBounds, Array.size_setIfInBounds] at hi
       exact h.fresh i hi
     · exact h.entries
+    · exact h.unfixed
 
 theorem merge_owned {owner : Nat → Option Nat} {s : RangeState} (h : Owned owner s)
     {left right : IndexMap} (hl : Good owner left) (hr : Good owner right) :
@@ -194,7 +197,7 @@ theorem newRange_owned {owner : Nat → Option Nat} {s : RangeState} (h : Owned 
     split
     · next he => rw [h.fresh i (by omega)] at hi; cases hi
     · exact hi
-  refine ⟨hext, by simp [owner', newRange, h.sizes], ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨hext, by simp [owner', newRange, h.sizes], ?_, ?_, ?_, ?_, ?_, ?_⟩
   · simp [newRange, h.sizes]
   · intro i
     simp only [newRange, h.sizes, owner', Array.getElem?_push]
@@ -224,6 +227,14 @@ theorem newRange_owned {owner : Nat → Option Nat} {s : RangeState} (h : Owned 
     exact h.fresh i (by omega)
   · intro j
     exact (h.entries j).mono hext
+  · intro i k' v hi hv
+    simp only [newRange, Array.getElem?_push] at hv
+    simp only [owner'] at hi
+    split at hv
+    · cases hv; rfl
+    · rename_i hne
+      simp only [show ¬ i = s.parents.size by rw [← h.sizes]; exact hne, ↓reduceIte] at hi
+      exact h.unfixed i k' v hi hv
 
 theorem newRange_entries (ty : Common.AST.typ) (s : RangeState) :
     (newRange ty s).2.entries = s.entries := rfl
@@ -277,7 +288,7 @@ theorem entries_set_good {owner : Nat → Option Nat} {entries : Array RangeInfo
 theorem withEntries_owned {owner : Nat → Option Nat} {s : RangeState} (h : Owned owner s)
     {entries : Array RangeInfo} (he : ∀ j : Nat, EntryGood owner (entries[j]?.getD {})) :
     Owned owner { s with entries } :=
-  ⟨h.sizes, h.link, h.bound, h.fresh, he⟩
+  ⟨h.sizes, h.link, h.bound, h.fresh, he, h.unfixed⟩
 
 theorem splitAfter_owned {owner : Nat → Option Nat} {s : RangeState} (h : Owned owner s)
     {e : RangeInfo} (he : Good owner e.after) :
@@ -392,7 +403,7 @@ theorem initial_owned :
     Owned (fun _ => none)
       (RangeState.mk initialVariables (List.range initialVariables.size).toArray #[]) :=
   ⟨by simp, fun _ => rfl, fun i hi => by simp at hi ⊢; exact hi, fun _ _ => rfl,
-    fun j => by simpa using entryGood_empty _⟩
+    fun j => by simpa using entryGood_empty _, fun _ _ _ h => by cases h⟩
 
 theorem phase1Fold_owned (types : RTLtyping.regenv) (indices : Std.HashMap Nat Nat) :
     ∀ (l : List (RTL.node × RTL.instruction)) (s0 : RangeState) (o : Nat → Option Nat),
