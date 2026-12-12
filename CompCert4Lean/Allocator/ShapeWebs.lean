@@ -1,5 +1,4 @@
 import CompCert4Lean.Allocator.ShapeKeys
-import CompCert4Lean.Allocator.SlotSeparation
 
 set_option autoImplicit false
 
@@ -16,8 +15,7 @@ together across a definition of `res`; for reload and spill temporaries, that no
 another range of `res` is live there.
 
 `ShapeKeys`' `DefKeys` (no other live variable holds `res` after the definition) and
-`KeyTrace.dead` are proved from it. `RootDefWebs` is the same disjointness at every XTL
-instruction that defines a range root, in every block.
+`KeyTrace.dead` are proved from it.
 -/
 
 namespace CompCert4Lean.Allocator.ShapeWebs
@@ -53,21 +51,5 @@ def DefWebs (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.functi
             (b.instructions.foldl (holdsStep origin) ((holdsAtBlocks t origin).1[i]?.getD {})) z,
           PArith.BinPos.Pos.of_nat k ≠ res)
 
-/-- **Web disjointness at every root definition (statement).** In every block of the final
-round, where an XTL instruction `x` defines a range root `d` (one with an origin key), no other
-variable live just after `x` and not defined by it holds one of `d`'s keys in the forward holds
-just before `x`. `holdsStep` drops `d`'s keys from every other variable's holds at such a
-definition; this says nothing live loses a key it still needs there. The spill-reuse invariant
-(item (c)) uses it: a reload temporary of another range of the same RTL register is dead there. -/
-def RootDefWebs (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) : Prop :=
-  ∀ t origin, allocateTrace cfg context f = .ok t → rangeOrigins t = .ok origin →
-    ∀ (i : Nat) (b : XBlock), t.function.blocks[i]? = some b →
-    ∀ pre x post, b.instructions = pre ++ x :: post →
-    ∀ d ∈ SlotSeparation.instrDefs x, origin[d]?.getD [] ≠ [] →
-    ∀ z ∈ post.foldr (liveBefore t.function) (t.liveness.after[i]?.getD {}),
-      z ∉ SlotSeparation.instrDefs x →
-    ∀ k ∈ holdsOf origin
-        (pre.foldl (holdsStep origin) ((holdsAtBlocks t origin).1[i]?.getD {})) z,
-      k ∉ origin[d]?.getD []
 
 end CompCert4Lean.Allocator.ShapeWebs
