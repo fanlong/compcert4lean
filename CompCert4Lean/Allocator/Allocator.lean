@@ -58,7 +58,7 @@ termination_by original.variables.size - spilled.size
 decreasing_by omega
 
 /-- Distinct registers of one class among `registers`. -/
-private def classDemand (types : RTLtyping.regenv) (classId : Nat)
+def classDemand (types : RTLtyping.regenv) (classId : Nat)
     (registers : List Registers.reg) : Nat :=
   (registers.filter fun register => registerClass (types register) == classId).eraseDups.length
 

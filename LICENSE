@@ -45,7 +45,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     EmitEdges.lean, EmitReady.lean, ShapeObligations.lean, ShapeKeys.lean,
     EmissionObligations.lean, AsmgenComplete.lean, EntryShapes.lean,
     SpillLiveness.lean, LiveLeast.lean, ShapeProof.lean, ShapeWebs.lean,
-    MoveStep.lean, AsmgenNoAny32.lean, NoAny32Pipeline.lean,
+    MoveStep.lean, AsmgenNoAny32.lean, NoAny32Pipeline.lean, BuiltinFitsPipeline.lean,
     CSECondOrSel.lean, SupportedOpsPipeline.lean, the allocator README,
     COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
