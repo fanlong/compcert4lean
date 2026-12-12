@@ -980,8 +980,12 @@ open BudgetAnnotation RangeOrigins
 /-- Each `rangeOrigins` label is empty or the single key owning its root. -/
 theorem rangeOrigins_labels {t : Trace} {owner : Nat → Option Nat} (h : RangeOrigins.Owned owner t.ranges)
     (hp : RangeOrigins.Good owner t.parameters) {origin : Array (List Nat)}
-    (hor : rangeOrigins t = .ok origin) :
-    ∀ r l, origin[r]? = some l → l = [] ∨ ∃ k, l = [k] ∧ owner r = some k := by
+    (hor : rangeOrigins t = .ok origin)
+    (hq : ∀ m ∈ t.parameters :: List.flatMap (fun entry : RangeInfo =>
+      [entry.before, entry.after, entry.uses, entry.definitions]) t.ranges.entries.toList,
+      ∀ k i, m[k]? = some i → ∃ reg, regKey reg = k) :
+    ∀ r l, origin[r]? = some l → l = [] ∨
+      ∃ k, l = [k] ∧ owner r = some k ∧ ∃ reg, regKey reg = k := by
   have hmaps : ∀ m ∈ t.parameters :: List.flatMap (fun entry : RangeInfo =>
       [entry.before, entry.after, entry.uses, entry.definitions]) t.ranges.entries.toList,
       Good owner m := by
@@ -1000,7 +1004,8 @@ theorem rangeOrigins_labels {t : Trace} {owner : Nat → Option Nat} (h : RangeO
       · exact hg.2.2.1
       · exact hg.2.2.2
   let Inv : Array (List Nat) → Prop := fun origin =>
-    ∀ r l, origin[r]? = some l → l = [] ∨ ∃ k, l = [k] ∧ owner r = some k
+    ∀ r l, origin[r]? = some l → l = [] ∨
+      ∃ k, l = [k] ∧ owner r = some k ∧ ∃ reg, regKey reg = k
   have hinit : Inv (Array.replicate t.function.variables.size []) := by
     intro r l hl
     rw [Array.getElem?_replicate] at hl
@@ -1024,14 +1029,16 @@ theorem rangeOrigins_labels {t : Trace} {owner : Nat → Option Nat} (h : RangeO
       split at hl
       · next he =>
         split at hl
-        · cases hl; exact .inr ⟨key, rfl, he ▸ hown⟩
+        · cases hl
+          exact .inr ⟨key, rfl, he ▸ hown,
+            hq m hm key index (Std.TreeMap.mem_toList_iff_getElem?_eq_some.1 hp')⟩
         · cases hl
       · exact hinv r l hl
     · next previous hr =>
       split
       · next hne =>
         exfalso
-        rcases hinv _ _ hr with h1 | ⟨k, h1, h2⟩
+        rcases hinv _ _ hr with h1 | ⟨k, h1, h2, -⟩
         · cases h1
         · simp only [List.cons.injEq, and_true] at h1
           subst h1
@@ -1578,6 +1585,28 @@ theorem defShape_of {NR : Nat → Prop} (hNR : ∀ z, NR z → NonRoot origin z)
 
 end Holds
 
+open BudgetAnnotation in
+/-- Every key of the trace's range maps is a register key. -/
+theorem trace_keys {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : Backend.RTL.function} {t : Trace} (ht : allocateTrace cfg context f = .ok t) :
+    ∀ m ∈ t.parameters :: List.flatMap (fun entry : RangeInfo =>
+      [entry.before, entry.after, entry.uses, entry.definitions]) t.ranges.entries.toList,
+      ∀ k i, m[k]? = some i → ∃ reg, regKey reg = k := by
+  obtain ⟨types, I, hsplit, -⟩ := trace_parts ht
+  have hT := BuiltinFacts.splitLiveRanges_types hsplit
+  have hP := EntryLayoutProof.splitLiveRanges_paramsT hsplit
+  intro m hm k i hk
+  rcases List.mem_cons.1 hm with rfl | hm
+  · obtain ⟨r, hr, -⟩ := hP k i hk; exact ⟨r, hr⟩
+  · obtain ⟨e, he, hm⟩ := List.mem_flatMap.1 hm
+    have := hT.maps e he
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+    rcases hm with rfl | rfl | rfl | rfl
+    · obtain ⟨r, hr, -⟩ := this.1 k i hk; exact ⟨r, hr⟩
+    · obtain ⟨r, hr, -⟩ := this.2.1 k i hk; exact ⟨r, hr⟩
+    · obtain ⟨r, hr, -⟩ := this.2.2.1 k i hk; exact ⟨r, hr⟩
+    · obtain ⟨r, hr, -⟩ := this.2.2.2 k i hk; exact ⟨r, hr⟩
+
 /-! ## The final block of a covered operation or load -/
 
 section Final
@@ -1608,9 +1637,9 @@ theorem final_shape {cfg : Config.CompilerConfig} {context : AllocationContext}
   simp only [Except.ok.injEq, Prod.mk.injEq] at hs0
   obtain ⟨rfl, -, rfl⟩ := hs0
   obtain ⟨owner, ho, hg⟩ := RangeOrigins.splitLiveRanges_owned hsplit
-  have labels := rangeOrigins_labels ho hg hor
+  have labels := rangeOrigins_labels ho hg hor (trace_keys ht)
   have nr_of : ∀ z, owner z = none → NonRoot origin z := fun z hz l hl => by
-    rcases labels z l hl with h | ⟨k, rfl, hk⟩
+    rcases labels z l hl with h | ⟨k, rfl, hk, -⟩
     · exact h
     · rw [hz] at hk; cases hk
   have hfresh : ∀ z, t.ranges.parents.size ≤ z → NonRoot origin z :=
