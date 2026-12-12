@@ -4,6 +4,8 @@ import CompCert4Lean.Allocator.SpillingWF
 import CompCert4Lean.Allocator.TraceConflicts
 import CompCert4Lean.Allocator.CrossingRegisters
 import CompCert4Lean.Allocator.MemberClass
+import CompCert4Lean.Allocator.D1Glue
+import CompCert4Lean.Allocator.OpFirstArg
 
 set_option autoImplicit false
 
@@ -165,7 +167,7 @@ variable {cfg : Config.CompilerConfig} {source : RTL.function} {types : RTLtypin
   {L : Liveness}
 
 /-- **`Degenerate` for a spill round**, from (D1) and the original-operation premise `hop`. -/
-theorem degenerate_of_build (context : AllocationContext) (hadm : reservedAdmissible context)
+theorem degenerate_of_build_D1 (context : AllocationContext) (hadm : reservedAdmissible context)
     (htypes : RTLtyping.type_function cfg source = .OK types)
     (hinit : buildXTL cfg source types = .ok initial) (hL0 : analyzeLiveness initial = .ok L0)
     (hround : insertSpills (eliminateDeadCode initial L0).1 spilled round = .ok (F, n))
@@ -199,6 +201,25 @@ theorem degenerate_of_build (context : AllocationContext) (hadm : reservedAdmiss
     ⟨htypes, hinit, hL0, hround, hL, fr.rec_ok, fun i hi => fr.fresh i hi,
       fun i hi hij => Frame.sep fr hi (Array.getElem?_eq_some_iff.1 hw.exp.orig.choose_spec.1).1 hij,
       hw.exp, hw.run, hin, hcross⟩ w hw' r hr
+
+/-- **`Degenerate` for a spill round**, with (D1) from `D1Glue.hD1_of`: what is left is the
+D1 kinds (`hall`), and premises on the source, the context and the spill set. -/
+theorem degenerate_of_build (context : AllocationContext) (hall : D1Kinds.D1For fun _ => True)
+    (hadm : reservedAdmissible context)
+    (htypes : RTLtyping.type_function cfg source = .OK types)
+    (hinit : buildXTL cfg source types = .ok initial) (hL0 : analyzeLiveness initial = .ok L0)
+    (hround : insertSpills (eliminateDeadCode initial L0).1 spilled round = .ok (F, n))
+    (hL : analyzeLiveness F = .ok L)
+    (hfits : BuiltinFitsStrict.builtinFitsStrict context types source = true)
+    (hsimple : KeyFinish.SimpleBuiltins source)
+    (hsp : KeyTypesEnd.SpillOK (eliminateDeadCode initial L0).1 spilled) :
+    Degenerate context F (buildInterference cfg F L) :=
+  have hop := OpFirstArg.o_op_first htypes hinit L0
+  degenerate_of_build_D1 context hadm htypes hinit hL0 hround hL hop fun fr =>
+    D1Glue.hD1_of hall htypes hinit hL0 hround hL hfits hadm hsimple hsp fr
+      (LiveReadersBuild.liveReaders_of_build htypes hinit hL0 hround fr hL)
+      (fun u hm => cap9_of_class hadm (class_ne_two hm.2.2 (stackOnly_false htypes hinit hround hop u hm)))
+      (irr htypes hinit hround hL)
 
 end Build
 

@@ -563,6 +563,7 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.DegenerateBuild.Frame.sep
 #print axioms CompCert4Lean.Allocator.DegenerateBuild.cap9_of_class
 #print axioms CompCert4Lean.Allocator.DegenerateBuild.degenerate_of_build
+#print axioms CompCert4Lean.Allocator.DegenerateBuild.degenerate_of_build_D1
 #print axioms CompCert4Lean.Allocator.OpFirstArg.makeBlock_ops
 #print axioms CompCert4Lean.Allocator.OpFirstArg.o_op_first'
 #print axioms CompCert4Lean.Allocator.OpFirstArg.o_op_first
