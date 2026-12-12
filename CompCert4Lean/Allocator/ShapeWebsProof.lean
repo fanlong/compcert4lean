@@ -388,4 +388,250 @@ theorem run_spill_op (spilled : IndexSet) (maxAge : Nat) (op : X86.Op.operation)
       congrArg (bind _) (funext fun x => by cases x; rfl)
     rw [e]; exact h
 
+/-! ## Holds through one block
+
+`origin` labels each range root with (at most) one RTL key. A variable is a non-root when its
+label is empty. -/
+
+section Holds
+
+open BudgetAnnotation
+
+variable (origin : Array (List Nat))
+
+/-- `z` is not a range root: `holdsOf` reads its entry in the holds map. -/
+def NonRoot (z : Nat) : Prop := ∀ l, origin[z]? = some l → l = []
+
+/-- Every label has at most one key (`rangeOrigins` fails otherwise). -/
+def Single : Prop := ∀ (z : Nat) (l : List Nat), origin[z]? = some l → l = [] ∨ ∃ k, l = [k]
+
+variable {origin}
+
+theorem holdsOf_nonRoot {z : Nat} (hz : NonRoot origin z) (H : Holds) :
+    holdsOf origin H z = H.getD z [] := by
+  unfold holdsOf
+  split
+  · rename_i key rest h; cases hz _ h
+  · rfl
+
+theorem mem_getD_map {H : Holds} {f : Nat → List Nat → List Nat} {z k : Nat}
+    (h : k ∈ (H.map f).getD z []) : ∃ l, H.getD z [] = l ∧ k ∈ f z l := by
+  rw [Std.TreeMap.getD_map] at h
+  rw [Std.TreeMap.getD_eq_getD_getElem?]
+  cases hz : H[z]? with
+  | none => simp [hz] at h
+  | some l => simp only [hz, Option.map_some, Option.getD_some] at h; exact ⟨l, rfl, h⟩
+
+/-- What `setHolds` can put in an entry: the old entry, or `keys` at `x`. -/
+theorem mem_setHolds {x z k : Nat} {keys : List Nat} {H : Holds}
+    (h : k ∈ (setHolds origin x keys H).getD z []) :
+    k ∈ H.getD z [] ∨ (z = x ∧ NonRoot origin x ∧ k ∈ keys) := by
+  unfold setHolds at h
+  cases hx : origin[x]? with
+  | none =>
+      simp only [hx, Std.TreeMap.getD_insert] at h
+      split at h
+      · rename_i he
+        have : x = z := Std.LawfulEqCmp.eq_of_compare he
+        subst this
+        exact .inr ⟨rfl, fun l hl => by simp [hx] at hl, h⟩
+      · exact .inl h
+  | some l =>
+      cases l with
+      | nil =>
+          simp only [hx, Std.TreeMap.getD_insert] at h
+          split at h
+          · rename_i he
+            have : x = z := Std.LawfulEqCmp.eq_of_compare he
+            subst this
+            exact .inr ⟨rfl, fun l hl => by simp [hx] at hl; exact hl, h⟩
+          · exact .inl h
+      | cons a b =>
+          simp only [hx] at h
+          obtain ⟨l, hl, hk⟩ := mem_getD_map h
+          subst hl
+          exact .inl (List.mem_filter.1 hk).1
+
+/-- Defining a root labelled `[k]` removes `k` from every entry. -/
+theorem not_mem_setHolds {x z k : Nat} {keys : List Nat} {H : Holds} (hx : origin[x]? = some [k]) :
+    k ∉ (setHolds origin x keys H).getD z [] := by
+  intro h
+  unfold setHolds at h
+  rw [hx] at h
+  obtain ⟨l, -, hk⟩ := mem_getD_map h
+  simp at hk
+
+/-- A fold of `setHolds` over destination/key pairs. -/
+theorem mem_foldSet {k z : Nat} : ∀ (L : List (Nat × List Nat)) (H : Holds),
+    k ∈ (L.foldl (fun h (p : Nat × List Nat) => setHolds origin p.1 p.2 h) H).getD z [] →
+      (∃ p ∈ L, p.1 = z) ∨ (k ∈ H.getD z [] ∧ ∀ p ∈ L, origin[p.1]? ≠ some [k])
+  | [], H, h => .inr ⟨h, by simp⟩
+  | p :: L, H, h => by
+      rcases mem_foldSet L _ h with ⟨q, hq, rfl⟩ | ⟨h1, h2⟩
+      · exact .inl ⟨q, List.mem_cons_of_mem _ hq, rfl⟩
+      · by_cases hp : origin[p.1]? = some [k]
+        · exact absurd h1 (not_mem_setHolds hp)
+        · rcases mem_setHolds h1 with h1 | ⟨rfl, -, -⟩
+          · refine .inr ⟨h1, fun q hq => ?_⟩
+            rcases List.mem_cons.1 hq with rfl | hq
+            · exact hp
+            · exact h2 q hq
+          · exact .inl ⟨p, List.mem_cons_self .., rfl⟩
+
+theorem foldSet_nil (L : List Nat) (H : Holds) :
+    L.foldl (fun h d => setHolds origin d [] h) H =
+      (L.map fun d => (d, ([] : List Nat))).foldl
+        (fun h (p : Nat × List Nat) => setHolds origin p.1 p.2 h) H := by
+  rw [List.foldl_map]
+
+theorem mem_foldSet_nil {k z : Nat} (L : List Nat) (H : Holds)
+    (h : k ∈ (L.foldl (fun h d => setHolds origin d [] h) H).getD z []) :
+    z ∈ L ∨ (k ∈ H.getD z [] ∧ ∀ d ∈ L, origin[d]? ≠ some [k]) := by
+  rw [foldSet_nil] at h
+  rcases mem_foldSet _ _ h with ⟨p, hp, rfl⟩ | ⟨h1, h2⟩
+  · obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hp
+    exact .inl hd
+  · exact .inr ⟨h1, fun d hd => h2 _ (List.mem_map_of_mem hd)⟩
+
+/-- One step: a non-root holding `k` afterwards held it before, is defined by the instruction,
+or is the source of a spill into a root labelled `[k]`; in the first case the instruction defines
+no root labelled `[k]`. -/
+theorem mem_holdsStep {k z : Nat} (hs : Single origin) (hz : NonRoot origin z) (H : Holds)
+    (y : XInstruction)
+    (hy : ∀ s d a b, y = .parmove s d a b → d.length = s.length) (h : k ∈ (holdsStep origin H y).getD z []) :
+    z ∈ SlotSeparation.instrDefs y ∨
+      (k ∈ H.getD z [] ∧ ∀ w ∈ SlotSeparation.instrDefs y, origin[w]? ≠ some [k]) ∨
+      ∃ w, y = .spill z w ∧ origin[w]? = some [k] := by
+  have single : ∀ (x : Nat) (keys : List Nat), k ∈ (setHolds origin x keys H).getD z [] →
+      z = x ∨ (k ∈ H.getD z [] ∧ origin[x]? ≠ some [k]) := fun x keys h => by
+    by_cases hx : origin[x]? = some [k]
+    · exact absurd h (not_mem_setHolds hx)
+    · rcases mem_setHolds h with h | ⟨rfl, -⟩
+      · exact .inr ⟨h, hx⟩
+      · exact .inl rfl
+  cases y with
+  | move source destination =>
+      rcases single _ _ h with rfl | ⟨h, hx⟩
+      · exact .inl (by simp [SlotSeparation.instrDefs])
+      · exact .inr (.inl ⟨h, by simpa [SlotSeparation.instrDefs] using hx⟩)
+  | reload source destination =>
+      rcases single _ _ h with rfl | ⟨h, hx⟩
+      · exact .inl (by simp [SlotSeparation.instrDefs])
+      · exact .inr (.inl ⟨h, by simpa [SlotSeparation.instrDefs] using hx⟩)
+  | op _ _ destination =>
+      rcases single _ _ h with rfl | ⟨h, hx⟩
+      · exact .inl (by simp [SlotSeparation.instrDefs])
+      · exact .inr (.inl ⟨h, by simpa [SlotSeparation.instrDefs] using hx⟩)
+  | load _ _ _ destination =>
+      rcases single _ _ h with rfl | ⟨h, hx⟩
+      · exact .inl (by simp [SlotSeparation.instrDefs])
+      · exact .inr (.inl ⟨h, by simpa [SlotSeparation.instrDefs] using hx⟩)
+  | spill temporary value =>
+      simp only [holdsStep] at h
+      by_cases hv : z = value
+      · subst hv; exact .inl (by simp [SlotSeparation.instrDefs])
+      rcases mem_setHolds h with h | ⟨rfl, -, h⟩
+      · -- `z` is not the spill source
+        by_cases hx : origin[value]? = some [k]
+        · exact absurd h (not_mem_setHolds hx)
+        · rcases mem_setHolds h with h | ⟨rfl, -⟩
+          · exact .inr (.inl ⟨h, by simpa [SlotSeparation.instrDefs] using hx⟩)
+          · exact absurd rfl hv
+      · rcases List.mem_append.1 h with h | h
+        · rw [holdsOf_nonRoot hz] at h
+          by_cases hx : origin[value]? = some [k]
+          · exact absurd h (not_mem_setHolds hx)
+          · rcases mem_setHolds h with h | ⟨rfl, -⟩
+            · exact .inr (.inl ⟨h, by simpa [SlotSeparation.instrDefs] using hx⟩)
+            · exact absurd rfl hv
+        · have h := (List.mem_filter.1 h).1
+          unfold holdsOf at h
+          split at h
+          · rename_i key rest hkr
+            by_cases hx : origin[value]? = some [k]
+            · exact .inr (.inr ⟨value, rfl, hx⟩)
+            · exfalso
+              rcases hs _ _ hkr with hkr' | ⟨k', hk'⟩
+              · cases hkr'
+              · rw [hk'] at h hkr
+                rw [List.mem_singleton.1 h] at hx
+                exact hx hkr
+          · rename_i hnr
+            have hnr' : NonRoot origin value := fun l hl => by
+              cases l with
+              | nil => rfl
+              | cons a b => exact absurd hl (hnr a b)
+            unfold setHolds at h
+            split at h
+            · rename_i d a b hd; exact absurd hd (by intro e; cases hnr' _ e)
+            · simp at h
+  | parmove sources destinations _ _ =>
+      simp only [holdsStep] at h
+      rcases mem_foldSet _ _ h with ⟨p, hp, rfl⟩ | ⟨h1, h2⟩
+      · exact .inl (by simpa [SlotSeparation.instrDefs] using List.of_mem_zip hp |>.1)
+      · refine .inr (.inl ⟨h1, fun w hw => ?_⟩)
+        have hl := hy _ _ _ _ rfl
+        simp only [SlotSeparation.instrDefs] at hw
+        obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.1 hw
+        have hi' : i < (destinations.zip (sources.map (holdsOf origin H))).length := by
+          simp [List.length_zip]; omega
+        have := h2 _ (List.getElem_mem hi')
+        simpa using this
+  | call _ _ _ results =>
+      simp only [holdsStep] at h
+      rcases mem_foldSet_nil _ _ h with h | ⟨h1, h2⟩
+      · exact .inl (by simpa [SlotSeparation.instrDefs] using h)
+      · exact .inr (.inl ⟨h1, by simpa [SlotSeparation.instrDefs] using h2⟩)
+  | builtin _ _ result =>
+      simp only [holdsStep] at h
+      rcases mem_foldSet_nil _ _ h with h | ⟨h1, h2⟩
+      · exact .inl (by simpa [SlotSeparation.instrDefs] using h)
+      · exact .inr (.inl ⟨h1, by simpa [SlotSeparation.instrDefs] using h2⟩)
+  | _ => exact .inr (.inl ⟨by simpa [holdsStep] using h, by simp [SlotSeparation.instrDefs]⟩)
+
+
+/-- Parallel moves list a source for each destination. -/
+def ParmovesOK (o : List XInstruction) : Prop :=
+  ∀ y ∈ o, ∀ s d a b, y = .parmove s d a b → d.length = s.length
+
+/-- Past the last definition of a root labelled `[k]`, every non-root holding `k` is defined at or
+after that definition, or is the source of the spill making it. -/
+theorem holds_after_last {k : Nat} (hs : Single origin) {S : List XInstruction} :
+    ∀ (q : List XInstruction) (H : Holds),
+      (∀ y' ∈ q, ∀ w ∈ SlotSeparation.instrDefs y', origin[w]? ≠ some [k]) → ParmovesOK q →
+      (∀ z, NonRoot origin z → k ∈ H.getD z [] → ∃ y' ∈ S, z ∈ SlotSeparation.instrDefs y') →
+      (∀ y' ∈ q, y' ∈ S) →
+      ∀ z, NonRoot origin z → k ∈ (q.foldl (holdsStep origin) H).getD z [] →
+        ∃ y' ∈ S, z ∈ SlotSeparation.instrDefs y'
+  | [], H, _, _, hH, _ => hH
+  | y :: q, H, hq, hpm, hH, hS => by
+      refine holds_after_last hs q _ (fun y' hy' => hq y' (List.mem_cons_of_mem _ hy'))
+        (fun y' hy' => hpm y' (List.mem_cons_of_mem _ hy'))
+        (fun z hz h => ?_) (fun y' hy' => hS y' (List.mem_cons_of_mem _ hy'))
+      rcases mem_holdsStep hs hz H y (hpm y (List.mem_cons_self ..)) h with h | ⟨h, -⟩ | ⟨w, rfl, hw⟩
+      · exact ⟨y, hS y (List.mem_cons_self ..), h⟩
+      · exact hH z hz h
+      · exact absurd hw (hq _ (List.mem_cons_self ..) w (by simp [SlotSeparation.instrDefs]))
+
+theorem holds_block {k : Nat} (hs : Single origin) {pre post p q : List XInstruction}
+    {x y : XInstruction} (hxp : x :: post = p ++ y :: q)
+    (hy : ∃ w ∈ SlotSeparation.instrDefs y, origin[w]? = some [k])
+    (hq : ∀ y' ∈ q, ∀ w ∈ SlotSeparation.instrDefs y', origin[w]? ≠ some [k])
+    (hsp : ∀ t w, y = .spill t w → ∃ y' ∈ p, t ∈ SlotSeparation.instrDefs y')
+    (hpm : ParmovesOK (pre ++ x :: post)) (H : Holds) (z : Nat) (hz : NonRoot origin z)
+    (h : k ∈ ((pre ++ x :: post).foldl (holdsStep origin) H).getD z []) :
+    ∃ y' ∈ x :: post, z ∈ SlotSeparation.instrDefs y' := by
+  rw [hxp, ← List.append_assoc, List.foldl_append, List.foldl_cons] at h
+  rw [hxp, ← List.append_assoc] at hpm
+  refine holds_after_last hs q _ hq (fun y' hy' => hpm y' (by simp [hy'])) (fun z hz h => ?_)
+    (fun y' hy' => by rw [hxp]; simp [hy']) z hz h
+  obtain ⟨w, hw, hwk⟩ := hy
+  rcases mem_holdsStep hs hz _ y (hpm y (by simp)) h with h | ⟨-, h⟩ | ⟨w', rfl, -⟩
+  · exact ⟨y, by rw [hxp]; simp, h⟩
+  · exact absurd hwk (h w hw)
+  · obtain ⟨y', hy', ht⟩ := hsp _ _ rfl
+    exact ⟨y', by rw [hxp]; simp [hy'], ht⟩
+
+end Holds
+
 end CompCert4Lean.Allocator.ShapeWebsProof
