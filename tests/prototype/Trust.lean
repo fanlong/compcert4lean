@@ -480,6 +480,7 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.LocalCompetitors.local_neighbours
 #print axioms CompCert4Lean.Allocator.LocalCompetitors.local_foot
 #print axioms CompCert4Lean.Allocator.LocalCompetitors.foot_cases
+#print axioms CompCert4Lean.Allocator.LocalCompetitors.local_cases
 #print axioms CompCert4Lean.Allocator.WindowCounts.cut_registers
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_older_prefix
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_length_le
