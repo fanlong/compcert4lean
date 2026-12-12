@@ -234,6 +234,73 @@ def checkKeys (f : RTL.function) (restrict : Bool) (modify : Bool := true) : Str
             out := out ++ s!"STEP {tag} pos {p} {showI x}: {ok}\n"
       return if out.isEmpty then "ok" else out
 
+def argPairs : RTL.instruction → XInstruction → List (reg × Nat)
+  | .Iop _ args _ _, .op _ xargs _ | .Iload _ _ args _ _, .load _ _ xargs _
+  | .Icond _ args _ _, .cond _ xargs _ _ => args.zip xargs
+  | .Istore _ _ args src _, .store _ _ xargs xs => (src :: args).zip (xs :: xargs)
+  | .Ijumptable arg _, .jumptable xa _ => [(arg, xa)]
+  | .Ireturn (some arg), .ret xs => [arg].zip xs
+  | _, _ => []
+
+/-- `ShapeWebs.StartArgs` (alloc-final 2cc7eaf), checked executably. -/
+def checkStartArgs (f : RTL.function) (cfg : Config.CompilerConfig := Prototype.cfg)
+    (ctx : AllocationContext := {}) : String := Id.run do
+  match allocateTrace cfg ctx f with
+  | .error e => return s!"alloc error {e}"
+  | .ok t =>
+    match rangeOrigins t with
+    | .error e => return s!"origin error {e}"
+    | .ok origin =>
+      let st := (holdsAtBlocks t origin).1
+      let mut out := ""
+      for i in [:t.function.blocks.size] do
+        if i == t.function.entry then continue
+        let b := t.function.blocks[i]!
+        let some ins := PTree.get b.source f.fn_code | continue
+        let covered := match ins with
+          | .Inop _ | .Iload .. | .Istore .. | .Icond .. | .Ijumptable .. | .Ireturn _ => true
+          | .Iop op args _ _ => (X86.Op.is_move_operation op args).isNone
+          | _ => false
+        if !covered then continue
+        let xs := b.instructions
+        for p in [:xs.length] do
+          let pre := xs.take p
+          for (r, u) in argPairs ins xs[p]! do
+            if pre.any (fun y => (SlotSeparation.instrDefs y).contains u) then continue
+            unless (holdsOf origin (st[i]?.getD {}) u).contains (regKey r) do
+              out := out ++ s!"STARTARGS block {i} rtl {regKey b.source} pos {p} r={regKey r} u={u} holds={holdsOf origin (st[i]?.getD {}) u} {xs.map showI}\n"
+      return if out.isEmpty then "ok" else out
+
+/-- The restated `ShapeWebs.DefWebs` (alloc-final 6653180), checked executably. -/
+def checkNewWebs (f : RTL.function) (cfg : Config.CompilerConfig := Prototype.cfg)
+    (ctx : AllocationContext := {}) : String := Id.run do
+  match allocateTrace cfg ctx f with
+  | .error e => return s!"alloc error {e}"
+  | .ok t =>
+    match rangeOrigins t with
+    | .error e => return s!"origin error {e}"
+    | .ok origin =>
+      let fi := (holdsAtBlocks t origin).2
+      let mut out := ""
+      for i in [:t.function.blocks.size] do
+        if i == t.function.entry then continue
+        let b := t.function.blocks[i]!
+        let some ins := PTree.get b.source f.fn_code | continue
+        let covered := match ins with
+          | .Iload .. => true
+          | .Iop op args _ _ => (X86.Op.is_move_operation op args).isNone
+          | _ => false
+        let some res := (match ins with | .Iop _ _ r _ | .Iload _ _ _ r _ => some r | _ => none) | continue
+        if !covered then continue
+        let xs := b.instructions
+        -- variables defined at or after the first op/load (any op/load works as witness `x`)
+        let tailDefs := (List.range xs.length).flatMap fun p =>
+          if isDef xs[p]! then (xs.drop p).flatMap SlotSeparation.instrDefs else []
+        for z in (t.liveness.after[i]?.getD {}).toList do
+          if (holdsOf origin (fi[i]?.getD {}) z).contains (regKey res) && !tailDefs.contains z then
+            out := out ++ s!"NEWWEBS block {i} rtl {regKey b.source} z={z} holds={holdsOf origin (fi[i]?.getD {}) z} {xs.map showI}\n"
+      return if out.isEmpty then "ok" else out
+
 /-- Variant: optionally make the redefinition of r1 at node 18 dead (r1 redefined again). -/
 def prog2 (n reps : Nat) (deadDef : Bool) : RTL.function :=
   let ps := (List.range n).map (· + 10)
@@ -252,8 +319,8 @@ def prog3 (n reps extra : Nat) (deadDef : Bool) : RTL.function :=
   linear (sign [] .Xint) [] (defs ++ core ++ uses ++ [ret 1])
 
 def summarize (f : RTL.function) : String :=
-  let r := checkKeys f false
-  let fails := (r.splitOn "\n").filter fun l => l.startsWith "FINISH" || l.startsWith "START" || l.startsWith "STEP" || l.startsWith "DEAD"
+  let r := checkKeys f false ++ "\n" ++ checkNewWebs f ++ "\n" ++ checkStartArgs f
+  let fails := (r.splitOn "\n").filter fun l => l.startsWith "FINISH" || l.startsWith "START" || l.startsWith "STEP" || l.startsWith "DEAD" || l.startsWith "NEWWEBS"
   let probs := match checkAllocation Prototype.cfg {} f with | .ok ps => ps.length | .error _ => 999
   if fails.isEmpty then "" else s!"{fails.length} fails (validator problems {probs}): {fails.take 3}"
 
