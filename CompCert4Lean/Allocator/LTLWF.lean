@@ -118,7 +118,7 @@ theorem parallelMoves_outcome_of {allowed : List String} (integerTemp floatTemp 
         cases h.symm.trans hc
         exact ih
     · rename_i h; rw [hready] at h; cases h
-  case case7 moves nextSlot code hsafe h0 hready source sd hpick temporary hused fresh type saved
+  case case7 moves nextSlot code hsafe h0 hready source sd hpick hany temporary hused fresh type saved
       message hm =>
     rw [parallelMoves, dite_eq_right h0]
     split
@@ -128,11 +128,12 @@ theorem parallelMoves_outcome_of {allowed : List String} (integerTemp floatTemp 
       · rename_i s' d' hpick'
         rw [hpick] at hpick'; cases hpick'
         dsimp only
+        rw [dif_pos hany]
         rw [dite_eq_left (by exact hused)]
         split
         · (rename_i h; exact (hleft _ _).of_error h)
         · rename_i h; cases h.symm.trans hm
-  case case8 moves nextSlot code hsafe h0 hready source sd hpick temporary hused fresh type saved
+  case case8 moves nextSlot code hsafe h0 hready source sd hpick hany temporary hused fresh type saved
       spill hs message hc =>
     rw [parallelMoves, dite_eq_right h0]
     split
@@ -142,13 +143,14 @@ theorem parallelMoves_outcome_of {allowed : List String} (integerTemp floatTemp 
       · rename_i s' d' hpick'
         rw [hpick] at hpick'; cases hpick'
         dsimp only
+        rw [dif_pos hany]
         rw [dite_eq_left (by exact hused)]
         split
         · rename_i h; cases h.symm.trans hs
         · split
           · (rename_i h; exact (hright _ _).of_error h)
           · rename_i h; cases h.symm.trans hc
-  case case9 moves nextSlot code hsafe h0 hready source sd hpick temporary hused fresh type saved
+  case case9 moves nextSlot code hsafe h0 hready source sd hpick hany temporary hused fresh type saved
       spill hs saving copy hc ih =>
     rw [parallelMoves, dite_eq_right h0]
     split
@@ -158,6 +160,7 @@ theorem parallelMoves_outcome_of {allowed : List String} (integerTemp floatTemp 
       · rename_i s' d' hpick'
         rw [hpick] at hpick'; cases hpick'
         dsimp only
+        rw [dif_pos hany]
         rw [dite_eq_left (by exact hused)]
         split
         · rename_i h; cases h.symm.trans hs
@@ -168,7 +171,7 @@ theorem parallelMoves_outcome_of {allowed : List String} (integerTemp floatTemp 
           · rename_i copy' h
             cases h.symm.trans hc
             exact ih
-  case case10 moves nextSlot code hsafe h0 hready source sd hpick temporary hused message hc =>
+  case case10 moves nextSlot code hsafe h0 hready source sd hpick hany temporary hused message hc =>
     rw [parallelMoves, dite_eq_right h0]
     split
     · rename_i h; rw [hready] at h; cases h
@@ -177,11 +180,12 @@ theorem parallelMoves_outcome_of {allowed : List String} (integerTemp floatTemp 
       · rename_i s' d' hpick'
         rw [hpick] at hpick'; cases hpick'
         dsimp only
+        rw [dif_pos hany]
         rw [dite_eq_right (by exact hused)]
         split
         · (rename_i h; exact (hright _ _).of_error h)
         · rename_i h; cases h.symm.trans hc
-  case case11 moves nextSlot code hsafe h0 hready source sd hpick temporary hused copy hc ih =>
+  case case11 moves nextSlot code hsafe h0 hready source sd hpick hany temporary hused copy hc ih =>
     rw [parallelMoves, dite_eq_right h0]
     split
     · rename_i h; rw [hready] at h; cases h
@@ -190,12 +194,24 @@ theorem parallelMoves_outcome_of {allowed : List String} (integerTemp floatTemp 
       · rename_i s' d' hpick'
         rw [hpick] at hpick'; cases hpick'
         dsimp only
+        rw [dif_pos hany]
         rw [dite_eq_right (by exact hused)]
         split
         · rename_i h; cases h.symm.trans hc
         · rename_i copy' h
           cases h.symm.trans hc
           exact ih
+  case case12 moves nextSlot code hsafe h0 hready source sd hpick hany ih =>
+    rw [parallelMoves, dite_eq_right h0]
+    split
+    · rename_i h; rw [hready] at h; cases h
+    · split
+      · rename_i h; rw [hpick] at h; cases h
+      · rename_i s' d' hpick'
+        rw [hpick] at hpick'; cases hpick'
+        dsimp only
+        rw [dif_neg hany]
+        exact ih
 
 theorem parallelMoves_outcome (integerTemp floatTemp : mreg) (moves : List (loc × loc)) (nextSlot : Nat)
     (code : List instruction) (hsafe : MovesSafe integerTemp floatTemp moves) :

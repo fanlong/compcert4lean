@@ -1844,6 +1844,7 @@ theorem rs_spillInstruction (maxAge : Nat) (x : XInstruction)
       exact RJ.bind (rj_reloads args) fun _ _ =>
         RJ.bind (rs_reloadValue src).toTrue fun _ _ => nb _ (by intro _ _ _ h; cases h)
   | call sg t args res =>
+      refine RJ.seq rj_clear ?_
       cases t with
       | inl v =>
           simp only [map_eq_pure_bind, bind_assoc, pure_bind]
@@ -1853,6 +1854,7 @@ theorem rs_spillInstruction (maxAge : Nat) (x : XInstruction)
           simp only [pure_bind]
           exact RJ.seq (nb _ (by intro _ _ _ h; cases h)) rj_clear
   | tailcall sg t args =>
+      refine RJ.seq rj_clear ?_
       cases t with
       | inl v =>
           simp only [map_eq_pure_bind, bind_assoc, pure_bind]

@@ -29,11 +29,12 @@ open CompCert4Lean.Config (CompilerConfig)
 /-- The premises `BudgetObligation` still rests on. -/
 structure OpenBudget (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
     (env : regenv) : Prop where
-  /-- The key trace of the non-call blocks. -/
+  /-- The key trace of the non-call blocks. Owner: alloc-shapes (aad2534, `KeyTraceProof`). -/
   keys : ShapeKeys.ShapeKeys cfg context f env
-  /-- The key part of call, tail-call and builtin blocks. -/
+  /-- The key part of call, tail-call and builtin blocks. Owner: alloc-shapes (aad2534). -/
   callKeys : CallPremises.CallKeys cfg context f env
-  /-- The renaming key trace of RTL `Omove` blocks (`MoveBlock.move_ok`). -/
+  /-- The renaming key trace of RTL `Omove` blocks (`MoveBlock.move_ok`). Owner: alloc-emission
+  (aa078b6). -/
   moveKeys : MoveBlock.MoveKeys cfg context f env
 
 theorem moveSideFacts {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}

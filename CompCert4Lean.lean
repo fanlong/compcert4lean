@@ -114,6 +114,7 @@ import CompCert4Lean.Allocator.TempsDeadProof
 import CompCert4Lean.Allocator.DstsNodupProof
 import CompCert4Lean.Allocator.MoveBlockProof
 import CompCert4Lean.Allocator.OperandChains
+import CompCert4Lean.Allocator.OperandChainsProof
 import CompCert4Lean.Allocator.RoundObligations
 import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.SpillShape
@@ -212,6 +213,13 @@ import CompCert4Lean.Cfrontend.FrontendComplete
 import CompCert4Lean.Backend.RTLgentyping
 import CompCert4Lean.Backend.RTLSupportedOps
 import CompCert4Lean.Backend.RTLSupportedOpsPasses
+import CompCert4Lean.Backend.RTLtypingNoAny32
+import CompCert4Lean.Backend.RTLSigsNAPasses
+import CompCert4Lean.Backend.RTLgenSigsNA
+import CompCert4Lean.Backend.SelectionSigsNA
+import CompCert4Lean.Cfrontend.CminorSigsNA
+import CompCert4Lean.Allocator.AsmgenNoAny32
+import CompCert4Lean.Allocator.NoAny32Pipeline
 import CompCert4Lean.Backend.SelectionSupportedOps
 import CompCert4Lean.Backend.RTLgenSupportedOps
 import CompCert4Lean.Backend.RTLgenSucceeds
@@ -259,6 +267,7 @@ import CompCert4Lean.Cfrontend.CminorgenReady
 import CompCert4Lean.Cfrontend.CshmgenReady
 import CompCert4Lean.Cfrontend.SimplLocalsReady
 import CompCert4Lean.Cfrontend.SimplExprReady
+import CompCert4Lean.Cfrontend.GlobalsDeclared
 import CompCert4Lean.Cfrontend.SimplLocalsproof
 import CompCert4Lean.Common.AST
 import CompCert4Lean.Common.Behaviors

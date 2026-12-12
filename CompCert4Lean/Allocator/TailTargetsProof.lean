@@ -289,6 +289,7 @@ theorem j_spillInstruction (sp : IndexSet) (age : Nat) (x : XInstruction) (hx : 
   refine pres_bind (j_trim _) fun _ => ?_
   split
   case h_9 sign target arguments =>
+    refine pres_bind j_clear fun _ => ?_
     cases target with
     | inl v =>
         dsimp only

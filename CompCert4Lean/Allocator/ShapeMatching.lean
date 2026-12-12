@@ -764,6 +764,9 @@ theorem parallelMoves_moves (t1 t2 : mreg) (moves : List (loc × loc)) (n : Nat)
        repeat' apply allMoves_append
        all_goals first
          | exact hc
+         | -- the pieces of `anySaveCode`
+           (split <;> intro x hx <;> simp at hx <;>
+             first | (subst hx; rfl) | (rcases hx with rfl | rfl <;> rfl))
          | exact emitMove_moves (by assumption)
          | exact emitParallelCopy_moves (by assumption))
 
@@ -1561,6 +1564,9 @@ theorem spillInstruction_faithful (spilled : IndexSet) (maxAge : Nat) (x : XInst
   case ret =>
     exact EmitsF.bind_silent (EmitsF.emitSpill rfl) fun _ => silent_modify _ fun _ => rfl
   case call =>
+    refine EmitsF.moves_bind (by intro _ h; cases h)
+      (silent_modify (fun state => { state with equations := [] }) fun _ => rfl).movesOnly
+      fun _ => ?_
     split
     · exact EmitsF.moves_bind (by intro _ h; cases h)
         (movesOnly_map _ (movesOnly_reloadValue spilled _)) fun _ =>
@@ -1568,6 +1574,9 @@ theorem spillInstruction_faithful (spilled : IndexSet) (maxAge : Nat) (x : XInst
     · exact EmitsF.moves_bind (by intro _ h; cases h) (movesOnly_pure _) fun _ =>
           EmitsF.bind_silent (EmitsF.emitSpill rfl) fun _ => silent_modify _ fun _ => rfl
   case tailcall =>
+    refine EmitsF.moves_bind (by intro _ h; cases h)
+      (silent_modify (fun state => { state with equations := [] }) fun _ => rfl).movesOnly
+      fun _ => ?_
     split
     · exact EmitsF.moves_bind (by intro _ h; cases h)
         (movesOnly_map _ (movesOnly_reloadValue spilled _)) fun _ =>

@@ -894,6 +894,107 @@ theorem step_ready_save {P : Mv} {n : Nat} (hI : Inv it ft P n) {i : Nat} (hi : 
     exact seq_ok (two_away (Loc.diff_sym _ _ (hall _ hmem)) hTl (hax _) hfp)
       (save_away (savedAt_diff h4 hf) hfp)
 
+/-- Saving a pending source `T` at `savedAt f`. -/
+theorem step_save {P : Mv} {n : Nat} (hI : Inv it ft P n) (hnoinc : ¬ IncP P) {T : mreg}
+    {f : Nat} (hf : n ≤ f) :
+    StepH it ft P (replaceMoveSources (.R T) (savedAt f) P) n (f + 2) [.MV (.R T) (savedAt f)] ∧
+      Inv it ft (replaceMoveSources (.R T) (savedAt f) P) (f + 2) := by
+  refine ⟨?_, hI.repl (Nat.le_trans hf (Nat.le_add_right _ _)) (not_incL_local _ _) trivial
+    (saved_below f) hnoinc⟩
+  have hd' : DistinctD (replaceMoveSources (.R T) (savedAt f) P) := hI.dist.repl _ _
+  intro t l hg
+  rcases hg with ⟨p, hp, rfl, ht2, ht1⟩ | ⟨hall, hscr⟩
+  · have hp' := mem_repl hp (.R T) (savedAt f)
+    have hfp := Loc.diff_sym _ _ (hI.fp0 p hp).1
+    rw [parPreP_mem hd' hp', parPreP_mem hI.dist hp]
+    by_cases h2 : p.1 = .R T
+    · refine ⟨.inl ⟨_, hp', rfl, ht2, by simp only [h2, ren_self]; exact TyL.local_any64 _ _⟩, ?_⟩
+      simp only [h2, ren_self]
+      exact save_at' f
+    · refine ⟨.inl ⟨_, hp', rfl, ht2, by simp only [ren_ne h2]; exact ht1⟩, ?_⟩
+      simp only [ren_ne h2]
+      exact save_away (savedAt_diff (hI.below p hp).1 hf) hfp
+  · obtain ⟨h1, h2, h3, h4, h5⟩ := hscr
+    have hall' : ∀ q ∈ replaceMoveSources (.R T) (savedAt f) P, Loc.diff l q.2 := fun q hq => by
+      obtain ⟨p, hp, rfl⟩ := mem_repl_inv hq; exact hall p hp
+    refine ⟨.inr ⟨hall', h1, h2, h3, h4.mono (Nat.le_trans hf (Nat.le_add_right _ _)),
+      fun h => absurd (IncP.repl (not_incL_local _ _) h) hnoinc⟩, ?_⟩
+    rw [parPreP_none hall, parPreP_none hall']
+    exact save_away (savedAt_diff h4 hf) (Loc.diff_sym _ _ h3)
+
+/-- A cycle break at the slot `s0`: copied through the free temporary `T` to `savedAt f`. -/
+theorem step_cycle_slot {P : Mv} {n : Nat} (hI : Inv it ft P n) (hnoinc : ¬ IncP P) {s0 : loc}
+    (hs0 : ∃ q ∈ P, q.1 = s0) {T : mreg} (hT : T = it ∨ T = ft)
+    (hfree : ∀ p ∈ P, p.1 ≠ .R T) {f : Nat} (hf : n ≤ f) :
+    StepH it ft P (replaceMoveSources s0 (savedAt f) P) n (f + 2)
+      [.MV s0 (.R T), .MV (.R T) (savedAt f)] ∧
+      Inv it ft (replaceMoveSources s0 (savedAt f) P) (f + 2) := by
+  refine ⟨?_, hI.repl (Nat.le_trans hf (Nat.le_add_right _ _)) (not_incL_local _ _) trivial
+    (saved_below f) hnoinc⟩
+  have hax : ∀ x, IncL s0 → Loc.diff (.R AX) x := fun x h => absurd
+    (let ⟨q, hq, he⟩ := hs0; ⟨q, hq, he ▸ h⟩) hnoinc
+  have hd' : DistinctD (replaceMoveSources s0 (savedAt f) P) := hI.dist.repl _ _
+  intro t l hg
+  rcases hg with ⟨p, hp, rfl, ht2, ht1⟩ | ⟨hall, hscr⟩
+  · have hp' := mem_repl hp s0 (savedAt f)
+    have hfp := Loc.diff_sym _ _ (hI.fp0 p hp).1
+    rw [parPreP_mem hd' hp', parPreP_mem hI.dist hp]
+    by_cases h1 : p.1 = s0
+    · refine ⟨.inl ⟨_, hp', rfl, ht2, by simp only [h1, ren_self]; exact TyL.local_any64 _ _⟩, ?_⟩
+      simp only [h1, ren_self]
+      exact two_at (TyL.local_any64 _ _) ⟨_, _, _, rfl⟩
+    · refine ⟨.inl ⟨_, hp', rfl, ht2, by simp only [ren_ne h1]; exact ht1⟩, ?_⟩
+      simp only [ren_ne h1]
+      exact two_away (savedAt_diff (hI.below p hp).1 hf) (diff_of_ne_reg (hfree p hp)) (hax _) hfp
+  · obtain ⟨h1, h2, h3, h4, h5⟩ := hscr
+    have hall' : ∀ q ∈ replaceMoveSources s0 (savedAt f) P, Loc.diff l q.2 := fun q hq => by
+      obtain ⟨p, hp, rfl⟩ := mem_repl_inv hq; exact hall p hp
+    refine ⟨.inr ⟨hall', h1, h2, h3, h4.mono (Nat.le_trans hf (Nat.le_add_right _ _)),
+      fun h => absurd (IncP.repl (not_incL_local _ _) h) hnoinc⟩, ?_⟩
+    rw [parPreP_none hall, parPreP_none hall']
+    have hTl : Loc.diff (.R T) l := by
+      rcases hT with rfl | rfl
+      · exact Loc.diff_sym _ _ h1
+      · exact Loc.diff_sym _ _ h2
+    exact two_away (savedAt_diff h4 hf) hTl (hax _) (Loc.diff_sym _ _ h3)
+
+/-- The cycle break at a `Tany64` slot (`anySaveCode`). -/
+theorem step_any {P : Mv} {n : Nat} (hI : Inv it ft P n) (hnoinc : ¬ IncP P) {s0 : loc}
+    (hs0 : ∃ q ∈ P, q.1 = s0) (hsl : ∃ sl o ty, s0 = .S sl o ty) :
+    Inv it ft (anyPending it s0 P n) (anyNext it P n) ∧
+      ∀ c, Concl it ft (anyPending it s0 P n) (anyNext it P n) c →
+        Concl it ft P n (anySaveCode it s0 P n ++ c) := by
+  obtain ⟨sl, o, ty, rfl⟩ := hsl
+  have hf := (freshSlot_ge P n).1
+  unfold anyPending anyNext anySaveCode anySlot
+  by_cases hu : anyUsed it P = true
+  · simp only [hu, ite_true]
+    obtain ⟨hA, hIA⟩ := step_save hI hnoinc (T := it) hf
+    have hnoinc1 : ¬ IncP (replaceMoveSources (.R it) (savedAt (freshSlot P n)) P) := fun h =>
+      hnoinc (IncP.repl (not_incL_local _ _) h)
+    have hs1 : ∃ q ∈ replaceMoveSources (.R it) (savedAt (freshSlot P n)) P,
+        q.1 = .S sl o ty := by
+      obtain ⟨q, hq, he⟩ := hs0
+      exact ⟨_, mem_repl hq _ _, by simp only; rw [he, ren_ne (by intro h; cases h)]⟩
+    have hfree1 : ∀ p ∈ replaceMoveSources (.R it) (savedAt (freshSlot P n)) P, p.1 ≠ .R it := by
+      intro p hp
+      obtain ⟨q, hq, rfl⟩ := mem_repl_inv hp
+      by_cases h : q.1 = .R it
+      · simp only [h, ren_self]; intro h'; cases h'
+      · simp only [ren_ne h]; exact h
+    obtain ⟨hB, hIB⟩ := step_cycle_slot hIA hnoinc1 hs1 (.inl rfl) hfree1 (Nat.le_refl _)
+    refine ⟨hIB, fun c hc => ?_⟩
+    rw [List.append_assoc]
+    exact Concl.step (Ext.setstack _ _ _ _) (mv_one _ _) hA
+      (Concl.step ((Ext.getstack _ _ _ _).append (Ext.setstack _ _ _ _)) (mv_two _ _ _ _) hB hc)
+  · have hu' : anyUsed it P = false := by simpa using hu
+    simp only [hu', Bool.false_eq_true, ite_false, Nat.add_zero, List.nil_append]
+    have hfree : ∀ p ∈ P, p.1 ≠ .R it := fun p hp hpe => hu (List.any_eq_true.mpr
+      ⟨p, hp, by simp only; exact locEqual_eq.mpr hpe⟩)
+    obtain ⟨hB, hIB⟩ := step_cycle_slot hI hnoinc hs0 (.inl rfl) hfree hf
+    exact ⟨hIB, fun c hc =>
+      Concl.step ((Ext.getstack _ _ _ _).append (Ext.setstack _ _ _ _)) (mv_two _ _ _ _) hB hc⟩
+
 end Steps3
 /-! ## The sequentialiser -/
 
@@ -1027,10 +1128,24 @@ theorem parallelMoves_ok (it ft : mreg) (P : Mv) (n : Nat) (code : List LTL.inst
       have hmem := List.mem_of_find?_eq_some hpick
       have hblocks : blocksMoves P s0 = true := by simpa using List.find?_some hpick
       have hs0 : ∃ q ∈ P, q.1 = s0 := ⟨_, hmem, rfl⟩
-      have hT := cycleTemp_cases s0 P it ft
-      have hs0T : s0 ≠ .R (cycleTemp s0 P it ft) := fun he =>
-        absurd (locEqual_eq.mpr he) (by rw [locEqual_temp_false _ _ _ hsafe _ hblocks _ hT]; simp)
       dsimp only at h
+      rcases dite_cases' h with ⟨hany, h⟩ | ⟨hany, h⟩
+      rotate_left
+      · have hsl : ∃ sl o ty, s0 = .S sl o ty := by
+          cases s0 with
+          | R _ => simp [isAny64Slot] at hany
+          | S sl o ty => exact ⟨sl, o, ty, rfl⟩
+        obtain ⟨hI', hstep⟩ := step_any hI hnoinc hs0 hsl
+        have hdec : Prod.Lex (· < ·) (· < ·)
+            (blockingCount (anyPending it s0 P n), (anyPending it s0 P n).length)
+            (blockingCount P, P.length) :=
+          Prod.Lex.left _ _ (anyPending_lt _ _ _ _ _ hmem hblocks (by simpa using hany))
+        obtain ⟨c', rfl, hc'⟩ := parallelMoves_ok it ft _ _ _ _ hI' code' n' h
+        exact ⟨_, by simp only [List.append_assoc], hstep _ hc'⟩
+      have hT := cycleTemp_cases s0 it ft
+      have hs0T : s0 ≠ .R (cycleTemp s0 it ft) := fun he =>
+        absurd (locEqual_eq.mpr he) (by rw [locEqual_temp_false _ _ _ hsafe _ hblocks _ hT]; simp)
+      try dsimp only at h
       rcases dite_cases' h with ⟨hused, h⟩ | ⟨hused, h⟩
       · split at h
         · cases h
@@ -1040,21 +1155,21 @@ theorem parallelMoves_ok (it ft : mreg) (P : Mv) (n : Nat) (code : List LTL.inst
           · rename_i copy hcopy
             have hf := (freshSlot_ge P n).1
             obtain ⟨hstep, hI'⟩ := step_cycle_save hI hnoinc hs0 hT hs0T hf
-            have hspill' : Ext spill [.MV (.R (cycleTemp s0 P it ft))
+            have hspill' : Ext spill [.MV (.R (cycleTemp s0 it ft))
                 (savedAt (freshSlot P n))] := by
               rcases emitMove_spec hspill with ⟨he, _⟩ | he
               · cases he
               · exact he
-            have hcopy' : Ext copy [.MV s0 (.R (cycleTemp s0 P it ft))] := by
+            have hcopy' : Ext copy [.MV s0 (.R (cycleTemp s0 it ft))] := by
               rcases emitMove_spec hcopy with ⟨he, _⟩ | he
               · exact absurd he hs0T
               · exact he
             have hdec : Prod.Lex (· < ·) (· < ·)
-                (blockingCount (replaceMoveSources s0 (.R (cycleTemp s0 P it ft))
-                  (replaceMoveSources (.R (cycleTemp s0 P it ft))
+                (blockingCount (replaceMoveSources s0 (.R (cycleTemp s0 it ft))
+                  (replaceMoveSources (.R (cycleTemp s0 it ft))
                     (savedAt (freshSlot P n)) P)),
-                  (replaceMoveSources s0 (.R (cycleTemp s0 P it ft))
-                  (replaceMoveSources (.R (cycleTemp s0 P it ft))
+                  (replaceMoveSources s0 (.R (cycleTemp s0 it ft))
+                  (replaceMoveSources (.R (cycleTemp s0 it ft))
                     (savedAt (freshSlot P n)) P)).length)
                 (blockingCount P, P.length) :=
               Prod.Lex.left _ _ (cycle_saved_lt _ _ _ hsafe _ _ hmem hblocks _ hT _
@@ -1065,16 +1180,16 @@ theorem parallelMoves_ok (it ft : mreg) (P : Mv) (n : Nat) (code : List LTL.inst
       · split at h
         · cases h
         · rename_i copy hcopy
-          have hfree : ∀ p ∈ P, p.1 ≠ .R (cycleTemp s0 P it ft) :=
+          have hfree : ∀ p ∈ P, p.1 ≠ .R (cycleTemp s0 it ft) :=
             fun p hp hpe => hused (List.any_eq_true.mpr ⟨p, hp, locEqual_eq.mpr hpe⟩)
           obtain ⟨hstep, hI'⟩ := step_cycle hI hnoinc hs0 hT hfree
-          have hcopy' : Ext copy [.MV s0 (.R (cycleTemp s0 P it ft))] := by
+          have hcopy' : Ext copy [.MV s0 (.R (cycleTemp s0 it ft))] := by
             rcases emitMove_spec hcopy with ⟨he, _⟩ | he
             · exact absurd he hs0T
             · exact he
           have hdec : Prod.Lex (· < ·) (· < ·)
-              (blockingCount (replaceMoveSources s0 (.R (cycleTemp s0 P it ft)) P),
-                (replaceMoveSources s0 (.R (cycleTemp s0 P it ft)) P).length)
+              (blockingCount (replaceMoveSources s0 (.R (cycleTemp s0 it ft)) P),
+                (replaceMoveSources s0 (.R (cycleTemp s0 it ft)) P).length)
               (blockingCount P, P.length) :=
             Prod.Lex.left _ _ (cycle_lt _ _ _ hsafe _ _ hmem hblocks _ hT)
           obtain ⟨c', rfl, hc'⟩ := parallelMoves_ok it ft _ _ _ _ hI' code' n' h

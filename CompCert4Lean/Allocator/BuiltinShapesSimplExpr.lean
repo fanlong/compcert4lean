@@ -41,8 +41,9 @@ theorem vload_ready (v : Bool) (chunk : memory_chunk) (t : ident)
     (hc : CompCert4Lean.Backend.RTLSupportedOps.chunkOK chunk = true) :
     FrontReady v (.EF_vload chunk) 1 (some t) = true := by
   cases chunk <;> simp_all [FrontReady, BuiltinShapesSelection.lowered,
-    BuiltinShapesSelection.DefaultReady, BuiltinReadiness.ShapeReady, BuiltinReadiness.SigReady,
-    BuiltinShapesRTLgen.resShape, CompCert4Lean.X86.Machregs.builtin_constraints,
+    BuiltinShapesSelection.DefaultReady, BuiltinReadiness.ShapeReady, BuiltinReadiness.SigReady, BuiltinReadiness.SigClassReady,
+    CompCert4Lean.Backend.RTLSupportedOps.xtypeNA, xtype_of_chunk,
+    BuiltinShapesRTLgen.resShape, ef_sig, CompCert4Lean.X86.Machregs.builtin_constraints,
     BuiltinReadiness.shapesOK, BuiltinReadiness.shapeOK, BuiltinReadiness.addrShape0,
     BuiltinReadiness.needsShapes, BuiltinReadiness.isBR, BridgeAllocation.simpleRes,
     CompCert4Lean.Backend.Selection.sel_builtin_res, BridgeCompat.intChunk, BridgeCompat.floatChunk,
@@ -52,7 +53,8 @@ theorem vstore_ready (v : Bool) (chunk : memory_chunk)
     (hc : CompCert4Lean.Backend.RTLSupportedOps.chunkOK chunk = true) :
     FrontReady v (.EF_vstore chunk) 2 none = true := by
   cases chunk <;> simp_all [FrontReady, BuiltinShapesSelection.lowered,
-    BuiltinShapesSelection.DefaultReady, BuiltinReadiness.ShapeReady, BuiltinReadiness.SigReady,
+    BuiltinShapesSelection.DefaultReady, BuiltinReadiness.ShapeReady, BuiltinReadiness.SigReady, BuiltinReadiness.SigClassReady,
+    CompCert4Lean.Backend.RTLSupportedOps.xtypeNA, xtype_of_chunk,
     BuiltinShapesRTLgen.resShape, ef_sig, CompCert4Lean.X86.Machregs.builtin_constraints,
     BuiltinReadiness.shapesOK, BuiltinReadiness.shapeOK, BuiltinReadiness.addrShape0,
     BuiltinReadiness.needsShapes, BuiltinReadiness.isBA, BuiltinReadiness.isNone,

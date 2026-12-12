@@ -75,6 +75,12 @@ import CompCert4Lean.Allocator.ColorabilityProof
 import CompCert4Lean.Backend.RTLgenSupportedOps
 import CompCert4Lean.Backend.RTLSupportedOpsPreserve
 import CompCert4Lean.Backend.InliningSupportedOps
+import CompCert4Lean.Backend.RTLtypingNoAny32
+import CompCert4Lean.Backend.RTLSigsNAPasses
+import CompCert4Lean.Backend.RTLgenSigsNA
+import CompCert4Lean.Backend.SelectionSigsNA
+import CompCert4Lean.Cfrontend.CminorSigsNA
+import CompCert4Lean.Allocator.NoAny32Pipeline
 import CompCert4Lean.Allocator.BridgeShapes
 import CompCert4Lean.Allocator.AsmgenBuiltins
 import CompCert4Lean.Allocator.BridgeLinear
@@ -123,9 +129,9 @@ import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.RangeOrigins
 import CompCert4Lean.Allocator.EntryMoves
-import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.ShapeObligations
 import CompCert4Lean.Allocator.ShapeProof
+import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.EmitReady
@@ -139,6 +145,7 @@ import CompCert4Lean.Allocator.XTLEdgeProof
 import CompCert4Lean.Allocator.TempsDeadProof
 import CompCert4Lean.Allocator.DstsNodupProof
 import CompCert4Lean.Allocator.MoveBlockProof
+import CompCert4Lean.Allocator.OperandChainsProof
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -352,6 +359,20 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Backend.RTLSupportedOps.renumber_transf_program_ok
 #print axioms CompCert4Lean.Backend.RTLSupportedOps.unusedglob_transf_program_ok
 #print axioms CompCert4Lean.Backend.InliningSupportedOps.inlining_transf_program_ok
+#print axioms CompCert4Lean.Backend.RTLtypingNoAny32.type_function_noAny32
+#print axioms CompCert4Lean.Backend.RTLtypingNoAny32.tailcall_transf_program_na
+#print axioms CompCert4Lean.Backend.RTLtypingNoAny32.renumber_transf_program_na
+#print axioms CompCert4Lean.Backend.RTLtypingNoAny32.unusedglob_transf_program_na
+#print axioms CompCert4Lean.Backend.RTLtypingNoAny32.constprop_transf_program_na
+#print axioms CompCert4Lean.Backend.RTLtypingNoAny32.cse_transf_program_na
+#print axioms CompCert4Lean.Backend.RTLtypingNoAny32.deadcode_transf_program_na
+#print axioms CompCert4Lean.Backend.RTLtypingNoAny32.inlining_transf_program_na
+#print axioms CompCert4Lean.Backend.RTLgenSigsNA.transl_program_na
+#print axioms CompCert4Lean.Backend.SelectionSigsNA.sel_program_na
+#print axioms CompCert4Lean.Cfrontend.CminorSigsNA.cminor_na
+#print axioms CompCert4Lean.Allocator.NoAny32Pipeline.noAny32_of
+#print axioms CompCert4Lean.Allocator.NoAny32Pipeline.rtlPrefix_sigsNA
+#print axioms CompCert4Lean.Allocator.NoAny32Pipeline.pipeline_noAny32
 #print axioms CompCert4Lean.Allocator.BridgeCompat.builtinCompatible_eraseOfs
 #print axioms CompCert4Lean.Allocator.AsmgenBuiltins.transf_function_builtins
 #print axioms CompCert4Lean.Allocator.BridgeLinear.asmFunctionCompatible_of_linear
@@ -555,6 +576,8 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.XTLEdge.xtl_edge
 #print axioms CompCert4Lean.Allocator.DstsNodup.dstsNodupFacts
 #print axioms CompCert4Lean.Allocator.MoveBlock.move_ok
+#print axioms CompCert4Lean.Allocator.OperandChainsProof.block_chains
+#print axioms CompCert4Lean.Allocator.OperandChainsProof.writtenOperands
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
 #print axioms CompCert4Lean.Allocator.SplitStable.splitRanges_stable
 #print axioms CompCert4Lean.Allocator.ColourSlots.findColoring_aligned
