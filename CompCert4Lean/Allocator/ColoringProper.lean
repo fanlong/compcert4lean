@@ -407,6 +407,10 @@ def SlotEdgesSeparated (G : Interference) (f : XFunction) : Prop :=
     ∀ a b, (variableInfo f x).fixed = some a → (variableInfo f y).fixed = some b →
       locDisjoint a b = true
 
+/-- Every fixed variable, register- or slot-fixed, is colored to its fixed location. -/
+def FixedKept (f : XFunction) (c : Coloring) : Prop :=
+  ∀ x l, x < c.locations.size → (variableInfo f x).fixed = some l → locOf c x = l
+
 /-- Each machine register's variable is fixed to that register. -/
 def MachineFixed (f : XFunction) : Prop :=
   ∀ m, machineIndex m < f.variables.size → (variableInfo f (machineIndex m)).fixed = some (.R m)
@@ -473,7 +477,8 @@ theorem assignColors_proper (context : AllocationContext) (f : XFunction) (G0 : 
     (hgood : Good G0) (hG0 : G0.adjacency.size = f.variables.size)
     (hw : WInv f G0 s) (he : EdgeInv f G0 s) (hfree : Free f s)
     (hfixR : FixedSeparated f) (hslot : SlotEdgesSeparated G0 f) :
-    c.locations.size = f.variables.size ∧ Proper G0 c ∧ (MachineFixed f → FixedColored c) := by
+    c.locations.size = f.variables.size ∧ Proper G0 c ∧ (MachineFixed f → FixedColored c) ∧
+      FixedKept f c := by
   have hF := hw.forest
   let n := f.variables.size
   have hsym : ∀ x y, Adj G0 x y → x ≠ y → x < n → y < n → Adj G0 y x :=
@@ -620,7 +625,7 @@ theorem assignColors_proper (context : AllocationContext) (f : XFunction) (G0 : 
       rcases hfin.2 x l hl with hq | ⟨_, hq⟩
       · exact Option.join_eq_some_iff.1 hq
       · rw [contains_iff.2 hp] at hq; cases hq
-    refine ⟨hsize, ?_, ?_⟩
+    refine ⟨hsize, ?_, ?_, ?_⟩
     · intro x y hxy hne hx hy
       rw [hsize] at hx hy
       obtain ⟨lx, ex, cx⟩ := hloc x hx (he.present x (hgood.1 x y hxy))
@@ -640,6 +645,17 @@ theorem assignColors_proper (context : AllocationContext) (f : XFunction) (G0 : 
       rcases hfin.2 _ l hl with hq | ⟨hq, _⟩
       · rw [hr, hc] at hq; simp at hq; exact hq.symm
       · rw [hr, hc] at hq; cases hq
+    · intro x l hx hfx
+      rw [hsize] at hx
+      have hpre : precolored f x = true := by simp [precolored, hfx]
+      have hc := hinv.2.1 _ hx hpre
+      rw [hfx] at hc
+      obtain ⟨l', hl⟩ : ∃ l', locs[x]? = some l' := ⟨locs[x], Array.getElem?_eq_getElem (by omega)⟩
+      have hr : root x = x := hroot_self _ hpre
+      simp only [locOf, hl, Option.getD_some]
+      rcases hfin.2 _ l' hl with hq | ⟨hq, _⟩
+      · rw [hr, hc] at hq; simp at hq; exact hq.symm
+      · rw [hr, hc] at hq; cases hq
   · intro i locs' step hstep
     revert hstep
     repeat' split
@@ -653,13 +669,14 @@ theorem assignColors_proper (context : AllocationContext) (f : XFunction) (G0 : 
 
 /-- **Coloring soundness.** A successful `findColoring` gives interfering variables of the
 interference graph disjoint locations (`Proper`, in the validator's `Loc.diff` sense, including
-typed stack-slot overlap) and keeps every machine register's variable in that register. The
+typed stack-slot overlap), keeps every machine register's variable in that register and colors
+every fixed variable to its fixed location (`FixedKept`). The
 premises are facts about the XTL function's fixed variables. -/
 theorem findColoring_proper (cfg : Config.CompilerConfig) (context : AllocationContext)
     (f : XFunction) (L : Liveness) (c : Coloring) (h : findColoring cfg context f L = .ok c)
     (hfixR : FixedSeparated f) (hslot : SlotEdgesSeparated (buildInterference cfg f L) f) :
     c.locations.size = f.variables.size ∧ Proper (buildInterference cfg f L) c ∧
-      (MachineFixed f → FixedColored c) := by
+      (MachineFixed f → FixedColored c) ∧ FixedKept f c := by
   unfold findColoring at h
   dsimp only at h
   obtain ⟨hgood, hsz⟩ := buildInterference_good cfg f L
