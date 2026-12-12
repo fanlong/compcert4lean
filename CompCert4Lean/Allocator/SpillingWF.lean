@@ -311,6 +311,9 @@ theorem spillInstruction_spec (spilled : IndexSet) (maxAge bound : Nat)
       have hsource := hv source (by simp [instrVars])
       have hdestination := hv destination (by simp [instrVars])
       refine SOutcome.ite (fun _ => ?_) fun _ => ?_
+      · exact SOutcome.bind (clear_spec bound) fun _ =>
+          SOutcome.bind (emitSpill_spec _ bound hwf) fun _ => clear_spec bound
+      refine SOutcome.ite (fun _ => ?_) fun _ => ?_
       · refine SOutcome.bind (reloadValue_spec spilled source bound hsource) fun temporary => ?_
         refine SOutcome.raise ?_
         have hwf' : InstrWF (max bound (temporary + 1)) (.spill temporary destination) :=
@@ -535,7 +538,7 @@ theorem spillInstruction_spec (spilled : IndexSet) (maxAge bound : Nat)
             let (result, after) ← saveBuiltin spilled result
             emitSpill (.builtin external arguments result)
             after.forM emitSpill
-            if let .EF_inline_asm .. := external then
+            if clearsAroundBuiltin external then
               modify fun state => { state with equations := [] } : SpillM Unit) := by
         refine SOutcome.bind (reloadBuiltins_spec spilled arguments bound harguments) fun arguments' => ?_
         refine SOutcome.of_forall fun s ⟨hs, harguments'⟩ => ?_

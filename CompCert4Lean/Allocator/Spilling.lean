@@ -130,11 +130,28 @@ def trimEquations : Nat → Nat → List Equation → List Equation
         { equation with age := equation.age + 1 } :: trimEquations count maxAge rest
       else []
 
+/-- A machine register other than `AX`, `CX` and `DX`. -/
+def fixedOutside (index : Nat) : Bool :=
+  X86.Machregs.all_mregs.any fun register => machineIndex register == index &&
+    !(regEqual register .AX || regEqual register .CX || regEqual register .DX)
+
+/-- Builtins around which no reload equation survives. -/
+def clearsAroundBuiltin : external_function → Bool
+  | .EF_inline_asm .. | .EF_memcpy .. => true
+  | _ => false
+
 def spillInstruction (spilled : IndexSet) (maxAge : Nat) (instruction : XInstruction) : SpillM Unit := do
   modify fun state => { state with equations := trimEquations 3 maxAge state.equations }
   match instruction with
   | .move source destination =>
-      if spilled.contains source && spilled.contains destination then
+      -- No reload temporary stays live across a move into a machine register other than AX, CX
+      -- and DX (memcpy's and the long builtins' operands): only AX, CX and DX meet a reload
+      -- temporary live across instructions.
+      if fixedOutside destination && !spilled.contains destination then
+        modify fun state => { state with equations := [] }
+        emitSpill instruction
+        modify fun state => { state with equations := [] }
+      else if spilled.contains source && spilled.contains destination then
         let temporary ← reloadValue spilled source
         emitSpill (.spill temporary destination)
         killValue destination
@@ -223,15 +240,16 @@ def spillInstruction (spilled : IndexSet) (maxAge : Nat) (instruction : XInstruc
       after.forM emitSpill
   | .builtin external arguments result =>
       -- Inline assembly reloads its operands afresh: a reload reused from before it could reach
-      -- several statements whose clobbers together cover the whole class.
-      if let .EF_inline_asm .. := external then
+      -- several statements whose clobbers together cover the whole class. Likewise memcpy, whose
+      -- scratch registers include SI, DI and X7.
+      if clearsAroundBuiltin external then
         modify fun state => { state with equations := [] }
       let arguments ← arguments.mapM (reloadBuiltin spilled)
       let (result, after) ← saveBuiltin spilled result
       emitSpill (.builtin external arguments result)
       after.forM emitSpill
       -- No reload temporary stays live across inline assembly; `builtinDemand` relies on this.
-      if let .EF_inline_asm .. := external then
+      if clearsAroundBuiltin external then
         modify fun state => { state with equations := [] }
   | .cond condition arguments ifTrue ifFalse =>
       let arguments ← arguments.mapM (reloadValue spilled)

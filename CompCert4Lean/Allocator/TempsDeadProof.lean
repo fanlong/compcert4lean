@@ -629,6 +629,8 @@ theorem pr_spill_tq (hG : ∀ v, N ≤ v → G v) (sp : IndexSet) (age : Nat) (x
       have hd : G d := hx d (by simp [instrVars])
       dsimp only
       split
+      · exact PR.seq pr_clear (PR.seq (pr_emitSpill hx) pr_clear)
+      split
       · exact (pr_reloadValue hG sp a (hq a ha)).bind fun t ht =>
           PR.seq (pr_emitSpill (by intro w hw; simp [instrVars] at hw; rcases hw with rfl | rfl
                                    · exact ht.1 ha
