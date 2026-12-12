@@ -377,4 +377,174 @@ theorem hs_reload (v : Nat) :
       fun h => by rw [hc'] at h; cases h⟩⟩
     rw [Un.vclass hu4, vclass_notR (spOK_of hT0 hsp hs').1 ((spOK_of hT0 hsp hs').2 v hc'),
       info_mono (Prefix.of_ext (hE3.trans hE4)) hv2]
+
+theorem hs_save (v : Nat) :
+    HS cfg V0 (fun V => v < V.size ∧ NoFP0.Good (xv V) v ∧ NotInc (xv V) v) (saveValue spilled v)
+      fun r V => RV spilled V v r.1 ∧ ∀ y ∈ r.2, CX cfg V y := by
+  intro s r s' hs ⟨hv, hg, hni⟩ h
+  unfold saveValue at h
+  obtain ⟨u, s1, h1, h⟩ := run_bind h
+  obtain ⟨hs1, hE1, -⟩ := hs_kill (cfg := cfg) (V0 := V0) v (fun _ => True) s u s1 hs trivial h1
+  have hv1 := Nat.lt_of_lt_of_le hv hE1.1
+  have hg1 := good_mono hg hv (Prefix.of_ext hE1)
+  have hni1 := notInc_mono hni hv (Prefix.of_ext hE1)
+  split at h
+  · rename_i hc
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    exact ⟨hs1, hE1, RV.self hv1 hg1 (by simpa using hc), fun y hy => by cases hy⟩
+  rename_i hc
+  have hc' : spilled.contains v = true := by simpa using hc
+  obtain ⟨t, s2, h2, h⟩ := run_bind h
+  obtain ⟨u3, s3, h3, h⟩ := run_bind h
+  obtain ⟨rfl, rfl⟩ := run_pure h
+  obtain ⟨hs2, hE2, hu, hv2⟩ := hs_spillTemporary v s1 t s2 hs1 hv1 h2
+  obtain ⟨hs3, hE3, -⟩ := hs_remember (cfg := cfg) (V0 := V0) v t (fun _ => True) s2 u3 s' hs2
+    ⟨trivial, Un.lt hu, Un.good hu, Un.notSlot hu⟩ h3
+  have hu3 := Un.ext hu hE3
+  have hE := hE1.trans (hE2.trans hE3)
+  have hsp3 := spOK_of hT0 hsp hs3
+  have hcls : vclass (xv s'.variables) t = vclass (xv s'.variables) v := by
+    rw [Un.vclass hu3, vclass_notR hsp3.1 (hsp3.2 v hc'), info_mono (Prefix.of_ext hE3) hv2]
+  refine ⟨hs3, hE, ⟨⟨Nat.lt_of_lt_of_le hv hE.1, Un.lt hu3, Un.good hu3, hcls⟩, fun _ => Un.notSlot hu3,
+    fun h => by rw [hc'] at h; cases h⟩, fun y hy => ?_⟩
+  simp only [List.mem_singleton] at hy
+  subst hy
+  have hP := Prefix.of_ext (hE2.trans hE3)
+  refine ⟨fun w hw => ?_, Un.good hu3, good_mono hg1 hv1 hP, hcls, notInc_mono hni1 hv1 hP⟩
+  simp only [instrVars, List.mem_cons, List.not_mem_nil, or_false] at hw
+  rcases hw with rfl | rfl
+  · exact Un.lt hu3
+  · exact Nat.lt_of_lt_of_le hv hE.1
+
+/-- Facts on a list of variables that survive extension. -/
+def VarsOK (l : List Nat) (V : Array Variable) : Prop := ∀ v ∈ l, v < V.size ∧ NoFP0.Good (xv V) v
+
+omit hT0 hsp in
+theorem varsOK_mono (l : List Nat) : Mono (VarsOK l) := fun _ _ hV h v hv =>
+  ⟨Nat.lt_of_lt_of_le (h v hv).1 hV.1, good_mono (h v hv).2 (h v hv).1 (Prefix.of_ext hV)⟩
+
+omit hT0 hsp in
+theorem rvs_mono {l ts : List Nat} : Mono (fun V => Forall2 (RV spilled V) l ts) := by
+  intro V V' hV h
+  induction h with
+  | nil => exact .nil
+  | cons hx _ ih => exact .cons (hx.mono hV) ih
+
+omit hT0 hsp in
+theorem rv_mono {v t : Nat} : Mono (fun V => RV spilled V v t) := fun _ _ hV h => h.mono hV
+
+theorem hs_reloads : ∀ l : List Nat,
+    HS cfg V0 (VarsOK l) (l.mapM (reloadValue spilled)) fun ts V => Forall2 (RV spilled V) l ts
+  | [] => by
+      simp only [List.mapM_nil]
+      exact hs_pure fun _ _ => .nil
+  | v :: l => by
+      rw [List.mapM_cons]
+      refine HS.bind (HS.weaken (HS.frame (varsOK_mono l) (hs_reload hT0 hsp v)) (fun V h =>
+        ⟨h v List.mem_cons_self, fun w hw => h w (List.mem_cons_of_mem _ hw)⟩) fun _ _ h => h) fun t => ?_
+      refine HS.bind (HS.weaken (HS.frame rv_mono (hs_reloads l)) (fun V h => ⟨h.2, h.1⟩)
+        fun _ _ h => h) fun ts => hs_pure fun V h => .cons h.2 h.1
+
+/-- Every variable of `l'` replaces one of `l`. -/
+def Rel (sp : IndexSet) (l l' : List Nat) (V : Array Variable) : Prop := ∀ t ∈ l', ∃ v ∈ l, RV sp V v t
+
+omit hT0 hsp in
+theorem rel_mono {l l' : List Nat} : Mono (Rel spilled l l') := fun _ _ hV h t ht =>
+  let ⟨v, hv, hr⟩ := h t ht; ⟨v, hv, hr.mono hV⟩
+
+omit hT0 hsp in
+theorem rel_append {l1 l2 m1 m2 : List Nat} {V : Array Variable} (h1 : Rel spilled l1 m1 V)
+    (h2 : Rel spilled l2 m2 V) : Rel spilled (l1 ++ l2) (m1 ++ m2) V := by
+  intro t ht
+  rcases List.mem_append.mp ht with ht | ht
+  · obtain ⟨v, hv, hr⟩ := h1 t ht; exact ⟨v, List.mem_append_left _ hv, hr⟩
+  · obtain ⟨v, hv, hr⟩ := h2 t ht; exact ⟨v, List.mem_append_right _ hv, hr⟩
+
+omit hT0 hsp in
+theorem varsOK_append {l1 l2 : List Nat} {V : Array Variable} (h : VarsOK (l1 ++ l2) V) :
+    VarsOK l1 V ∧ VarsOK l2 V :=
+  ⟨fun v hv => h v (List.mem_append_left _ hv), fun v hv => h v (List.mem_append_right _ hv)⟩
+
+theorem hs_reloadBuiltin : ∀ a : builtin_arg Nat,
+    HS cfg V0 (VarsOK (params_of_builtin_arg a)) (reloadBuiltin spilled a)
+      fun a' V => Rel spilled (params_of_builtin_arg a) (params_of_builtin_arg a') V
+  | .BA v => by
+      simp only [reloadBuiltin]
+      refine HS.bind (HS.weaken (hs_reload hT0 hsp v) (fun V h => h v (by simp [params_of_builtin_arg]))
+        fun _ _ h => h) fun t => hs_pure fun V h => ?_
+      intro w hw
+      simp only [params_of_builtin_arg, List.mem_singleton] at hw
+      subst hw
+      exact ⟨v, by simp [params_of_builtin_arg], h⟩
+  | .BA_splitlong x y | .BA_addptr x y => by
+      simp only [reloadBuiltin, params_of_builtin_arg]
+      refine HS.bind (HS.weaken (HS.frame (varsOK_mono _) (hs_reloadBuiltin x))
+        (fun V h => varsOK_append h) fun _ _ h => h) fun a => ?_
+      refine HS.bind (HS.weaken (HS.frame rel_mono (hs_reloadBuiltin y))
+        (fun V h => ⟨h.2, h.1⟩) fun _ _ h => h) fun b => hs_pure fun V h => ?_
+      simp only [params_of_builtin_arg]
+      exact rel_append h.2 h.1
+  | .BA_int _ | .BA_long _ | .BA_float _ | .BA_single _ | .BA_loadstack .. | .BA_addrstack _
+  | .BA_loadglobal .. | .BA_addrglobal .. => by
+      simp only [reloadBuiltin]
+      exact hs_pure fun _ _ t ht => by simp [params_of_builtin_arg] at ht
+
+theorem hs_reloadArgs : ∀ as : List (builtin_arg Nat),
+    HS cfg V0 (VarsOK (params_of_builtin_args as)) (as.mapM (reloadBuiltin spilled))
+      fun as' V => Rel spilled (params_of_builtin_args as) (params_of_builtin_args as') V
+  | [] => by
+      simp only [List.mapM_nil]
+      exact hs_pure fun _ _ t ht => by simp [params_of_builtin_args] at ht
+  | a :: as => by
+      rw [List.mapM_cons]
+      refine HS.bind (HS.weaken (HS.frame (varsOK_mono _) (hs_reloadBuiltin hT0 hsp a))
+        (fun V h => by rw [NoFP0.params_args_cons] at h; exact varsOK_append h) fun _ _ h => h) fun a' => ?_
+      refine HS.bind (HS.weaken (HS.frame rel_mono (hs_reloadArgs as))
+        (fun V h => ⟨h.2, h.1⟩) fun _ _ h => h) fun as' => hs_pure fun V h => ?_
+      rw [NoFP0.params_args_cons, NoFP0.params_args_cons]
+      exact rel_append h.2 h.1
+
+/-- The results' variables, writable. -/
+def ResOK (l : List Nat) (V : Array Variable) : Prop :=
+  ∀ v ∈ l, v < V.size ∧ NoFP0.Good (xv V) v ∧ NotInc (xv V) v
+
+omit hT0 hsp in
+theorem resOK_mono (l : List Nat) : Mono (ResOK l) := fun _ _ hV h v hv =>
+  ⟨Nat.lt_of_lt_of_le (h v hv).1 hV.1, good_mono (h v hv).2.1 (h v hv).1 (Prefix.of_ext hV),
+    notInc_mono (h v hv).2.2 (h v hv).1 (Prefix.of_ext hV)⟩
+
+omit hT0 hsp in
+theorem cxs_mono (l : List XInstruction) : Mono (fun V => ∀ y ∈ l, CX cfg V y) := fun _ _ hV h y hy =>
+  (h y hy).mono (Prefix.of_ext hV)
+
+theorem hs_saveBuiltin : ∀ r : builtin_res Nat,
+    HS cfg V0 (ResOK (params_of_builtin_res r)) (saveBuiltin spilled r)
+      fun p V => Rel spilled (params_of_builtin_res r) (params_of_builtin_res p.1) V ∧
+        ∀ y ∈ p.2, CX cfg V y
+  | .BR v => by
+      simp only [saveBuiltin]
+      refine HS.bind (HS.weaken (hs_save hT0 hsp v) (fun V h => h v (by simp [params_of_builtin_res]))
+        fun _ _ h => h) fun p => hs_pure fun V h => ⟨?_, h.2⟩
+      intro w hw
+      simp only [params_of_builtin_res, List.mem_singleton] at hw
+      subst hw
+      exact ⟨v, by simp [params_of_builtin_res], h.1⟩
+  | .BR_none => by
+      simp only [saveBuiltin]
+      exact hs_pure fun _ _ => ⟨fun t ht => by simp [params_of_builtin_res] at ht, fun y hy => by cases hy⟩
+  | .BR_splitlong x y => by
+      simp only [saveBuiltin, params_of_builtin_res]
+      refine HS.bind (HS.weaken (HS.frame (resOK_mono _) (hs_saveBuiltin x))
+        (fun V h => ⟨fun v hv => h v (List.mem_append_left _ hv), fun v hv => h v (List.mem_append_right _ hv)⟩)
+        fun _ _ h => h) fun a => ?_
+      refine HS.bind (HS.weaken (HS.frame (F := fun V => Rel spilled (params_of_builtin_res x)
+          (params_of_builtin_res a.1) V ∧ ∀ y ∈ a.2, CX cfg V y)
+          (fun _ _ hV h => ⟨rel_mono _ _ hV h.1, cxs_mono _ _ _ hV h.2⟩) (hs_saveBuiltin y))
+        (fun V h => ⟨h.2, h.1⟩) fun _ _ h => h) fun b => hs_pure fun V h => ?_
+      refine ⟨?_, fun z hz => ?_⟩
+      · simp only [params_of_builtin_res]
+        exact rel_append h.2.1 h.1.1
+      · rcases List.mem_append.mp hz with hz | hz
+        · exact h.2.2 z hz
+        · exact h.1.2 z hz
 end
