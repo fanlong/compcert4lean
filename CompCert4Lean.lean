@@ -126,6 +126,7 @@ import CompCert4Lean.Allocator.MoveReuseProof
 import CompCert4Lean.Allocator.DstsNodupProof
 import CompCert4Lean.Allocator.MoveBlockProof
 import CompCert4Lean.Allocator.MoveKeysProof
+import CompCert4Lean.Allocator.MoveChainProof
 import CompCert4Lean.Allocator.OperandChains
 import CompCert4Lean.Allocator.OperandChainsProof
 import CompCert4Lean.Allocator.RoundObligations

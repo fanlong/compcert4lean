@@ -148,6 +148,7 @@ import CompCert4Lean.Allocator.StartArgsProof
 import CompCert4Lean.Allocator.DstsNodupProof
 import CompCert4Lean.Allocator.MoveBlockProof
 import CompCert4Lean.Allocator.MoveKeysProof
+import CompCert4Lean.Allocator.MoveChainProof
 import CompCert4Lean.Allocator.OperandChainsProof
 
 #print axioms CompCert4Lean.Prototype.compileJson
@@ -607,3 +608,5 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.StartChainsProof.startChains
 #print axioms CompCert4Lean.Allocator.StartChainsProof.startArgs
 #print axioms CompCert4Lean.Allocator.MoveReuseProof.moveReuse
+#print axioms CompCert4Lean.Allocator.MoveChainProof.moveChain
+#print axioms CompCert4Lean.Allocator.MoveChainProof.moveKeys_of
