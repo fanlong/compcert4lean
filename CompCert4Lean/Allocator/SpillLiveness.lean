@@ -911,4 +911,90 @@ theorem block_lo (f0 g : XFunction) (V : Nat) :
           · exact live_exact f0 _ ins hc x (.inl ⟨ih x hx hV, hk⟩)
           · exact live_exact f0 _ ins hc x (.inr hu)
 
+
+/-! ## The block traversal -/
+
+/-- Every block so far rewrites its original instruction by instruction. -/
+def BlocksSeg (original : XFunction) (blocks : Array XBlock) : Prop :=
+  ∀ (j : Nat) (b : XBlock), blocks[j]? = some b →
+    ∃ b0, original.blocks[j]? = some b0 ∧ Segs original.variables.size b0.instructions b.instructions
+
+theorem spillTraversal_segs (original : XFunction) (spilled : IndexSet) (maxAge : Nat)
+    (pending : List (Nat × List Equation)) (visited : IndexSet) (blocks : Array XBlock)
+    (state : SpillState) (hsize : original.variables.size ≤ state.variables.size)
+    (hblocks : BlocksSeg original blocks)
+    (hpending : ∀ entry ∈ pending, ∀ e ∈ entry.2, original.variables.size ≤ e.temporary) :
+    Outcome spillErrors (fun result => BlocksSeg original result.1)
+      (spillTraversal original spilled maxAge pending visited blocks state) := by
+  match hp : pending with
+  | [] =>
+      rw [spillTraversal]
+      exact hblocks
+  | (index, equations) :: pending =>
+      rw [spillTraversal]
+      by_cases hvisited : visited.contains index
+      · simp only [hvisited, ↓reduceDIte]
+        exact spillTraversal_segs original spilled maxAge pending visited blocks state hsize hblocks
+          fun entry hentry => hpending entry (by simp [hentry])
+      · simp only [hvisited, Bool.false_eq_true, ↓reduceDIte]
+        have hentry := hpending (index, equations) (by simp)
+        split
+        · exact Outcome.throw (by simp [spillErrors])
+        rename_i block hblock
+        let start : SpillState := { state with equations, code := #[] }
+        have hstart : Inv original.variables.size NoAllow start ∧ start.code.toList = [] :=
+          ⟨⟨hsize, fun e he => Or.inl (hentry e he)⟩, by simp [start]⟩
+        refine Outcome.bind (forM_spill_track spilled maxAge block.instructions [] start hstart)
+          fun result hresult => ?_
+        obtain ⟨_, final⟩ := result
+        obtain ⟨hinv, N, hN, hseg⟩ := hresult
+        refine spillTraversal_segs original spilled maxAge _ _ _ final hinv.1 (fun j b hb => ?_)
+          (fun entry hentry' => ?_)
+        · simp only [Array.set!, getElem?_setIfInBounds_eq] at hb
+          split at hb
+          · rename_i hj
+            subst hj
+            split at hb
+            · cases hb
+              refine ⟨block, hblock, ?_⟩
+              have : final.code.toList = N := by simpa using hN
+              simpa [this] using hseg
+            · cases hb
+          · exact hblocks j b hb
+        · rcases List.mem_append.mp hentry' with hentry' | hentry'
+          · obtain ⟨successor, _, hsuccessor⟩ := List.mem_filterMap.mp hentry'
+            split at hsuccessor
+            · split at hsuccessor
+              · cases hsuccessor
+                exact fun e he => (hinv.2 e he).elim id False.elim
+              · cases hsuccessor
+            · cases hsuccessor
+          · exact hpending entry (by simp [hentry'])
+termination_by (Measures.unvisited visited original.blocks.size, pending.length)
+decreasing_by
+  all_goals subst hp
+  · exact Prod.Lex.right _ (by simp)
+  · apply Prod.Lex.left
+    apply Measures.unvisited_insert_lt
+    · exact (Array.getElem?_eq_some_iff.mp ‹original.blocks[index]? = some _›).1
+    · exact Bool.eq_false_iff.mpr ‹_›
+
+theorem insertSpills_segs {original g : XFunction} {spilled : IndexSet} {round n : Nat}
+    (h : insertSpills original spilled round = .ok (g, n)) : BlocksSeg original g.blocks := by
+  unfold insertSpills at h
+  obtain ⟨⟨blocks, st, visited⟩, h1, h2⟩ := Colorability.except_bind_ok h
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h2
+  obtain ⟨rfl, -⟩ := h2
+  generalize hpend : List.map (fun index => ((index, []) : Nat × List Equation)) _ = pend at h1
+  generalize hage : (if round ≤ 10 then 3 else if round ≤ 20 then 1 else 0) = age at h1
+  have hT := spillTraversal_segs original spilled age pend {} original.blocks
+    { variables := original.variables } (Nat.le_refl _)
+    (fun j b hb => ⟨b, hb, Segs.refl _ _⟩) (by
+      intro q hq e he
+      rw [← hpend] at hq
+      obtain ⟨_, _, rfl⟩ := List.mem_map.mp hq
+      simp at he)
+  rw [h1] at hT
+  exact hT
+
 end CompCert4Lean.Allocator.SpillLiveness
