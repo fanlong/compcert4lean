@@ -84,18 +84,18 @@ theorem finish_field {cfg : CompilerConfig} {context : AllocationContext} {f : R
       ∀ z ∈ t.liveness.after[i]?.getD {},
         ∀ k ∈ holdsOf origin ((holdsAtBlocks t origin).2[i]?.getD {}) z,
           k ∈ keys cfg t origin ins i b.instructions b.instructions.length z := by
-  intro t origin ht ho i b hb hi ins hget hcl
+  intro t origin ht ho i b hb hi ins hget hcl hsr
   have hwf := TraceConflicts.trace_wf ht
   have hbm : b ∈ t.function.blocks.toList := by
     obtain ⟨hlt, he⟩ := Array.getElem?_eq_some_iff.1 hb
     rw [Array.mem_toList_iff, ← he]; exact Array.getElem_mem hlt
   refine finish_block hb (trace_predWF' ht) (by rw [trace_source ht]; exact hget) ?_
-    (hD t origin ht ho i b hb hi ins hget hcl)
+    (hD t origin ht ho i b hb hi ins hget hcl hsr)
   refine {
-    root := hR t origin ht ho i b hb hi ins hget hcl
+    root := hR t origin ht ho i b hb hi ins hget hcl hsr
     parmove := ?_
-    clob := hC t origin ht ho i b hb hi ins hget hcl
-    term := hT t origin ht ho i b hb hi ins hget hcl
+    clob := hC t origin ht ho i b hb hi ins hget hcl hsr
+    term := hT t origin ht ho i b hb hi ins hget hcl hsr
     pos := holdsAt_pos htype ht ho i b.instructions }
   intro x hx ss ds a c hxe
   subst hxe
