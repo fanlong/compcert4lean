@@ -33,15 +33,18 @@ theorem cover_weak
     (hJ : ∀ ss ds it ft, J ≠ .parmove ss ds it ft) (hcore : FixedRanges.CoreI J = true)
     {P A : List XInstruction} {X : List Nat} {J' : XInstruction}
     (hcore' : FixedRanges.CoreI J' = true) (hseg : seg = P ++ J' :: A)
+    {s0 sE : SpillState} (hv0 : s0.variables = s.variables) (hvE : s'.variables = sE.variables)
     (hP : ∀ k ∈ P, FixedRanges.CoreI k = false ∧ (∀ m ∈ liveClobbers cfg F k, m = .AX) ∧
       operandClobbers F k = [])
     (hA : ∀ k ∈ A, ∃ t d, k = .spill t d ∧ t ∈ spared J')
     (hfix : ∀ k ∈ seg, ∀ x ∈ instrVars k, spilled.contains x = false →
-      x < s.variables.size → x ∈ X)
-    (hfresh : ∀ x, s.variables.size ≤ x → x < s'.variables.size → x ∈ X)
+      x < s0.variables.size → x ∈ X)
+    (hfresh : ∀ x, s0.variables.size ≤ x → x < sE.variables.size → x ∈ X)
     (hend : ∀ x ∈ BudgetAnnotation.xtlDefs J, spilled.contains x = false → x ∈ X)
     (hop : operandClobbers F J' = []) (hlen : X.length ≤ 5) :
     D1Goal context F (buildInterference cfg F L) u := by
+  rw [hv0] at hfix hfresh
+  rw [← hvE] at hfresh
   refine cover_gen h hJ hcore hcore' hseg hP hA (fun k hk x hx r hr => hfix k hk x hx ?_ ?_)
     hfresh hend hop hlen
   · cases hc : spilled.contains x
@@ -81,7 +84,7 @@ theorem d1_op : D1For IsOp := by
   simp only [OArity.LenLe] at har
   have hnp : ∀ ss ds it ft, XInstruction.op o args d ≠ .parmove ss ds it ft :=
     fun _ _ _ _ => nofun
-  have hrun := h.win.exp.run
+  obtain ⟨s0, sE, hrun, hv0, hc0, hvE, hcE, -⟩ := D1Ctx.step h
   unfold spillInstruction at hrun
   obtain ⟨_, s1, h1, hrun⟩ := SpillWindows.run_bind hrun
   obtain ⟨e1v, e1c⟩ := trim_run h1
@@ -92,15 +95,15 @@ theorem d1_op : D1For IsOp := by
     split at hrun
     · -- neither spilled
       rename_i _ _ hd hf
-      obtain ⟨rs', s2, h2, hrun⟩ := SpillWindows.run_bind hrun
+      obtain ⟨rsE, s2, h2, hrun⟩ := SpillWindows.run_bind hrun
       have hrl := rls_sum spilled (reloads_rls spilled h2)
       obtain ⟨_, s3, h3, hrun⟩ := SpillWindows.run_bind hrun
       have e3 := run_modify' h3
       have e4 := run_modify' hrun
       subst e3 e4
       obtain ⟨c, hc, hci⟩ := rl_code hrl
-      refine lsc_cover h hnp rfl (J' := .op o (first :: rs') d) rfl (R := c) (A := [])
-        (D1Ctx.seg_eq h (by simp [hc, e1c])) (fun k hk => by rw [← e1v]; exact hci k hk) (fun k hk => by simp at hk)
+      refine lsc_cover h hnp rfl (J' := .op o (first :: rsE) d) rfl (R := c) (A := [])
+        (hv0 := hv0) (hvE := hvE) (D1Ctx.seg_eq h hc0 hcE (by simp [hc, e1c])) (fun k hk => by rw [← e1v]; exact hci k hk) (fun k hk => by simp at hk)
         (fun x h1' h2' => ?_) (fun x hx _ => ?_) rfl ?_
       · simp only [Array.size_push] at h2'
         exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (hrl.fresh x (by rw [e1v]; exact h1') h2'))
@@ -111,7 +114,7 @@ theorem d1_op : D1For IsOp := by
       rename_i _ _ hd hf
       obtain ⟨t, s2, h2, hrun⟩ := SpillWindows.run_bind hrun
       obtain ⟨info, -, rfl, rfl⟩ := Provenance.spillTemporary_run d s1 t s2 h2
-      obtain ⟨rs', s3, h3, hrun⟩ := SpillWindows.run_bind hrun
+      obtain ⟨rsE, s3, h3, hrun⟩ := SpillWindows.run_bind hrun
       have hrl := rls_sum spilled (reloads_rls spilled h3)
       obtain ⟨_, s4, h4, hrun⟩ := SpillWindows.run_bind hrun
       obtain ⟨_, s5, h5, hrun⟩ := SpillWindows.run_bind hrun
@@ -124,16 +127,16 @@ theorem d1_op : D1For IsOp := by
       have e8 := run_modify' hrun
       subst e4 e5 e6 e7 e8
       obtain ⟨c, hc, hci⟩ := rl_code hrl
-      have hV : s1.variables.size = s.variables.size := by rw [e1v]
+      have hV : s1.variables.size = s0.variables.size := by rw [e1v]
       simp only [Array.size_push] at hci
       have hseg : seg = (c ++ [.move first s1.variables.size]) ++
-          XInstruction.op o (s1.variables.size :: rs') s1.variables.size ::
+          XInstruction.op o (s1.variables.size :: rsE) s1.variables.size ::
           [.spill s1.variables.size d] := by
-        rw [D1Ctx.seg_eq h (X := c ++ [.move first s1.variables.size,
-          .op o (s1.variables.size :: rs') s1.variables.size, .spill s1.variables.size d])
+        rw [D1Ctx.seg_eq h hc0 hcE (X := c ++ [.move first s1.variables.size,
+          .op o (s1.variables.size :: rsE) s1.variables.size, .spill s1.variables.size d])
           (by simp [hc, e1c])]
         all_goals simp
-      refine cover_weak h hnp rfl rfl hseg (X := first :: s1.variables.size :: rs')
+      refine cover_weak h hnp rfl rfl hseg hv0 hvE (X := first :: s1.variables.size :: rsE)
         (fun k hk => ?_) (fun k hk => ?_) (fun k hk x hx hs hlt => ?_) (fun x h1' h2' => ?_)
         (fun x hx hs => ?_) rfl ?_
       · rcases List.mem_append.1 hk with hk | hk
@@ -171,18 +174,18 @@ theorem d1_op : D1For IsOp := by
       have e3 := run_modify' h3
       have e4 := run_modify' h4
       subst e2 e3 e4
-      obtain ⟨rs', s5, h5, hrun⟩ := SpillWindows.run_bind hrun
+      obtain ⟨rsE, s5, h5, hrun⟩ := SpillWindows.run_bind hrun
       have hrl := rls_sum spilled (reloads_rls spilled h5)
       obtain ⟨_, s6, h6, hrun⟩ := SpillWindows.run_bind hrun
       have e6 := run_modify' h6
       have e7 := run_modify' hrun
       subst e6 e7
       obtain ⟨c, hc, hci⟩ := rl_code hrl
-      have hseg : seg = (.move first d :: c) ++ XInstruction.op o (d :: rs') d :: [] := by
-        rw [D1Ctx.seg_eq h (X := .move first d :: c ++ [.op o (d :: rs') d])
+      have hseg : seg = (.move first d :: c) ++ XInstruction.op o (d :: rsE) d :: [] := by
+        rw [D1Ctx.seg_eq h hc0 hcE (X := .move first d :: c ++ [.op o (d :: rsE) d])
           (by simp [hc, e1c])]
         all_goals simp
-      refine cover_weak h hnp rfl rfl hseg (X := d :: rs')
+      refine cover_weak h hnp rfl rfl hseg hv0 hvE (X := d :: rsE)
         (fun k hk => ?_) (fun k hk => by simp at hk) (fun k hk x hx hs hlt => ?_)
         (fun x h1' h2' => ?_) (fun x hx hs => ?_) rfl ?_
       · rcases List.mem_cons.1 hk with rfl | hk
@@ -213,7 +216,7 @@ theorem d1_op : D1For IsOp := by
       have e3 := run_modify' h3
       have e4 := run_modify' h4
       subst e3 e4
-      obtain ⟨rs', s5, h5, hrun⟩ := SpillWindows.run_bind hrun
+      obtain ⟨rsE, s5, h5, hrun⟩ := SpillWindows.run_bind hrun
       have hrl := rls_sum spilled (reloads_rls spilled h5)
       obtain ⟨_, s6, h6, hrun⟩ := SpillWindows.run_bind hrun
       obtain ⟨_, s7, h7, hrun⟩ := SpillWindows.run_bind hrun
@@ -228,13 +231,13 @@ theorem d1_op : D1For IsOp := by
       obtain ⟨c, hc, hci⟩ := rl_code hrl
       simp only [Array.size_push] at hci
       have hseg : seg = (.reload first s1.variables.size :: c) ++
-          XInstruction.op o (s1.variables.size :: rs') s1.variables.size ::
+          XInstruction.op o (s1.variables.size :: rsE) s1.variables.size ::
           [.spill s1.variables.size d] := by
-        rw [D1Ctx.seg_eq h (X := .reload first s1.variables.size :: c ++
-          [.op o (s1.variables.size :: rs') s1.variables.size, .spill s1.variables.size d])
+        rw [D1Ctx.seg_eq h hc0 hcE (X := .reload first s1.variables.size :: c ++
+          [.op o (s1.variables.size :: rsE) s1.variables.size, .spill s1.variables.size d])
           (by simp [hc, e1c])]
         all_goals simp
-      refine cover_weak h hnp rfl rfl hseg (X := s1.variables.size :: rs')
+      refine cover_weak h hnp rfl rfl hseg hv0 hvE (X := s1.variables.size :: rsE)
         (fun k hk => ?_) (fun k hk => ?_) (fun k hk x hx hs hlt => ?_) (fun x h1' h2' => ?_)
         (fun x hx hs => ?_) rfl ?_
       · rcases List.mem_cons.1 hk with rfl | hk
@@ -262,7 +265,7 @@ theorem d1_op : D1For IsOp := by
         subst hx; rw [hd] at hs; cases hs
       · simp only [List.length_cons, hrl.length]; omega
   · -- a plain operation
-    obtain ⟨args', s2, h2, hrun⟩ := SpillWindows.run_bind hrun
+    obtain ⟨argsE, s2, h2, hrun⟩ := SpillWindows.run_bind hrun
     have hrl := rls_sum spilled (reloads_rls spilled h2)
     obtain ⟨⟨d', after⟩, s3, h3, hrun⟩ := SpillWindows.run_bind hrun
     have hsv := saveValue_sv spilled h3
@@ -270,8 +273,8 @@ theorem d1_op : D1For IsOp := by
     have e4 := run_modify' h4
     obtain ⟨c, hc, hci⟩ := rl_code hrl
     have hR : ∀ k ∈ c, ∃ v t, k = .reload v t ∧ spilled.contains v = true ∧
-        s.variables.size ≤ t := fun k hk => by rw [← e1v]; exact hci k hk
-    have hfr : ∀ x, s.variables.size ≤ x → x < s2.variables.size → x ∈ args' :=
+        s0.variables.size ≤ t := fun k hk => by rw [← e1v]; exact hci k hk
+    have hfr : ∀ x, s0.variables.size ≤ x → x < s2.variables.size → x ∈ argsE :=
       fun x a b => hrl.fresh x (by rw [e1v]; exact a) b
     rcases hsv with ⟨hd, he, rfl⟩ | ⟨hd, info, -, he, rfl⟩
     · simp only [Prod.mk.injEq] at he
@@ -279,8 +282,8 @@ theorem d1_op : D1For IsOp := by
       simp only [List.forM_nil] at hrun
       obtain ⟨-, rfl⟩ := run_pure' hrun
       subst e4
-      refine lsc_cover h hnp rfl (J' := .op o args' d') rfl (R := c) (A := [])
-        (D1Ctx.seg_eq h (by simp [hc, e1c])) hR
+      refine lsc_cover h hnp rfl (J' := .op o argsE d') rfl (R := c) (A := [])
+        (hv0 := hv0) (hvE := hvE) (D1Ctx.seg_eq h hc0 hcE (by simp [hc, e1c])) hR
         (fun k hk => by simp at hk) (fun x h1' h2' => ?_) (fun x hx _ => ?_) rfl ?_
       · exact List.mem_cons_of_mem _ (hfr x h1' (by simpa using h2'))
       · simp only [BudgetAnnotation.xtlDefs, List.mem_singleton] at hx
@@ -293,9 +296,9 @@ theorem d1_op : D1For IsOp := by
       have e5 := run_modify' h5
       obtain ⟨-, rfl⟩ := run_pure' hrun
       subst e5
-      refine lsc_cover h hnp rfl (J' := .op o args' s2.variables.size) rfl (R := c)
-        (A := [.spill s2.variables.size d])
-        (D1Ctx.seg_eq h (by subst e4; simp [hc, e1c])) hR (fun k hk => ?_)
+      refine lsc_cover h hnp rfl (J' := .op o argsE s2.variables.size) rfl (R := c)
+        (A := [.spill s2.variables.size d]) (hv0 := hv0) (hvE := hvE)
+        (D1Ctx.seg_eq h hc0 hcE (by subst e4; simp [hc, e1c])) hR (fun k hk => ?_)
         (fun x h1' h2' => ?_) (fun x hx hs => ?_) rfl ?_
       · simp only [List.mem_singleton] at hk
         subst hk

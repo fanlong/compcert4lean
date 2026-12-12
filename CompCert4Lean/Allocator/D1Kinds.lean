@@ -63,6 +63,23 @@ def D1For (P : XInstruction → Prop) : Prop :=
     D1Ctx cfg context source types initial L0 spilled round n F L rec j pre J rest Fpre seg Fpost
       s s' u → P J → D1Goal context F (buildInterference cfg F L) u
 
+/-- The window's run is a `spillInstruction` run between states with the window's variables
+and code (`spillStep` only clears equations around it). -/
+theorem D1Ctx.step {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {source : RTL.function} {types : RTLtyping.regenv} {initial : XFunction} {L0 : Liveness}
+    {spilled : IndexSet} {round n : Nat} {F : XFunction} {L : Liveness}
+    {rec : Nat → SpillState × SpillState} {j : Nat} {pre : List XInstruction} {J : XInstruction}
+    {rest Fpre seg Fpost : List XInstruction} {s s' : SpillState} {u : Nat}
+    (h : D1Ctx cfg context source types initial L0 spilled round n F L rec j pre J rest Fpre seg
+      Fpost s s' u) :
+    ∃ s0 s1, (spillInstruction spilled (SpillTraversal.roundAge round) J).run s0 = .ok ((), s1) ∧
+      s0.variables = s.variables ∧ s0.code = s.code ∧ s'.variables = s1.variables ∧
+      s'.code = s1.code ∧ (s'.equations = s1.equations ∨ s'.equations = []) := by
+  obtain ⟨s1, hr, he⟩ := SpillStep.spillStep_run h.win.exp.run
+  refine ⟨_, s1, hr, by simp, by simp, by rw [he]; simp, by rw [he]; simp, ?_⟩
+  rw [he]
+  cases SpillStep.blockTouches (eliminateDeadCode initial L0).1 j <;> simp
+
 /-! ## The kinds -/
 
 def IsMove : XInstruction → Prop | .move .. => True | _ => False

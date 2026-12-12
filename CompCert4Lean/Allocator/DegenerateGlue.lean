@@ -193,7 +193,7 @@ theorem class_of {cfg : Config.CompilerConfig} {source : RTL.function}
     have hj : j < (eliminateDeadCode initial L0).1.blocks.size := (Array.getElem?_eq_some_iff.1 hb0).1
     obtain ⟨b0', b, hb0', hb, hc, hrun, -⟩ := fr.ran j hj
     rw [hb0] at hb0'; cases hb0'
-    rw [hsplit] at hrun
+    rw [← SpillStep.blockTouches_eq hb0, hsplit] at hrun
     obtain ⟨s1, hpre1, -⟩ := SpillWindows.run_forM_append pre _ hrun
     obtain ⟨Fpre, seg, Fpost, s', hw⟩ := fr.window_of hb0 hsplit hpre1
     exact .inr ⟨j, pre, _, post, Fpre, seg, Fpost, s1, s', hw,

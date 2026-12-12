@@ -179,14 +179,17 @@ theorem lsc_cover
       Fpost s s' u)
     (hJ : ∀ ss ds it ft, J ≠ .parmove ss ds it ft) (hcore : FixedRanges.CoreI J = true)
     {R A : List XInstruction} {J' : XInstruction} (hcore' : FixedRanges.CoreI J' = true)
-    (hseg : seg = R ++ J' :: A)
-    (hR : ∀ k ∈ R, ∃ v t, k = .reload v t ∧ spilled.contains v = true ∧ s.variables.size ≤ t)
-    (hA : ∀ k ∈ A, ∃ t d, k = .spill t d ∧ spilled.contains d = true ∧ s.variables.size ≤ t ∧
+    (hseg : seg = R ++ J' :: A) {s0 sE : SpillState} (hv0 : s0.variables = s.variables)
+    (hvE : s'.variables = sE.variables)
+    (hR : ∀ k ∈ R, ∃ v t, k = .reload v t ∧ spilled.contains v = true ∧ s0.variables.size ≤ t)
+    (hA : ∀ k ∈ A, ∃ t d, k = .spill t d ∧ spilled.contains d = true ∧ s0.variables.size ≤ t ∧
       t ∈ spared J')
-    (hfresh : ∀ x, s.variables.size ≤ x → x < s'.variables.size → x ∈ instrVars J')
+    (hfresh : ∀ x, s0.variables.size ≤ x → x < sE.variables.size → x ∈ instrVars J')
     (hend : ∀ x ∈ BudgetAnnotation.xtlDefs J, spilled.contains x = false → x ∈ instrVars J')
     (hop : operandClobbers F J' = []) (hlen : (instrVars J').length ≤ 5) :
     D1Goal context F (buildInterference cfg F L) u := by
+  rw [hv0] at hR hA hfresh
+  rw [← hvE] at hfresh
   have hx := h.win.exp
   have hV : (eliminateDeadCode initial L0).1.variables.size ≤ s.variables.size := hx.vars.1
   have hfr : ∀ x, s.variables.size ≤ x → (variableInfo F x).fixed = none :=
@@ -380,10 +383,11 @@ variable {cfg : Config.CompilerConfig} {context : AllocationContext} {source : R
 
 theorem D1Ctx.seg_eq
     (h : D1Ctx cfg context source types initial L0 spilled round n F L rec j pre J rest Fpre seg
-      Fpost s s' u) {X : List XInstruction} (hX : s'.code.toList = s.code.toList ++ X) :
+      Fpost s s' u) {s0 sE : SpillState} (hc0 : s0.code = s.code) (hcE : s'.code = sE.code)
+    {X : List XInstruction} (hX : sE.code.toList = s0.code.toList ++ X) :
     seg = X := by
   have h2 := h.win.exp.code.2
-  rw [hX, h.win.exp.code.1] at h2
+  rw [hcE, hX, hc0, h.win.exp.code.1] at h2
   exact (List.append_cancel_left h2).symm
 
 theorem D1Ctx.arity
@@ -403,8 +407,9 @@ theorem d1_load : D1For IsLoad := by
     cases J <;> first | exact ⟨_, _, _, _, rfl⟩ | exact (hJ : False).elim
   have har := D1Ctx.arity h
   simp only [OArity.LenLe] at har
-  obtain ⟨args', d', R, A, hcode, hlen, hR, hA, hfr, hd⟩ := load_shape h.win.exp.run
-  refine lsc_cover h (fun _ _ _ _ => nofun) rfl rfl (D1Ctx.seg_eq h hcode) hR
+  obtain ⟨s0, sE, hr, hv0, hc0, hvE, hcE, -⟩ := D1Ctx.step h
+  obtain ⟨args', d', R, A, hcode, hlen, hR, hA, hfr, hd⟩ := load_shape hr
+  refine lsc_cover h (fun _ _ _ _ => nofun) rfl rfl (D1Ctx.seg_eq h hc0 hcE hcode) hv0 hvE hR
     (fun k hk => ?_) hfr (fun x hx hsx => ?_) rfl (by simp [instrVars]; omega)
   · obtain ⟨t, d0, rfl, h1, h2, rfl⟩ := hA k hk
     exact ⟨_, _, rfl, h1, h2, by simp [spared]⟩
@@ -421,8 +426,9 @@ theorem d1_store : D1For IsStore := by
     cases J <;> first | exact ⟨_, _, _, _, rfl⟩ | exact (hJ : False).elim
   have har := D1Ctx.arity h
   simp only [OArity.LenLe] at har
-  obtain ⟨args', src', R, hcode, hlen, hR, hfr⟩ := store_shape h.win.exp.run
-  refine lsc_cover h (fun _ _ _ _ => nofun) rfl rfl (D1Ctx.seg_eq h hcode) hR
+  obtain ⟨s0, sE, hr, hv0, hc0, hvE, hcE, -⟩ := D1Ctx.step h
+  obtain ⟨args', src', R, hcode, hlen, hR, hfr⟩ := store_shape hr
+  refine lsc_cover h (fun _ _ _ _ => nofun) rfl rfl (D1Ctx.seg_eq h hc0 hcE hcode) hv0 hvE hR
     (fun k hk => by simp at hk) hfr (fun x hx _ => by simp [BudgetAnnotation.xtlDefs] at hx) rfl
     (by simp [instrVars]; omega)
 
@@ -435,13 +441,15 @@ theorem d1_cond : D1For IsCond := by
   | cond cd args t1 t2 =>
       have har := D1Ctx.arity h
       simp only [OArity.LenLe] at har
-      obtain ⟨args', R, hcode, hlen, hR, hfr⟩ := cond_shape h.win.exp.run
-      exact lsc_cover h (fun _ _ _ _ => nofun) rfl rfl (D1Ctx.seg_eq h hcode) hR
+      obtain ⟨s0, sE, hr, hv0, hc0, hvE, hcE, -⟩ := D1Ctx.step h
+      obtain ⟨args', R, hcode, hlen, hR, hfr⟩ := cond_shape hr
+      exact lsc_cover h (fun _ _ _ _ => nofun) rfl rfl (D1Ctx.seg_eq h hc0 hcE hcode) hv0 hvE hR
         (fun k hk => by simp at hk) hfr (fun x hx _ => by simp [BudgetAnnotation.xtlDefs] at hx) rfl
         (by simp [instrVars]; omega)
   | jumptable arg tbl =>
-      obtain ⟨arg', R, hcode, hR, hfr⟩ := jumptable_shape h.win.exp.run
-      exact lsc_cover h (fun _ _ _ _ => nofun) rfl rfl (D1Ctx.seg_eq h hcode) hR
+      obtain ⟨s0, sE, hr, hv0, hc0, hvE, hcE, -⟩ := D1Ctx.step h
+      obtain ⟨arg', R, hcode, hR, hfr⟩ := jumptable_shape hr
+      exact lsc_cover h (fun _ _ _ _ => nofun) rfl rfl (D1Ctx.seg_eq h hc0 hcE hcode) hv0 hvE hR
         (fun k hk => by simp at hk) hfr (fun x hx _ => by simp [BudgetAnnotation.xtlDefs] at hx) rfl
         (by simp [instrVars])
   | _ => exact (hJ : False).elim
