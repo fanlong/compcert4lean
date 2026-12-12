@@ -38,6 +38,8 @@ import CompCert4Lean.Allocator.WellFormed
 import CompCert4Lean.Allocator.SpillingWF
 import CompCert4Lean.Allocator.XTLWF
 import CompCert4Lean.Allocator.XTLBuildWF
+import CompCert4Lean.Allocator.LTLWF
+import CompCert4Lean.Allocator.ErrorsOnly
 import CompCert4Lean.Prototype.AllocationReport
 import CompCert4Lean.Backend.Allocproof
 import CompCert4Lean.Backend.Asmgenproof0
