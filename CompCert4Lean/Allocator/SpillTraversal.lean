@@ -8,7 +8,7 @@ set_option autoImplicit false
 
 `spillTraversal` visits the blocks of the original function, threading reload equations into
 single-predecessor successors. `BudgetAnnotation.holdsTraversal`, run on the *rewritten* blocks
-with any instruction step, visits the same blocks in the same order and threads its holds the same
+with any instruction step and block-end step, visits the same blocks in the same order and threads its holds the same
 way. `insertSpills_runs`: for a block-level invariant `I` between the equations a block starts
 with and the holds it starts with (true of no equations, and carried by each block's rewriting
 from its start to its end), every rewritten block is the run of `spillInstruction` over its
@@ -21,7 +21,7 @@ namespace CompCert4Lean.Allocator.SpillTraversal
 open CompCert4Lean.Allocator BudgetAnnotation AnnotationEdges LivenessSound
 
 variable (original : XFunction) (spilled : IndexSet) (maxAge : Nat)
-  (step : Holds → XInstruction → Holds)
+  (step : Holds → XInstruction → Holds) (close : XBlock → Holds → Holds)
   (I : List Equation → Holds → Prop) (S : SpillState → Prop)
 
 /-- Block `j` has one predecessor (in `original`). -/
@@ -46,7 +46,7 @@ def Done (visited : IndexSet) (blocks : Array XBlock) (start : Array Holds) (j :
     (b0.instructions.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) ∧
     b.instructions = s1.code.toList ∧ Incoming original I visited start j E
 
-variable {original spilled maxAge step I S}
+variable {original spilled maxAge step close I S}
 
 theorem incoming_mono {visited : IndexSet} {start start' : Array Holds} {j : Nat} {E : List Equation}
     (hpred : PredWF original) {index : Nat} {block : XBlock}
@@ -108,7 +108,8 @@ theorem spillTraversal_runs (hpred : PredWF original) (hI0 : ∀ H, I [] H)
       ∀ (s0 s1 : SpillState) (H : Holds),
       S s0 → s0.code = #[] → I s0.equations H →
       (block.instructions.forM (spillInstruction spilled maxAge)).run s0 = Except.ok ((), s1) →
-      S s1 ∧ I s1.equations (s1.code.toList.foldl step H)) :
+      S s1 ∧ I s1.equations
+        (close { block with instructions := s1.code.toList } (s1.code.toList.foldl step H))) :
     ∀ (pending : List (Nat × List Equation)) (visited : IndexSet) (blocks : Array XBlock)
       (state : SpillState) (start finish : Array Holds) (blocks' : Array XBlock)
       (state' : SpillState) (visited' : IndexSet),
@@ -121,7 +122,7 @@ theorem spillTraversal_runs (hpred : PredWF original) (hI0 : ∀ H, I [] H)
       (∀ j, visited.contains j = true → visited'.contains j = true) ∧
       (∀ e ∈ pending, visited'.contains e.1 = true) ∧
       (∀ j, visited'.contains j = true → Done original spilled maxAge I S visited' blocks'
-        (holdsTraversal blocks' step (pending.map Prod.fst) visited start finish).1 j)
+        (holdsTraversal blocks' step close (pending.map Prod.fst) visited start finish).1 j)
   | [], visited, blocks, state, start, finish, blocks', state', visited', _, hsk, _, hdone, _, h => by
       rw [spillTraversal] at h
       cases h
@@ -159,7 +160,7 @@ theorem spillTraversal_runs (hpred : PredWF original) (hI0 : ∀ H, I [] H)
           · exact h.1
         obtain ⟨hS1, hI1⟩ := hrun index block hblock s0 s1 _ hS0 rfl hI hr
         let newb : XBlock := { block with instructions := s1.code.toList }
-        let out := s1.code.toList.foldl step (start[index]?.getD {})
+        let out := close newb (s1.code.toList.foldl step (start[index]?.getD {}))
         let start' := pushSingles original.blocks out block.successors start
         have hsize' : start'.size = original.blocks.size :=
           ((pushSingles_get original.blocks out block.successors start).1).trans hsize
@@ -255,11 +256,11 @@ theorem spillTraversal_runs (hpred : PredWF original) (hI0 : ∀ H, I [] H)
                     rw [hn] at hb0; cases hb0
                     by_cases hone : nb.predecessors.length = 1 <;> simp [hp, hone]
           have := h5 j hj
-          have hunfold : holdsTraversal blocks' step (index :: pending.map Prod.fst) visited start finish
-              = holdsTraversal blocks' step (singleSuccessors blocks' newb ++ pending.map Prod.fst)
-                  (visited.insert index) (pushSingles blocks' (blockHolds step newb (start[index]?.getD {}))
+          have hunfold : holdsTraversal blocks' step close (index :: pending.map Prod.fst) visited start finish
+              = holdsTraversal blocks' step close (singleSuccessors blocks' newb ++ pending.map Prod.fst)
+                  (visited.insert index) (pushSingles blocks' (blockHolds step close newb (start[index]?.getD {}))
                     newb.successors start)
-                  (finish.set! index (blockHolds step newb (start[index]?.getD {}))) := by
+                  (finish.set! index (blockHolds step close newb (start[index]?.getD {}))) := by
             rw [holdsTraversal]
             simp only [hvisited, Bool.false_eq_true, ↓reduceDIte]
             split
@@ -288,7 +289,7 @@ theorem spillTraversal_runs (hpred : PredWF original) (hI0 : ∀ H, I [] H)
           rw [List.map_cons, hunfold, hsingle]
           rw [List.map_append] at this
           show Done original spilled maxAge I S visited' blocks'
-            (holdsTraversal blocks' step _ (visited.insert index)
+            (holdsTraversal blocks' step close _ (visited.insert index)
               (pushSingles blocks' out block.successors start) (finish.set! index out)).1 j
           rw [hpush]
           exact this
@@ -307,6 +308,7 @@ def roundAge (round : Nat) : Nat := if round <= 10 then 3 else if round <= 20 th
 with.** The holds traversal is the one `holdsAtBlocks` runs, with any step, on the rewritten
 function. -/
 theorem insertSpills_runs {spilled : IndexSet} {step : Holds → XInstruction → Holds}
+    {close : XBlock → Holds → Holds}
     {I : List Equation → Holds → Prop} {S : SpillState → Prop} (round : Nat)
     (hpred : PredWF original) (hI0 : ∀ H, I [] H)
     (hS : ∀ (s : SpillState) (E : List Equation), S s → S { s with equations := E, code := #[] })
@@ -314,12 +316,13 @@ theorem insertSpills_runs {spilled : IndexSet} {step : Holds → XInstruction �
       ∀ (s0 s1 : SpillState) (H : Holds), S s0 → s0.code = #[] → I s0.equations H →
       (block.instructions.forM (spillInstruction spilled (roundAge round))).run s0 =
         Except.ok ((), s1) →
-      S s1 ∧ I s1.equations (s1.code.toList.foldl step H))
+      S s1 ∧ I s1.equations
+        (close { block with instructions := s1.code.toList } (s1.code.toList.foldl step H)))
     (hinit : S { variables := original.variables })
     {g : XFunction} {n : Nat} (h : insertSpills original spilled round = .ok (g, n)) :
     ∀ (j : Nat) (b : XBlock), g.blocks[j]? = some b →
       ∃ visited, Done original spilled (roundAge round) I S visited g.blocks
-        (holdsTraversal g.blocks step (g.entry :: (List.range g.blocks.size).filter (fun index =>
+        (holdsTraversal g.blocks step close (g.entry :: (List.range g.blocks.size).filter (fun index =>
             (g.blocks[index]?.map (fun block => block.predecessors.length != 1)).getD false) ++
           List.range g.blocks.size) {}
           (Array.replicate g.blocks.size {}) (Array.replicate g.blocks.size {})).1 j := by
@@ -365,7 +368,7 @@ theorem insertSpills_runs {spilled : IndexSet} {step : Holds → XInstruction �
   have := hdone j hv
   simp only [List.map_cons, List.map_append, List.map_map, Function.comp_def, List.map_id'] at this
   show Done original spilled (roundAge round) I S visited blocks
-    (holdsTraversal blocks step (original.entry :: (List.range blocks.size).filter (fun index =>
+    (holdsTraversal blocks step close (original.entry :: (List.range blocks.size).filter (fun index =>
       (blocks[index]?.map (fun block : XBlock => block.predecessors.length != 1)).getD false) ++
       List.range blocks.size) {} (Array.replicate blocks.size {}) (Array.replicate blocks.size {})).1 j
   rw [hfilt, hsz]
