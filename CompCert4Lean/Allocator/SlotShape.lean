@@ -792,6 +792,10 @@ theorem em_spill_move (sp : IndexSet) (age : Nat) (s d : Nat) {P0 : Nat → Prop
   subst h0
   dsimp only
   split
+  · refine em_bind em_clear fun _ dc hc => ?_; subst hc
+    refine em_bind (em_emit _) fun _ d2 h2 => ?_; subst h2
+    exact em_mono em_clear fun _ d3 h3 => by subst h3; exact stepOK_asis (by simp)
+  split
   · rename_i hboth
     simp only [Bool.and_eq_true] at hboth
     refine em_bind (em_reload sp s) fun t d1 h1 => ?_

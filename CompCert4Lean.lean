@@ -69,6 +69,16 @@ import CompCert4Lean.Allocator.SelectBoundProof
 import CompCert4Lean.Allocator.ColorCoverProof
 import CompCert4Lean.Allocator.Degenerate
 import CompCert4Lean.Allocator.SpillPickProof
+import CompCert4Lean.Allocator.InterferenceFootprint
+import CompCert4Lean.Allocator.UnspillableOrigin
+import CompCert4Lean.Allocator.BoundaryRegisters
+import CompCert4Lean.Allocator.DegenerateOfPeeling
+import CompCert4Lean.Allocator.LocalCompetitors
+import CompCert4Lean.Allocator.WindowCounts
+import CompCert4Lean.Allocator.DegenerateProof
+import CompCert4Lean.Allocator.SpillExpansion
+import CompCert4Lean.Allocator.SpillDefs
+import CompCert4Lean.Allocator.CrossingCount
 import CompCert4Lean.Allocator.SpillProvenance
 import CompCert4Lean.Allocator.SpillLoop
 import CompCert4Lean.Allocator.Errors
@@ -186,6 +196,9 @@ import CompCert4Lean.Allocator.TraceConflicts
 import CompCert4Lean.Allocator.SlotSeparation
 import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.SpillTraversal
+import CompCert4Lean.Allocator.SpillIncoming
+import CompCert4Lean.Allocator.SpillOrder
+import CompCert4Lean.Allocator.SpillWindows
 import CompCert4Lean.Allocator.SpillReuse
 import CompCert4Lean.Allocator.SpillReuseTrace
 import CompCert4Lean.Allocator.SlotShape

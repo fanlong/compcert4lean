@@ -95,6 +95,13 @@ theorem spill_move {spilled : IndexSet} {maxAge : Nat} {u d : Nat} {s s' : Spill
   subst hst
   dsimp only at h1
   split at h1
+  · obtain ⟨_, s2, h3, h1⟩ := OperandChainsProof.run_bind h1
+    have := OperandChainsProof.run_modify h3; subst this
+    obtain ⟨_, s3, h4, h1⟩ := OperandChainsProof.run_bind h1
+    have := OperandChainsProof.run_emit h4; subst this
+    have := OperandChainsProof.run_modify h1; subst this
+    exact .inl rfl
+  split at h1
   · obtain ⟨r, s2, h3, h1⟩ := OperandChainsProof.run_bind h1
     obtain ⟨_, s3, h4, h1⟩ := OperandChainsProof.run_bind h1
     have := OperandChainsProof.run_emit h4; subst this

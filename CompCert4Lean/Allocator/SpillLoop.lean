@@ -258,6 +258,13 @@ theorem spillInstruction_clean (maxAge : Nat) (ins : XInstruction) :
   · -- move
     next src dst =>
     split
+    · next hc =>
+      refine Hoare.seq (clear_spec spilled) (Hoare.seq (emit_spec spilled _
+        ⟨by simp [requiresRegister], fun s d he => ?_⟩) (clear_spec spilled))
+      cases he
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
+      exact .inr hc.2
+    split
     · refine Hoare.bind (reload_unsp spilled hsp src) fun t => Hoare.intro fun ht => ?_
       refine Hoare.seq (emit_spec spilled _ (nomove (by intro _ _ h; cases h) rfl)) ?_
       exact Hoare.seq (kill_spec spilled dst) (remember_spec spilled dst t ht)
@@ -413,6 +420,7 @@ theorem spillInstruction_clean (maxAge : Nat) (ins : XInstruction) :
       refine Hoare.seq (emits_spec spilled after hr.2) ?_
       first
         | exact clear_spec spilled
+        | exact Hoare.pure _ fun s h => h
         | split <;> first | exact clear_spec spilled | exact Hoare.pure _ fun s h => h
   · refine Hoare.bind (reloads_unsp spilled hsp _) fun rs => Hoare.intro fun hrs =>
       emit_spec spilled _ (clean_of_requires spilled hrs (by intro _ _ h; cases h))

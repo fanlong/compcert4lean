@@ -482,6 +482,10 @@ theorem spillInstruction_defs (spilled : IndexSet) (maxAge : Nat) (x : XInstruct
       obtain ⟨_, s1, -, h⟩ := OperandChainsProof.run_bind hr
       dsimp only at h
       split at h
+      · obtain ⟨_, s2, -, h⟩ := OperandChainsProof.run_bind h
+        exact ⟨_, emit_mem (ext_modify (fun state : SpillState => { state with equations := [] })
+          fun _ => rfl) h, by simp [xtlDefs]⟩
+      split at h
       · obtain ⟨t, s2, -, h⟩ := OperandChainsProof.run_bind h
         exact ⟨_, emit_mem (ext_bind (ext_kill _) fun _ => ext_remember _ _) h, by simp [xtlDefs]⟩
       · exact ⟨_, emit_mem (ext_kill _) h, by simp [xtlDefs]⟩

@@ -748,6 +748,17 @@ theorem hs_spillInstruction (maxAge : Nat) (x : XInstruction) :
       have hd : d < s1.variables.size := hb d (by simp [instrVars])
       simp only at h
       split at h
+      · obtain ⟨u2, s2, h2, h⟩ := run_bind h
+        obtain ⟨hs2, hE2, -⟩ := hs_clear (cfg := cfg) (V0 := V0) (fun _ => True) s1 u2 s2 hs1 trivial h2
+        obtain ⟨u3, s3, h3, h⟩ := run_bind h
+        obtain ⟨hs3, hE3, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.move a d) (fun _ => True) s2 u3 s3 hs2
+          ⟨trivial, fun w hw => Nat.lt_of_lt_of_le (hb w hw) hE2.1, good_mono hga ha (Prefix.of_ext hE2),
+            good_mono hgd hd (Prefix.of_ext hE2),
+            by rw [vclass_mono ha (Prefix.of_ext hE2), vclass_mono hd (Prefix.of_ext hE2)]; exact hcl,
+            notInc_mono hni hd (Prefix.of_ext hE2)⟩ h3
+        obtain ⟨hs4, hE4, -⟩ := hs_clear (cfg := cfg) (V0 := V0) (fun _ => True) s3 u s' hs3 trivial h
+        exact ⟨hs4, hE1.trans (hE2.trans (hE3.trans hE4)), trivial⟩
+      split at h
       · rename_i hc
         simp only [Bool.and_eq_true] at hc
         obtain ⟨t, s2, h2, h⟩ := run_bind h
