@@ -50,6 +50,8 @@ import CompCert4Lean.Allocator.AsmgenBuild
 import CompCert4Lean.Allocator.AsmgenBuildXTL
 import CompCert4Lean.Allocator.ColourSlots
 import CompCert4Lean.Allocator.AsmgenSpill
+import CompCert4Lean.Allocator.FixedTypes
+import CompCert4Lean.Allocator.AsmgenRounds
 import CompCert4Lean.Cfrontend.CminorgenSupportedOps
 import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 import CompCert4Lean.Allocator.ColorabilityProof

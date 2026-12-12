@@ -78,6 +78,8 @@ import CompCert4Lean.Allocator.AsmgenBuild
 import CompCert4Lean.Allocator.AsmgenBuildXTL
 import CompCert4Lean.Allocator.ColourSlots
 import CompCert4Lean.Allocator.AsmgenSpill
+import CompCert4Lean.Allocator.FixedTypes
+import CompCert4Lean.Allocator.AsmgenRounds
 import CompCert4Lean.Cfrontend.CminorgenSupportedOps
 import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 import CompCert4Lean.Allocator.RegallocComplete
@@ -432,4 +434,5 @@ import CompCert4Lean.Allocator.SpillPreserve
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
 #print axioms CompCert4Lean.Allocator.ColourSlots.findColoring_aligned
 #print axioms CompCert4Lean.Allocator.AsmgenSpill.insertSpills_cx
+#print axioms CompCert4Lean.Allocator.AsmgenRounds.allocate_final_cx
 #print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs
