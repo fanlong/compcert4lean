@@ -39,29 +39,24 @@ liveness comes from `analyzeLiveness`, its coloring from `findColoring`, and the
 `emitLTL`. -/
 theorem roundsTrace_final {cfg : Config.CompilerConfig} {context : AllocationContext}
     {original : XFunction} :
-    ∀ fuel round spilled g L c tg, roundsTrace cfg context original fuel round spilled = .ok (g, L, c, tg) →
+    ∀ round spilled g L c tg, roundsTrace cfg context original round spilled = .ok (g, L, c, tg) →
       (g = original ∨ ∃ sp rd n, insertSpills original sp rd = .ok (g, n)) ∧
       analyzeLiveness g = .ok L ∧ findColoring cfg context g L = .ok c ∧
       ∃ a b, emitLTL g c = .ok (tg, a, b)
-  | 0, _, _, _, _, _, _, h => by cases h
-  | fuel + 1, round, spilled, g, L, c, tg, h => by
+  | round, spilled, g, L, c, tg, h => by
       unfold roundsTrace at h
       dsimp only at h
-      have rest : ∀ g' : XFunction, (g' = original ∨ ∃ sp rd n, insertSpills original sp rd = .ok (g', n)) →
-          ∀ L' : Liveness, analyzeLiveness g' = .ok L' → ∀ c' : Coloring, findColoring cfg context g' L' = .ok c' →
-          ∀ needed : IndexSet,
-          (if needed.isEmpty = true then
-              (do let x ← emitLTL g' c'; pure (g', L', c', x.1) :
-                Except String (XFunction × Liveness × Coloring × Backend.LTL.function))
-            else if (needed.toList.any fun index => decide (index ≥ original.variables.size)) = true then
-              (do throw "spill temporary could not be allocated"
-                  roundsTrace cfg context original fuel (round + 1) (setUnion spilled needed))
-            else roundsTrace cfg context original fuel (round + 1) (setUnion spilled needed)) =
-            .ok (g, L, c, tg) →
-          (g = original ∨ ∃ sp rd n, insertSpills original sp rd = .ok (g, n)) ∧
-            analyzeLiveness g = .ok L ∧ findColoring cfg context g L = .ok c ∧
-            ∃ a b, emitLTL g c = .ok (tg, a, b) := by
-        intro g' hg' L' hL' c' hc' needed h
+      split at h
+      all_goals
+        obtain ⟨⟨g', n⟩, hg, h⟩ := ex_bind_eq_ok h
+        have hg' : g' = original ∨ ∃ sp rd n, insertSpills original sp rd = .ok (g', n) := by
+          first
+          | (simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hg
+             exact .inl hg.1.symm)
+          | exact .inr ⟨_, _, _, hg⟩
+        obtain ⟨L', hL', h⟩ := ex_bind_eq_ok h
+        obtain ⟨c', hc', h⟩ := ex_bind_eq_ok h
+        obtain ⟨needed, _, h⟩ := ex_bind_eq_ok h
         split at h
         · obtain ⟨⟨x, a, b⟩, hx, h⟩ := ex_bind_eq_ok h
           simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
@@ -69,20 +64,10 @@ theorem roundsTrace_final {cfg : Config.CompilerConfig} {context : AllocationCon
           exact ⟨hg', hL', hc', a, b, hx⟩
         · split at h
           · obtain ⟨_, h, _⟩ := ex_bind_eq_ok h; cases h
-          · exact roundsTrace_final fuel _ _ g L c tg h
-      split at h
-      · obtain ⟨⟨g', n⟩, hg, h⟩ := ex_bind_eq_ok h
-        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hg
-        obtain ⟨rfl, _⟩ := hg
-        obtain ⟨L', hL', h⟩ := ex_bind_eq_ok h
-        obtain ⟨c', hc', h⟩ := ex_bind_eq_ok h
-        obtain ⟨needed, _, h⟩ := ex_bind_eq_ok h
-        exact rest _ (.inl rfl) L' hL' c' hc' needed h
-      · obtain ⟨⟨g', n⟩, hg, h⟩ := ex_bind_eq_ok h
-        obtain ⟨L', hL', h⟩ := ex_bind_eq_ok h
-        obtain ⟨c', hc', h⟩ := ex_bind_eq_ok h
-        obtain ⟨needed, _, h⟩ := ex_bind_eq_ok h
-        exact rest _ (.inr ⟨_, _, _, hg⟩) L' hL' c' hc' needed h
+          · split at h
+            · exact roundsTrace_final _ _ g L c tg h
+            · cases h
+termination_by _ spilled => original.variables.size - spilled.size
 
 /-- The trace's final round, as in `roundsTrace_final`. -/
 theorem trace_final {cfg : Config.CompilerConfig} {context : AllocationContext}
@@ -102,7 +87,7 @@ theorem trace_final {cfg : Config.CompilerConfig} {context : AllocationContext}
     obtain ⟨⟨g, L, c, tg⟩, hr, h⟩ := ex_bind_eq_ok h
     simp only [pure, Except.pure, Except.ok.injEq] at h
     subst h
-    exact roundsTrace_final _ _ _ _ _ _ _ hr
+    exact roundsTrace_final _ _ _ _ _ _ hr
   · obtain ⟨_, h, _⟩ := ex_bind_eq_ok h; cases h
 
 /-- The final coloring is proper, keeps machine registers in place and colors every fixed variable

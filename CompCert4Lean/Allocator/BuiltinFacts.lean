@@ -1571,14 +1571,13 @@ theorem allocationRounds_final (cfg : Config.CompilerConfig) (ctx : AllocationCo
     (original : XFunction) (dead : Nat)
     (hfix : ∀ X, (X = original ∨ ∃ sp rd n, insertSpills original sp rd = .ok (X, n)) →
       ∀ m, (variableInfo X (machineIndex m)).fixed = some (.R m)) :
-    ∀ fuel round spilled {tf stats}, (∀ m, spilled.contains (machineIndex m) = false) →
-      allocationRounds cfg ctx original dead fuel round spilled = .ok (tf, stats) →
+    ∀ round spilled {tf stats}, (∀ m, spilled.contains (machineIndex m) = false) →
+      allocationRounds cfg ctx original dead round spilled = .ok (tf, stats) →
       ∃ X L col needed r, (X = original ∨ ∃ sp rd n, insertSpills original sp rd = .ok (X, n) ∧
           ∀ m, sp.contains (machineIndex m) = false) ∧
         findColoring cfg ctx X L = .ok col ∧ neededSpills X col = .ok needed ∧
         needed.isEmpty = true ∧ emitLTL X col = .ok (tf, r)
-  | 0, _, _, _, _, _, h => by cases h
-  | fuel + 1, round, spilled, tf, stats, hsp, h => by
+  | round, spilled, tf, stats, hsp, h => by
       have step : ∀ X, (X = original ∨ ∃ sp rd n, insertSpills original sp rd = .ok (X, n) ∧
             ∀ m, sp.contains (machineIndex m) = false) → ∀ L col needed,
           findColoring cfg ctx X L = .ok col → neededSpills X col = .ok needed →
@@ -1623,8 +1622,10 @@ theorem allocationRounds_final (cfg : Config.CompilerConfig) (ctx : AllocationCo
           exact ⟨_, L, col, needed, _, .inl rfl, hcol, hneeded, hempty, hq⟩
         · split at h
           · cases h
-          · exact allocationRounds_final cfg ctx original dead hfix fuel _ _
-              (hunion needed (step _ (.inl rfl) L col needed hcol hneeded)) h
+          · split at h
+            · exact allocationRounds_final cfg ctx original dead hfix _ _
+                (hunion needed (step _ (.inl rfl) L col needed hcol hneeded)) h
+            · cases h
       · simp only [hr, Bool.false_eq_true, ↓reduceIte] at h
         cases hins : insertSpills original spilled round with
         | error e => rw [hins] at h; cases h
@@ -1652,8 +1653,11 @@ theorem allocationRounds_final (cfg : Config.CompilerConfig) (ctx : AllocationCo
           exact ⟨_, L, col, needed, _, .inr ⟨_, _, _, hins, hsp⟩, hcol, hneeded, hempty, hq⟩
         · split at h
           · cases h
-          · exact allocationRounds_final cfg ctx original dead hfix fuel _ _
-              (hunion needed (step _ (.inr ⟨_, _, _, hins, hsp⟩) L col needed hcol hneeded)) h
+          · split at h
+            · exact allocationRounds_final cfg ctx original dead hfix _ _
+                (hunion needed (step _ (.inr ⟨_, _, _, hins, hsp⟩) L col needed hcol hneeded)) h
+            · cases h
+termination_by _ spilled => original.variables.size - spilled.size
 
 /-! ## Emission -/
 
@@ -1939,7 +1943,7 @@ theorem allocate_builtins (cfg : Config.CompilerConfig) (ctx : AllocationContext
   have key : ∀ X0 types lv, (∃ t, RTLtyping.type_function cfg f = .OK t ∧
         (pure t : Except String RTLtyping.regenv) = .ok types) →
       buildXTL cfg f types = .ok X0 →
-      allocationRounds cfg ctx (eliminateDeadCode X0 lv).1 (eliminateDeadCode X0 lv).2 40 0 ∅ =
+      allocationRounds cfg ctx (eliminateDeadCode X0 lv).1 (eliminateDeadCode X0 lv).2 0 ∅ =
         .ok (tf, stats) → ∀ pc (L : List LTL.instruction), PTree.get pc tf.fn_code = some L →
       ∀ i ∈ L, (∀ l ∈ emittedLocations i, l ≠ .R FP0) →
         ∀ ef a r, i = .Lbuiltin ef a r → EmittedBuiltinOK f env ef a r := by
@@ -1981,7 +1985,7 @@ theorem allocate_builtins (cfg : Config.CompilerConfig) (ctx : AllocationContext
         ((hready b hb' x hx).2 o args r he ht).2⟩
     -- The final round.
     obtain ⟨X, Lv, col, needed, rr, hX, hcol, hneed, hempty, hem⟩ :=
-      allocationRounds_final cfg ctx original _ hfix 40 0 ∅ (fun m => rfl) hr
+      allocationRounds_final cfg ctx original _ hfix 0 ∅ (fun m => rfl) hr
     let GX : Nat → Prop := fun v => Provenance.NotStack (variableInfo X v)
     have hxb : ∀ b ∈ X.blocks.toList, ∀ x ∈ b.instructions, XB f GX x := by
       rcases hX with rfl | ⟨sp, rd, n, hs, hsp⟩

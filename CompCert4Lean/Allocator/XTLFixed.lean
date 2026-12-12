@@ -713,10 +713,9 @@ theorem FixedV.ext {v v' : Array Variable} (hv : Ext v v') (h : FixedV v) : Fixe
 
 theorem roundsTrace_fixedV {cfg : Config.CompilerConfig} {context : AllocationContext}
     {original : XFunction} (horig : FixedV original.variables) :
-    ∀ fuel round spilled r, BudgetAnnotation.roundsTrace cfg context original fuel round spilled = .ok r →
+    ∀ round spilled r, BudgetAnnotation.roundsTrace cfg context original round spilled = .ok r →
       FixedV r.1.variables
-  | 0, _, _, _, h => by cases h
-  | fuel + 1, round, spilled, r, h => by
+  | round, spilled, r, h => by
       unfold BudgetAnnotation.roundsTrace at h
       dsimp only at h
       split at h
@@ -733,7 +732,9 @@ theorem roundsTrace_fixedV {cfg : Config.CompilerConfig} {context : AllocationCo
           subst h; exact hgv
         · split at h
           · obtain ⟨_, h, _⟩ := ex_bind_eq_ok h; cases h
-          · exact roundsTrace_fixedV horig fuel _ _ r h
+          · split at h
+            · exact roundsTrace_fixedV horig _ _ r h
+            · cases h
       · obtain ⟨⟨g, n⟩, hg, h⟩ := ex_bind_eq_ok h
         have hgv : FixedV g.variables := horig.ext (insertSpills_ext hg)
         obtain ⟨_, _, h⟩ := ex_bind_eq_ok h
@@ -745,7 +746,10 @@ theorem roundsTrace_fixedV {cfg : Config.CompilerConfig} {context : AllocationCo
           subst h; exact hgv
         · split at h
           · obtain ⟨_, h, _⟩ := ex_bind_eq_ok h; cases h
-          · exact roundsTrace_fixedV horig fuel _ _ r h
+          · split at h
+            · exact roundsTrace_fixedV horig _ _ r h
+            · cases h
+termination_by _ spilled => original.variables.size - spilled.size
 
 theorem eliminateDeadCode_vars (f : XFunction) (L : Liveness) :
     (eliminateDeadCode f L).1.variables = f.variables := rfl
@@ -796,7 +800,7 @@ theorem trace_fixedV {cfg : Config.CompilerConfig} {context : AllocationContext}
     subst h
     have h0 := buildXTL_binv hinit
     exact roundsTrace_fixedV (cfg := cfg) (context := context)
-      (by rw [eliminateDeadCode_vars]; exact h0) _ _ _ _ hr
+      (by rw [eliminateDeadCode_vars]; exact h0) _ _ _ hr
   · obtain ⟨_, h, _⟩ := ex_bind_eq_ok h; cases h
 
 theorem trace_fixedSeparated {cfg : Config.CompilerConfig} {context : AllocationContext}
