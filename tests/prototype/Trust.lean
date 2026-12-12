@@ -176,6 +176,7 @@ import CompCert4Lean.Allocator.KeyTypesProof
 import CompCert4Lean.Allocator.KeyTypesFacts
 import CompCert4Lean.Allocator.KeyTypesStart
 import CompCert4Lean.Allocator.KeyTypesShapes
+import CompCert4Lean.Allocator.KeyTypesEnd
 import CompCert4Lean.Allocator.MoveKeysProof
 import CompCert4Lean.Allocator.MoveChainProof
 import CompCert4Lean.Allocator.OperandChainsProof
@@ -653,6 +654,9 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.KeyTypesStart.keysFit
 #print axioms CompCert4Lean.Allocator.KeyTypesShapes.terminalAll
 #print axioms CompCert4Lean.Allocator.KeyTypesShapes.terminal_of_all
+#print axioms CompCert4Lean.Allocator.KeyTypesEnd.endTypedAll_of
+#print axioms CompCert4Lean.Allocator.KeyTypesEnd.spill_t
+#print axioms CompCert4Lean.Allocator.KeyTypesEnd.trace_spilled
 #print axioms CompCert4Lean.Allocator.OperandChainsProof.block_chains
 #print axioms CompCert4Lean.Allocator.OperandChainsProof.writtenOperands
 #print axioms CompCert4Lean.Allocator.OperandChainsProof.writtenOperands'
