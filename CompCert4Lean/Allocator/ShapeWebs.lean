@@ -49,4 +49,27 @@ def DefWebs (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.functi
       ∃ pre x post, b.instructions = pre ++ x :: post ∧ defVar x ≠ none ∧
         ∃ y ∈ x :: post, z ∈ SlotSeparation.instrDefs y
 
+/-- The RTL arguments of `ins` paired with the XTL operands of `x` that `ShapeKeys.ArgKeys`
+relates, position by position. -/
+def argPairs : RTL.instruction → XInstruction → List (reg × Nat)
+  | .Iop _ args _ _, .op _ xargs _ | .Iload _ _ args _ _, .load _ _ xargs _
+  | .Icond _ args _ _, .cond _ xargs _ _ => args.zip xargs
+  | .Istore _ _ args src _, .store _ _ xargs xs => (src :: args).zip (xs :: xargs)
+  | .Ijumptable arg _, .jumptable xa _ => [(arg, xa)]
+  | .Ireturn (some arg), .ret xs => [arg].zip xs
+  | _, _ => []
+
+/-- **Operands at block start (statement, item (c2)).** In a covered non-entry block of the final
+round, an XTL operand the block does not write before its use holds its RTL register's key in the
+annotation's holds at the start of the block. For a range root this is its origin; for a reload
+temporary reused from a predecessor's reload equation it says the annotation's filter (at the
+definition of another range of the same register) never removed the key it is reused for. -/
+def StartArgs (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) : Prop :=
+  ∀ t origin, allocateTrace cfg context f = .ok t → rangeOrigins t = .ok origin →
+    ∀ (i : Nat) (b : XBlock), t.function.blocks[i]? = some b → i ≠ t.function.entry →
+    ∀ ins, PTree.get b.source f.fn_code = some ins → ShapeKeys.Covered ins →
+    ∀ pre x post, b.instructions = pre ++ x :: post →
+    ∀ p ∈ argPairs ins x, (∀ y ∈ pre, p.2 ∉ SlotSeparation.instrDefs y) →
+      regKey p.1 ∈ holdsOf origin ((holdsAtBlocks t origin).1[i]?.getD {}) p.2
+
 end CompCert4Lean.Allocator.ShapeWebs
