@@ -79,10 +79,19 @@ def spillTemporary (value : Nat) : SpillM Nat := do
   set { state with variables := state.variables.push { type := info.type } }
   return index
 
+/-- The register class a variable needs: its fixed register's, or its type's. -/
+def reuseClass (variables : Array Variable) (index : Nat) : Nat :=
+  let info := variables[index]?.getD { type := .Tint }
+  match info.fixed with
+  | some (.R register) => machineClass register
+  | _ => registerClass info.type
+
 def reloadValue (spilled : IndexSet) (value : Nat) : SpillM Nat := do
   if !spilled.contains value then return value
   let state ← get
-  if let some equation := state.equations.find? (fun equation => equation.value == value) then
+  -- Reuse only a temporary of the value's register class.
+  if let some equation := state.equations.find? (fun equation => equation.value == value &&
+      reuseClass state.variables equation.temporary == reuseClass state.variables value) then
     modify fun state => { state with reloadsReused := state.reloadsReused + 1 }
     return equation.temporary
   let temporary ← spillTemporary value
