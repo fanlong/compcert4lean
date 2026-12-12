@@ -444,6 +444,13 @@ theorem run_spill_move (spilled : IndexSet) (maxAge : Nat) (a d : Nat) :
     · exact .inr (.inr ho)
   dsimp only
   split
+  · refine (Run.bind (Run.modify (fun state : SpillState => { state with equations := [] })) fun _ =>
+      Run.bind (run_emitSpill _) fun _ =>
+        Run.modify (fun state : SpillState => { state with equations := [] })).mono
+      fun s _ s' ⟨_, s1, h1, _, s2, h2, h3⟩ => ?_
+    subst h1 h2 h3
+    exact ⟨Nat.le_refl _, [.move a d], by simp, .inl rfl⟩
+  split
   · refine (Run.bind (run_reloadValue spilled a) fun r => Run.bind (run_emitSpill _) fun _ =>
       Run.bind (run_killValue d) fun _ => run_rememberValue d r).mono
       fun s _ s' ⟨r, s1, h1, _, s2, h2, _, s3, h3, h4⟩ => ?_

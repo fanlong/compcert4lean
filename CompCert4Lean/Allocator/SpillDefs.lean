@@ -310,6 +310,9 @@ theorem spillInstruction_wb (spilled : IndexSet) (maxAge : Nat) (J : XInstructio
       dsimp only
       have hd : dst < V0 := hv (by simp [instrVars])
       split
+      · exact Provenance.Hoare.seq (clear_wb []) (Provenance.Hoare.seq (emit_wb [] _ fun x hx _ =>
+          .inr (by simp [xtlDefs] at hx; omega)) (clear_wb []))
+      split
       · refine Provenance.Hoare.bind (reloadValue_lt spilled [] src (hv (by simp [instrVars])))
           fun t => ?_
         refine Provenance.Hoare.seq (Q := fun s => WB V0 W C [] s ∧ (V0 ≤ t → t < s.variables.size))
@@ -444,7 +447,7 @@ theorem spillInstruction_wb (spilled : IndexSet) (maxAge : Nat) (J : XInstructio
           refine Provenance.Hoare.bind (saveBuiltin_wb spilled res [] hres) fun r => ?_
           obtain ⟨r1, after⟩ := r
           exact save_tail0 _ _ after fun x hx _ => .inl (by simpa [xtlDefs] using hx)
-      case EF_inline_asm =>
+      case EF_inline_asm | EF_memcpy =>
           refine Provenance.Hoare.seq (clear_wb []) ?_
           refine Provenance.Hoare.bind (reloadBuiltins_wb spilled [] args) fun as' => ?_
           refine Provenance.Hoare.bind (saveBuiltin_wb spilled res [] hres) fun r => ?_

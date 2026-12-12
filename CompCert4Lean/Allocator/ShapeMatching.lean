@@ -1529,6 +1529,11 @@ theorem spillInstruction_faithful (spilled : IndexSet) (maxAge : Nat) (x : XInst
   all_goals show EmitsF _ _
   case move src dst =>
     split
+    · exact EmitsF.of_moves (MovesOnly.bind
+        (silent_modify (fun state => { state with equations := [] }) fun _ => rfl).movesOnly fun _ =>
+        MovesOnly.bind (movesOnly_emitSpill rfl) fun _ =>
+          (silent_modify (fun state => { state with equations := [] }) fun _ => rfl).movesOnly)
+    split
     · exact EmitsF.of_moves (MovesOnly.bind (movesOnly_reloadValue spilled src) fun t =>
         MovesOnly.bind (movesOnly_emitSpill rfl) fun _ =>
           MovesOnly.bind (silent_killValue dst).movesOnly fun _ => (silent_rememberValue dst t).movesOnly)

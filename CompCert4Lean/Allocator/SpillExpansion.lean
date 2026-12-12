@@ -35,7 +35,7 @@ open CompCert4Lean.Allocator LivenessSound BudgetAnnotation SpillLiveness
 
 /-- `J`'s expansion begins by clearing the equations. -/
 def clearsFirst : XInstruction → Bool
-  | .call .. | .tailcall .. | .builtin (.EF_inline_asm ..) _ _ => true
+  | .call .. | .tailcall .. | .builtin (.EF_inline_asm ..) _ _ | .builtin (.EF_memcpy ..) _ _ => true
   | _ => false
 
 /-- The equations `J`'s expansion can reuse: the trimmed incoming list, or none. -/
@@ -581,6 +581,10 @@ theorem spillInstruction_ft (spilled : IndexSet) (maxAge : Nat) (J : XInstructio
       have hd : ¬ V0 ≤ dst := hv (by simp [instrVars])
       refine Provenance.Hoare.mono ?_ st (fun _ _ h => h)
       split
+      · exact Provenance.Hoare.seq (clear_ft [] []) (Provenance.Hoare.seq
+          (Provenance.Hoare.modify _ fun s h => h.emit _ fun x hx hV => by
+            simp [instructionUses] at hx; omega) (clear_ft [] []))
+      split
       · refine Provenance.Hoare.bind (reloadValue_ft spilled [] src (hJ src (by simp [instrVars]))) fun t => ?_
         refine Provenance.Hoare.seq (Q := fun s => FT V0 W E0 vis C [] [t] s ∧
             t ∈ varsL (segOf C s))
@@ -803,7 +807,7 @@ theorem spillInstruction_ft (spilled : IndexSet) (maxAge : Nat) (J : XInstructio
           refine Provenance.Hoare.bind (saveBuiltin_ft spilled res [] []) fun r => ?_
           obtain ⟨r1, after⟩ := r
           exact builtin_tail0 _ args r1 after (fun x hx hV => absurd hV (Nat.not_le.2 (hargs x hx)))
-      case EF_inline_asm =>
+      case EF_inline_asm | EF_memcpy =>
           refine Provenance.Hoare.seq (Q := FT V0 W E0 vis C [] [])
             (Provenance.Hoare.modify _ fun s h => by subst h; exact startClear _ rfl rfl rfl) ?_
           refine Provenance.Hoare.bind (reloadBuiltins_ft spilled args [] hargs) fun as' => ?_
