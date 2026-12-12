@@ -411,6 +411,7 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.AsmgenComplete.bridge_of_ready
 #print axioms CompCert4Lean.Allocator.AsmgenComplete.asmgenObligation_of
 #print axioms CompCert4Lean.Allocator.AsmgenComplete.pipeline_complete_csyntax
+#print axioms CompCert4Lean.Allocator.AsmgenComplete.simpleBuiltins_of_shapes
 #print axioms CompCert4Lean.Allocator.AsmgenEmission.emitLTL_asmgenReady
 #print axioms CompCert4Lean.Allocator.AsmgenColours.xl_of_xc
 #print axioms CompCert4Lean.Allocator.AsmgenBuild.makeBlock_cx

@@ -6,6 +6,7 @@ import CompCert4Lean.Prototype.Services
 import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.BudgetObligations
 import CompCert4Lean.Allocator.BudgetAssembly
+import CompCert4Lean.Allocator.KeyFinishPremises
 import CompCert4Lean.Allocator.EntryShapes
 import CompCert4Lean.Allocator.EntryLayoutProof
 import CompCert4Lean.Allocator.EntryLiveRoots
@@ -21,7 +22,8 @@ set_option autoImplicit false
 # Completeness of the register allocator (plan §5.10)
 
 `regalloc_complete`: on a well-typed RTL function, under the System V profile, an admissible
-reservation context and builtins that fit the register file (`builtinFits`), the allocator returns an
+reservation context, builtins that fit the register file (`builtinFits`) and builtin results
+that are registers or none (`KeyFinish.SimpleBuiltins`), the allocator returns an
 LTL function and `Allocation.check_function` accepts it.
 
 The proof composes the results proved so far: XTL construction, liveness, dead-code
@@ -137,7 +139,7 @@ structure Obligations (cfg : CompilerConfig) (context : AllocationContext) (f : 
       Degenerate.Degenerate context function (buildInterference cfg function l)
   /-- The premises `BudgetAssembly.budget_of_open` still needs for `BudgetObligation`. Owner:
   alloc-shapes (aad2534) for `keys` and `callKeys`; alloc-emission (aa078b6) for `moveKeys`. -/
-  budget : ∀ env, RTLtyping.type_function cfg f = .OK env →
+  budget : KeyFinish.SimpleBuiltins f → ∀ env, RTLtyping.type_function cfg f = .OK env →
     BudgetAssembly.OpenBudget cfg context f env
 
 /-! ## The spill loop terminates successfully -/
@@ -250,14 +252,15 @@ theorem allocate_requires_builtinFits (cfg : CompilerConfig) (context : Allocati
 /-! ## The final theorem -/
 
 /-- **Completeness of register allocation (§5.10).** On a well-typed RTL function, under the
-System V profile, an admissible reservation context and inline assembly that fits the register
-file, the allocator returns an LTL function and the unchanged `Allocation` checker accepts it.
-The open obligations are the fields of `Obligations`. -/
+System V profile, an admissible reservation context, builtins that fit the register file
+(`builtinFits`) and builtin results that are registers or none (`KeyFinish.SimpleBuiltins`: the
+checker has no case for `BR_splitlong`, as upstream), the allocator returns an LTL function and the
+unchanged `Allocation` checker accepts it. The open obligations are the fields of `Obligations`. -/
 theorem regalloc_complete (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
     (hwin : X86_64.Archi.win64 cfg = false) (hres : reservedAdmissible context)
     (hwt : ∃ env, wt_function cfg f env)
     (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env → builtinFits context env f = true)
-    (O : Obligations cfg context f) :
+    (hsimple : KeyFinish.SimpleBuiltins f) (O : Obligations cfg context f) :
     ∃ env tf, RTLtyping.type_function cfg f = .OK env ∧ regalloc cfg context f = .OK tf ∧
       Allocation.check_function cfg f tf env = .OK () := by
   obtain ⟨env0, hw⟩ := hwt
@@ -270,7 +273,7 @@ theorem regalloc_complete (cfg : CompilerConfig) (context : AllocationContext) (
       (EntryLayoutProof.entryLayoutFacts cfg context f env htype)
       fun _ ht => SlotSeparation.trace_slotBlocks ht
   obtain ⟨B⟩ := BudgetObligations.budget_of_obligations
-    (BudgetAssembly.budget_of_open hwin htype (O.budget env htype)) hentry htype hreg
+    (BudgetAssembly.budget_of_open hwin htype (O.budget hsimple env htype)) hentry htype hreg
   exact ⟨env, tf, htype, hreg, AllocationComplete.check_function_of_budget B⟩
 
 /-- `Allocation.transf_function` with the allocator as oracle succeeds. -/
@@ -278,10 +281,10 @@ theorem transf_function_complete (cfg : CompilerConfig) (context : AllocationCon
     (f : RTL.function) (hwin : X86_64.Archi.win64 cfg = false)
     (hres : reservedAdmissible context) (hwt : ∃ env, wt_function cfg f env)
     (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env → builtinFits context env f = true)
-    (O : Obligations cfg context f) :
+    (hsimple : KeyFinish.SimpleBuiltins f) (O : Obligations cfg context f) :
     ∃ tf, regalloc cfg context f = .OK tf ∧
       Allocation.transf_function cfg (regalloc cfg context) f = .OK tf := by
-  obtain ⟨env, tf, htype, hreg, hcheck⟩ := regalloc_complete cfg context f hwin hres hwt hasm O
+  obtain ⟨env, tf, htype, hreg, hcheck⟩ := regalloc_complete cfg context f hwin hres hwt hasm hsimple O
   refine ⟨tf, hreg, ?_⟩
   simp [Allocation.transf_function, Allocation.regalloc, htype, hreg, hcheck]
 
@@ -318,7 +321,7 @@ theorem regalloc_complete_driver (cfg : CompilerConfig)
     (hwt : ∃ env, wt_function cfg f env)
     (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env →
       builtinFits AllocationContext.empty env f = true)
-    (O : Obligations cfg AllocationContext.empty f) :
+    (hsimple : KeyFinish.SimpleBuiltins f) (O : Obligations cfg AllocationContext.empty f) :
     ∃ env tf, RTLtyping.type_function cfg f = .OK env ∧
       regalloc cfg AllocationContext.empty f = .OK tf ∧
       Allocation.check_function cfg f tf env = .OK () := by
@@ -326,7 +329,7 @@ theorem regalloc_complete_driver (cfg : CompilerConfig)
     rcases hcfg with rfl | rfl
     · exact win64_cfg
     · exact win64_optimizedCfg
-  exact regalloc_complete cfg _ f hwin reservedAdmissible_empty hwt hasm O
+  exact regalloc_complete cfg _ f hwin reservedAdmissible_empty hwt hasm hsimple O
 
 /-! ## The pipeline (§3.2, §5.11) -/
 
@@ -375,6 +378,7 @@ theorem pipeline_complete (cfg : CompilerConfig) (inlineCfg : Inlining.InliningC
     (hq : rtlPrefix cfg inlineCfg src = .OK q)
     (hasm : ∀ f, InternalIn q f →
       ∀ env, RTLtyping.type_function cfg f = .OK env → builtinFits context env f = true)
+    (hsimple : ∀ f, InternalIn q f → KeyFinish.SimpleBuiltins f)
     (O : ∀ f, InternalIn q f → Obligations cfg context f)
     (A : AsmgenObligation cfg context service q) :
     ∃ asm, transf_rtl_program cfg inlineCfg (regalloc cfg context) service src = .OK asm ∧
@@ -384,7 +388,7 @@ theorem pipeline_complete (cfg : CompilerConfig) (inlineCfg : Inlining.InliningC
     (Allocation.transf_function cfg (regalloc cfg context)) (InternalIn q)
     (fun f hf => by
       obtain ⟨tf, _, h⟩ := transf_function_complete cfg context f hwin hres (wt_of_internal hwq hf)
-        (hasm f hf) (O f hf)
+        (hasm f hf) (hsimple f hf) (O f hf)
       exact ⟨tf, h⟩)
     q (fun _ h => h)
   have hp'' : Allocation.transf_program cfg (regalloc cfg context) q = .OK p' := hp'

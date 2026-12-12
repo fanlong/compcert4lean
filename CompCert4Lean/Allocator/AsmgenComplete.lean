@@ -193,6 +193,17 @@ theorem rtlSupported_of_csyntax (cfg : CompilerConfig) (selOracle : Selection.Se
   SupportedOpsPipeline.rtlSupported_clight cfg selOracle inlineCfg p1 p2 p3 p4 src q
     h2 h3 h4 h5 hq
 
+/-- Builtins reaching allocation on the Csyntax path have register or no results: `ShapeReady`
+includes `simpleRes` (Selection never emits `BR_splitlong`). -/
+theorem simpleBuiltins_of_shapes {q : RTL.program} (hs : BuiltinShapesPasses.ShapesReadyProgram q)
+    (f : RTL.function) (hf : InternalIn q f) : KeyFinish.SimpleBuiltins f := by
+  obtain ⟨i, hin⟩ := hf
+  intro pc ef args res s hget
+  have h := (hs i f hin pc ef args res s hget).1
+  simp only [BuiltinReadiness.ShapeReady, Bool.and_eq_true] at h
+  have hr := h.1.1
+  cases res <;> simp_all [BridgeAllocation.simpleRes, KeyFinish.SimpleRes]
+
 /-- **End-to-end completeness from C abstract syntax.** If the frontend reaches RTL (`src`)
 and the RTL passes before allocation succeed (`q`), then `transf_c_program` succeeds with the
 allocator and the bridge accepts its output, given:
@@ -203,7 +214,8 @@ allocator and the bridge accepts its output, given:
 * `VariadicNoinline inlineCfg src` (checker `variadicNoinlineB`);
 * `SelectionPremises selOracle p3` on the Cminor program, from which
   `selection_rtlgen_wt` gives a well-typed RTL program with agreeing runtime calls;
-* `basesReadyB` on each function reaching allocation, under its inferred typing;
+* `basesReadyB` on each function reaching allocation, under its inferred typing
+  (`SimpleBuiltins` is `simpleBuiltins_of_shapes`);
 * the allocator premises of `pipeline_complete`: the System V profile, an admissible
   reservation context, `inlineAsmFits` (from which `builtinFits` follows,
   `BuiltinFitsPipeline.pipeline_builtinFits`), and `Obligations`;
@@ -245,7 +257,8 @@ theorem pipeline_complete_csyntax (cfg : CompilerConfig) (selOracle : Selection.
   obtain ⟨hwt, hagree⟩ := Selectiontyping.selection_rtlgen_wt cfg hsel h4 h5
   obtain ⟨asm, hrun, hcompat⟩ := pipeline_complete cfg inlineCfg context service src q hwin hres
     hwt hagree hq (fun f hf env henv => BuiltinFitsPipeline.pipeline_builtinFits cfg selOracle
-      inlineCfg ctx context hres hready h0 h1 h2 h3 h4 h5 hvar hq f hf env (hasm f hf env henv)) O (asmgenObligation_of cfg context service q hsq hbases
+      inlineCfg ctx context hres hready h0 h1 h2 h3 h4 h5 hvar hq f hf env (hasm f hf env henv))
+    (simpleBuiltins_of_shapes hsq) O (asmgenObligation_of cfg context service q hsq hbases
       (fun f hf => ⟨rtlSupported_of_csyntax cfg selOracle inlineCfg p1 p2 p3 p4 src q h2 h3 h4 h5 hq
         f hf, NoAny32Pipeline.pipeline_noAny32 cfg selOracle inlineCfg ctx hok hty hfi hready h0 h1 h2
         h3 h4 h5 hvar hq f hf⟩) hfun)
