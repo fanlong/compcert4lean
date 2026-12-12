@@ -366,7 +366,7 @@ def TerminalAll (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.fu
 /-- **Allocator statement.** `SlotFlow` for every non-entry block of the final round. -/
 def SlotFlowAll (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
     (env : RTLtyping.regenv) : Prop :=
-  ∀ t, allocateTrace cfg context f = .ok t →
+  ∀ t, allocateTrace cfg context f = .ok t → RTLtyping.type_function cfg f = .OK env →
     ∀ (i : Nat) (b : XBlock), t.function.blocks[i]? = some b → i ≠ t.function.entry →
     ∀ ins, PTree.get b.source f.fn_code = some ins →
     ∀ p (hp : p < b.instructions.length), ∀ z, slotVar t z = true → keyDest b.instructions[p] ≠ some z →
@@ -383,7 +383,7 @@ theorem keysFit (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.fu
     loc := fun _ _ z _ sl o ty hz => KeyTypesFacts.trace_slotType ht z sl o ty hz
     start := fun z _ k hk => start_typed t (trace_originTyped ht ho htype) (hE t origin ht ho) i z k hk
     live := KeyTypesFacts.slot_live ht hb (hT t ht i b hb hi ins hget)
-    flow := hF t ht i b hb hi ins hget
+    flow := hF t ht htype i b hb hi ins hget
     res := fun p hp d r hs hd _ => by
       rw [KeyTypesFacts.keyDest_not_slot ht hb (List.getElem_mem hp) hd] at hs; cases hs }
   exact keys_types_block cfg env t origin ins i b.instructions _ (keyTypePremises_of P)
