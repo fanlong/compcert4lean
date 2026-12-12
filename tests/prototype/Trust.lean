@@ -1,11 +1,11 @@
 import CompCert4Lean.Allocator.SpillTraversal
 import CompCert4Lean.Allocator.ElimOperandsProof
 import CompCert4Lean.Allocator.KeyFinishLive
-import CompCert4Lean.Allocator.KilledDeadProof
 import CompCert4Lean.Allocator.ShapeWebsProof
 import CompCert4Lean.Allocator.SpillIncoming
 import CompCert4Lean.Allocator.SpillOrder
 import CompCert4Lean.Allocator.SpillWindows
+import CompCert4Lean.Allocator.KilledDeadProof
 import CompCert4Lean.Allocator.SpillReuse
 import CompCert4Lean.Allocator.SpillReuseTrace
 import CompCert4Lean.Allocator.StartCurrentProof
@@ -122,6 +122,7 @@ import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
 import CompCert4Lean.Allocator.SpillDefs
 import CompCert4Lean.Allocator.CrossingCount
+import CompCert4Lean.Allocator.MemberOrigin
 import CompCert4Lean.Allocator.BuiltinShapesPipeline
 import CompCert4Lean.Allocator.BuiltinBasesPrincipal
 import CompCert4Lean.Allocator.BuiltinShapesFront
@@ -157,6 +158,7 @@ import CompCert4Lean.Allocator.CoreFactsProof
 import CompCert4Lean.Allocator.MoveRootsProof
 import CompCert4Lean.Allocator.KeyAssembly
 import CompCert4Lean.Allocator.CallKeysProof
+import CompCert4Lean.Allocator.CallShapesProof
 import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.KeyFinishProof
 import CompCert4Lean.Allocator.EntryObligation
@@ -176,7 +178,9 @@ import CompCert4Lean.Allocator.MoveBlockProof
 import CompCert4Lean.Allocator.KeyTypesProof
 import CompCert4Lean.Allocator.KeyTypesFacts
 import CompCert4Lean.Allocator.KeyTypesStart
+import CompCert4Lean.Allocator.KeyTypesMovesProof
 import CompCert4Lean.Allocator.KeyTypesShapes
+import CompCert4Lean.Allocator.KeyTypesEnd
 import CompCert4Lean.Allocator.MoveKeysProof
 import CompCert4Lean.Allocator.MoveChainProof
 import CompCert4Lean.Allocator.OperandChainsProof
@@ -497,6 +501,12 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.SpillDefs.ordered_eqsLt
 #print axioms CompCert4Lean.Allocator.CrossingCount.peel_count
 #print axioms CompCert4Lean.Allocator.CrossingCount.foot_defs
+#print axioms CompCert4Lean.Allocator.MemberOrigin.origVars
+#print axioms CompCert4Lean.Allocator.MemberOrigin.machine_lt
+#print axioms CompCert4Lean.Allocator.MemberOrigin.buildXTL_hp
+#print axioms CompCert4Lean.Allocator.MemberOrigin.insertSpills_rf
+#print axioms CompCert4Lean.Allocator.MemberOrigin.unsp_origin
+#print axioms CompCert4Lean.Allocator.MemberOrigin.scratch_local
 #print axioms CompCert4Lean.Allocator.Provenance.findColoring_registerTemp
 #print axioms CompCert4Lean.Allocator.Provenance.insertSpills_spec
 #print axioms CompCert4Lean.Allocator.Provenance.round_registers
@@ -532,6 +542,7 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.RegallocComplete.regalloc_complete
 #print axioms CompCert4Lean.Allocator.BudgetAssembly.shapeKeys
 #print axioms CompCert4Lean.Allocator.BudgetAssembly.callKeys
+#print axioms CompCert4Lean.Allocator.BudgetAssembly.keysFit
 #print axioms CompCert4Lean.Allocator.RegallocComplete.colorability_of_degenerate
 #print axioms CompCert4Lean.Allocator.RegallocComplete.round_bounds
 #print axioms CompCert4Lean.Allocator.RegallocComplete.transf_function_complete
@@ -566,6 +577,7 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.KeyFinish.step_field
 #print axioms CompCert4Lean.Allocator.KeyFinish.shapeKeys_of
 #print axioms CompCert4Lean.Allocator.KeyFinish.callKeys_of
+#print axioms CompCert4Lean.Allocator.CallShapesProof.callShapes
 #print axioms CompCert4Lean.Allocator.RangeOrigins.splitLiveRanges_owned
 #print axioms CompCert4Lean.Allocator.RangeOrigins.rangeOrigins_ok
 #print axioms CompCert4Lean.Allocator.RangeOrigins.trace_annotation_ok
@@ -654,6 +666,9 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.KeyTypesStart.keysFit
 #print axioms CompCert4Lean.Allocator.KeyTypesShapes.terminalAll
 #print axioms CompCert4Lean.Allocator.KeyTypesShapes.terminal_of_all
+#print axioms CompCert4Lean.Allocator.KeyTypesEnd.endTypedAll_of
+#print axioms CompCert4Lean.Allocator.KeyTypesEnd.spill_t
+#print axioms CompCert4Lean.Allocator.KeyTypesEnd.trace_spilled
 #print axioms CompCert4Lean.Allocator.OperandChainsProof.block_chains
 #print axioms CompCert4Lean.Allocator.OperandChainsProof.writtenOperands
 #print axioms CompCert4Lean.Allocator.OperandChainsProof.writtenOperands'
@@ -691,22 +706,24 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.ShapeWebsProof.run_spill_op
 #print axioms CompCert4Lean.Allocator.BudgetAssembly.moveSideFacts
 #print axioms CompCert4Lean.Allocator.StartArgs.startArgs_of
+#print axioms CompCert4Lean.Allocator.ShapeWebsProof.defWebs
+#print axioms CompCert4Lean.Allocator.ElimOperandsProof.elimOperands
+#print axioms CompCert4Lean.Allocator.KeyFinishLive.terminal
+#print axioms CompCert4Lean.Allocator.KeyFinishProof.rootDefs
+#print axioms CompCert4Lean.Allocator.KeyFinishProof.defChains
 #print axioms CompCert4Lean.Allocator.StartCurrentProof.entryShape
 #print axioms CompCert4Lean.Allocator.StartCurrentProof.edgeCurrent
 #print axioms CompCert4Lean.Allocator.StartChainsProof.startChains
 #print axioms CompCert4Lean.Allocator.StartChainsProof.startArgs
-#print axioms CompCert4Lean.Allocator.KeyFinishProof.rootDefs
-#print axioms CompCert4Lean.Allocator.KeyFinishProof.defChains
 #print axioms CompCert4Lean.Allocator.CoreFactsProof.coreArgs
 #print axioms CompCert4Lean.Allocator.CoreFactsProof.coreFacts_of
 #print axioms CompCert4Lean.Allocator.MoveRootsProof.moveRoots
-#print axioms CompCert4Lean.Allocator.KeyFinishLive.terminal
 #print axioms CompCert4Lean.Allocator.KeyFinishLive.clobberDead
-#print axioms CompCert4Lean.Allocator.KilledDeadProof.killedDead
-#print axioms CompCert4Lean.Allocator.ShapeWebsProof.defWebs
-#print axioms CompCert4Lean.Allocator.ElimOperandsProof.elimOperands
 #print axioms CompCert4Lean.Allocator.MoveKeysProof.moveKeys_of
 #print axioms CompCert4Lean.Allocator.MoveKeysProof.moveShape
 #print axioms CompCert4Lean.Allocator.MoveReuseProof.moveReuse
 #print axioms CompCert4Lean.Allocator.MoveChainProof.moveChain
 #print axioms CompCert4Lean.Allocator.MoveChainProof.moveKeys_of
+#print axioms CompCert4Lean.Allocator.KeyTypesMovesProof.movesTyped
+#print axioms CompCert4Lean.Allocator.KeyTypesEnd.endTypedAll
+#print axioms CompCert4Lean.Allocator.KilledDeadProof.killedDead
