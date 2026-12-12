@@ -389,13 +389,13 @@ theorem rememberF (value temporary : Nat) (F : Array XInstruction → Array Vari
     (fun _ ⟨a, b, c, d⟩ => ⟨a, b, c, d, trivial⟩) (fun _ h => h) fun _ _ h => h.1
 
 theorem emitF (hroot : ∀ x, V ≤ x → NonRoot origin x) (ins : XInstruction) (G : Holds)
-    (Fv : Array Variable → List Equation → Prop) :
+    (Fv : Array XInstruction → Array Variable → List Equation → Prop) :
     SOutcome spillErrors (fun s => InvF origin V H B m Pend PK Low s ∧ HofF origin H s = G ∧
-        Fv s.variables s.equations ∧
+        Fv (s.code.push ins) s.variables s.equations ∧
         (∀ x ∈ xtlDefs ins, V ≤ x → Pends Pend x ∨ ∀ e ∈ s.equations, e.temporary ≠ x) ∧
         (∀ d ∈ hitVars ins, NonRoot origin d ∨ d ∈ PK ∨ NoEq V Pend d s.equations))
       (fun _ s => InvF origin V H B m Pend PK Low s ∧ HofF origin H s = holdsStep origin G ins ∧
-        Fv s.variables s.equations)
+        Fv s.code s.variables s.equations)
       (emitSpill ins) := by
   refine SOutcome.modify' fun s ⟨⟨h1, h2, h3, h4, h5⟩, hG, hFv, hdef, hhit⟩ => ?_
   have hH : HofF origin H { s with code := s.code.push ins } = holdsStep origin G ins := by
@@ -471,7 +471,7 @@ theorem reloadValueF (hroot : ∀ x, V ≤ x → NonRoot origin x) (spilled : In
     refine SOutcome.of_forall fun s ⟨hs, _, _, hV, hlt, hab, hnp⟩ => ?_
     refine SOutcome.bind (SOutcome.mono
       (emitF (H := H) (m := m) (Pend := Pend) (PK := PK) (Low := Low) (B := B) hroot (.reload value temporary)
-        (HofF origin H s) (fun vs _ => temporary < vs.size))
+        (HofF origin H s) (fun _ vs _ => temporary < vs.size))
       (fun s' h => ?_) (fun _ h => h) fun _ _ h => h) fun _ => ?_
     · subst h
       refine ⟨hs, rfl, hlt, fun x hx _ => .inr ?_, fun d hd => .inl ?_⟩
@@ -699,6 +699,130 @@ theorem saveBuiltinF (spilled : IndexSet) :
           have hev : e.value = q.2 := (hval e he p hp hep).trans hqp.symm
           obtain ⟨q', hq', hqt'⟩ := hk2 e he (hev ▸ hv2 q hq)
           exact hnew q' hq' p hp (hqt'.trans hep)
+
+/-- Saved temporaries with an equation hold their values' keys (when current). -/
+def DoneOK (origin : Array (List Nat)) (H : Holds) (B : Nat → Prop) (PK : List Nat)
+    (D : List (Nat × Nat)) (s : SpillState) : Prop :=
+  ∀ p ∈ D, (∃ e ∈ s.equations, e.temporary = p.1) → p.2 ∉ PK → Cur origin B s.code.toList p.2 →
+    OK origin { value := p.2, temporary := p.1 } (HofF origin H s)
+
+theorem forM_spillsF (hroot : ∀ x, V ≤ x → NonRoot origin x) (E : List Equation) :
+    ∀ (P' Done : List (Nat × Nat)), (∀ p ∈ P', V ≤ p.1 ∧ p.2 < V) →
+      (∀ p ∈ Done, V ≤ p.1 ∧ p.2 < V) → (∀ p ∈ P', NoEq V Pend p.2 E) → Ord E (Done ++ P') →
+      SOutcome spillErrors (fun s => InvF origin V H B m Pend PK Low s ∧ s.equations = E ∧
+          DoneOK origin H B PK Done s)
+        (fun _ s => InvF origin V H B m Pend PK Low s ∧ s.equations = E ∧
+          DoneOK origin H B PK (Done ++ P') s)
+        ((spillsOf P').forM emitSpill)
+  | [], Done, _, _, _, _ => fun s hs => ⟨hs.1, hs.2.1, fun q hq => hs.2.2 q (by simpa using hq)⟩
+  | p :: rest, Done, hP, hD, hNo, hOrd => by
+      simp only [spillsOf, List.map_cons, List.forM]
+      have hp := hP p (by simp)
+      refine SOutcome.of_forall fun s ⟨hs, hE, hok⟩ => ?_
+      refine SOutcome.bind (SOutcome.mono (emitF (H := H) (m := m) (Pend := Pend) (PK := PK)
+        (Low := Low) (B := B) hroot (.spill p.1 p.2) (HofF origin H s) (fun c _ E' => E' = E ∧ c = s.code.push (.spill p.1 p.2)))
+        (fun s' h => by
+          subst h
+          refine ⟨hs, rfl, ⟨hE, rfl⟩, fun x hx hV => ?_, fun d hd => ?_⟩
+          · simp only [xtlDefs, List.mem_singleton] at hx; have := hp.2; omega
+          · simp only [hitVars, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hd
+            rcases hd with rfl | rfl
+            · exact .inr (.inr (hE ▸ hNo p (by simp)))
+            · exact .inl (hroot _ hp.1))
+        (fun _ h => h) fun _ _ h => h) fun _ => ?_
+      have := forM_spillsF hroot E rest (Done ++ [p]) (fun q hq => hP q (by simp [hq]))
+        (fun q hq => by
+          rcases List.mem_append.1 hq with hq | hq
+          · exact hD q hq
+          · simp only [List.mem_singleton] at hq; subst hq; exact hp)
+        (fun q hq => hNo q (by simp [hq])) (by simpa using hOrd)
+      refine SOutcome.mono this (fun s' ⟨hs', hH, hE', hc⟩ => ⟨hs', hE', fun q hq hex hpk hcur => ?_⟩)
+        (fun _ h => h) fun _ _ h => ⟨h.1, h.2.1, by simpa using h.2.2⟩
+      rw [hH]
+      replace hcur : Cur origin B (s.code.toList ++ [.spill p.1 p.2]) q.2 := by
+        rw [hc] at hcur; simpa using hcur
+      rcases List.mem_append.1 hq with hq | hq
+      · have hq' := hD q hq
+        by_cases hm : q.2 ∈ hitVars (.spill p.1 p.2)
+        · simp only [hitVars, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hm
+          rcases hm with h | h
+          · obtain ⟨e, he, het⟩ := hex
+            exact absurd het (ord_before Done hOrd q hq h.symm e (hE' ▸ he))
+          · have := hp.1; have := hq'.2; omega
+        · obtain ⟨hc1, hc2⟩ := cur_push hcur hm
+          intro k hk
+          have hex' : ∃ e ∈ s.equations, e.temporary = q.1 := by
+            obtain ⟨e, he, het⟩ := hex
+            exact ⟨e, hE ▸ hE' ▸ he, het⟩
+          refine step_keep (hroot _ hq'.1) ?_ (fun d hd hkd => hc2 d hd k hkd hk)
+            (hok q hq hex' hpk hc1 k hk)
+          simp only [xtlDefs, List.mem_singleton]
+          have := hp.2; have := hq'.1; omega
+      · simp only [List.mem_singleton] at hq
+        subst hq
+        exact step_spill (hroot _ hp.1)
+
+theorem finish_saveF (hroot : ∀ x, V ≤ x → NonRoot origin x) (P' : List (Nat × Nat))
+    (hP : NewPend V Pend P') (E : List Equation) (hNo : ∀ p ∈ P', NoEq V (P' ++ Pend) p.2 E)
+    (hOrd : Ord E P') :
+    SOutcome spillErrors (fun s => InvF origin V H B m (P' ++ Pend) PK Low s ∧ s.equations = E)
+      (fun _ s => InvF origin V H B m Pend PK Low s) ((spillsOf P').forM emitSpill) :=
+  SOutcome.mono (forM_spillsF (Pend := P' ++ Pend) hroot E P' []
+    (fun p hp => ⟨(hP p hp).1, (hP p hp).2.1⟩) (by simp) hNo (by simpa using hOrd))
+    (fun s hs => ⟨hs.1, hs.2, by simp [DoneOK]⟩) (fun _ h => h)
+    fun _ _ h => h.1.unpend fun p hp => h.2.2 p (by simpa using hp)
+
+theorem emit_okF (hroot : ∀ x, V ≤ x → NonRoot origin x) (ins : XInstruction)
+    (hd : ∀ x ∈ xtlDefs ins, x < V ∨ Pends Pend x)
+    (hhit : ∀ d ∈ hitVars ins, NonRoot origin d ∨ d ∈ PK) :
+    SOutcome spillErrors (InvF origin V H B m Pend PK Low) (fun _ s => InvF origin V H B m Pend PK Low s)
+      (emitSpill ins) :=
+  SOutcome.of_forall fun s hs => SOutcome.mono (emitF (H := H) (m := m) (Pend := Pend) (PK := PK)
+    (Low := Low) (B := B) hroot ins (HofF origin H s) (fun _ _ _ => True)) (fun s' h => by
+      subst h
+      refine ⟨hs, rfl, trivial, fun x hx hV => ?_, fun d hd => (hhit d hd).imp id .inl⟩
+      rcases hd x hx with h | h
+      · omega
+      · exact .inl h) (fun _ h => h) fun _ _ h => h.1
+
+theorem emit_okE (hroot : ∀ x, V ≤ x → NonRoot origin x) (ins : XInstruction)
+    (hd : ∀ x ∈ xtlDefs ins, x < V ∨ Pends Pend x) (E : List Equation)
+    (hhit : ∀ d ∈ hitVars ins, NonRoot origin d ∨ d ∈ PK ∨ NoEq V Pend d E) :
+    SOutcome spillErrors (fun s => InvF origin V H B m Pend PK Low s ∧ s.equations = E)
+      (fun _ s => InvF origin V H B m Pend PK Low s ∧ s.equations = E) (emitSpill ins) :=
+  SOutcome.of_forall fun s ⟨hs, hE⟩ => SOutcome.mono (emitF (H := H) (m := m) (Pend := Pend)
+    (PK := PK) (Low := Low) (B := B) hroot ins (HofF origin H s) (fun _ _ E' => E' = E))
+    (fun s' h => by
+      subst h
+      refine ⟨hs, rfl, hE, fun x hx hV => ?_, fun d hd => hE ▸ hhit d hd⟩
+      rcases hd x hx with h | h
+      · omega
+      · exact .inl h) (fun _ h => h) fun _ _ h => ⟨h.1, h.2.2⟩
+
+/-- The holds condition carried across kills and remembers after a spill of `t` into `v`. -/
+def SpillOKF (origin : Array (List Nat)) (H : Holds) (v t : Nat) (c : Array XInstruction)
+    (vs : Array Variable) : Prop :=
+  t < vs.size ∧ OK origin { value := v, temporary := t } (c.toList.foldl (holdsStep origin) H)
+
+/-- Emitting `spill t v` for a pending kill `v` gives `SpillOKF`. -/
+theorem emit_spill_okF (hroot : ∀ x, V ≤ x → NonRoot origin x) (t v : Nat) (hv : v < V)
+    (hpk : v ∈ PK) (ht : V ≤ t) :
+    SOutcome spillErrors (fun s => InvF origin V H B m Pend PK Low s ∧ t < s.variables.size)
+      (fun _ s => InvF origin V H B m Pend PK Low s ∧ SpillOKF origin H v t s.code s.variables)
+      (emitSpill (.spill t v)) :=
+  SOutcome.of_forall fun s ⟨hs, hlt⟩ => SOutcome.mono (emitF (H := H) (m := m) (Pend := Pend)
+    (PK := PK) (Low := Low) (B := B) hroot (.spill t v) (HofF origin H s)
+    (fun _ vs _ => t < vs.size)) (fun s' h => by
+      subst h
+      refine ⟨hs, rfl, hlt, fun x hx hV => ?_, fun d hd => ?_⟩
+      · simp only [xtlDefs, List.mem_singleton] at hx; omega
+      · simp only [hitVars, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hd
+        rcases hd with rfl | rfl
+        · exact .inr (.inl hpk)
+        · exact .inl (hroot _ ht))
+    (fun _ h => h) fun _ s' ⟨hs', hH, hlt'⟩ => ⟨hs', hlt', by
+      show OK origin _ (HofF origin H s')
+      rw [hH]; exact step_spill (hroot _ ht)⟩
 
 end Prims
 
