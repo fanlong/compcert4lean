@@ -608,4 +608,157 @@ theorem fixpoint_stable : ∀ (bound : Nat) (pending : List Nat) (queued : Index
             · subst hkm; exact t5 (fun h => by rw [hc'] at h; cases h)
             · exact t4 k (hSk k hkm hk) hkm (fun h => by rw [hc'] at h; cases h)
 
+/-! ## Whole splitting -/
+
+def arStep (types : Backend.RTLtyping.regenv) (acc : IndexMap × RangeState) (register : Backend.Registers.reg) :
+    IndexMap × RangeState :=
+  if acc.1.contains (regKey register) then acc
+  else (acc.1.insert (regKey register) (newRange (types register) acc.2).1, (newRange (types register) acc.2).2)
+
+theorem addRanges_eq (types : Backend.RTLtyping.regenv) (registers : List Backend.Registers.reg)
+    (state : RangeState) : addRanges types registers state = registers.foldl (arStep types) ({}, state) := rfl
+
+def SizeEq (st : RangeState) : Prop := st.parents.size = st.variables.size
+
+theorem arFold_spec (types : Backend.RTLtyping.regenv) : ∀ (L : List Backend.Registers.reg)
+    (acc : IndexMap × RangeState), SizeEq acc.2 → DownP acc.2.parents →
+    SizeEq (L.foldl (arStep types) acc).2 ∧ DownP (L.foldl (arStep types) acc).2.parents ∧
+      ∀ x, rangeRoot (L.foldl (arStep types) acc).2.parents x = rangeRoot acc.2.parents x
+  | [], _, hs, hd => ⟨hs, hd, fun _ => rfl⟩
+  | r :: L, acc, hs, hd => by
+      simp only [List.foldl_cons]
+      by_cases hc : acc.1.contains (regKey r) = true
+      · have he : arStep types acc r = acc := by simp [arStep, hc]
+        rw [he]; exact arFold_spec types L acc hs hd
+      · have he : (arStep types acc r).2 = (newRange (types r) acc.2).2 := by simp [arStep, hc]
+        have hp : (newRange (types r) acc.2).2.parents = acc.2.parents.push acc.2.parents.size := by
+          simp only [newRange]; rw [hs]
+        obtain ⟨p1, p2⟩ := push_spec hd
+        have hs' : SizeEq (arStep types acc r).2 := by
+          rw [he]; unfold SizeEq; simp only [newRange, Array.size_push]; rw [hs]
+        have hd' : DownP (arStep types acc r).2.parents := by rw [he, hp]; exact p1
+        obtain ⟨i1, i2, i3⟩ := arFold_spec types L _ hs' hd'
+        refine ⟨i1, i2, fun x => ?_⟩
+        rw [i3, he, hp, p2]
+
+theorem addRanges_down (types : Backend.RTLtyping.regenv) (registers : List Backend.Registers.reg)
+    (st : RangeState) (hs : SizeEq st) (hd : DownP st.parents) :
+    SizeEq (addRanges types registers st).2 ∧ DownP (addRanges types registers st).2.parents ∧
+      ∀ x, rangeRoot (addRanges types registers st).2.parents x = rangeRoot st.parents x := by
+  rw [addRanges_eq]; exact arFold_spec types registers _ hs hd
+
+theorem record_down (types : Backend.RTLtyping.regenv) (indices : Std.HashMap Nat Nat) :
+    ∀ (L : List (Backend.RTL.node × Backend.RTL.instruction)) (st : RangeState), SizeEq st → DownP st.parents →
+      SizeEq (L.foldl (recordStep types indices) st) ∧ DownP (L.foldl (recordStep types indices) st).parents
+  | [], _, hs, hd => ⟨hs, hd⟩
+  | pair :: L, st, hs, hd => by
+      simp only [List.foldl_cons]
+      obtain ⟨a1, a2, -⟩ := addRanges_down types (Backend.RTL.instr_uses pair.2) st hs hd
+      obtain ⟨b1, b2, -⟩ := addRanges_down types (Backend.RTL.instr_defs pair.2).toList _ a1 a2
+      exact record_down types indices L _ b1 b2
+
+theorem splitStart_down : DownP splitStart.parents := by
+  intro x
+  unfold step
+  simp only [splitStart, List.getElem?_toArray]
+  cases h : (List.range splitStartVariables.size)[x]? with
+  | none => simp
+  | some v =>
+      obtain ⟨hlt, heq⟩ := List.getElem?_eq_some_iff.mp h
+      simp only [List.getElem_range] at heq
+      simp [heq]
+
+/-- **Splitting is stable.** At the end of `splitRanges`, every entry satisfies the splitting
+rules (`Stable`) and the parameter ranges are the entry's `before` ranges, up to `rangeRoot`. -/
+theorem splitRanges_stable (source : Backend.RTL.function) (types : Backend.RTLtyping.regenv)
+    (instructions : Array (Backend.RTL.node × Backend.RTL.instruction)) (indices : Std.HashMap Nat Nat)
+    (entry : Nat) :
+    DownP (splitRanges source types instructions indices entry).1.parents ∧
+      (∀ k, Stable (splitRanges source types instructions indices entry).1.parents
+        (entryOf (splitRanges source types instructions indices entry).1) k) ∧
+      ∀ (key p i : Nat), (splitRanges source types instructions indices entry).2[key]? = some p →
+        (entryOf (splitRanges source types instructions indices entry).1 entry).before[key]? = some i →
+        rangeRoot (splitRanges source types instructions indices entry).1.parents p =
+          rangeRoot (splitRanges source types instructions indices entry).1.parents i := by
+  rw [_root_.CompCert4Lean.Allocator.splitRanges_eq]
+  simp only
+  generalize hrecorded : instructions.toList.foldl (recordStep types indices) splitStart = recorded
+  have hrec : RecordInv indices instructions.toList recorded := by
+    rw [← hrecorded]
+    simpa using record_foldl types indices instructions.toList [] splitStart
+      ⟨splitStart_ok, rfl, fun _ h => absurd h (Nat.not_lt_zero _)⟩
+  obtain ⟨rok, rsize, rfacts⟩ := hrec
+  have rdown : DownP recorded.parents := by
+    rw [← hrecorded]
+    exact (record_down types indices _ _ splitStart_ok.parents_size splitStart_down).2
+  have rpreds : ∀ query, (entryOf recorded query).predecessors = [] := by
+    intro query
+    by_cases hq : query < instructions.toList.length
+    · exact (rfacts query hq).2.1
+    · unfold CompCert4Lean.Allocator.entryOf
+      rw [Array.getElem?_eq_none (by omega)]; rfl
+  generalize hlinked : linkAll recorded (List.range' 0 recorded.entries.size) = linked
+  obtain ⟨l1, l2, l3⟩ := linkAll_spec recorded (List.range' 0 recorded.entries.size) [] recorded
+    (SameButPreds.refl _) (fun q p hp => by simp [rpreds q] at hp) (by simp)
+  rw [hlinked] at l1 l2 l3
+  have lok : RangeOK linked := rok.of_sameButPreds l1
+  have iok : RangeOK (splitInitial linked) := by
+    refine ⟨lok.parents_size, lok.parents_lt, lok.machine, fun info hinfo => ?_, lok.notStack⟩
+    simp only [splitInitial, Array.toList_map, List.mem_map] at hinfo
+    obtain ⟨original, horiginal, rfl⟩ := hinfo
+    have := lok.entries original horiginal
+    exact ⟨this.2.2.1, MapBound.empty _, this.2.2.1, this.2.2.2⟩
+  have idown : DownP (splitInitial linked).parents := by
+    show DownP linked.parents
+    rw [l1.2.1]; exact rdown
+  have ilinks : Links (splitInitial linked) := by
+    intro j s hs hlt
+    rw [entryOf_splitInitial] at hs ⊢
+    simp only at hs ⊢
+    have hlt' : s < recorded.entries.size := by
+      simp only [splitInitial, Array.size_map] at hlt; rw [← l1.2.2.1]; exact hlt
+    rw [(l1.2.2.2 j).2.2.2.2] at hs
+    by_cases hj : j < recorded.entries.size
+    · exact l3 j (by simp [List.mem_range']; omega) s hs hlt'
+    · exfalso
+      unfold CompCert4Lean.Allocator.entryOf at hs
+      rw [Array.getElem?_eq_none (by omega)] at hs
+      simp at hs
+  obtain ⟨hFI, hstab⟩ := fixpoint_stable (splitPotential (splitInitial linked) + 1)
+    (List.range linked.entries.size).reverse (setOfList (List.range linked.entries.size).reverse)
+    (splitInitial linked) (splitInitial_inv linked) (Nat.lt_succ_self _) ⟨iok, idown, ilinks⟩
+    (fun p hp => contains_setOfList _ p hp)
+    (fun k hk => stable_empty (by
+      unfold CompCert4Lean.Allocator.entryOf
+      rw [Array.getElem?_eq_none]
+      · rfl
+      · simp only [splitInitial, Array.size_map]
+        simp only [List.mem_reverse, List.mem_range] at hk
+        omega))
+  generalize splitFixpoint (List.range linked.entries.size).reverse
+    (setOfList (List.range linked.entries.size).reverse) (splitInitial linked)
+    (splitInitial_inv linked) = fixed at hFI hstab
+  obtain ⟨fok, fdown, -⟩ := hFI
+  obtain ⟨a1, a2, a3, a4, a5⟩ := addRanges_spec types source.fn_params fixed fok
+  obtain ⟨d1, d2, d3⟩ := addRanges_down types source.fn_params fixed fok.parents_size fdown
+  have hsz : (addRanges types source.fn_params fixed).2.parents.size =
+      (addRanges types source.fn_params fixed).2.variables.size := a1.parents_size
+  have hbefore : MapBound (addRanges types source.fn_params fixed).2.parents.size
+      (fixed.entries[entry]?.getD {}).before := by
+    rw [hsz]; exact (fok.entryOf entry).1.mono a2
+  obtain ⟨m1, m2, m3, m4, m5, m6, m7, m8⟩ := merge_spec _ _ _ d2 (by rw [hsz]; exact a4) hbefore
+  have hent : ∀ q, entryOf (mergeRanges (addRanges types source.fn_params fixed).1
+      (fixed.entries[entry]?.getD {}).before (addRanges types source.fn_params fixed).2).2 q =
+      entryOf fixed q := fun q => entryOf_congr (m5.trans a3) q
+  have hc : Coarser fixed.parents (mergeRanges (addRanges types source.fn_params fixed).1
+      (fixed.entries[entry]?.getD {}).before (addRanges types source.fn_params fixed).2).2.parents :=
+    fun x y hxy => m2 x y (by rw [d3, d3]; exact hxy)
+  refine ⟨m1, fun k => stable_mono hc (hent k) (fun s _ key i hi => by rw [hent] at hi; exact hi)
+    (hstab k), fun key p i hp hi => ?_⟩
+  rw [hent] at hi
+  obtain ⟨v, hv, hr⟩ := m7 key i hi
+  rw [m6 key p hp] at hv
+  cases hv
+  exact hr
+
 end CompCert4Lean.Allocator.SplitStable
