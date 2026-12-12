@@ -189,6 +189,7 @@ import CompCert4Lean.Allocator.ErrorsOnly
 #print axioms CompCert4Lean.Allocator.ColoringInvariants.degInv_findColoring_state
 #print axioms CompCert4Lean.Allocator.ColoringInvariants.buildInterference_gok
 #print axioms CompCert4Lean.Allocator.ColoringInvariants.degree_exact
+#print axioms CompCert4Lean.Allocator.ColoringInvariants.memInv_findColoring_state
 #print axioms CompCert4Lean.Allocator.Provenance.findColoring_registerTemp
 #print axioms CompCert4Lean.Allocator.Provenance.insertSpills_spec
 #print axioms CompCert4Lean.Allocator.Provenance.round_registers
