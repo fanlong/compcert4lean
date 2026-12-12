@@ -78,6 +78,7 @@ import CompCert4Lean.Allocator.WindowCounts
 import CompCert4Lean.Allocator.FixedRanges
 import CompCert4Lean.Allocator.D1Kinds
 import CompCert4Lean.Allocator.SegShapes
+import CompCert4Lean.Allocator.D1Simple
 import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
 import CompCert4Lean.Allocator.SpillDefs

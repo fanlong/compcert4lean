@@ -44,6 +44,8 @@ structure D1Ctx (cfg : Config.CompilerConfig) (context : AllocationContext)
   mem : Members F (buildInterference cfg F L) u
   cap9 : 9 ≤ (selectPool context (nodeClass F (buildInterference cfg F L) u)).length
   irr : ∀ v : Nat, v ∉ (buildInterference cfg F L).adjacency[v]?.getD ({} : IndexSet)
+  /-- No spilled variable is fixed to a machine register. -/
+  nofix : ∀ x r, spilled.contains x = true → (variableInfo F x).fixed ≠ some (.R r)
   /-- `u` was created by the window, or is the scratch of the parallel move `J`. -/
   origin : (s.variables.size ≤ u ∧ u < s'.variables.size) ∨
     ∃ ss ds it ft, J = .parmove ss ds it ft ∧ (u = it ∨ u = ft)
