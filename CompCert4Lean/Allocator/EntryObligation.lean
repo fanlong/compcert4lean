@@ -147,15 +147,14 @@ empty (or nothing). -/
 def FinishInv (t : Trace) (origin : Array (List Nat)) (st fi : Array Holds) : Prop :=
   (∀ j, single t.function j = false → st[j]?.getD {} = {}) ∧
   ∀ (i : Nat) (bi : XBlock), t.function.blocks[i]? = some bi → single t.function i = false →
-    fi[i]?.getD {} = {} ∨ fi[i]?.getD {} = bi.instructions.foldl (holdsStep origin) {}
+    fi[i]?.getD {} = {} ∨ fi[i]?.getD {} = blockHolds (holdsStep origin) (holdsClose t origin) bi {}
 
 theorem holdsAtBlocks_finish (t : Trace) (origin : Array (List Nat)) :
     FinishInv t origin (holdsAtBlocks t origin).1 (holdsAtBlocks t origin).2 := by
   unfold holdsAtBlocks
-  refine holdsTraversal_inv _ _ (FinishInv t origin) ?_ _ _ _ _ ?_
+  refine holdsTraversal_inv _ _ _ (FinishInv t origin) ?_ _ _ _ _ ?_
   · intro st fi index block hblock hs
-    obtain ⟨_, hget⟩ := pushSingles_get t.function.blocks
-      (List.foldl (holdsStep origin) (st[index]?.getD ∅) block.instructions) block.successors st
+    obtain ⟨_, hget⟩ := pushSingles_get t.function.blocks _ block.successors st
     obtain ⟨hsA, hsB⟩ := hs
     refine ⟨?_, ?_⟩
     · intro j hj
@@ -306,6 +305,24 @@ theorem setHolds_in {origin : Array (List Nat)} {H : Holds} {K : Nat → Nat →
     · next he => rw [Nat.compare_eq_eq] at he; subst he; exact hk k hy
     · exact hH y k hy
 
+theorem holdsIn_close {t : Trace} {origin : Array (List Nat)} {b : XBlock} {H : Holds}
+    {K : Nat → Nat → Prop} (hH : HoldsIn H K) : HoldsIn (holdsClose t origin b H) K := by
+  intro y k hy
+  unfold holdsClose at hy
+  split at hy
+  · exact hH y k hy
+  · rw [Std.TreeMap.getD_map] at hy
+    cases hg : H[y]? with
+    | none => rw [hg] at hy; simp at hy
+    | some held =>
+        rw [hg] at hy
+        simp only [Option.map_some, Option.getD_some] at hy
+        refine hH y k ?_
+        rw [Std.TreeMap.getD_eq_getD_getElem?, hg]
+        split at hy
+        · exact (List.mem_filter.1 hy).1
+        · exact hy
+
 theorem holdsOf_mem {origin : Array (List Nat)} {H : Holds} {x k : Nat}
     (h : k ∈ holdsOf origin H x) : (∃ l, origin[x]? = some l ∧ k ∈ l) ∨ k ∈ H.getD x [] := by
   unfold holdsOf at h
@@ -414,7 +431,7 @@ theorem succ_holdsIn {cfg : Config.CompilerConfig} {f : RTL.function} {t : Trace
         simp [single, eb.block_get, hpreds]
       rcases (holdsAtBlocks_finish t origin).2 _ eb.block eb.block_get hse with h | h
       · rw [h]; exact holdsIn_empty K
-      · rw [h]; exact hK
+      · rw [h]; exact holdsIn_close hK
 
 /-! ## Parameter location types -/
 
