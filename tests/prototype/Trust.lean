@@ -24,6 +24,7 @@ import CompCert4Lean.Backend.RTLSupportedOpsPreserve
 import CompCert4Lean.Backend.InliningSupportedOps
 import CompCert4Lean.Allocator.BridgeShapes
 import CompCert4Lean.Allocator.AsmgenBuiltins
+import CompCert4Lean.Allocator.BridgeLinear
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -137,6 +138,7 @@ import CompCert4Lean.Allocator.AsmgenBuiltins
 #print axioms CompCert4Lean.Backend.InliningSupportedOps.inlining_transf_program_ok
 #print axioms CompCert4Lean.Allocator.BridgeCompat.builtinCompatible_eraseOfs
 #print axioms CompCert4Lean.Allocator.AsmgenBuiltins.transf_function_builtins
+#print axioms CompCert4Lean.Allocator.BridgeLinear.asmFunctionCompatible_of_linear
 #print axioms CompCert4Lean.Allocator.Colorability.assignColors_no_unspillable_error
 #print axioms CompCert4Lean.Allocator.Colorability.registerPool_length_of_reservedWellFormed
 #print axioms CompCert4Lean.Allocator.Colorability.assignColors_unspillable_register
