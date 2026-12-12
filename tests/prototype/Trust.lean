@@ -579,6 +579,7 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.MoveBlock.move_ok
 #print axioms CompCert4Lean.Allocator.OperandChainsProof.block_chains
 #print axioms CompCert4Lean.Allocator.OperandChainsProof.writtenOperands
+#print axioms CompCert4Lean.Allocator.OperandChainsProof.writtenOperands'
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
 #print axioms CompCert4Lean.Allocator.SplitStable.splitRanges_stable
 #print axioms CompCert4Lean.Allocator.ColourSlots.findColoring_aligned

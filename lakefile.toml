@@ -16,3 +16,7 @@ root = "tests.allocator.Main"
 [[lean_exe]]
 name = "coreDiagnostics"
 root = "tests.prototype.CSEReproducer"
+
+[[lean_exe]]
+name = "keysProbe"
+root = "tests.allocator.keys.KeysProbe"
