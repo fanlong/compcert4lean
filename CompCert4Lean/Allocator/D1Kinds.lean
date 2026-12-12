@@ -2,6 +2,7 @@ import CompCert4Lean.Allocator.FixedRanges
 import CompCert4Lean.Allocator.CrossingCount
 import CompCert4Lean.Allocator.MemberOrigin
 import CompCert4Lean.Allocator.KeyFinish
+import CompCert4Lean.Allocator.BuiltinFitsStrict
 
 /-!
 # D1 split by instruction kind
@@ -35,7 +36,7 @@ structure D1Ctx (cfg : Config.CompilerConfig) (context : AllocationContext)
   live0 : analyzeLiveness initial = .ok L0
   round_ok : insertSpills (eliminateDeadCode initial L0).1 spilled round = .ok (F, n)
   live : analyzeLiveness F = .ok L
-  fits : builtinFits context types source = true
+  fits : BuiltinFitsStrict.builtinFitsStrict context types source = true
   adm : reservedAdmissible context
   rec_ok : SpillExpansion.Rec (eliminateDeadCode initial L0).1 F spilled
     (SpillTraversal.roundAge round) rec

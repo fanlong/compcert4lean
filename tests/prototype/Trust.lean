@@ -126,6 +126,7 @@ import CompCert4Lean.Allocator.D1Temps
 import CompCert4Lean.Allocator.OArity
 import CompCert4Lean.Allocator.D1Lsc
 import CompCert4Lean.Allocator.D1Op
+import CompCert4Lean.Allocator.D1Glue
 import CompCert4Lean.Allocator.D1Call
 import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
@@ -429,7 +430,9 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.NoAny32Pipeline.rtlPrefix_sigsNA
 #print axioms CompCert4Lean.Allocator.NoAny32Pipeline.pipeline_noAny32
 #print axioms CompCert4Lean.Allocator.BuiltinFitsPipeline.builtinFits_of_ready
-#print axioms CompCert4Lean.Allocator.BuiltinFitsPipeline.pipeline_builtinFits
+#print axioms CompCert4Lean.Allocator.BuiltinFitsPipeline.pipeline_builtinFitsStrict
+#print axioms CompCert4Lean.Allocator.BuiltinFitsPipeline.builtinFitsStrict_of_ready
+#print axioms CompCert4Lean.Allocator.BuiltinFitsStrict.builtinFits_of_strict
 #print axioms CompCert4Lean.Allocator.BridgeCompat.builtinCompatible_eraseOfs
 #print axioms CompCert4Lean.Allocator.AsmgenBuiltins.transf_function_builtins
 #print axioms CompCert4Lean.Allocator.BridgeLinear.asmFunctionCompatible_of_linear
@@ -523,6 +526,8 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.D1Lsc.d1_cond
 #print axioms CompCert4Lean.Allocator.D1Lsc.lsc_cover
 #print axioms CompCert4Lean.Allocator.D1Op.d1_op
+#print axioms CompCert4Lean.Allocator.D1Glue.hD1_of
+#print axioms CompCert4Lean.Allocator.D1Glue.origin_of
 #print axioms CompCert4Lean.Allocator.D1Call.d1_call
 #print axioms CompCert4Lean.Allocator.D1Call.d1_tailcall
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_older_prefix

@@ -83,6 +83,7 @@ import CompCert4Lean.Allocator.D1Temps
 import CompCert4Lean.Allocator.OArity
 import CompCert4Lean.Allocator.D1Lsc
 import CompCert4Lean.Allocator.D1Op
+import CompCert4Lean.Allocator.D1Glue
 import CompCert4Lean.Allocator.D1Call
 import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
@@ -279,6 +280,7 @@ import CompCert4Lean.Backend.SelectionSigsNA
 import CompCert4Lean.Cfrontend.CminorSigsNA
 import CompCert4Lean.Allocator.AsmgenNoAny32
 import CompCert4Lean.Allocator.NoAny32Pipeline
+import CompCert4Lean.Allocator.BuiltinFitsStrict
 import CompCert4Lean.Allocator.BuiltinFitsPipeline
 import CompCert4Lean.Backend.SelectionSupportedOps
 import CompCert4Lean.Backend.RTLgenSupportedOps
