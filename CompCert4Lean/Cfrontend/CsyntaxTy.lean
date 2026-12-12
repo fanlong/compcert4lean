@@ -16,7 +16,9 @@ conditionals and calls are only checked where their value is used.
 `transl_program_ty` proves that SimplExpr output passes
 `SimplLocalsTy.ProgramPre` when the input passes `CsyntaxOk.programOk` and
 `programTy`, and the temporaries SimplExpr generates are fresh (distinct and
-disjoint from the parameters and variables).
+disjoint from the parameters and variables); `transl_program_tempsFresh`
+establishes that under `FrontendFresh.FreshIdents`. `cminor_type_function`
+composes the chain to Cminor `type_function` from those source checks.
 -/
 
 namespace CompCert4Lean.Cfrontend.CsyntaxTy
@@ -1554,19 +1556,20 @@ theorem transl_program_ty {ctx} {p : Csyntax.program} {p' : Clight.program}
           simp only [SimplExpr.transl_fundef] at hfd
           cases hfd
 
-/-- CompCert C programs passing both checkers compile through SimplExpr,
-SimplLocals, Cshmgen and Cminorgen to Cminor functions that typecheck,
-provided the temporaries SimplExpr introduces are fresh. -/
+/-- CompCert C programs passing both checkers, with parameters and variables
+below SimplExpr's first fresh identifier, compile through SimplExpr,
+SimplLocals, Cshmgen and Cminorgen to Cminor functions that typecheck. -/
 theorem cminor_type_function {ctx cfg} {p : Csyntax.program} {p1 p2 : Clight.program}
     {q : Csharpminor.program} {r : Backend.Cminor.program}
     (hok : programOk p = true) (hty : programTy p = true)
+    (hfi : FrontendFresh.FreshIdents ctx p)
     (e0 : SimplExpr.transl_program ctx p = .OK p1)
-    (hf : ∀ i f, (i, Gfun (Ctypes.fundef.Internal f)) ∈ p1.prog_defs → TempsFreshE f)
     (e1 : SimplLocals.transf_program cfg p1 = .OK p2)
     (e2 : Cshmgen.transl_program p2 = .OK q) (e3 : Cminorgen.transl_program q = .OK r) :
     ∀ i g, (i, Gfun (Common.AST.Internal g)) ∈ r.prog_defs →
       ∃ env, Backend.Cminortyping.type_function g = .OK env :=
-  SimplLocalsTy.cminor_type_function (transl_program_ty hok hty e0 hf) e1 e2 e3
+  SimplLocalsTy.cminor_type_function
+    (transl_program_ty hok hty e0 (transl_program_tempsFresh hok hty hfi e0)) e1 e2 e3
 
 end Sound
 
