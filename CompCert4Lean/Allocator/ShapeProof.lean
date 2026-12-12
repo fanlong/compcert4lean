@@ -667,6 +667,81 @@ theorem debug_step {env : regenv} {t : Trace} {K : Nat → List Nat} {L : IndexS
       obtain ⟨e2, he2, hb2⟩ := debug_step hr hy' hb
       exact ⟨e2, by simp only [add_equations_debug_args, fits_false x a y e hf hy1, he2], hb2⟩
 
+/-- **The result step of a builtin**: below the key map after it, the result equation is
+removed, the result and clobber checks pass, and the rest is below the key map before it. -/
+theorem bres_step {env : regenv} {t : Trace} {K K' : Nat → List Nat} {L' L : IndexSet}
+    {ef : external_function} {res : builtin_res reg} {xres : builtin_res Nat}
+    {res' : builtin_res mreg} (hk : CallPremises.ResKeys res xres K K' L')
+    (hkilled : Killed (destroyed_by_builtin ef) (CallPremises.resVar xres) K' L')
+    (hres' : allocatedBuiltinResult t.coloring xres = .ok res')
+    (hconf : ∀ v, xres = .BR v → ∀ y ∈ L', v ≠ y →
+      Loc.diff (ColoringSound.locOf t.coloring v) (ColoringSound.locOf t.coloring y))
+    (hkill : ∀ m ∈ destroyed_by_builtin ef, ∀ y ∈ L', y ∉ params_of_builtin_res xres →
+      machineIndex m ≠ y → Loc.diff (.R m) (ColoringSound.locOf t.coloring y))
+    (hlive : ∀ z ∈ L', z ∉ params_of_builtin_res xres → z ∈ L) {e : eqs} (hb : Below t K' L' e) :
+    ∃ e', remove_equations_builtin_res env res res' e = some e' ∧
+      builtinResultGuard ef res res' e' = true ∧ Below t K L e' := by
+  cases res <;> cases xres <;> simp only [CallPremises.ResKeys] at hk
+  · rename_i r v
+    obtain ⟨hdk, hother⟩ := hk
+    simp only [allocatedBuiltinResult, bind, Except.bind] at hres'
+    split at hres'
+    · cases hres'
+    rename_i mr hmr
+    simp only [pure, Except.pure, Except.ok.injEq] at hres'
+    subst hres'
+    have hd := allocatedRegister_loc' hmr
+    let qd : equation := { ekind := .Full, ereg := r, eloc := .R mr }
+    have hrest : ∀ q, EqSet.In q (remove_equation qd e).eqs1 → ∃ z ∈ L', z ≠ v ∧ ∃ l,
+        t.coloring.locations[z]? = some l ∧ ∃ key ∈ K' z, q = eqOf key l := by
+      intro q hq
+      obtain ⟨hne, hq⟩ := (mem_remove_equation qd q e).1 hq
+      obtain ⟨z, hz, l, hl, key, hkey, rfl⟩ := hb q hq
+      by_cases hzd : z = v
+      · subst hzd
+        rw [hd] at hl; cases hl
+        exact absurd (by simp only [eqOf, hdk key hkey, qd]) hne
+      · exact ⟨z, hz, hzd, l, hl, key, hkey, rfl⟩
+    refine ⟨_, rfl, ?_, fun q hq => ?_⟩
+    · simp only [builtinResultGuard, params_of_builtin_res, List.all_cons, List.all_nil,
+        Bool.and_true, Bool.and_eq_true]
+      refine ⟨⟨reg_unconstrained_ok _ _ fun q hq => ?_, ParMoves.loc_unconstrained_ok _ _ fun q hq => ?_⟩,
+        can_undef_ok _ _ fun m hm q hq => ?_⟩
+      · obtain ⟨z, hz, hzd, l, hl, key, hkey, rfl⟩ := hrest q hq
+        exact (hother z hz hzd key hkey).1
+      · obtain ⟨z, hz, hzd, l, hl, key, hkey, rfl⟩ := hrest q hq
+        have := hconf v rfl z hz (Ne.symm hzd)
+        rwa [locOf_some hd, locOf_some hl] at this
+      · obtain ⟨z, hz, hzd, l, hl, key, hkey, rfl⟩ := hrest q hq
+        by_cases hmz : machineIndex m = z
+        · subst hmz
+          rw [hkilled m hm hz (by simpa [CallPremises.resVar] using hzd)] at hkey
+          cases hkey
+        · have := hkill m hm z hz (by simpa [params_of_builtin_res] using hzd) hmz
+          rwa [locOf_some hl] at this
+    · obtain ⟨z, hz, hzd, l, hl, key, hkey, rfl⟩ := hrest q hq
+      exact ⟨z, hlive z hz (by simpa [params_of_builtin_res] using hzd), l, hl, key,
+        (hother z hz hzd key hkey).2, rfl⟩
+  · simp only [allocatedBuiltinResult, pure, Except.pure, Except.ok.injEq] at hres'
+    subst hres'
+    refine ⟨e, rfl, ?_, below_pass hk (fun z hz => hlive z hz (by simp [params_of_builtin_res])) hb⟩
+    simp only [builtinResultGuard, params_of_builtin_res, List.all_nil, Bool.true_and]
+    exact can_undef_below hkilled (fun m hm y hy hmy =>
+      hkill m hm y hy (by simp [params_of_builtin_res]) hmy) hb
+
+theorem bargs_any {env : regenv} {t : Trace} {K : Nat → List Nat} {L : IndexSet}
+    {ef : external_function} {args : List (builtin_arg reg)} {xs : List (builtin_arg Nat)}
+    (h : match ef with
+      | .EF_debug .. => CallPremises.DebugMatch env K L args xs
+      | _ => CallPremises.ArgsMatch K L args xs)
+    {ys : List (builtin_arg loc)} (hy : xs.mapM (allocatedBuiltinArg t.coloring) = .ok ys)
+    {e : eqs} (hb : Below t K L e) :
+    ∃ e', builtinArgsStep env ef args ys e = some e' ∧ Below t K L e' := by
+  cases ef <;> simp only [builtinArgsStep] at h ⊢
+  all_goals first
+    | exact debug_step h hy hb
+    | exact bargs_step h hy hb
+
 /-! ## The final round's blocks and their emitted code -/
 
 open ShapeMatching EntryPremises EntryBlockProof in
@@ -2407,6 +2482,115 @@ theorem call_ok (P : Premises cfg context f env) (C : CallPremises.CallKeys cfg 
     ↓reduceIte, he3, he4]
   exact he5
 
+theorem pair_builtin {ins : RTL.instruction} {b : List LTL.instruction} {ef : external_function}
+    {args : List (builtin_arg reg)} {res : builtin_res reg} {mv1 : moves}
+    {args' : List (builtin_arg loc)} {res' : builtin_res mreg} {mv2 : moves} {s : RTL.node}
+    (h : pair_instr_block ins b = some (.BSbuiltin ef args res mv1 args' res' mv2 s)) :
+    ins = .Ibuiltin ef args res s := by
+  cases ins <;> simp only [pair_instr_block, pair_Iop_block] at h <;> (repeat' split at h) <;>
+    simp_all
+
+theorem xtok_builtin {x : XInstruction} {ef : external_function}
+    (h : ShapeMatching.xtok x = .builtin ef) : ∃ xargs xres, x = .builtin ef xargs xres := by
+  cases x <;> simp_all [ShapeMatching.xtok]
+
+/-- **Builtin blocks.** -/
+theorem builtin_ok (P : Premises cfg context f env) (C : CallPremises.CallKeys cfg context f env)
+    {ef : external_function} {args : List (builtin_arg reg)} {res : builtin_res reg}
+    {mv1 : moves} {args' : List (builtin_arg loc)} {res' : builtin_res mreg} {mv2 : moves}
+    {s : RTL.node} (hsh : A.code n = some (.BSbuiltin ef args res mv1 args' res' mv2 s)) :
+    ShapeObligations.TransferOK cfg f env (.BSbuiltin ef args res mv1 args' res' mv2 s)
+      (A.after n) (A.before n) := by
+  obtain ⟨N⟩ := nodeBlock A hsh
+  have hins : N.ins = .Ibuiltin ef args res s := pair_builtin N.pair
+  obtain ⟨K, hT, hcore⟩ := callKeys C N (by rw [hins]; trivial)
+  have ht := block_tshaped N
+  rw [hins] at ht
+  obtain ⟨ms, ms', hms, hms', htok⟩ := ht
+  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, hmid, heb, hext, htr⟩ := prefix_moves P N hT hms
+    (Q := .builtin ef :: (ms' ++ [.branch s])) (by simpa using htok)
+  obtain ⟨core, xr, rfl, hcoret, hxr⟩ : ∃ core xr, xb = core :: xr ∧
+      ShapeMatching.xtok core = .builtin ef ∧ xr.map ShapeMatching.xtok = ms' ++ [.branch s] := by
+    rcases xb with _ | ⟨core, xr⟩
+    · simp at hbtok
+    · simp only [List.map_cons, List.cons.injEq] at hbtok
+      exact ⟨core, xr, rfl, hbtok.1, hbtok.2⟩
+  obtain ⟨xc, xbr, rfl, hxc, hbr⟩ := map_xtok_split hxr
+  obtain ⟨y, rfl, hy⟩ := single_of_map hbr
+  rw [xtok_branch hy] at hsplit heb
+  obtain ⟨xargs, xres, rfl⟩ := xtok_builtin hcoret
+  cases heb with
+  | cons _ _ _ m2 _ ccore crest hecore herest =>
+  obtain ⟨m3, cc, cbr, hcc, hcbr, hcrest⟩ := EntryBlockProof.emitsAll_append herest
+  rw [emits_branch hcbr] at hcrest
+  subst hcrest
+  have hm2 : allocatedStackWords A.trace.coloring ≤ m2 :=
+    Nat.le_trans hmid (EntryBlockProof.emitInstruction_slot _ _ _ _ hecore)
+  have he := hecore
+  simp only [emitInstruction, bind, Except.bind] at he
+  split at he
+  · cases he
+  rename_i ys hys
+  split at he
+  · cases he
+  rename_i rr hrr
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+  obtain ⟨rfl, -⟩ := he
+  -- the key relation at the builtin
+  have hc := core_at hsplit hcore
+  rw [hins] at hc
+  simp only [CallPremises.CallCore] at hc
+  obtain ⟨hrk, hkd, hargs⟩ := hc
+  obtain ⟨hl0, hl1⟩ := liveAt_split (t := A.trace) (i := N.idx) (pre := xa)
+    (x := .builtin ef xargs xres) (rest := xc ++ [.branch s])
+  rw [← hsplit] at hl0 hl1
+  have hconf : ∀ v, xres = .BR v → ∀ y ∈ liveAt A.trace N.idx N.block.instructions (xa.length + 1),
+      v ≠ y → Loc.diff (ColoringSound.locOf A.trace.coloring v) (ColoringSound.locOf A.trace.coloring y) := by
+    intro v hv y hy hvy
+    subst hv
+    rw [hl1] at hy
+    exact TraceConflicts.trace_conflicts A.trace_ok N.idx N.block N.block_get xa _ _ hsplit
+      (v, setRemove [v] _) (by simp [InterferenceSound.requiredEdges, params_of_builtin_res]) y
+      ((mem_setRemove _ _ _).2 ⟨hy, by simpa using Ne.symm hvy⟩) hvy
+  have hkill : ∀ m ∈ destroyed_by_builtin ef, ∀ y ∈ liveAt A.trace N.idx N.block.instructions (xa.length + 1),
+      y ∉ params_of_builtin_res xres → machineIndex m ≠ y →
+        Loc.diff (.R m) (ColoringSound.locOf A.trace.coloring y) := by
+    intro m hm y hy hyr hmy
+    rw [hl1] at hy
+    exact TraceConflicts.trace_killed A.trace_ok N.idx N.block N.block_get xa _ _ hsplit m
+      (setRemove (params_of_builtin_res xres) _) (by
+        simp only [InterferenceSound.requiredEdges, List.mem_append, List.mem_map]
+        exact .inr ⟨m, hm, rfl⟩) y ((mem_setRemove _ _ _).2 ⟨hy, hyr⟩) hmy
+  have hlive : ∀ z ∈ liveAt A.trace N.idx N.block.instructions (xa.length + 1),
+      z ∉ params_of_builtin_res xres → z ∈ liveAt A.trace N.idx N.block.instructions xa.length := by
+    intro z hz hzr
+    rw [hl0]; rw [hl1] at hz
+    have hm := (mem_setRemove _ _ _).2 ⟨hz, hzr⟩
+    cases ef <;> simp only [liveBefore] <;> first
+      | exact hm
+      | exact (mem_addUses _ _ _).2 (.inl hm)
+  obtain ⟨mvc, hexc, e1, he1, hb1⟩ := def_tail P N hT hsplit
+    (allMv_of_map hxc hms') hm2 hcc
+  obtain ⟨e2, he2, hg2, hb2⟩ := bres_step (env := env) hrk hkd hrr hconf hkill hlive hb1
+  obtain ⟨e3, he3, hb3⟩ := bargs_any (env := env) hargs hys hb2
+  obtain ⟨e4, he4, hle⟩ := htr e3 hb3
+  -- the pairing
+  have hpair := N.pair
+  rw [hins] at hpair
+  simp only [pair_instr_block, (hext []).1, List.append_nil, List.cons_append, List.nil_append,
+    extract_moves, (hexc [] _).1, List.reverse_reverse] at hpair
+  obtain ⟨_, hef⟩ := ShapeMatching.sumbool_refl (external_function_eq ef ef) rfl
+  simp only [hef, extract_branch, check_succ_self] at hpair
+  split at hpair
+  case isFalse hne => exact absurd rfl hne
+  simp only [Option.some.injEq] at hpair
+  injection hpair with _ _ _ hmv1 hargs' hres' hmv2
+  subst hmv1 hargs' hres' hmv2
+  refine ⟨e4, ?_, hle⟩
+  simp only [builtinResultGuard] at hg2
+  simp only [transfer_aux, List.append_nil, List.reverse_reverse, he1, he2, hg2, ↓reduceIte]
+  cases ef <;> simp only [builtinArgsStep] at he3 <;> simp only [he3] <;> exact he4
+
 end Shapes
 
 /-! ## The `BudgetObligation` fields
@@ -2505,6 +2689,16 @@ theorem call_field (C : CallPremises.CallKeys cfg context f env) :
         M3 M4 ∧
       MovesWithin env mv1 M4 (A.before n) :=
   fun _ _ _ _ _ _ _ _ _ _ h => ShapeObligations.callObligation_of_transfer (call_ok P C h)
+
+theorem builtin_field (C : CallPremises.CallKeys cfg context f env) :
+    ∀ (A : BudgetObligations.Annotated cfg context f) n ef args res mv1 args' res' mv2 s,
+    A.code n = some (.BSbuiltin ef args res mv1 args' res' mv2 s) →
+    ∃ M1 M2 M3, MovesWithin env mv2 (A.after n) M1 ∧
+      Within (remove_equations_builtin_res env res res') M1 M2 ∧
+      GuardWithin (builtinResultGuard ef res res') M2 ∧
+      Within (builtinArgsStep env ef args args') M2 M3 ∧
+      MovesWithin env mv1 M3 (A.before n) :=
+  fun _ _ _ _ _ _ _ _ _ _ h => ShapeObligations.builtinObligation_of_transfer (builtin_ok P C h)
 
 end Fields
 

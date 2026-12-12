@@ -322,6 +322,9 @@ import CompCert4Lean.Allocator.MoveStep
 #print axioms CompCert4Lean.Allocator.ShapeProof.jumptable_field
 #print axioms CompCert4Lean.Allocator.ShapeProof.return_none_field
 #print axioms CompCert4Lean.Allocator.ShapeProof.return_some_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.call_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.tailcall_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.builtin_field
 #print axioms CompCert4Lean.Allocator.RangeOrigins.splitLiveRanges_owned
 #print axioms CompCert4Lean.Allocator.RangeOrigins.rangeOrigins_ok
 #print axioms CompCert4Lean.Allocator.RangeOrigins.trace_annotation_ok

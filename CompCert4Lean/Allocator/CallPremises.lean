@@ -162,6 +162,11 @@ def ResKeys (res : builtin_res reg) (xres : builtin_res Nat) (K K' : Nat → Lis
   | .BR_none, .BR_none => Pass K K' L'
   | _, _ => False
 
+/-- The XTL variable of a register result. -/
+def resVar : builtin_res Nat → Option Nat
+  | .BR v => some v
+  | _ => none
+
 /-- The key relation and fixed-operand facts at the core instruction `x` of the block of RTL
 instruction `ins` (`fsg` is the signature of the function being allocated); `True` for other
 instructions. -/
@@ -179,7 +184,7 @@ def CallCore (cfg : CompilerConfig) (env : regenv) (t : Trace) (fsg : signature)
         TailTarget cfg t tgt
   | .builtin ef xargs xres, .Ibuiltin _ args res _ =>
       ResKeys res xres K K' L' ∧
-        Killed (destroyed_by_builtin ef) (match xres with | .BR v => some v | _ => none) K' L' ∧
+        Killed (destroyed_by_builtin ef) (resVar xres) K' L' ∧
         match ef with
         | .EF_debug .. => DebugMatch env K L args xargs
         | _ => ArgsMatch K L args xargs
@@ -190,8 +195,8 @@ def CallLike : RTL.instruction → Prop
   | .Icall .. | .Itailcall .. | .Ibuiltin .. => True
   | _ => False
 
-/-- **Allocator statement.** Every non-entry call or tail-call block of the final round has a
-trail whose instructions satisfy `CallCore`. -/
+/-- **Allocator statement.** Every non-entry call, tail-call or builtin block of the final round
+has a trail whose instructions satisfy `CallCore`. -/
 def CallKeys (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
     (env : regenv) : Prop :=
   ∀ t origin, allocateTrace cfg context f = .ok t → rangeOrigins t = .ok origin →
