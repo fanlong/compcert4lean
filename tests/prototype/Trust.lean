@@ -42,7 +42,7 @@ import CompCert4Lean.Allocator.SpillProvenance
 import CompCert4Lean.Allocator.SpillLoop
 import CompCert4Lean.Allocator.SpillingWF
 import CompCert4Lean.Allocator.XTLBuildWF
-import CompCert4Lean.Allocator.ErrorsOnly
+import CompCert4Lean.Allocator.LTLReady
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -260,3 +260,7 @@ import CompCert4Lean.Allocator.ErrorsOnly
 #print axioms CompCert4Lean.Allocator.findColoring_outcome
 #print axioms CompCert4Lean.Allocator.allocationRounds_outcome
 #print axioms CompCert4Lean.Allocator.allocate_errors_only
+#print axioms CompCert4Lean.Allocator.SpillShape.insertSpills_spec_shape
+#print axioms CompCert4Lean.Allocator.LTLReady.neededSpills_ready
+#print axioms CompCert4Lean.Allocator.LTLReady.emitLTL_ready
+#print axioms CompCert4Lean.Allocator.LTLReady.allocate_errors_ready
