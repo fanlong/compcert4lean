@@ -102,6 +102,7 @@ import CompCert4Lean.Allocator.DegenerateOfPeeling
 import CompCert4Lean.Allocator.LocalCompetitors
 import CompCert4Lean.Allocator.WindowCounts
 import CompCert4Lean.Allocator.DegenerateProof
+import CompCert4Lean.Allocator.SpillExpansion
 import CompCert4Lean.Allocator.BuiltinShapesPipeline
 import CompCert4Lean.Allocator.BuiltinBasesPrincipal
 import CompCert4Lean.Allocator.BuiltinShapesFront
@@ -432,6 +433,13 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.WindowCounts.cut_registers
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_older_prefix
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_length_le
+#print axioms CompCert4Lean.Allocator.SpillExpansion.spillInstruction_ft
+#print axioms CompCert4Lean.Allocator.SpillExpansion.usesOK_live
+#print axioms CompCert4Lean.Allocator.SpillExpansion.live_fresh
+#print axioms CompCert4Lean.Allocator.SpillExpansion.live_after
+#print axioms CompCert4Lean.Allocator.SpillExpansion.d3_before
+#print axioms CompCert4Lean.Allocator.SpillExpansion.d3_after
+#print axioms CompCert4Lean.Allocator.SpillExpansion.d3_end
 #print axioms CompCert4Lean.Allocator.Provenance.findColoring_registerTemp
 #print axioms CompCert4Lean.Allocator.Provenance.insertSpills_spec
 #print axioms CompCert4Lean.Allocator.Provenance.round_registers
