@@ -111,7 +111,8 @@ theorem pipeline_complete_source (cfg : Config.CompilerConfig)
         BuiltinReadiness.basesReadyB f env = true) →
       X86_64.Archi.win64 cfg = false → reservedAdmissible context →
       (∀ f, CompCert4Lean.Allocator.AsmgenReady.InternalIn q f →
-        ∀ env, Backend.RTLtyping.type_function cfg f = .OK env → builtinFits context env f = true) →
+        ∀ env, Backend.RTLtyping.type_function cfg f = .OK env →
+          BuiltinFitsPipeline.inlineAsmFits context env f = true) →
       (∀ f, CompCert4Lean.Allocator.AsmgenReady.InternalIn q f → Obligations cfg context f) →
       (∀ f tf, CompCert4Lean.Allocator.AsmgenReady.InternalIn q f → regalloc cfg context f = .OK tf →
         FunctionPremises cfg service tf) →

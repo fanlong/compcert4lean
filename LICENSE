@@ -50,7 +50,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     EmitEdges.lean, EmitReady.lean, CSECondOrSel.lean, SupportedOpsPipeline.lean,
     FunctionChecks.lean, ShapeWebsProof.lean, MoveBlockProof.lean, OperandChains.lean,
     NoAny32Pipeline.lean, OperandChainsProof.lean, ElimOperandsProof.lean, KeyFinish.lean,
-    KeyFinishPremises.lean, KeyFinishProof.lean,
+    KeyFinishPremises.lean, KeyFinishProof.lean, BuiltinFitsPipeline.lean,
     the allocator README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
     step; the solver it iterates keeps the INRIA terms), AllocationBounds.lean

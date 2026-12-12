@@ -6,6 +6,7 @@ import CompCert4Lean.Allocator.SupportedOpsPipeline
 import CompCert4Lean.Allocator.FunctionChecks
 import CompCert4Lean.Allocator.AsmgenFinal
 import CompCert4Lean.Allocator.NoAny32Pipeline
+import CompCert4Lean.Allocator.BuiltinFitsPipeline
 
 /-!
 # The Asmgen obligation of the allocator (plan §5.11)
@@ -204,7 +205,8 @@ allocator and the bridge accepts its output, given:
   `selection_rtlgen_wt` gives a well-typed RTL program with agreeing runtime calls;
 * `basesReadyB` on each function reaching allocation, under its inferred typing;
 * the allocator premises of `pipeline_complete`: the System V profile, an admissible
-  reservation context, `builtinFits`, and `Obligations`;
+  reservation context, `inlineAsmFits` (from which `builtinFits` follows,
+  `BuiltinFitsPipeline.pipeline_builtinFits`), and `Obligations`;
 * `FunctionPremises` of each allocated function. -/
 theorem pipeline_complete_csyntax (cfg : CompilerConfig) (selOracle : Selection.SelectionOracle)
     (inlineCfg : Inlining.InliningConfig) (context : AllocationContext)
@@ -228,7 +230,8 @@ theorem pipeline_complete_csyntax (cfg : CompilerConfig) (selOracle : Selection.
       BuiltinReadiness.basesReadyB f env = true)
     (hwin : X86_64.Archi.win64 cfg = false) (hres : reservedAdmissible context)
     (hasm : ∀ f, InternalIn q f →
-      ∀ env, RTLtyping.type_function cfg f = .OK env → builtinFits context env f = true)
+      ∀ env, RTLtyping.type_function cfg f = .OK env →
+        BuiltinFitsPipeline.inlineAsmFits context env f = true)
     (O : ∀ f, InternalIn q f → Obligations cfg context f)
     (hfun : ∀ f tf, InternalIn q f → regalloc cfg context f = .OK tf →
       FunctionPremises cfg service tf) :
@@ -241,7 +244,8 @@ theorem pipeline_complete_csyntax (cfg : CompilerConfig) (selOracle : Selection.
   have hsq := BuiltinShapesPipeline.rtlPrefix_ready cfg inlineCfg src q hsrc hvar hq
   obtain ⟨hwt, hagree⟩ := Selectiontyping.selection_rtlgen_wt cfg hsel h4 h5
   obtain ⟨asm, hrun, hcompat⟩ := pipeline_complete cfg inlineCfg context service src q hwin hres
-    hwt hagree hq hasm O (asmgenObligation_of cfg context service q hsq hbases
+    hwt hagree hq (fun f hf env henv => BuiltinFitsPipeline.pipeline_builtinFits cfg selOracle
+      inlineCfg ctx context hres hready h0 h1 h2 h3 h4 h5 hvar hq f hf env (hasm f hf env henv)) O (asmgenObligation_of cfg context service q hsq hbases
       (fun f hf => ⟨rtlSupported_of_csyntax cfg selOracle inlineCfg p1 p2 p3 p4 src q h2 h3 h4 h5 hq
         f hf, NoAny32Pipeline.pipeline_noAny32 cfg selOracle inlineCfg ctx hok hty hfi hready h0 h1 h2
         h3 h4 h5 hvar hq f hf⟩) hfun)
