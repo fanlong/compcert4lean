@@ -15,7 +15,8 @@ import CompCert4Lean.Allocator.LivenessRounds
 
 So in the final function no two variables share a fixed location and machine register `m` is
 variable `machineIndex m`, fixed to `m` (`trace_fixedSeparated`, `trace_machineFixed`).
-`SlotEdgesSeparated` (two interfering stack-fixed variables have disjoint slots) is still a premise.
+`SlotEdgesSeparated` (two interfering stack-fixed variables have disjoint slots) is proved in
+`SlotSeparation`, `SlotShape` and `SlotBuild`.
 -/
 
 namespace CompCert4Lean.Allocator.XTLFixed

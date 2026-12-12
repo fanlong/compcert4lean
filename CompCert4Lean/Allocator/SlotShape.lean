@@ -5,18 +5,19 @@ import CompCert4Lean.Allocator.ConventionsFacts
 # Allocated XTL meets `SlotList`
 
 `SlotSeparation.slotBlocks_of` reduces the slot half of the interference proof to `SlotList`, a
-backwards discipline on each block's outgoing-slot variables. This file proves `SlotList` for every
-block of the final round's function, in three stages.
+backwards discipline on each block's outgoing-slot variables. `SlotList` holds for every block of
+the final round's function, in three stages; this file does the last two.
 
-* `buildXTL` emits blocks of a fixed shape (`BlockOK`): only a call or tail call uses an
-  outgoing-slot variable, and the parallel move before it defines exactly the call's argument
+* `buildXTL` emits blocks of a fixed shape (`SlotBuild.BlockOK`): only a call or tail call uses
+  an outgoing-slot variable, and the parallel move before it defines exactly the call's argument
   variables, which are fixed to the pairwise disjoint `loc_arguments` locations.
-* Dead-code elimination only drops definitions nothing pending needs (`Rel`, `dce_rel`).
+* Dead-code elimination only drops definitions nothing pending needs (`Rel`, `dce_rel`,
+  `dce_slot`).
 * A spill round rewrites each instruction into code with the same pending effect, whose new
-  variables are unfixed (`spill_rel`).
+  variables are unfixed (`em_block`, `insertSpills_slot`).
 
-Each stage relates source and target blocks by `Rel`, which carries `SlotList` from source to
-target (`slotList_rel`).
+Both relate source and target blocks by `Rel`, which carries `SlotList` from source to target
+(`slotList_rel`).
 -/
 
 namespace CompCert4Lean.Allocator.SlotShape

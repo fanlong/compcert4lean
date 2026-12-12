@@ -3,6 +3,7 @@ import CompCert4Lean.Allocator.XTLFixed
 import CompCert4Lean.Allocator.TraceConflicts
 import CompCert4Lean.Allocator.SlotSeparation
 import CompCert4Lean.Allocator.SlotShape
+import CompCert4Lean.Allocator.SlotBuild
 import CompCert4Lean.Allocator.ConventionsFacts
 import CompCert4Lean.Allocator.ColoringProper
 import CompCert4Lean.Allocator.ColoringSound
@@ -175,6 +176,8 @@ import CompCert4Lean.Allocator.ErrorsOnly
 #print axioms CompCert4Lean.Allocator.SlotSeparation.slotBlocks_of
 #print axioms CompCert4Lean.Allocator.SlotShape.dce_slot
 #print axioms CompCert4Lean.Allocator.SlotShape.insertSpills_slot
+#print axioms CompCert4Lean.Allocator.SlotBuild.buildXTL_slot
+#print axioms CompCert4Lean.Allocator.SlotBuild.trace_slotList
 #print axioms CompCert4Lean.Allocator.ConventionsFacts.loc_arguments_disjoint
 #print axioms CompCert4Lean.Allocator.AsmgenReady.transl_op_ok
 #print axioms CompCert4Lean.Allocator.AsmgenReady.transf_function_ok
