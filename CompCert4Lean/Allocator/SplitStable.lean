@@ -761,4 +761,127 @@ theorem splitRanges_stable (source : Backend.RTL.function) (types : Backend.RTLt
   cases hv
   exact hr
 
+/-! ## Definition keys -/
+
+theorem arFold_keys (types : Backend.RTLtyping.regenv) (key : Nat) : ∀ (L : List Backend.Registers.reg)
+    (acc : IndexMap × RangeState), (L.foldl (arStep types) acc).1.contains key = true →
+    acc.1.contains key = true ∨ ∃ r ∈ L, regKey r = key
+  | [], _, h => .inl h
+  | r :: L, acc, h => by
+      simp only [List.foldl_cons] at h
+      rcases arFold_keys types key L _ h with h | h
+      · unfold arStep at h
+        split at h
+        · exact .inl h
+        · rw [mapContains_insert] at h
+          rcases Bool.or_eq_true_iff.mp h with h | h
+          · exact .inr ⟨r, .head _, by simpa using h⟩
+          · exact .inl h
+      · obtain ⟨r', hr', he⟩ := h
+        exact .inr ⟨r', .tail _ hr', he⟩
+
+theorem arFold_entries (types : Backend.RTLtyping.regenv) : ∀ (L : List Backend.Registers.reg)
+    (acc : IndexMap × RangeState), (L.foldl (arStep types) acc).2.entries = acc.2.entries
+  | [], _ => rfl
+  | r :: L, acc => by
+      simp only [List.foldl_cons]
+      rw [arFold_entries types L]
+      unfold arStep; split <;> rfl
+
+theorem addRanges_keys (types : Backend.RTLtyping.regenv) (L : List Backend.Registers.reg)
+    (st : RangeState) (key : Nat) (h : (addRanges types L st).1.contains key = true) :
+    ∃ r ∈ L, regKey r = key := by
+  rw [addRanges_eq] at h
+  rcases arFold_keys types key L _ h with h | h
+  · simp at h
+  · exact h
+
+theorem addRanges_entries (types : Backend.RTLtyping.regenv) (L : List Backend.Registers.reg)
+    (st : RangeState) : (addRanges types L st).2.entries = st.entries := by
+  rw [addRanges_eq]; exact arFold_entries types L _
+
+def DI (done : List (Backend.RTL.node × Backend.RTL.instruction)) (st : RangeState) : Prop :=
+  st.entries.size = done.length ∧ ∀ k key, (entryOf st k).definitions.contains key = true →
+    ∃ hk : k < done.length, ∃ r ∈ (Backend.RTL.instr_defs done[k].2).toList, regKey r = key
+
+theorem record_defs (types : Backend.RTLtyping.regenv) (indices : Std.HashMap Nat Nat) :
+    ∀ (rest done : List (Backend.RTL.node × Backend.RTL.instruction)) (st : RangeState),
+      DI done st → DI (done ++ rest) (rest.foldl (recordStep types indices) st)
+  | [], done, st, h => by simpa using h
+  | pair :: rest, done, st, h => by
+      have h1 : DI (done ++ [pair]) (recordStep types indices st pair) := by
+        obtain ⟨hs, hk⟩ := h
+        have he : (addRanges types (Backend.RTL.instr_defs pair.2).toList
+            (addRanges types (Backend.RTL.instr_uses pair.2) st).2).2.entries = st.entries := by
+          rw [addRanges_entries, addRanges_entries]
+        refine ⟨by simp [recordStep, he, hs], fun k key hc => ?_⟩
+        unfold recordStep at hc
+        rw [entryOf_push] at hc
+        rw [he] at hc
+        split at hc
+        · rename_i hlt
+          obtain ⟨hk', r, hr, hre⟩ := hk k key hc
+          refine ⟨by simp; omega, r, ?_, hre⟩
+          rw [List.getElem_append_left hk']; exact hr
+        · split at hc
+          · rename_i heq
+            subst heq
+            obtain ⟨r, hr, hre⟩ := addRanges_keys _ _ _ _ hc
+            refine ⟨by simp; omega, r, ?_, hre⟩
+            rw [List.getElem_append_right (by omega)]
+            simpa [hs] using hr
+          · simp at hc
+      have := record_defs types indices rest (done ++ [pair]) _ h1
+      simpa using this
+
+theorem splitRanges_defs (source : Backend.RTL.function) (types : Backend.RTLtyping.regenv)
+    (instructions : Array (Backend.RTL.node × Backend.RTL.instruction)) (indices : Std.HashMap Nat Nat)
+    (entry : Nat) (k key : Nat)
+    (hc : (entryOf (splitRanges source types instructions indices entry).1 k).definitions.contains key = true) :
+    ∃ hk : k < instructions.size, ∃ r ∈ (Backend.RTL.instr_defs instructions[k].2).toList, regKey r = key := by
+  rw [_root_.CompCert4Lean.Allocator.splitRanges_eq] at hc
+  simp only at hc
+  generalize hrecorded : instructions.toList.foldl (recordStep types indices) splitStart = recorded at hc
+  have hrec : DI instructions.toList recorded := by
+    rw [← hrecorded]
+    simpa using record_defs types indices instructions.toList [] splitStart
+      ⟨by simp [splitStart], fun k key h => by
+        unfold CompCert4Lean.Allocator.entryOf at h
+        rw [Array.getElem?_eq_none (by simp [splitStart])] at h
+        simp at h⟩
+  generalize hlinked : linkAll recorded (List.range' 0 recorded.entries.size) = linked at hc
+  obtain ⟨l1, -, -⟩ := linkAll_spec recorded (List.range' 0 recorded.entries.size) [] recorded
+    (SameButPreds.refl _) (fun q p hp => .inr hp) (by simp)
+  rw [hlinked] at l1
+  have hP := splitFixpoint_preserves
+    (fun st => ∀ q, (entryOf st q).definitions = (entryOf (splitInitial linked) q).definitions)
+    (fun index st _ hst q => by
+      rw [← hst q]
+      cases he : st.entries[index]? with
+      | none => rw [splitStep_none st index he]
+      | some e =>
+          obtain ⟨b, a, h1, -⟩ := splitStep_shape st index e he
+          have hlt : index < st.entries.size := (Array.getElem?_eq_some_iff.mp he).1
+          have := entryOf_set (splitStep index st).1 st.entries index q { e with before := b, after := a } hlt
+          rw [← h1] at this
+          rw [entryOf_congr (other := (splitStep index st).1) rfl q, this]
+          split
+          · rename_i hq; subst hq
+            unfold CompCert4Lean.Allocator.entryOf; rw [he]; rfl
+          · rfl)
+    (splitPotential (splitInitial linked) + 1) (List.range linked.entries.size).reverse
+    (setOfList (List.range linked.entries.size).reverse) (splitInitial linked)
+    (splitInitial_inv linked) (Nat.lt_succ_self _) (fun _ => rfl)
+  generalize splitFixpoint (List.range linked.entries.size).reverse
+    (setOfList (List.range linked.entries.size).reverse) (splitInitial linked)
+    (splitInitial_inv linked) = fixed at hP hc
+  have hent : (mergeRanges (addRanges types source.fn_params fixed).1
+      (fixed.entries[entry]?.getD {}).before (addRanges types source.fn_params fixed).2).2.entries =
+      fixed.entries := (mergeRanges_spec _ _ _).1.trans (addRanges_entries _ _ _)
+  rw [entryOf_congr hent k, hP k, entryOf_splitInitial] at hc
+  simp only at hc
+  rw [(l1.2.2.2 k).2.2.2.1] at hc
+  obtain ⟨hk, r, hr, hre⟩ := hrec.2 k key hc
+  exact ⟨by simpa using hk, r, by simpa using hr, hre⟩
+
 end CompCert4Lean.Allocator.SplitStable
