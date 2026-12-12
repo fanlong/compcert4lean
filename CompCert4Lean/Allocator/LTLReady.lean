@@ -22,9 +22,10 @@ two-address result overlaps no remaining operand. This file proves they all hold
   dead-code elimination and every spill round).
 
 The first is proved here, class respect in `ClassRespect.lean` and the edges in
-`EmitEdges.lean`; properness is a premise (`ColoringFacts`). Under it `emitLTL` cannot fail
-(`emitLTL_ready`), and `allocate_errors_ready` drops the four semantic checks and the
-emitter's register check from `allocate_errors_only`.
+`EmitEdges.lean`; properness follows from `findColoring_proper` given slot separation, a
+premise (`ColoringFacts`). Under it `emitLTL` cannot fail (`emitLTL_ready`); with
+`Provenance.round_spills` neither can `neededSpills`, so `allocate_errors_ready` leaves only the
+colouring messages.
 -/
 
 namespace CompCert4Lean.Allocator
@@ -477,11 +478,11 @@ theorem Outcome.with_eq {α : Type} {allowed : List String} {Q : α → Prop} {x
   | ok value => exact ⟨h, rfl⟩
   | error message => exact h
 
-/-- The messages left once the colouring facts hold. `registerMessage` remains only through
-`neededSpills`' own checks that reload/spill and parallel-move temporaries are in registers; the
-emitter cannot raise it (`emitLTL_ready`). -/
+/-- The messages left once the colouring facts hold: only the select phase's own failures. The
+emitter cannot fail (`emitLTL_ready`), and `neededSpills` cannot fail on a round function
+(`Provenance.round_spills`). -/
 def readyMessages : List String :=
-  colorMessages ++ [registerMessage]
+  colorMessages
 
 /-- The spill rounds' functions for `original`: itself, and every `insertSpills` result. -/
 def RoundFunction (original g : XFunction) : Prop :=
@@ -526,8 +527,12 @@ theorem allocationRounds_ready (configuration : Config.CompilerConfig) (context 
         refine Outcome.bind (P := fun l => analyzeLiveness r.1 = .ok l) (by rw [hliveness]; rfl)
           fun liveness hliveness => ?_
         refine Outcome.bind ((findColoring_outcome configuration context r.1 liveness).withEq.mono
-          (fun m hm => by simp only [readyMessages, List.mem_append]; exact Or.inl hm)
-          fun _ h => h) fun coloring hcoloring => ?_
+          (fun m hm => hm) fun _ h => h) fun coloring hcoloring => ?_
+        have h1 : (if round == 0 then pure (original, 0) else insertSpills original spilled round) =
+            (.ok (r.1, r.2) : Except String (XFunction × Nat)) := by
+          simp only [hround, Bool.false_eq_true, ite_true, ite_false]; exact hr.2
+        have hnoreg := (Provenance.round_spills configuration context original dead round spilled
+          r.1 r.2 liveness coloring hready h1 hliveness hcoloring.2).1
         have hsize := hcoloring.1
         have hfv : XTLFixed.FixedV r.1.variables := by
           rcases hr.1.2.2 with h | ⟨_, _, _, h⟩
@@ -537,21 +542,25 @@ theorem allocationRounds_ready (configuration : Config.CompilerConfig) (context 
           hfv.separated (facts.slots r.1 liveness hr.1.2.2 hliveness)).2.1
         have hclass := findColoring_classRespecting _ _ _ _ _ hcoloring.2
         have hedges := buildInterference_emitEdges configuration r.1 liveness hr.1.1 hr.1.2.1
-        refine Outcome.bind ((neededSpills_outcome r.1 coloring hr.1.1
-          (Nat.le_of_eq hsize.symm)).withEq.mono
-          (fun m hm => by simp_all [readyMessages]) fun _ h => h) fun needed hneeded => ?_
+        refine Outcome.bind (P := fun needed => neededSpills r.1 coloring = .ok needed) ?_
+          fun needed hneeded => ?_
+        · have hout := neededSpills_outcome r.1 coloring hr.1.1 (Nat.le_of_eq hsize.symm)
+          cases hn : neededSpills r.1 coloring with
+          | ok v => rfl
+          | error e =>
+              rw [hn] at hout
+              have he : e ∈ [registerMessage] := hout
+              exact absurd (by simpa [registerMessage, Provenance.machineRegisterError] using he)
+                (hnoreg e hn)
         split
         · rename_i hempty
-          have hreadyI := neededSpills_ready r.1 coloring hr.1.1 hsize needed hneeded.2 hempty
+          have hreadyI := neededSpills_ready r.1 coloring hr.1.1 hsize needed hneeded hempty
           exact Outcome.bind ((emitLTL_ready _ r.1 coloring hr.1.1 hsize hproper hclass hedges hr.1.2.1
             hreadyI).mono (fun m hm => by simp at hm) fun _ h => h) fun _ _ => trivial
         · rename_i hne
-          have h1 : (if round == 0 then pure (original, 0) else insertSpills original spilled round) =
-              (.ok (r.1, r.2) : Except String (XFunction × Nat)) := by
-            simp only [hround, Bool.false_eq_true, ite_true, ite_false]; exact hr.2
           obtain ⟨⟨v, hv, hvs⟩, hlt, hinv', -⟩ := SpillLoop.allocationRounds_retry configuration
             context original dead round spilled r.1 r.2 liveness coloring needed hready
-            hinv h1 hliveness hcoloring.2 hneeded.2 (by simpa using hne)
+            hinv h1 hliveness hcoloring.2 hneeded (by simpa using hne)
           have hany : (needed.toList.any fun index => index >= original.variables.size) = false := by
             rw [List.any_eq_false]
             intro x hx
@@ -569,8 +578,8 @@ decreasing_by
   all_goals simp_wf
   all_goals omega
 
-/-- With the colouring facts as premises, the LTL emitter never fails: `allocate` fails only with
-a colouring failure or a spill or parallel-move temporary on the stack. -/
+/-- With the slot-separation premise, `allocate` fails only with one of the select phase's own
+colouring failures (`colorMessages`): the emitter, `neededSpills` and the spill loop cannot fail. -/
 theorem allocate_errors_ready (configuration : Config.CompilerConfig) (context : AllocationContext)
     (source : RTL.function) (env : RTLtyping.regenv)
     (hwin : X86_64.Archi.win64 configuration = false)

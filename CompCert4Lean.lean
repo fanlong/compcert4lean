@@ -63,7 +63,15 @@ import CompCert4Lean.Allocator.EmitEdges
 import CompCert4Lean.Allocator.RangeOrigins
 import CompCert4Lean.Allocator.BudgetObligations
 import CompCert4Lean.Allocator.EntryMoves
+import CompCert4Lean.Allocator.EntryPremises
+import CompCert4Lean.Allocator.EntryConflicts
+import CompCert4Lean.Allocator.EntryLayout
+import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.RegallocComplete
+import CompCert4Lean.Allocator.SpillShape
+import CompCert4Lean.Allocator.LTLReady
+import CompCert4Lean.Allocator.ClassRespect
+import CompCert4Lean.Allocator.EmitEdges
 import CompCert4Lean.Prototype.AllocationReport
 import CompCert4Lean.Backend.Allocproof
 import CompCert4Lean.Backend.Asmgenproof0
