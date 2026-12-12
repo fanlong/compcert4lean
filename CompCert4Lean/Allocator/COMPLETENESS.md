@@ -11,13 +11,14 @@ The final theorem is stated and proved in `RegallocComplete.lean`
 configurations; `pipeline_complete` for `transf_rtl_program`;
 `AsmgenComplete.pipeline_complete_csyntax` from CompCert C). What remains
 open is exactly its hypothesis structures: `ColorabilityObligation` (no
-`colorMessages`), `BudgetObligation` (the checker accepts) and, for the
-pipeline, `AsmgenObligation` (its `bridge` field is proved,
-`AsmgenComplete.bridge_of_ready`). `EmissionObligation` is proved
-(`EmitReady.emissionObligation`; `EmitReady.obligations_of` builds
-`Obligations` from the other two fields). That file is the machine-checked
-gap list; the premises table of the integration-4 section below lists every
-hypothesis.
+`colorMessages`), `BudgetObligation` (the checker accepts, without the entry,
+which `EntryShapes.entry_obligation` now proves), the entry premise E4
+(`Obligations.entryLiveRoots`) and, for the pipeline, `AsmgenObligation` (its
+`bridge` field is proved, `AsmgenComplete.bridge_of_ready`).
+`EmissionObligation` is proved (`EmitReady.emissionObligation`;
+`EmitReady.obligations_of` builds `Obligations` from the others). That file is
+the machine-checked gap list; the premises table of the integration sections
+below lists every hypothesis.
 `BudgetObligation` is in `BudgetObligations.lean`: one field per block shape
 the validator pairs (the cases of `ShapeObligation`), the XTL edge
 correspondence, shape pairing (`PairsWith`) and the entry moves;
@@ -82,7 +83,7 @@ bounds-carrying arrays (§4.5).
 
 | Site | Message | Status |
 | --- | --- | --- |
-| `Coloring.lean:351` | unspillable temporary has no available machine register | hypothesis (`ColorabilityObligation`), open — select phase proved (`assignColors_no_unspillable_error` under `selectBound`); worklist phase ⇒ `selectBound` open (§2.1); the inline-asm counterexample is fixed (integration-4 section) |
+| `Coloring.lean:351` | unspillable temporary has no available machine register | hypothesis (`ColorabilityObligation`), open — select phase proved (`assignColors_no_unspillable_error` under `selectBound`); `selectBound` of the select stack proved (`SelectBoundProof.selectBound_findColoring_state`) given that the spill step only picks spillable nodes, which is open (§2.1); the inline-asm counterexample is fixed (integration-4 section) |
 | `Allocator.lean:51` | spill temporary could not be allocated | proved unreachable (`allocate_errors_only`) |
 | `Spilling.lean:15` | machine register required for an allocated operand | proved unreachable (`Provenance.round_spills`; `LTLReady.allocate_errors_ready`) |
 
@@ -633,9 +634,10 @@ builtins-aarch64.c, builtins-powerpc.c, extasm.c and funct1.c.
 | `reservedAdmissible context` | both | `reservedWellFormed`, run by `allocate` | default context | hypothesis (default proved, `regalloc_complete_driver`) |
 | `∃ env, wt_function cfg f env` | `regalloc_complete` | `RTLtyping.type_function` (complete: `type_function_complete`) | 7,849/7,849 | discharged in `pipeline_complete` (`rtlPrefix_wt_of_agree_discharged`) |
 | `asmFits context env f` | both | `asmOverflow`, run by `allocate` (`allocate_requires_asmFits`) | 7,849/7,849 | hypothesis (necessary) |
-| `Obligations.color` (`ColorabilityObligation`) | both | `findColoring` succeeding | 7,849/7,849, at most 5 rounds | open (§2.1/§2.2) |
+| `Obligations.color` (`ColorabilityObligation`) | both | `findColoring` succeeding | 7,849/7,849, at most 5 rounds | open (§2.1/§2.2); `selectBound` reduced to the spill step picking only spillable nodes (`SelectBoundProof`) |
 | `Obligations.emit` (`EmissionObligation`) | both | — | — | proved (`EmitReady.emissionObligation`, `obligations_of`) |
-| `Obligations.budget` (`BudgetObligation`) | both | `checkAllocation` (`budgetProblems`), `monotonicityProbe` (`monotonicityProblems`) | 0/7,849 problems each | partly proved: `pairs` (`ShapeMatching.allocate_pairs`) and `split_long` (`EmissionObligations.split_long`); shape fields reduced to `TransferOK` at the annotation (`ShapeObligations`) and to key traces (`ShapeKeys`); `entry` reduced to E1/E4/E7 (`EntryShapes`, `ParMoves.parmoveTrack` proved, E1 partly in `EntryBlockProof`); `xtl_edge` and the remaining shapes open |
+| `Obligations.budget` (`BudgetObligation`) | both | `checkAllocation` (`budgetProblems`), `monotonicityProbe` (`monotonicityProblems`) | 0/7,849 problems each | partly proved: `pairs` (`ShapeMatching.allocate_pairs`), `split_long` (`EmissionObligations.split_long`); `nop`, `op`, `opdead`, `load`, `loaddead`, `store`, `cond`, `jumptable`, `return_*` proved from `ShapeProof.Premises` = `MoveStepFacts` (proved, `MoveStep.moveStepFacts`) + `MoveSideFacts` (reduced by `MoveSideProof.moveSideFacts_of` to five facts; `LiveAvoidFacts` and `MoveRegFacts` proved, `MentionAvoidFacts` from `IncomingFacts`, `TempsDeadFacts` and `DstsNodupFacts` open) + `ShapeKeys` (open; stated via `ShapeWebs.DefWebs`/`StartArgs`); `call`, `tailcall`, `builtin` proved from `CallPremises.CallKeys` (open; `CallSites` proved); `move` and `xtl_edge` open |
+| `Obligations.entryLiveRoots` (E4) | both | — | — | open; with it `EntryShapes.entry_obligation` proves the entry condition (E1 `EntryBlockProof.entryBlockFacts`, E7 `EntryLayoutProof.entryLayoutFacts`, `ParMoves.parmoveTrack` proved) |
 | `wt_program cfg src` | `pipeline_complete` | `type_function` per function | 7,849/7,849 | discharged from Cminor under `SelectionPremises` (`selection_rtlgen_wt`, used by `pipeline_complete_csyntax`) |
 | `RuntimeCallsAgree src` | `pipeline_complete` | — | — | discharged with the previous row |
 | `rtlPrefix cfg inlineCfg src = .OK q` | `pipeline_complete` | the passes | all units | hypothesis (pass success) |
@@ -668,8 +670,8 @@ builtins-aarch64.c, builtins-powerpc.c, extasm.c and funct1.c.
   register's. With `Tany64`, a pending stack-to-stack move from the saved slot
   picks the integer temporary (`locationClass` of `Tany64` is 0) even for a
   float value, and `Lsetstack` of an integer register into a `Tfloat` slot is
-  not Asmgen-ready. So `ad857b0` is not merged; the save path needs the
-  temporary chosen by the saved register's class.
+  not Asmgen-ready. So `ad857b0` was not merged in integration 4; fixed since
+  (`e0e3d11`, `baeb110`, `419f2fc`; integration 5 below).
 - Also found: `reloadValue` reused an equation regardless of register class;
   it now requires the temporary's class to match (`a298a9a`, no assembly
   change).
@@ -681,4 +683,72 @@ ConstpropLea32, `test_interchange.py`, `test_optimization.py`,
 `test_frontend_checker.py` and `compare.py` all pass. Small tests O0 and O2:
 139 pass, 0 fail, 9 excluded. Assembly is byte-identical to
 `allocator-completeness` at O0 and O2 (486 `.s` files each, same artifact
+paths).
+
+## Integration 5 (2026-12-12)
+
+Branch `integration-5` merges, off `cd9ab9f`, alloc-upstream-fixes `5b59953`,
+alloc-frontend `5eb91a6`, alloc-frontend-small `e38c802`, alloc-entry
+`2259288`, alloc-emission `f795c3d`, alloc-shapes `fee8622`, alloc-final
+`69a9b93` (contained in the others), alloc-asmgen `98e3dad` (now including
+`ad857b0`), alloc-colorability `62372b4` and alloc-webs `70726f8`. No commit
+is excluded. Merge glue: `MoveSideProof` and `EntryShapes` call the
+premise-free `trace_extra`/`trace_coloring`; `AsmgenSpill` and
+`EntryLiveRoots` are imported from the library root (they were not imported
+on their branches); Trust.lean imports `SelectBoundProof`, whose two
+`#print axioms` lines had failed silently. The CI Trust step now fails on Lean
+errors, requires one report per `#print axioms` line and handles primed names
+(`tests/prototype/check_trust.py`).
+
+Two upstream fixes change code: no tail calls across different
+`cc_structret` conventions (`6ab8694`, CompCert #609) and normalisation of
+`_Bool` call results (`243d6b7`, #612). Small-test assembly is still
+byte-identical to `cd9ab9f` at O0 and O2.
+
+The premises table above is current for integration 5, with one new row
+(`Obligations.entryLiveRoots`). Corpus counts are unchanged: 7,849 functions,
+all report fields true, 0 budget and 0 monotonicity problems.
+
+### Counterexamples (integration 5)
+
+- **DefWebs (pre-definition form).** In `ShapeWebs`' first statement, a
+  variable live into a covered block whose holds include the key of the
+  block's result is redefined only by the block's `op`/`load`. A both-spilled
+  move's reload temporary holds two keys and stays live across a redefinition
+  of the first, so the statement fails (`tests/allocator/webs/Probe.lean`,
+  `prog 15 2 false`). It was restated at block ends (`6653180`).
+- **DefWebs (block-end form) and `annotationOk`.** A both-spilled copy
+  `r2 = r1` leaves a reload temporary holding keys 1 and 2; the redefinition
+  `r1 = 8` is dead and removed, so nothing filtered key 1, and the temporary
+  stays live for the reuse by a later store. The validator accepts the
+  allocation, but the restated `DefWebs` and the annotation check fail
+  (`deadCounterexample`, `75937bd`). Fixed in the annotation: block ends drop
+  from non-root variables the keys of RTL definitions the block no longer
+  realises (`holdsClose`, `a58d5d5`); `DefWebs` is stated over these
+  filtered holds (`69a9b93`).
+- **Parallel-move copy temporary class.** A stack-to-stack copy out of a
+  `Tany64` save slot used the integer temporary even for a saved float,
+  emitting `Lsetstack` of an integer register into a `Tfloat` slot (the
+  integration-4 finding). `copyTemp` now takes the destination's class for a
+  `Tany64` source (`e0e3d11`, regression `testParallelSaveCopyClass`).
+- **Parallel-move cycle temporary class.** Breaking a cycle at a `Tany64`
+  slot holding a float picked the temporary by the slot's class (integer).
+  The cycle-break temporary is now chosen by `copyTemp` (`baeb110`), then by
+  `cycleTemp`, the class of a pending destination that is not itself a
+  `Tany64` slot (`419f2fc`). `AsmgenEmission` takes the `Shared` resolver
+  premise for it (`a9450cf`).
+- **Mixed-class slot type.** A two-address preference can coalesce a `Tlong`
+  source with its `Tint` result; the class's stack slot had the root's type.
+  A class whose members' types differ now gets a `Tany64` slot (`72fe296`,
+  regression `testMixedSlots`); `ColourTypes.findColoring_slotType` states the
+  slot types.
+
+Checks on the tip (§6): `lake build`, `allocatorTests`, NoSorry, Trust (394
+reports for 394 `#print axioms` lines, only `propext`, `Classical.choice`,
+`Quot.sound`), RuntimeHelpers/TargetHeader/CodecDecoding/CSESignature/
+ConstpropLea32, `test_interchange.py`, `test_optimization.py`,
+`test_frontend_checker.py`, `test_frontend_premises.py` and `compare.py` all
+pass. Small tests O0 and O2: 139 pass, 0 fail, 9 excluded (one O2 run had a
+transient reference-side link failure on `spass`; the rerun was clean). Assembly is
+byte-identical to `cd9ab9f` at O0 and O2 (486 `.s` files each, same artifact
 paths).

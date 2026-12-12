@@ -133,6 +133,7 @@ import CompCert4Lean.Allocator.EmissionObligations
 import CompCert4Lean.Allocator.MoveStep
 import CompCert4Lean.Allocator.MoveSideProof
 import CompCert4Lean.Allocator.SpillPreserve
+import CompCert4Lean.Allocator.SelectBoundProof
 import CompCert4Lean.Allocator.IncomingProof
 import CompCert4Lean.Allocator.XTLEdgeProof
 import CompCert4Lean.Allocator.TempsDeadProof
@@ -534,6 +535,7 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.ParMoves.parmoveTrack
 #print axioms CompCert4Lean.Allocator.EmissionObligations.pairs
 #print axioms CompCert4Lean.Allocator.EmissionObligations.split_long
+#print axioms CompCert4Lean.Allocator.AsmgenReady.cse_transf_function_noCondOrSel
 #print axioms CompCert4Lean.Allocator.MoveStep.moveStepFacts
 #print axioms CompCert4Lean.Allocator.MoveSideProof.moveSideFacts_of
 #print axioms CompCert4Lean.Allocator.MoveSideProof.liveAvoidFacts
@@ -569,7 +571,6 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.TempsDead.tempsDeadFacts
 #print axioms CompCert4Lean.Allocator.SpillReuse.insertSpills_reuse
 #print axioms CompCert4Lean.Allocator.SpillReuseTrace.trace_reuse
-#print axioms CompCert4Lean.Allocator.AsmgenReady.cse_transf_function_noCondOrSel
 #print axioms CompCert4Lean.Allocator.SupportedOpsPipeline.rtlPrefix_supported
 #print axioms CompCert4Lean.Allocator.SupportedOpsPipeline.rtlSupported_clight
 #print axioms CompCert4Lean.Allocator.AsmgenComplete.rtlSupported_of_csyntax
