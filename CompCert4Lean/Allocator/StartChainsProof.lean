@@ -557,28 +557,29 @@ def UseCurrent (cfg : Config.CompilerConfig) (context : AllocationContext) (f : 
     ∀ p ∈ operandPairs ins x, Current t origin i (useRoot t i p.1)
 
 open ElimOperandsProof EntryLiveRoots EntryBlockProof in
-/-- **`UseCurrent`.** -/
-theorem useCurrent (cfg : Config.CompilerConfig) (context : AllocationContext) (f : RTL.function) :
-    UseCurrent cfg context f := by
-  intro t origin ht hor i b hb hi ins hget hcov pre x post hcode hx p hp
-  have hne : operandPairs ins x ≠ [] := fun h => by rw [h] at hp; cases hp
-  obtain ⟨hpre, hch⟩ := elimOperands cfg context f t origin ht hor i b hb hi ins hget hcov pre x
-    post hcode hx hne
-  obtain ⟨hchp, hor'⟩ := hch p hp
-  have hdbg : ¬ DebugIns ins := fun hd => hne (operandPairs_debug hd x)
+/-- **The root a block reads a register from is current.** In a covered or call-like non-entry
+block of the dead-code-eliminated first XTL, a register the RTL instruction reads whose root
+reaches a reader `x` through moves `P` is `Current` at the block: its origin is the register, and
+it is live at the block start. -/
+theorem current_useRoot {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : RTL.function} {t : Trace} {origin : Array (List Nat)}
+    (ht : allocateTrace cfg context f = .ok t) (hor : rangeOrigins t = .ok origin)
+    {i : Nat} {b : XBlock} (hb : (eliminateDeadCode t.initial t.initialLiveness).1.blocks[i]? = some b)
+    (hi : i ≠ t.initial.entry) {ins : RTL.instruction}
+    (hget : PTree.get b.source f.fn_code = some ins) {r : reg} (hr : r ∈ RTL.instr_uses ins)
+    {P Q : List XInstruction} {x : XInstruction} {v : Nat}
+    (hcode : b.instructions = P ++ x :: Q) (hP : ∀ y ∈ P, ShapeMatching.xtok y = .mv) (hu : LUse x v)
+    (hch : chain P v = useRoot t i r) :
+    origin[useRoot t i r]? = some [regKey r] ∧ Current t origin i (useRoot t i r) := by
   obtain ⟨types0, htypes0, hinit0, -, -⟩ := SpillLiveness.trace_initial ht
   have hwt := RTLtyping.type_function_correct cfg f _ htypes0
   obtain ⟨hwf0, hno0, hpred0, -, -⟩ := Outcome.of_ok (buildXTL_spec cfg f types0 hwt) hinit0
   obtain ⟨hwf1, -, -, -⟩ := eliminateDeadCode_wf t.initial t.initialLiveness hwf0 hno0
-  have hX1 : ShapeMatching.XShapedFn f (eliminateDeadCode t.initial t.initialLiveness).1 :=
-    (ShapeMatching.buildXTL_shaped cfg f types0 hinit0).of_rel
-      (ShapeMatching.eliminateDeadCode_rel _ _)
   have hbmem : b ∈ (eliminateDeadCode t.initial t.initialLiveness).1.blocks.toList :=
     Array.mem_toList_iff.mpr (Array.mem_of_getElem? hb)
-  have hT := hX1.shape b hbmem ins hget
   have hpost0 := (LivenessSound.trace_liveness cfg context f t ht hpred0).1
   obtain ⟨types, I, htypes, hsplit, hX, hL0, -⟩ := ShapeWebsProof.trace_parts ht
-  obtain ⟨R, P, I', hs', hsize, hblk⟩ := buildXTL_blocks hX
+  obtain ⟨R, P', I', hs', hsize, hblk⟩ := buildXTL_blocks hX
   rw [hsplit] at hs'
   simp only [Except.ok.injEq, Prod.mk.injEq] at hs'
   obtain ⟨rfl, -, rfl⟩ := hs'
@@ -613,38 +614,62 @@ theorem useCurrent (cfg : Config.CompilerConfig) (context : AllocationContext) (
     rw [hget] at this
     exact (Option.some.inj this)
   subst hins
-  refine ⟨?_, ?_⟩
-  · -- the range root of the operand's register
-    have hc := makeBlock_uses hmk p.1 (operandPairs_uses hp)
-    obtain ⟨index, hidx⟩ : ∃ index, (entryOf t.ranges i).before[regKey p.1]? = some index :=
-      Option.isSome_iff_exists.1 (by rw [← Std.TreeMap.contains_eq_isSome_getElem?]; exact hc)
-    have hroot : useRoot t i p.1 = rangeRoot t.ranges.parents index := by
-      simp only [useRoot]; rw [show (t.ranges.entries[i]?.getD {}) = entryOf t.ranges i from rfl,
-        hidx]; rfl
-    refine ⟨regKey p.1, index, ?_, hidx, hroot.symm⟩
-    cases hl : origin[useRoot t i p.1]? with
+  -- the range root of the register
+  have hc := makeBlock_uses hmk r hr
+  obtain ⟨index, hidx⟩ : ∃ index, (entryOf t.ranges i).before[regKey r]? = some index :=
+    Option.isSome_iff_exists.1 (by rw [← Std.TreeMap.contains_eq_isSome_getElem?]; exact hc)
+  have hroot : useRoot t i r = rangeRoot t.ranges.parents index := by
+    simp only [useRoot]; rw [show (t.ranges.entries[i]?.getD {}) = entryOf t.ranges i from rfl,
+      hidx]; rfl
+  have hor' : regKey r ∈ origin[useRoot t i r]?.getD [] := by
+    cases he : t.ranges.entries[i]? with
+    | none => simp [entryOf, he] at hidx
+    | some e =>
+        have hidx' : e.before[regKey r]? = some index := by simpa [entryOf, he] using hidx
+        have hm : e.before ∈ t.parameters :: List.flatMap (fun entry : RangeInfo =>
+            [entry.before, entry.after, entry.uses, entry.definitions]) t.ranges.entries.toList := by
+          refine List.mem_cons_of_mem _ (List.mem_flatMap.2 ⟨e, ?_, by simp⟩)
+          exact Array.mem_toList_iff.2 (Array.mem_of_getElem? he)
+        rw [hroot]; exact origin_key ht hor hm hidx'
+  have hlab : origin[useRoot t i r]? = some [regKey r] := by
+    cases hl : origin[useRoot t i r]? with
     | none => rw [hl] at hor'; cases hor'
     | some l =>
         rw [hl] at hor'
         rcases EntryObligation.origin_sound hor _ _ hl with rfl | ⟨k, rfl, -⟩
         · cases hor'
         · simp only [Option.getD_some, List.mem_singleton] at hor'; rw [hor']
-  · -- liveness at the block start
-    have hbins : (eliminatedBlock t.initial t.initialLiveness i bX).instructions =
-        eliminateBlock t.initial code (t.initialLiveness.after[i]?.getD {}) := by
-      simp only [eliminatedBlock]; rw [hinsX]
-    have hXmem : bX ∈ t.initial.blocks.toList := Array.mem_toList_iff.mpr (Array.mem_of_getElem? hbX)
-    have hlive := elim_chain_live t.initial code _ pre post x p.2
-      (fun k hk => by
-        rw [← hinsX] at hk
-        exact ⟨SpillLiveness.parmoveWF_of_wf ((hwf0.2 bX hXmem).2 k hk), hno0 bX hXmem k hk⟩)
-      (by rw [← hbins]; exact hcode)
-      (fun y hy => ⟨hpre y hy, SpillLiveness.parmoveWF_of_wf ((hwf1.2 _ hbmem).2 y
-        (by rw [hcode]; exact List.mem_append_left _ hy))⟩)
-      (pairs_luse hT (by rw [hcode]; simp) hx hp)
-    rw [← hchp]
-    have := (hpost0 i bX hbX).2 _ (by rw [hinsX]; exact hlive)
-    exact LivenessSound.contains_iff.2 this
+  refine ⟨hlab, ⟨regKey r, index, hlab, hidx, hroot.symm⟩, ?_⟩
+  -- liveness at the block start
+  have hbins : (eliminatedBlock t.initial t.initialLiveness i bX).instructions =
+      eliminateBlock t.initial code (t.initialLiveness.after[i]?.getD {}) := by
+    simp only [eliminatedBlock]; rw [hinsX]
+  have hXmem : bX ∈ t.initial.blocks.toList := Array.mem_toList_iff.mpr (Array.mem_of_getElem? hbX)
+  have hlive := elim_chain_live t.initial code _ P Q x v
+    (fun k hk => by
+      rw [← hinsX] at hk
+      exact ⟨SpillLiveness.parmoveWF_of_wf ((hwf0.2 bX hXmem).2 k hk), hno0 bX hXmem k hk⟩)
+    (by rw [← hbins]; exact hcode)
+    (fun y hy => ⟨hP y hy, SpillLiveness.parmoveWF_of_wf ((hwf1.2 _ hbmem).2 y
+      (by rw [hcode]; exact List.mem_append_left _ hy))⟩) hu
+  rw [← hch]
+  have := (hpost0 i bX hbX).2 _ (by rw [hinsX]; exact hlive)
+  exact LivenessSound.contains_iff.2 this
+
+/-- **`UseCurrent`.** -/
+theorem useCurrent (cfg : Config.CompilerConfig) (context : AllocationContext) (f : RTL.function) :
+    UseCurrent cfg context f := by
+  intro t origin ht hor i b hb hi ins hget hcov pre x post hcode hx p hp
+  have hne : operandPairs ins x ≠ [] := fun h => by rw [h] at hp; cases hp
+  obtain ⟨hpre, hch⟩ := ElimOperandsProof.elimOperands cfg context f t origin ht hor i b hb hi ins
+    hget hcov pre x post hcode hx hne
+  obtain ⟨types0, htypes0, hinit0, -, -⟩ := SpillLiveness.trace_initial ht
+  have hX1 : ShapeMatching.XShapedFn f (eliminateDeadCode t.initial t.initialLiveness).1 :=
+    (ShapeMatching.buildXTL_shaped cfg f types0 hinit0).of_rel
+      (ShapeMatching.eliminateDeadCode_rel _ _)
+  have hT := hX1.shape b (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hb)) ins hget
+  exact (current_useRoot ht hor hb hi hget (ElimOperandsProof.operandPairs_uses hp) hcode hpre
+    (pairs_luse hT (by rw [hcode]; simp) hx hp) (hch p hp).1).2
 
 theorem mem_holdsOf {origin : Array (List Nat)} {k c : Nat} (h : k ∈ origin[c]?.getD [])
     (H : Holds) : k ∈ holdsOf origin H c := by
@@ -667,30 +692,36 @@ theorem holdsOf_nonroot {origin : Array (List Nat)} {c : Nat} (h : NonRoot origi
       | nil => rfl
       | cons k l => exact absurd hc (h k l)
 
-/-- **`StartChains` from its two pieces.** -/
-theorem startChains_of {cfg : Config.CompilerConfig} {context : AllocationContext}
-    {f : RTL.function} (hDA : DefsAppear) (hUC : UseCurrent cfg context f) :
-    StartArgs.StartChains cfg context f := by
-  intro t origin ht ho i b hb hi ins hins hcov pre x post hsplit hx p hp _
-  have hEl := ElimOperandsProof.elimOperands cfg context f
+/-- **The reuse invariant of the trace.** Variables from the first XTL's size on are not roots;
+the final round is the first XTL, or a spill round of it whose every block starts from equations
+OK in the annotation's holds for the values current at the block. -/
+theorem trace_reuseF {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : RTL.function} (hDA : DefsAppear) {t : Trace} {origin : Array (List Nat)}
+    (ht : allocateTrace cfg context f = .ok t) (ho : rangeOrigins t = .ok origin) :
+    (∀ x, (eliminateDeadCode t.initial t.initialLiveness).1.variables.size ≤ x →
+      NonRoot origin x) ∧
+    (t.function = (eliminateDeadCode t.initial t.initialLiveness).1 ∨
+      ∃ (sp : IndexSet) (rd n : Nat),
+        insertSpills (eliminateDeadCode t.initial t.initialLiveness).1 sp rd = .ok (t.function, n) ∧
+        ∀ (i : Nat) (b : XBlock), t.function.blocks[i]? = some b →
+          ∃ (b0 : XBlock) (s0 s1 : SpillState),
+            (eliminateDeadCode t.initial t.initialLiveness).1.blocks[i]? = some b0 ∧
+            s0.code = #[] ∧
+            (eliminateDeadCode t.initial t.initialLiveness).1.variables.size ≤ s0.variables.size ∧
+            (b0.instructions.forM (spillInstruction sp (SpillTraversal.roundAge rd))).run s0 =
+              .ok ((), s1) ∧
+            b.instructions = s1.code.toList ∧
+            ReuseF origin (eliminateDeadCode t.initial t.initialLiveness).1.variables.size
+              (Current t origin i) s0.equations ((holdsAtBlocks t origin).1[i]?.getD {})
+              s0.variables) := by
   have hEC := StartCurrentProof.edgeCurrent cfg context f
   obtain ⟨types, htypes, hinit, -, instrs, hsplitT⟩ := SpillLiveness.trace_initial ht
   have hwt := RTLtyping.type_function_correct cfg f _ htypes
-  obtain ⟨hwf0, hno0, hpred0, -, hsh0⟩ := Outcome.of_ok (buildXTL_spec cfg f types hwt) hinit
+  obtain ⟨hwf0, hno0, hpred0, -, -⟩ := Outcome.of_ok (buildXTL_spec cfg f types hwt) hinit
   let X1 := (eliminateDeadCode t.initial t.initialLiveness).1
   obtain ⟨hwf1, -, hvars1, -⟩ := eliminateDeadCode_wf t.initial t.initialLiveness hwf0 hno0
-  have hsh1 : LTLReady.EmitShape X1 := LTLReady.eliminateDeadCode_emitShape _ _ hsh0
   have hpred1 : LivenessSound.PredWF X1 :=
     LivenessSound.predWF_of_sameCFG (LivenessSound.sameCFG_eliminateDeadCode _ _) hpred0
-  have hX1 : ShapeMatching.XShapedFn f X1 :=
-    (ShapeMatching.buildXTL_shaped cfg f types hinit).of_rel (ShapeMatching.eliminateDeadCode_rel _ _)
-  have hent1 : X1.entry = t.initial.entry := rfl
-  have hne : operandPairs ins x ≠ [] := fun h => by rw [h] at hp; cases hp
-  rcases (TraceConflicts.trace_final ht).1 with he | ⟨sp, rd, n, hs⟩
-  · rw [he] at hb hi
-    obtain ⟨hch, hor⟩ := (hEl t origin ht ho i b hb hi ins hins hcov pre x post hsplit hx hne).2 p hp
-    rw [hch]; exact mem_holdsOf hor _
-  -- the spill round
   obtain ⟨-, -, -, -, hsrc⟩ := ShapeWebsProof.trace_parts ht
   obtain ⟨R, P, I, entry, -, code, hsplit0, -, -, hentry0, -, hlast0, hRV, -⟩ :=
     EntryBlockProof.buildXTL_entry hinit
@@ -719,15 +750,44 @@ theorem startChains_of {cfg : Config.CompilerConfig} {context : AllocationContex
     unfold SpillTraversal.Single at hp'
     rw [eliminateDeadCode_blocks, hentry0, hlast0] at hp'
     simp [eliminatedBlock] at hp'
-  have hreuse := insertSpills_reuseF t origin hpred1 hdefs hroot
+  refine ⟨hroot, ?_⟩
+  rcases (TraceConflicts.trace_final ht).1 with he | ⟨sp, rd, n, hs⟩
+  · exact .inl he
+  refine .inr ⟨sp, rd, n, hs, ?_⟩
+  exact insertSpills_reuseF t origin hpred1 hdefs hroot
     (fun s0 s1 xs hr => hDA _ _ s0 s1 xs hr) (Current t origin)
     (fun q b0 hb0 j hj v hv => by
       obtain ⟨h1, h2, h3⟩ := hEC t origin ht ho q b0 hb0 j hj v hv
       exact ⟨(Classical.em (SpillTraversal.Single X1 q)).elim
         (fun hq => (h1 (hsingle q hq)).imp (fun h _ => h) id) (fun hq => .inl fun h => absurd h hq),
         h2, h3⟩) hs
+
+/-- **`StartChains` from its two pieces.** -/
+theorem startChains_of {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : RTL.function} (hDA : DefsAppear) (hUC : UseCurrent cfg context f) :
+    StartArgs.StartChains cfg context f := by
+  intro t origin ht ho i b hb hi ins hins hcov pre x post hsplit hx p hp _
+  have hEl := ElimOperandsProof.elimOperands cfg context f
+  have hEC := StartCurrentProof.edgeCurrent cfg context f
+  obtain ⟨types, htypes, hinit, -, instrs, hsplitT⟩ := SpillLiveness.trace_initial ht
+  have hwt := RTLtyping.type_function_correct cfg f _ htypes
+  obtain ⟨hwf0, hno0, hpred0, -, hsh0⟩ := Outcome.of_ok (buildXTL_spec cfg f types hwt) hinit
+  let X1 := (eliminateDeadCode t.initial t.initialLiveness).1
+  obtain ⟨hwf1, -, hvars1, -⟩ := eliminateDeadCode_wf t.initial t.initialLiveness hwf0 hno0
+  have hsh1 : LTLReady.EmitShape X1 := LTLReady.eliminateDeadCode_emitShape _ _ hsh0
+  have hpred1 : LivenessSound.PredWF X1 :=
+    LivenessSound.predWF_of_sameCFG (LivenessSound.sameCFG_eliminateDeadCode _ _) hpred0
+  have hX1 : ShapeMatching.XShapedFn f X1 :=
+    (ShapeMatching.buildXTL_shaped cfg f types hinit).of_rel (ShapeMatching.eliminateDeadCode_rel _ _)
+  have hent1 : X1.entry = t.initial.entry := rfl
+  have hne : operandPairs ins x ≠ [] := fun h => by rw [h] at hp; cases hp
+  obtain ⟨hroot, hfin⟩ := trace_reuseF hDA ht ho
+  rcases hfin with he' | ⟨sp, rd, n, hs', hreuse⟩
+  · rw [he'] at hb hi
+    obtain ⟨hch, hor⟩ := (hEl t origin ht ho i b hb hi ins hins hcov pre x post hsplit hx hne).2 p hp
+    rw [hch]; exact mem_holdsOf hor _
   obtain ⟨b0, s0, s1, hb0, hc0, hS0, hrun, hins', hR⟩ := hreuse i b hb
-  have hrel := ShapeMatching.insertSpills_rel _ _ _ hs
+  have hrel := ShapeMatching.insertSpills_rel _ _ _ hs'
   have hent2 : t.function.entry = X1.entry := hrel.entry
   obtain ⟨b'', hb'', hsrcb, -⟩ := hrel.block i b0 hb0
   rw [hb] at hb''; cases hb''

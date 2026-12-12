@@ -12,6 +12,8 @@ import CompCert4Lean.Allocator.StartChainsProof
 import CompCert4Lean.Allocator.KeyFinishLive
 import CompCert4Lean.Allocator.MoveKeysProof
 import CompCert4Lean.Allocator.CoreFactsProof
+import CompCert4Lean.Allocator.MoveRootsProof
+import CompCert4Lean.Allocator.MoveChainProof
 
 /-!
 # `BudgetObligation` from the proved fields and the remaining premises
@@ -22,7 +24,8 @@ import CompCert4Lean.Allocator.CoreFactsProof
 * `MoveBlock.move_ok` for `BSmove` and the thirteen `ShapeProof` `_field` theorems, with
   `MoveStepFacts` from `MoveStep`, and
   `MoveSideFacts` from `MoveSideProof` (`TempsDead` for I-c, `DstsNodup` for I-d);
-* `MoveKeysProof.moveKeys_of` for the `Omove` key trace;
+* `MoveKeysProof.moveKeys_of` for the `Omove` key trace, with `MoveRootsProof.moveRoots` and
+  `MoveChainProof.moveChain`;
 * the open premises collected in `OpenBudget`.
 -/
 
@@ -51,11 +54,6 @@ structure OpenBudget (cfg : CompilerConfig) (context : AllocationContext) (f : R
   /-- Debug-annotation operands keep their keys (`KeyFinish.DebugKeys`). Owner: alloc-shapes
   (aad2534). -/
   debugKeys : KeyFinish.DebugKeys cfg context f env
-  /-- `Omove` blocks define only `dst`'s roots (`MoveKeysProof.MoveRoots`). Owner: aa078b6. -/
-  moveRoots : MoveKeysProof.MoveRoots cfg context f
-  /-- `Omove` blocks carry `src`'s key along their moves (`MoveKeysProof.MoveChain`). Owner:
-  a9dfb18. -/
-  moveChain : MoveKeysProof.MoveChain cfg context f
 
 /-- `ShapeKeys` from the open premises (`KeyFinish.shapeKeys_of`) and the proved ones:
 `KeyFinishProof.rootDefs`, `defChains`, `ShapeWebsProof.defWebs`,
@@ -100,7 +98,8 @@ theorem budget_of_open {cfg : CompilerConfig} {context : AllocationContext} {f :
       xtl_edge := XTLEdge.xtl_edge
       nop := ShapeProof.nop_field P
       move := MoveBlock.move_ok P.moves P.side
-        (MoveKeysProof.moveKeys_of htype O.moveRoots O.moveChain O.keysFit)
+        (MoveKeysProof.moveKeys_of htype (MoveRootsProof.moveRoots cfg context f)
+          (MoveChainProof.moveChain cfg context f) O.keysFit)
       op := ShapeProof.op_field P
       opdead := ShapeProof.opdead_field P
       load := ShapeProof.load_field P

@@ -99,6 +99,7 @@ import CompCert4Lean.Allocator.KeyFinishField
 import CompCert4Lean.Allocator.KeyFinishProof
 import CompCert4Lean.Allocator.KeyStep
 import CompCert4Lean.Allocator.CoreFactsProof
+import CompCert4Lean.Allocator.MoveRootsProof
 import CompCert4Lean.Allocator.KeyAssembly
 import CompCert4Lean.Allocator.CallKeysProof
 import CompCert4Lean.Allocator.EntryPremises
@@ -126,9 +127,11 @@ import CompCert4Lean.Allocator.FilteredReuse
 import CompCert4Lean.Allocator.StartCurrent
 import CompCert4Lean.Allocator.StartCurrentProof
 import CompCert4Lean.Allocator.StartChainsProof
+import CompCert4Lean.Allocator.MoveReuseProof
 import CompCert4Lean.Allocator.DstsNodupProof
 import CompCert4Lean.Allocator.MoveBlockProof
 import CompCert4Lean.Allocator.MoveKeysProof
+import CompCert4Lean.Allocator.MoveChainProof
 import CompCert4Lean.Allocator.OperandChains
 import CompCert4Lean.Allocator.OperandChainsProof
 import CompCert4Lean.Allocator.RoundObligations
