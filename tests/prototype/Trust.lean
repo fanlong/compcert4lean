@@ -1,3 +1,4 @@
+import CompCert4Lean.Allocator.EntryShapes
 import CompCert4Lean.Allocator.AnnotationEdges
 import CompCert4Lean.Allocator.XTLFixed
 import CompCert4Lean.Allocator.TraceConflicts
@@ -310,6 +311,9 @@ import CompCert4Lean.Allocator.ParMoves
 #print axioms CompCert4Lean.Allocator.EntryObligation.can_undef_of
 #print axioms CompCert4Lean.Allocator.EntryConflicts.trace_extra
 #print axioms CompCert4Lean.Allocator.EntryObligation.holdsAtBlocks_finish
+#print axioms CompCert4Lean.Allocator.EntryShapes.entry_obligation
+#print axioms CompCert4Lean.Allocator.EntryShapes.Ctx.case_parmove
+#print axioms CompCert4Lean.Allocator.EntryShapes.Ctx.case_spill
 #print axioms CompCert4Lean.Allocator.SpillShape.insertSpills_spec_shape
 #print axioms CompCert4Lean.Allocator.LTLReady.neededSpills_ready
 #print axioms CompCert4Lean.Allocator.LTLReady.emitLTL_ready

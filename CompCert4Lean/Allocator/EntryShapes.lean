@@ -2,6 +2,7 @@ import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.EntryLayout
 import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.SlotSeparation
+import CompCert4Lean.Allocator.ParMoves
 
 /-!
 # The entry obligation, shape by shape (completeness plan §5.8)
@@ -1021,5 +1022,35 @@ theorem Ctx.case_spill {A : Annotated cfg context f} {eb : EntryBlock cfg f A.tr
       exact absurd hs'.2 hxd
 
 end
+
+
+/-! ## The entry obligation -/
+
+/-- **`BudgetObligation.entry`** from E1, E4, E7 and `SlotBlocks` (`ParmoveTrack` is
+`ParMoves.parmoveTrack`). -/
+theorem entry_obligation {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : RTL.function} {env : RTLtyping.regenv} (hwin : X86_64.Archi.win64 cfg = false)
+    (hwt : RTLtyping.wt_function cfg f env) (hE1 : EntryBlockFacts cfg context f)
+    (hE4 : EntryLiveRootsFacts cfg context f) (hE7 : EntryLayoutFacts cfg context f env)
+    (hSB : ∀ t, allocateTrace cfg context f = .ok t → SlotSeparation.SlotBlocks t.function) :
+    ∀ (A : Annotated cfg context f) mv, pair_entrypoints f A.trace.target = some mv →
+      ∃ M, track_moves env mv (A.before f.fn_entrypoint) = some M ∧
+        (compat_entry f.fn_params (Conventions.loc_parameters cfg f.fn_sig) M &&
+          can_undef destroyed_at_function_entry M) = true := by
+  intro A
+  obtain ⟨eb⟩ := hE1 A.trace A.trace_ok
+  have C : Ctx cfg context f env A.trace eb :=
+    { ok := A.trace_ok, lay := hE7 A.trace A.trace_ok,
+      e4 := hE4 A.trace A.trace_ok eb.successor eb.successorBlock eb.successor_get eb.successor_source,
+      win := hwin, wt := hwt,
+      slot := SlotSeparation.trace_slotEdgesSeparated A.trace_ok (hSB A.trace A.trace_ok) }
+  have hPT := ParMoves.parmoveTrack
+  rcases eb.moves_shape with hmoves | ⟨s, d, tmp, hp, hmv, htmp, _, _⟩
+  · match hp : eb.pairs with
+    | [] => exact C.case_nil hmoves hp
+    | [(s, d)] => exact C.case_move hPT hmoves hp
+    | p1 :: p2 :: ps =>
+        exact C.case_parmove hPT hmoves (by rw [hp]; simp) (fun p => by rw [hp]; simp)
+  · exact C.case_spill hPT hp hmv htmp
 
 end CompCert4Lean.Allocator.EntryShapes
