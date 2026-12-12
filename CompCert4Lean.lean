@@ -67,6 +67,7 @@ import CompCert4Lean.Allocator.LivenessRounds
 import CompCert4Lean.Allocator.InterferenceSound
 import CompCert4Lean.Allocator.ColoringSound
 import CompCert4Lean.Allocator.ColoringProper
+import CompCert4Lean.Allocator.AnnotationEdges
 import CompCert4Lean.Backend.LTL
 import CompCert4Lean.Backend.Linear
 import CompCert4Lean.Backend.Linearize

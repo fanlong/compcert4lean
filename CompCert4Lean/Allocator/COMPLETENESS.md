@@ -358,7 +358,14 @@ every successful `findColoring`. It rests on these invariants:
 
 Its premises are facts about XTL's fixed variables: `FixedSeparated`,
 `MachineFixed` and `SlotEdgesSeparated`. `premiseProblems` checks them in
-`--allocator-report`. Also open: carrying the instruction-level facts through the emitted
+`--allocator-report`.
+
+`Allocator/AnnotationEdges.lean` lifts §5.3 to the block-boundary
+annotation's edge condition at the XTL level (`annotation_edge`,
+`trace_annotation_edge`). Along each XTL edge, the successor's start
+equations are among the predecessor's end equations: liveness is a
+post-fixpoint, and holds flow only into single-predecessor blocks
+(`holdsAtBlocks_spec`). Also open: carrying the instruction-level facts through the emitted
 moves to the block-boundary annotation (§5.6–§5.7). `coloringProblems`
 checks the coloring premises and the three allocator-weaker §1.4 cases in
 `allocatorTests` and `--allocator-report`. The small-test corpus (7,849

@@ -1,3 +1,4 @@
+import CompCert4Lean.Allocator.AnnotationEdges
 import CompCert4Lean.Allocator.ColoringProper
 import CompCert4Lean.Allocator.ColoringSound
 import CompCert4Lean.Allocator.InterferenceSound
@@ -141,6 +142,10 @@ import CompCert4Lean.Allocator.SpillLoop
 #print axioms CompCert4Lean.Allocator.ColoringProper.colorWorklists_edgeInv
 #print axioms CompCert4Lean.Allocator.ColoringProper.assignColors_proper
 #print axioms CompCert4Lean.Allocator.ColoringProper.findColoring_proper
+#print axioms CompCert4Lean.Allocator.AnnotationEdges.equationsOf_spec
+#print axioms CompCert4Lean.Allocator.AnnotationEdges.holdsAtBlocks_spec
+#print axioms CompCert4Lean.Allocator.AnnotationEdges.annotation_edge
+#print axioms CompCert4Lean.Allocator.AnnotationEdges.trace_annotation_edge
 #print axioms CompCert4Lean.Allocator.AsmgenReady.transl_op_ok
 #print axioms CompCert4Lean.Allocator.AsmgenReady.transf_function_ok
 #print axioms CompCert4Lean.Allocator.AsmgenReady.stacking_ok
