@@ -1,4 +1,5 @@
 import CompCert4Lean.Backend.Conventions
+import CompCert4Lean.Backend.DebugvarWF
 import CompCert4Lean.Backend.Linear
 import CompCert4Lean.Backend.Locations
 import CompCert4Lean.Common.AST
@@ -201,7 +202,7 @@ def eq_debuginfo (i1 i2 : debuginfo) : Sumbool (i1 = i2) (i1 ≠ i2) := by
 
 def join : avail → avail → avail
   | [], _ => []
-  | _, [] => []
+  | _ :: _, [] => []
   | (v1, i1) :: rest1, (v2, i2) :: rest2 =>
       match PArith.BinPos.Pos.compare v1 v2 with
       | .Eq =>
@@ -329,10 +330,19 @@ def ana_iter (cfg : CompilerConfig) (c : code) (lm : labelmap) : Sum labelmap la
   let lm' := ana_code cfg (lm.1, false) (some top) c
   if lm'.2 then .inr lm' else .inl lm
 
-def ana_function (cfg : CompilerConfig) (f : function) : Option labelmap :=
+/-- CompCert's fuel-bounded analysis. -/
+def ana_function_fuel (cfg : CompilerConfig) (f : function) : Option labelmap :=
   CompCert4Lean.Lib.Iteration.PrimIter.iterate labelmap labelmap
     (ana_iter cfg f.fn_code)
     (PTree.empty _, false)
+
+/-- The analysis, iterated to its fixpoint without fuel (`Backend/DebugvarWF.lean`;
+`Backend/DebugvarTermination.lean` proves it agrees with `ana_function_fuel`). -/
+def ana_function (cfg : CompilerConfig) (f : function) : Option labelmap :=
+  some (CompCert4Lean.Backend.DebugvarWF.iterate (ana_iter cfg f.fn_code)
+    (fun lm => CompCert4Lean.Backend.DebugvarWF.μ (fun s : avail => List.length s)
+      (CompCert4Lean.Backend.DebugvarWF.codeLabels f.fn_code) lm.1)
+    (PTree.empty _, false))
 
 /-! ## Code transformation -/
 

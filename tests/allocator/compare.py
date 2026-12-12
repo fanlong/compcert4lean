@@ -9,7 +9,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from compile_c import parse_args
-from prototype import BUILD, LEAN, REFERENCE_FLAGS, REPO, compile_source, execute, prepare, tool_environment
+from prototype import BUILD, COMPCERT_ROOT, LEAN, REFERENCE_FLAGS, REPO, compile_source, execute, prepare, tool_environment
 
 
 def reference_metrics(dump):
@@ -25,7 +25,7 @@ def reference_metrics(dump):
 
 
 def main():
-    root = REPO.parent / "CompCert"
+    root = COMPCERT_ROOT
     versions = prepare(root)
     folder = Path(tempfile.mkdtemp(prefix="allocator-comparison-", dir=BUILD))
     print(f"Artifacts: {folder}", flush=True)

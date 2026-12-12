@@ -1,0 +1,1 @@
+int f(int a0,int a1,int a2,int a3,int a4,int a5,int a6,int a7,int a8,int a9,int a10,int a11,int a12,int a13,int a14,int a15){int r; __asm__("" : "=r"(r) : "r"(a0),"r"(a1),"r"(a2),"r"(a3),"r"(a4),"r"(a5),"r"(a6),"r"(a7),"r"(a8),"r"(a9),"r"(a10),"r"(a11),"r"(a12),"r"(a13),"r"(a14),"r"(a15)); return r;}

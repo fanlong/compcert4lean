@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from compile_c import parse_args
-from prototype import BUILD, LEAN, REPO, Bridge, CompileError, compile_source, execute, prepare
+from prototype import BUILD, COMPCERT_ROOT, LEAN, REPO, Bridge, CompileError, compile_source, execute, prepare
 from small_tests import Stages, compare_bytes, parse_args as suite_options, run_pipeline, write_report
 import time
 
@@ -18,7 +18,7 @@ import time
 class FrameworkTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = REPO.parent / "CompCert"
+        cls.root = COMPCERT_ROOT
         prepare(cls.root)
         cls.artifacts = Path(tempfile.mkdtemp(prefix="framework-", dir=BUILD))
         print(f"Artifacts: {cls.artifacts}", flush=True)

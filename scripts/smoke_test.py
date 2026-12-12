@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from compile_c import parse_args as compiler_options
-from prototype import ALLOCATOR, BUILD, Bridge, CompileError, LEAN, REFERENCE_FLAGS, REPO
+from prototype import ALLOCATOR, BUILD, Bridge, CompileError, LEAN, REFERENCE_FLAGS, REPO, COMPCERT_ROOT
 from prototype import compile_source, execute, prepare, tool_environment
 from small_tests import verify_corpus
 
@@ -109,7 +109,7 @@ def integration_checks(root, folder, compile_timeout, run_timeout):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--compcert-root", type=Path, default=REPO.parent / "CompCert")
+    parser.add_argument("--compcert-root", type=Path, default=COMPCERT_ROOT)
     parser.add_argument("--compile-timeout", type=float, default=120)
     parser.add_argument("--run-timeout", type=float, default=10)
     options = parser.parse_args()

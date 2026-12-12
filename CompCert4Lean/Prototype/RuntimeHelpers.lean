@@ -41,7 +41,7 @@ def compileSwitch (modulus : Z) (default : Nat) (cases : table) : comptree :=
   | some (minimum, _), some (maximum, _) =>
       let span := intOfZ maximum - intOfZ minimum
       if cases.length ≥ 7 && span ≥ 0 && 8 + span ≤ 4 * (cases.length : Int) &&
-          span < (2 : Int)^54 - 1 then
+          span < (2 : Int)^30 - 1 then
         let targets := cases.foldl (fun (targets : Std.HashMap Int Nat) (key, target) =>
           targets.insert (intOfZ key) target) {}
         .CTjumptable minimum (zOfInt (span + 1))
