@@ -157,6 +157,31 @@ theorem round_function_ok (original : XFunction) (hwf : XWellFormed original)
       (fun m hm => by simp at hm)
     exact ⟨p, by simp only [hr, Bool.false_eq_true, ite_false]; exact hp, hq.1⟩
 
+/-- A retry keeps `SpillFix`: a requested spill is colored to a stack slot, and a variable fixed
+to a machine register is colored to it. -/
+theorem spillFix_union {original function : XFunction} {round reused : Nat}
+    {spilled needed : IndexSet} {c : Coloring} (hsf : SpillFix original spilled)
+    (h1 : (if round == 0 then pure (original, 0) else insertSpills original spilled round) =
+      (.ok (function, reused) : Except String (XFunction × Nat)))
+    (hlt : ∀ v ∈ needed, v < original.variables.size) (hstack : StackSet c needed)
+    (hfix : ∀ x l, (variableInfo function x).fixed = some l → c.locations[x]? = some l) :
+    SpillFix original (setUnion spilled needed) := by
+  intro x hx m hm
+  change (spilled ∪ needed).contains x = true at hx
+  rw [Std.TreeSet.contains_union, Bool.or_eq_true] at hx
+  rcases hx with hx | hx
+  · exact hsf x hx m hm
+  · have hmem : x ∈ needed := Std.TreeSet.mem_iff_contains.mpr hx
+    have hvi : variableInfo function x = variableInfo original x := by
+      by_cases hr : (round == 0) = true
+      · simp only [hr, ite_true, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+        rw [h1.1]
+      · simp only [hr, Bool.false_eq_true, ite_false] at h1
+        unfold variableInfo; rw [(XTLFixed.insertSpills_ext h1).2.1 x (hlt x hmem)]
+    obtain ⟨sl, pos, ty, hs⟩ := hstack x hmem
+    rw [hfix x _ (hvi ▸ hm)] at hs
+    cases hs
+
 /-- Under the colouring and emission obligations, the spill loop returns a result from every
 state satisfying its invariant. The recursion follows `allocationRounds`' measure; each retry
 is `SpillLoop.allocationRounds_retry`. -/
@@ -165,14 +190,14 @@ theorem rounds_ok (cfg : CompilerConfig) (context : AllocationContext) (original
     (hready : SpillReady original) (hC : ColorabilityObligation cfg context original)
     (hE : EmissionObligation cfg context original) :
     ∀ m round spilled, original.variables.size - spilled.size = m →
-      RoundInv original round spilled →
+      RoundInv original round spilled → SpillFix original spilled →
       ∃ r, allocationRounds cfg context original dead round spilled = .ok r := by
   intro m
   induction m using Nat.strongRecOn with
   | ind m ih =>
-    intro round spilled hm hinv
+    intro round spilled hm hinv hsf
     obtain ⟨⟨function, reused⟩, h1, hwf1⟩ := round_function_ok original hwf hno round spilled
-    have hreach : RoundReaches original round spilled function reused := ⟨hinv, h1⟩
+    have hreach : RoundReaches original round spilled function reused := ⟨⟨hinv, hsf⟩, h1⟩
     obtain ⟨l, h2⟩ := analyzeLiveness_ok function fun b hb q hq => (hwf1.2 b hb).1 q hq
     obtain ⟨coloring, h3, hsize⟩ := outcome_ok (findColoring_outcome cfg context function l)
       (hC.color round spilled function reused l hreach h2)
@@ -182,13 +207,15 @@ theorem rounds_ok (cfg : CompilerConfig) (context : AllocationContext) (original
           hready h1 h2 h3).1 m he
         simp at hm; exact this (hm.trans rfl))
     cases hne : needed.isEmpty
-    · obtain ⟨⟨v, hv, hvs⟩, _, hinv', heq⟩ := allocationRounds_retry cfg context original dead
+    · obtain ⟨⟨v, hv, hvs⟩, hneedlt, hinv', heq⟩ := allocationRounds_retry cfg context original dead
         round spilled function reused l coloring needed hready hinv h1 h2 h3 h4 hne
       rw [heq]
       have hlt := size_lt_union hv hvs
       have hle := size_le_of_lt (A := setUnion spilled needed) (n := original.variables.size)
         fun x hx => hinv'.1 x (Std.TreeSet.mem_iff_contains.mp hx)
       exact ih _ (by omega) (round + 1) _ rfl hinv'
+        (spillFix_union hsf h1 hneedlt (Provenance.neededSpills_stack _ _ _ h4)
+          (BuiltinFacts.findColoring_fixed cfg context _ _ _ h3))
     · obtain ⟨⟨result, removed, words⟩, h5, -⟩ := outcome_ok
         (emitLTL_outcome function coloring hwf1 (Nat.le_of_eq hsize.symm))
         (hE.emit round spilled function reused l coloring needed hreach h2 h3 h4 hne)
@@ -223,7 +250,7 @@ theorem allocate_ok (cfg : CompilerConfig) (context : AllocationContext) (f : RT
     obtain ⟨r, hr⟩ := rounds_ok cfg context original dead hwf hno hready
       (colorability_of_degenerate hres htype horig (O.degenerate env original dead htype horig))
       (EmitReady.emissionObligation cfg context f env original dead htype horig)
-      _ 0 {} rfl (roundInv_start original)
+      _ 0 {} rfl (roundInv_start original) (fun x hx => by simp at hx)
     have hnone : builtinOverflow context env f = none := by
       simpa [builtinFits, Option.isNone_iff_eq_none] using hasm
     have hwf' : reservedWellFormed context = true := hres
