@@ -699,6 +699,102 @@ theorem nop_ok (P : Premises cfg context f env) {mv : moves} {s : RTL.node}
   obtain ⟨e', he', hb'⟩ := htr (A.after n) (by simpa using hbr)
   exact ⟨e', he', start_le N hK (by simpa using hb')⟩
 
+/-- A block that starts with moves: the moves track from the bound before the rest of the block to
+below the start annotation, and `extract_moves` reads them off the front of the code. -/
+theorem prefix_moves (P : Premises cfg context f env) (N : NodeBlock A n sh)
+    {K : Nat → Nat → List Nat}
+    (hK : KeyTrace env A.trace A.origin f.fn_sig N.ins N.idx N.block.instructions K)
+    {ms Q : List ShapeMatching.Tok} (hms : ShapeMatching.AllMv ms)
+    (htok : N.block.instructions.map ShapeMatching.xtok = ms ++ Q) :
+    ∃ (xa xb : List XInstruction) (mid : Nat) (cb : List LTL.instruction) (mv0 : List move),
+      N.block.instructions = xa ++ xb ∧ xb.map ShapeMatching.xtok = Q ∧
+      allocatedStackWords A.trace.coloring ≤ mid ∧ EmitsAll A.trace.coloring xb mid cb N.slot' ∧
+      (∀ accu : List move, extract_moves accu N.code = extract_moves (mv0.reverse ++ accu) cb ∧
+        extract_moves_ext accu N.code = extract_moves_ext (mv0.reverse ++ accu) cb) ∧
+      ∀ e, Below A.trace (K xa.length) (liveAt A.trace N.idx N.block.instructions xa.length) e →
+        ∃ e', track_moves env mv0 e = some e' ∧ EqsLe e' (A.before n) := by
+  obtain ⟨xa, xb, hsplit, ha, hbtok⟩ := map_xtok_split htok
+  have hem := N.emitted
+  rw [hsplit] at hem
+  obtain ⟨mid, ca, cb, hea, heb, hcode⟩ := EntryBlockProof.emitsAll_append hem
+  obtain ⟨mv0, hex, htr⟩ := moves_segment P.moves P.side A.trace_ok env N.block_get N.not_entry hK
+    xa [] xb (by simp [hsplit]) (allMv_of_map ha hms) N.slot ca mid N.slot_above hea
+  refine ⟨xa, xb, mid, cb, mv0, hsplit, hbtok,
+    Nat.le_trans N.slot_above (EntryBlockProof.emitsAll_slot hea), heb,
+    fun accu => by rw [hcode]; exact hex accu cb, fun e he => ?_⟩
+  obtain ⟨e', he', hb'⟩ := htr e (by simpa using he)
+  exact ⟨e', he', start_le N hK (by simpa using hb')⟩
+
+theorem pair_return {ins : RTL.instruction} {b : List LTL.instruction} {arg : Option reg}
+    {mv : moves} (h : pair_instr_block ins b = some (.BSreturn arg mv)) : ins = .Ireturn arg := by
+  cases ins <;> simp only [pair_instr_block, pair_Iop_block] at h <;> (repeat' split at h) <;>
+    simp_all
+
+theorem xtok_ret {x : XInstruction} (h : ShapeMatching.xtok x = .ret) : ∃ xs, x = .ret xs := by
+  cases x <;> simp_all [ShapeMatching.xtok]
+
+theorem emits_ret {c : Coloring} {xs : List Nat} {slot slot' : Nat} {code : List LTL.instruction}
+    (h : EmitsAll c [.ret xs] slot code slot') : code = [.Lreturn] := by
+  cases h with
+  | cons _ _ _ _ _ first others he hn =>
+      cases hn
+      simp only [emitInstruction, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+      rw [← he.1]; rfl
+
+theorem single_of_map {xb : List XInstruction} {t : ShapeMatching.Tok}
+    (h : xb.map ShapeMatching.xtok = [t]) : ∃ y, xb = [y] ∧ ShapeMatching.xtok y = t := by
+  rcases xb with _ | ⟨y, _ | ⟨z, zs⟩⟩
+  · simp at h
+  · exact ⟨y, rfl, by simpa using h⟩
+  · simp at h
+
+/-- **Return blocks.** -/
+theorem return_ok (P : Premises cfg context f env) {arg : Option reg} {mv : moves}
+    (hsh : A.code n = some (.BSreturn arg mv)) :
+    ShapeObligations.TransferOK cfg f env (.BSreturn arg mv) (A.after n) (A.before n) := by
+  obtain ⟨N⟩ := nodeBlock A hsh
+  have hins : N.ins = .Ireturn arg := pair_return N.pair
+  obtain ⟨K, hK⟩ := keyTrace P N (by rw [hins]; trivial)
+  have ht := block_tshaped N
+  rw [hins] at ht
+  obtain ⟨ms, hms, htok⟩ := ht
+  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, htr⟩ := prefix_moves P N hK hms htok
+  obtain ⟨y, rfl, hy⟩ := single_of_map hbtok
+  obtain ⟨rs, rfl⟩ := xtok_ret hy
+  rw [emits_ret heb] at hext
+  have hpair := N.pair
+  rw [hins] at hpair
+  have hmv : mv = mv0 := by
+    cases arg <;>
+    · simp only [pair_instr_block, (hext []).2, List.append_nil] at hpair
+      simp only [extract_moves_ext, List.reverse_reverse, Option.some.injEq] at hpair
+      injection hpair with _ h1
+      simpa using h1.symm
+  subst hmv
+  have hlen : xa.length < N.block.instructions.length := by rw [hsplit]; simp
+  have hstep := hK.step xa.length hlen
+  have hxb : N.block.instructions[xa.length] = .ret rs := by simp [hsplit]
+  rw [hxb, hins] at hstep
+  obtain ⟨hl0, -⟩ := liveAt_split (t := A.trace) (i := N.idx) (pre := xa) (x := .ret rs) (rest := [])
+  rw [← hsplit] at hl0
+  cases arg with
+  | none =>
+      obtain ⟨e', he', hle⟩ := htr empty_eqs (below_empty _ _ _)
+      exact ⟨e', he', hle⟩
+  | some arg =>
+      obtain ⟨r, m, rfl, hkey, hres, hloc⟩ := hstep
+      have hb : Below A.trace (K xa.length) (liveAt A.trace N.idx N.block.instructions xa.length)
+          (add_equation { ekind := .Full, ereg := arg, eloc := .R m } empty_eqs) := by
+        intro q hq
+        rcases (mem_add_equation _ q _).1 hq with rfl | hq
+        · refine ⟨r, ?_, _, hloc, _, hkey, (eqOf_regKey _ _).symm⟩
+          rw [hl0]; simp [liveBefore, mem_setOfList]
+        · exact False.elim (EqSet.empty_1 q hq)
+      obtain ⟨e', he', hle⟩ := htr _ hb
+      refine ⟨e', ?_, hle⟩
+      simp only [transfer_aux, add_equations_res, hres]
+      exact he'
+
 end Shapes
 
 end CompCert4Lean.Allocator.ShapeProof
