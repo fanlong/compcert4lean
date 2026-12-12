@@ -3,6 +3,7 @@ import CompCert4Lean.Backend.AllocationComplete
 import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.AsmgenReady
 import CompCert4Lean.Allocator.BridgeCompat
+import CompCert4Lean.Allocator.BridgeLTL
 import CompCert4Lean.Allocator.Demand
 
 namespace AllocatorTests
@@ -124,6 +125,8 @@ it. -/
 def checkAsmgenReady (name : String) (target : LTL.function) : Except String Unit := do
   unless AsmgenReady.AsmgenReady Prototype.cfg target do
     throw s!"{name}: allocated code is not AsmgenReady"
+  unless BridgeLTL.LTLBuiltinsOK target do
+    throw s!"{name}: allocated builtins fail LTLBuiltinsOK"
   let linear ← match Linearize.transf_function Prototype.enumeration
       (Tunneling.tunnel_function target) with
     | .OK linear => pure (CleanupLabels.transf_function linear)

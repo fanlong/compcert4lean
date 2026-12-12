@@ -96,7 +96,7 @@ def nodup : List preg → Bool
   | [] => true
   | r :: rest => !rest.contains r && nodup rest
 
-private def named (name : CompCert4Lean.Foundation.RocqString.Rocq.Coq.Strings.String.string)
+def named (name : CompCert4Lean.Foundation.RocqString.Rocq.Coq.Strings.String.string)
     (names : List String) : Bool :=
   names.any (stringEqual name)
 

@@ -33,7 +33,7 @@ def exprOK : expr → Bool
   | .Econdition c a b => condexprOK c && exprOK a && exprOK b
   | .Elet a b => exprOK a && exprOK b
   | .Eletvar _ => true
-  | .Ebuiltin _ args => exprlistOK args
+  | .Ebuiltin _ _ => false
   | .Eexternal _ _ args => exprlistOK args
 def exprlistOK : exprlist → Bool
   | .Enil => true
@@ -857,7 +857,8 @@ theorem addressing_ok (chunk : memory_chunk) (e : CminorSel.expr) (h : exprOK e 
   unfold CompCert4Lean.X86.SelectOp.addressing CompCert4Lean.X86.SelectOp.addressing_match
   selok
 
-/-- Builtin arguments whose expressions are all supported. -/
+/-- Builtin arguments whose expressions are all supported. (`exprOK` also
+excludes `Ebuiltin`: only `SplitLong`, unused on x86-64, builds one.) -/
 def baOK : builtin_arg CminorSel.expr → Bool
   | .BA e => exprOK e
   | .BA_splitlong a b | .BA_addptr a b => baOK a && baOK b

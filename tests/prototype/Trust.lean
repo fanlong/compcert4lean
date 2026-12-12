@@ -49,6 +49,20 @@ import CompCert4Lean.Allocator.LTLReady
 import CompCert4Lean.Allocator.ClassRespect
 import CompCert4Lean.Allocator.EmitEdges
 import CompCert4Lean.Allocator.ErrorsOnly
+import CompCert4Lean.Allocator.BridgeLTL
+import CompCert4Lean.Allocator.BridgeAllocation
+import CompCert4Lean.Allocator.BuiltinReadiness
+import CompCert4Lean.Allocator.BuiltinShapesPasses
+import CompCert4Lean.Allocator.BuiltinShapesInlining
+import CompCert4Lean.Allocator.BuiltinShapesRTLgen
+import CompCert4Lean.Allocator.BuiltinShapesSelection
+import CompCert4Lean.Allocator.BuiltinShapesPipeline
+import CompCert4Lean.Allocator.BuiltinBasesPrincipal
+import CompCert4Lean.Allocator.BuiltinShapesFront
+import CompCert4Lean.Allocator.BuiltinShapesClight
+import CompCert4Lean.Allocator.BuiltinEmission
+import CompCert4Lean.Cfrontend.CminorgenSupportedOps
+import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.RangeOrigins
 import CompCert4Lean.Allocator.EntryMoves
@@ -247,6 +261,31 @@ import CompCert4Lean.Allocator.ParMoves
 #print axioms CompCert4Lean.Allocator.BridgeCompat.builtinCompatible_eraseOfs
 #print axioms CompCert4Lean.Allocator.AsmgenBuiltins.transf_function_builtins
 #print axioms CompCert4Lean.Allocator.BridgeLinear.asmFunctionCompatible_of_linear
+#print axioms CompCert4Lean.Allocator.BridgeLTL.bridgeAccepts_of_builtinsOK
+#print axioms CompCert4Lean.Allocator.BridgeAllocation.ltlBuiltinsOK_of_emission
+#print axioms CompCert4Lean.Allocator.BuiltinReadiness.rtlBuiltinsReady_of
+#print axioms CompCert4Lean.Allocator.BuiltinReadiness.shapesReady_of_check
+#print axioms CompCert4Lean.Allocator.BuiltinReadiness.basesReady_of_check
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPasses.constprop_program_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPasses.cse_program_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPasses.deadcode_program_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPasses.tailcall_program_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPasses.renumber_program_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPasses.unusedglob_program_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesInlining.inlining_program_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesRTLgen.transl_program_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesSelection.sel_transl_program_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPipeline.rtlPrefix_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPipeline.cminorReady_of_check
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPipeline.cminorOK_of_check
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPipeline.variadicNoinline_of_check
+#print axioms CompCert4Lean.Allocator.BuiltinBasesPrincipal.basesReady_of_typing
+#print axioms CompCert4Lean.Allocator.BuiltinShapesClight.clight_cminor_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesClight.clightReady_of_check
+#print axioms CompCert4Lean.Allocator.BuiltinEmission.emissionMatches_of_allocate
+#print axioms CompCert4Lean.Allocator.BuiltinEmission.ltlBuiltinsOK_of_allocate
+#print axioms CompCert4Lean.Cfrontend.CshmgenSupportedOps.transl_program_ok
+#print axioms CompCert4Lean.Cfrontend.CminorgenSupportedOps.transl_program_ok
 #print axioms CompCert4Lean.Allocator.Colorability.assignColors_no_unspillable_error
 #print axioms CompCert4Lean.Allocator.Colorability.registerPool_length_of_reservedWellFormed
 #print axioms CompCert4Lean.Allocator.Colorability.assignColors_unspillable_register
