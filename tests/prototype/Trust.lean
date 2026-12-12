@@ -45,6 +45,7 @@ import CompCert4Lean.Allocator.XTLBuildWF
 import CompCert4Lean.Allocator.ErrorsOnly
 import CompCert4Lean.Allocator.BridgeLTL
 import CompCert4Lean.Allocator.BridgeAllocation
+import CompCert4Lean.Allocator.BuiltinReadiness
 import CompCert4Lean.Cfrontend.CminorgenSupportedOps
 import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 
@@ -233,6 +234,7 @@ import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 #print axioms CompCert4Lean.Allocator.BridgeLinear.asmFunctionCompatible_of_linear
 #print axioms CompCert4Lean.Allocator.BridgeLTL.bridgeAccepts_of_builtinsOK
 #print axioms CompCert4Lean.Allocator.BridgeAllocation.ltlBuiltinsOK_of_emission
+#print axioms CompCert4Lean.Allocator.BuiltinReadiness.rtlBuiltinsReady_of
 #print axioms CompCert4Lean.Cfrontend.CshmgenSupportedOps.transl_program_ok
 #print axioms CompCert4Lean.Cfrontend.CminorgenSupportedOps.transl_program_ok
 #print axioms CompCert4Lean.Allocator.Colorability.assignColors_no_unspillable_error
