@@ -346,6 +346,7 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.TailTargetsProof.tailTargets
 #print axioms CompCert4Lean.Allocator.BudgetAssembly.budget_of_open
 #print axioms CompCert4Lean.Allocator.KeyFinish.finish_field
+#print axioms CompCert4Lean.Allocator.KeyFinish.dead_field
 #print axioms CompCert4Lean.Allocator.RangeOrigins.splitLiveRanges_owned
 #print axioms CompCert4Lean.Allocator.RangeOrigins.rangeOrigins_ok
 #print axioms CompCert4Lean.Allocator.RangeOrigins.trace_annotation_ok

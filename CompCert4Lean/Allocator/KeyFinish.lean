@@ -1,4 +1,5 @@
 import CompCert4Lean.Allocator.KeyFinishPremises
+import CompCert4Lean.Allocator.RangeTypes
 import CompCert4Lean.Allocator.AnnotationEdges
 
 set_option autoImplicit false
@@ -680,7 +681,10 @@ theorem finish_block {b : XBlock} (hb : t.function.blocks[i]? = some b)
         some k = (resKey ins).map regKey →
         ∃ pre x post, b.instructions = pre ++ x :: post ∧
           KeyFinish.coreDest x = some (post.foldr flowSrc z) ∧
-          ∀ y ∈ post, ShapeMatching.xtok y = .mv ∨ ∃ n, y = .branch n) :
+          ∀ y ∈ post, ShapeMatching.xtok y = .mv ∨ ∃ n, y = .branch n)
+    (hdead : ∀ r, deadKey ins b.instructions = some r → ∀ z ∈ t.liveness.after[i]?.getD {},
+      ∀ k ∈ holdsOf origin ((holdsAtBlocks t origin).2[i]?.getD {}) z,
+        Foundation.Numbers.Rocq.Coq.PArith.BinPos.Pos.of_nat k ≠ r) :
     ∀ z ∈ t.liveness.after[i]?.getD {},
       ∀ k ∈ holdsOf origin ((holdsAtBlocks t origin).2[i]?.getD {}) z,
         k ∈ keys cfg t origin ins i b.instructions b.instructions.length z := by
@@ -697,15 +701,28 @@ theorem finish_block {b : XBlock} (hb : t.function.blocks[i]? = some b)
     · refine inv_trace F _ (Nat.le_refl _) z ?_ k ?_ hrk
       · simpa [liveAt] using hz
       · simpa [holdsAt] using hk1
-  unfold keys
-  split
-  · simp only [closeKeys]
+  have hC : k ∈ (if b.instructions.length = b.instructions.length ∧ b.instructions ≠ [] then
+      closeKeys origin (lost origin ins b.instructions)
+        (rawKeys cfg t ins (holdsOf origin ((holdsAtBlocks t origin).1[i]?.getD {})) b.instructions
+          b.instructions.length)
+      else rawKeys cfg t ins (holdsOf origin ((holdsAtBlocks t origin).1[i]?.getD {})) b.instructions
+        b.instructions.length) z := by
     split
-    · rename_i hz0
-      simp only [List.mem_filter]
-      exact ⟨hraw, by simpa using hlost (by simpa using hz0)⟩
+    · simp only [closeKeys]
+      split
+      · rename_i hz0
+        simp only [List.mem_filter]
+        exact ⟨hraw, by simpa using hlost (by simpa using hz0)⟩
+      · exact hraw
     · exact hraw
-  · exact hraw
+  unfold keys
+  rw [if_pos rfl]
+  unfold dropKey
+  split
+  · rename_i r hr
+    simp only [List.mem_filter, bne_iff_ne, ne_eq]
+    exact ⟨by simpa using hC, fun e => hdead r hr z hz k hk (RangeTypes.regKey_inj e)⟩
+  · simpa using hC
 
 end Block
 

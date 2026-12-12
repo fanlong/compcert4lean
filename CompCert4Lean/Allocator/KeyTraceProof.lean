@@ -91,12 +91,26 @@ def rawKeys (cfg : CompilerConfig) (t : Trace) (ins : RTL.instruction) (K0 : Nat
     (xs : List XInstruction) (p : Nat) : Nat → List Nat :=
   (xs.take p).foldl (keyStep cfg t ins) K0
 
-/-- **The key trace A''.** -/
+/-- The RTL result of a covered operation or load whose block lost its operation. -/
+def deadKey (ins : RTL.instruction) (xs : List XInstruction) : Option reg :=
+  match ins with
+  | .Iop op args _ _ => if (X86.Op.is_move_operation op args).isNone then deadResult ins xs else none
+  | _ => deadResult ins xs
+
+/-- Remove the key of `key` (if any) from every variable. -/
+def dropKey (key : Option reg) (K : Nat → List Nat) : Nat → List Nat :=
+  fun z => match key with
+    | some r => (K z).filter (fun k => regKey (PArith.BinPos.Pos.of_nat k) != regKey r)
+    | none => K z
+
+/-- **The key trace A''.** At the end of the block, the annotation's block-end filter applies
+and a dead result's key is dropped. -/
 def keys (cfg : CompilerConfig) (t : Trace) (origin : Array (List Nat)) (ins : RTL.instruction)
     (i : Nat) (xs : List XInstruction) (p : Nat) : Nat → List Nat :=
   let K0 := holdsOf origin ((holdsAtBlocks t origin).1[i]?.getD {})
-  if p = xs.length ∧ xs ≠ [] then closeKeys origin (lost origin ins xs) (rawKeys cfg t ins K0 xs p)
-  else rawKeys cfg t ins K0 xs p
+  let C := if p = xs.length ∧ xs ≠ [] then closeKeys origin (lost origin ins xs) (rawKeys cfg t ins K0 xs p)
+    else rawKeys cfg t ins K0 xs p
+  if p = xs.length then dropKey (deadKey ins xs) C else C
 
 /-! ## Basic facts -/
 
@@ -115,6 +129,14 @@ theorem closeKeys_sub (origin : Array (List Nat)) (keys : List Nat) (K : Nat →
   · exact (List.mem_filter.1 hk).1
   · exact hk
 
+theorem dropKey_sub (key : Option reg) (K : Nat → List Nat) (z : Nat) :
+    ∀ k ∈ dropKey key K z, k ∈ K z := by
+  intro k hk
+  unfold dropKey at hk
+  split at hk
+  · exact (List.mem_filter.1 hk).1
+  · exact hk
+
 /-- The key map after position `p` is the step's, possibly filtered. -/
 theorem keys_succ_sub (cfg : CompilerConfig) (t : Trace) (origin : Array (List Nat))
     (ins : RTL.instruction) (i : Nat) (xs : List XInstruction) (p : Nat) (hp : p < xs.length)
@@ -122,19 +144,30 @@ theorem keys_succ_sub (cfg : CompilerConfig) (t : Trace) (origin : Array (List N
       k ∈ keyStep cfg t ins (keys cfg t origin ins i xs p) xs[p] z := by
   intro k hk
   have hp' : ¬ (p = xs.length ∧ xs ≠ []) := fun h => by omega
+  have hp'' : p ≠ xs.length := by omega
   unfold keys at hk ⊢
   dsimp only at hk ⊢
-  rw [if_neg hp']
+  rw [if_neg hp', if_neg hp'']
   rw [rawKeys_succ _ _ _ _ _ _ hp] at hk
+  have hC : ∀ k ∈ (if p + 1 = xs.length ∧ xs ≠ [] then
+      closeKeys origin (lost origin ins xs)
+        (keyStep cfg t ins (rawKeys cfg t ins (holdsOf origin ((holdsAtBlocks t origin).1[i]?.getD {})) xs p) xs[p])
+      else keyStep cfg t ins (rawKeys cfg t ins (holdsOf origin ((holdsAtBlocks t origin).1[i]?.getD {})) xs p) xs[p]) z,
+      k ∈ keyStep cfg t ins (rawKeys cfg t ins (holdsOf origin ((holdsAtBlocks t origin).1[i]?.getD {})) xs p) xs[p] z := by
+    intro k hk
+    split at hk
+    · exact closeKeys_sub _ _ _ _ k hk
+    · exact hk
   split at hk
-  · exact closeKeys_sub _ _ _ _ k hk
-  · exact hk
+  · exact hC k (dropKey_sub _ _ _ k hk)
+  · exact hC k hk
 
 theorem keys_zero (cfg : CompilerConfig) (t : Trace) (origin : Array (List Nat))
     (ins : RTL.instruction) (i : Nat) (xs : List XInstruction) (hxs : xs ≠ []) :
     keys cfg t origin ins i xs 0 = holdsOf origin ((holdsAtBlocks t origin).1[i]?.getD {}) := by
   have : ¬ (0 = xs.length ∧ xs ≠ []) := fun h => hxs (List.length_eq_zero_iff.1 h.1.symm)
-  unfold keys; dsimp only; rw [if_neg this]; rfl
+  have h0 : (0 : Nat) ≠ xs.length := fun h => hxs (List.length_eq_zero_iff.1 h.symm)
+  unfold keys; dsimp only; rw [if_neg this, if_neg h0]; rfl
 
 theorem of_nat_regKey (r : reg) : PArith.BinPos.Pos.of_nat (regKey r) = r :=
   posOfNat_posToNat r
