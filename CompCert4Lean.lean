@@ -75,6 +75,14 @@ import CompCert4Lean.Allocator.BoundaryRegisters
 import CompCert4Lean.Allocator.DegenerateOfPeeling
 import CompCert4Lean.Allocator.LocalCompetitors
 import CompCert4Lean.Allocator.WindowCounts
+import CompCert4Lean.Allocator.FixedRanges
+import CompCert4Lean.Allocator.D1Kinds
+import CompCert4Lean.Allocator.SegShapes
+import CompCert4Lean.Allocator.D1Simple
+import CompCert4Lean.Allocator.D1Temps
+import CompCert4Lean.Allocator.OArity
+import CompCert4Lean.Allocator.D1Lsc
+import CompCert4Lean.Allocator.D1Call
 import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
 import CompCert4Lean.Allocator.SpillDefs

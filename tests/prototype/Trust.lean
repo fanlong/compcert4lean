@@ -118,6 +118,14 @@ import CompCert4Lean.Allocator.BoundaryRegisters
 import CompCert4Lean.Allocator.DegenerateOfPeeling
 import CompCert4Lean.Allocator.LocalCompetitors
 import CompCert4Lean.Allocator.WindowCounts
+import CompCert4Lean.Allocator.FixedRanges
+import CompCert4Lean.Allocator.D1Kinds
+import CompCert4Lean.Allocator.SegShapes
+import CompCert4Lean.Allocator.D1Simple
+import CompCert4Lean.Allocator.D1Temps
+import CompCert4Lean.Allocator.OArity
+import CompCert4Lean.Allocator.D1Lsc
+import CompCert4Lean.Allocator.D1Call
 import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
 import CompCert4Lean.Allocator.SpillDefs
@@ -490,7 +498,27 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.LocalCompetitors.local_neighbours
 #print axioms CompCert4Lean.Allocator.LocalCompetitors.local_foot
 #print axioms CompCert4Lean.Allocator.LocalCompetitors.foot_cases
+#print axioms CompCert4Lean.Allocator.LocalCompetitors.local_cases
 #print axioms CompCert4Lean.Allocator.WindowCounts.cut_registers
+#print axioms CompCert4Lean.Allocator.FixedRanges.core_rest_reads
+#print axioms CompCert4Lean.Allocator.FixedRanges.fixed_live_core
+#print axioms CompCert4Lean.Allocator.D1Kinds.d1_of_kinds
+#print axioms CompCert4Lean.Allocator.D1Kinds.d1_of_cover
+#print axioms CompCert4Lean.Allocator.D1Kinds.competes_cases
+#print axioms CompCert4Lean.Allocator.SegShapes.reloads_rls
+#print axioms CompCert4Lean.Allocator.SegShapes.rls_sum
+#print axioms CompCert4Lean.Allocator.SegShapes.reloadBuiltins_rbs
+#print axioms CompCert4Lean.Allocator.SegShapes.saveBuiltin_sb
+#print axioms CompCert4Lean.Allocator.D1Simple.d1_other
+#print axioms CompCert4Lean.Allocator.D1Temps.temps_part
+#print axioms CompCert4Lean.Allocator.D1Temps.machine_fixed
+#print axioms CompCert4Lean.Allocator.OArity.o_arity
+#print axioms CompCert4Lean.Allocator.D1Lsc.d1_load
+#print axioms CompCert4Lean.Allocator.D1Lsc.d1_store
+#print axioms CompCert4Lean.Allocator.D1Lsc.d1_cond
+#print axioms CompCert4Lean.Allocator.D1Lsc.lsc_cover
+#print axioms CompCert4Lean.Allocator.D1Call.d1_call
+#print axioms CompCert4Lean.Allocator.D1Call.d1_tailcall
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_older_prefix
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_length_le
 #print axioms CompCert4Lean.Allocator.SpillExpansion.spillInstruction_ft
