@@ -2,9 +2,12 @@
 
 Every program in small-tests c/ and regression/ that the upstream frontend
 accepts must pass the checker, so the hypothesis of `FrontendOk.cshmgen_ok`
-holds on real C. Only the frontend runs, not the Lean pipeline.
+holds on real C. The SimplLocals output of each accepted program must also pass
+the Clight typing check `ClightTy.programTy`, the hypothesis of
+`ClightTy.cminor_type_function`. Only the frontend runs, not the Lean pipeline.
 """
 
+import shutil
 import tempfile
 import time
 import unittest
@@ -50,6 +53,7 @@ class FrontendCheckerTests(unittest.TestCase):
         self.assertGreaterEqual(len(produced), 100)
         execute(["lake", "env", "lean", "--run", "tests/prototype/FrontendChecker.lean", *map(str, produced)],
                 cwd=REPO, timeout=1200, log=folder / "checker")
+        shutil.rmtree(folder)
 
 
 if __name__ == "__main__":

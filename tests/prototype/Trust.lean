@@ -24,6 +24,7 @@ import CompCert4Lean.Cfrontend.SimplLocalsOk
 import CompCert4Lean.Cfrontend.CsyntaxOk
 import CompCert4Lean.Cfrontend.FrontendOk
 import CompCert4Lean.Backend.CminortypingComplete
+import CompCert4Lean.Cfrontend.ClightTy
 import CompCert4Lean.Prototype.SwitchBound
 import CompCert4Lean.Driver.CompilerTyping
 import CompCert4Lean.Backend.RTLtypingDeadcode
@@ -226,3 +227,4 @@ import CompCert4Lean.Allocator.ErrorsOnly
 #print axioms CompCert4Lean.Cfrontend.CsyntaxOk.transl_program_ok
 #print axioms CompCert4Lean.Cfrontend.FrontendOk.cshmgen_ok
 #print axioms CompCert4Lean.Backend.Cminortyping.type_function_complete
+#print axioms CompCert4Lean.Cfrontend.ClightTy.cminor_type_function
