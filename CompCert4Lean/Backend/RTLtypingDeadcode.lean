@@ -1,5 +1,6 @@
 import CompCert4Lean.Backend.RTLtypingPreserve
 import CompCert4Lean.Backend.Deadcode
+import CompCert4Lean.Backend.RTLruntimeCalls
 
 /-!
 # Deadcode preserves RTL well-typedness
@@ -514,5 +515,152 @@ theorem deadcode_transf_program_wt
     (deadcode_transf_function_wt cfg (prog_defmap p) (ValueAnalysis.romem_for cfg p)) p p' hp ht
 
 end Deadcode
+
+/-! ## Deadcode preserves runtime-call agreement -/
+
+section Agree
+
+open CompCert4Lean.Backend.RuntimeCalls
+open CompCert4Lean.Common.Errors
+
+theorem transf_globdefs_mem_var {A B V W : Type} (tfun : ident → A → res B)
+    (tvar : ident → V → res W) :
+    ∀ (defs : List (ident × globdef A V)) (defs' : List (ident × globdef B W)),
+      transf_globdefs tfun tvar defs = OK defs' →
+      ∀ i v', (i, Gvar v') ∈ defs' →
+        ∃ v, (i, Gvar v) ∈ defs ∧ transf_globvar tvar i v = OK v'
+  | [], defs', h, i, v', hm => by
+      simp [transf_globdefs] at h
+      subst h
+      cases hm
+  | (j, .Gfun f) :: rest, defs', h, i, v', hm => by
+      simp only [transf_globdefs] at h
+      cases hf : tfun j f with
+      | Error _ => simp [hf] at h
+      | OK g =>
+          cases hr : transf_globdefs tfun tvar rest with
+          | Error _ => simp [hf, hr] at h
+          | OK tail =>
+              simp [hf, hr] at h
+              subst h
+              rcases List.mem_cons.mp hm with he | hm
+              · simp at he
+              · obtain ⟨v, hin, hv⟩ := transf_globdefs_mem_var tfun tvar rest tail hr i v' hm
+                exact ⟨v, List.mem_cons_of_mem _ hin, hv⟩
+  | (j, .Gvar v) :: rest, defs', h, i, v', hm => by
+      simp only [transf_globdefs] at h
+      cases hv : transf_globvar tvar j v with
+      | Error _ => simp [hv] at h
+      | OK g =>
+          cases hr : transf_globdefs tfun tvar rest with
+          | Error _ => simp [hv, hr] at h
+          | OK tail =>
+              simp [hv, hr] at h
+              subst h
+              rcases List.mem_cons.mp hm with he | hm
+              · simp only [Prod.mk.injEq, globdef.Gvar.injEq] at he
+                obtain ⟨rfl, rfl⟩ := he
+                exact ⟨v, List.mem_cons_self .., hv⟩
+              · obtain ⟨v0, hin, hv0⟩ := transf_globdefs_mem_var tfun tvar rest tail hr i v' hm
+                exact ⟨v0, List.mem_cons_of_mem _ hin, hv0⟩
+
+/-- A partial function transformation that keeps `FunAgrees` for every
+helper predicate preserves `RuntimeCallsAgree`. -/
+theorem transform_partial_agree (tf : function → res function)
+    (htf : ∀ H f f', tf f = OK f' → FunAgrees H f → FunAgrees H f') (p p' : program)
+    (ht : transform_partial_program (transf_partial_fundef tf) p = OK p')
+    (h : RuntimeCallsAgree p) : RuntimeCallsAgree p' := by
+  unfold transform_partial_program transform_partial_program2 at ht
+  cases hd : transf_globdefs (fun _ f => transf_partial_fundef tf f)
+      (fun _ v => (OK v : res Unit)) p.prog_defs with
+  | Error _ => simp [hd] at ht
+  | OK defs =>
+      simp [hd] at ht
+      have hdefs : p'.prog_defs = defs := by injection ht with ht'; subst ht'; rfl
+      have hH : ∀ id sg, IsHelper p' id sg → IsHelper p id sg := by
+        rintro id sg ⟨name, hm⟩
+        rw [hdefs] at hm
+        obtain ⟨fd, hin, hfd⟩ := transf_globdefs_mem _ _ _ _ hd id _ hm
+        cases fd with
+        | External ef =>
+            simp [transf_partial_fundef] at hfd
+            cases hfd
+            exact ⟨name, hin⟩
+        | Internal f =>
+            simp only [transf_partial_fundef] at hfd
+            cases hf : tf f with
+            | Error _ => simp [hf] at hfd
+            | OK _ => simp [hf] at hfd
+      refine ⟨?_, ?_⟩
+      · intro i f' hin
+        rw [hdefs] at hin
+        obtain ⟨fd, hin', hfd⟩ := transf_globdefs_mem _ _ _ _ hd i _ hin
+        cases fd with
+        | External ef => simp [transf_partial_fundef] at hfd
+        | Internal f =>
+            simp only [transf_partial_fundef] at hfd
+            cases hf : tf f with
+            | Error _ => simp [hf] at hfd
+            | OK g =>
+                simp [hf] at hfd
+                subst hfd
+                have ha := h.funs i f hin'
+                refine htf _ f g hf ?_
+                intro pc ins hins
+                have hi := ha pc ins hins
+                exact ⟨fun sg id args res s sg' heq hh => hi.call sg id args res s sg' heq (hH _ _ hh),
+                  fun sg id args sg' heq hh => hi.tailcall sg id args sg' heq (hH _ _ hh),
+                  fun id hid sg hh => hi.noaddr id hid sg (hH _ _ hh)⟩
+      · intro i v' hin id ofs hinit sg hh
+        rw [hdefs] at hin
+        obtain ⟨v, hin', hv⟩ := transf_globdefs_mem_var _ _ _ _ hd i v' hin
+        simp [transf_globvar] at hv
+        subst hv
+        exact h.vars i v hin' id ofs hinit sg (hH _ _ hh)
+
+theorem deadcode_fun_agree
+    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
+    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
+    (cfg : Cfg) (dm : _) (rm : _) (H : ident → signature → Prop) (f f' : function)
+    (htf : Deadcode.transf_function cfg dm rm f = OK f') (h : FunAgrees H f) :
+    FunAgrees H f' := by
+  unfold Deadcode.transf_function at htf
+  dsimp only at htf
+  split at htf
+  · rename_i an _
+    cases htf
+    intro pc i'' hi''
+    have hi' := (get_transf (Deadcode.transf_instr cfg dm _ an) f pc).symm.trans hi''
+    cases hi : PTree.get pc f.fn_code with
+    | none => simp [hi] at hi'
+    | some i =>
+        simp only [hi, Option.map_some, Option.some.injEq] at hi'
+        subst hi'
+        have ha := h pc i hi
+        have hnop : ∀ s, InstrAgrees H (Inop s) := fun s =>
+          ⟨fun _ _ _ _ _ _ heq => (by cases heq), fun _ _ _ _ heq => (by cases heq),
+            fun _ hid => (by cases hid)⟩
+        have hzero : ∀ r s, InstrAgrees H
+            (Iop (Ointconst CompCert4Lean.Lib.Integers.Int.zero) [] r s) := fun r s =>
+          ⟨fun _ _ _ _ _ _ heq => (by cases heq), fun _ _ _ _ heq => (by cases heq),
+            fun _ hid => (by cases hid)⟩
+        have hmove : ∀ a r s, InstrAgrees H (Iop Omove [a] r s) := fun a r s =>
+          ⟨fun _ _ _ _ _ _ heq => (by cases heq), fun _ _ _ _ heq => (by cases heq),
+            fun _ hid => (by cases hid)⟩
+        unfold Deadcode.transf_instr
+        repeat' (first | (dsimp only) | split)
+        all_goals first | exact hnop _ | exact hzero _ _ | exact hmove _ _ _ | exact ha
+  · cases htf
+
+/-- Deadcode preserves runtime-call agreement. -/
+theorem deadcode_transf_program_agree
+    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
+    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
+    (cfg : Cfg) (p p' : program) (ht : Deadcode.transf_program cfg p = .OK p')
+    (h : RuntimeCallsAgree p) : RuntimeCallsAgree p' :=
+  transform_partial_agree _ (fun H f f' hf ha => deadcode_fun_agree cfg _ _ H f f' hf ha) p p'
+    ht h
+
+end Agree
 
 end CompCert4Lean.Backend.RTLtyping

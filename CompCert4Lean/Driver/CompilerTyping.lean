@@ -2,6 +2,8 @@ import CompCert4Lean.Driver.Compiler
 import CompCert4Lean.Backend.RTLtypingPreserve
 import CompCert4Lean.Backend.RTLruntimeCalls
 import CompCert4Lean.Backend.Inliningtyping
+import CompCert4Lean.Backend.RTLtypingConstprop
+import CompCert4Lean.Backend.RTLtypingDeadcode
 
 /-!
 # Well-typedness of the RTL program reaching register allocation
@@ -272,6 +274,33 @@ theorem rtlPrefix_wt_of_agree (cfg : CompilerConfig) (inlineCfg : Inlining.Inlin
   intro p hp
   cases hp
   exact ⟨hf, hfa⟩
+
+
+/-! ## Constprop and Deadcode discharged -/
+
+theorem constprop_preserves_wt (cfg : CompilerConfig) :
+    ConstpropPreservesWT (binary64_certificate := binary64_certificate)
+      (binary32_certificate := binary32_certificate) cfg :=
+  fun p hp => constprop_transf_program_wt cfg p hp
+
+theorem constprop_preserves_agree (cfg : CompilerConfig) :
+    ConstpropPreservesAgree (binary64_certificate := binary64_certificate)
+      (binary32_certificate := binary32_certificate) cfg :=
+  fun p hp => constprop_transf_program_agree cfg p hp
+
+theorem deadcode_preserves_wt (cfg : CompilerConfig) :
+    DeadcodePreservesWT (binary64_certificate := binary64_certificate)
+      (binary32_certificate := binary32_certificate) cfg :=
+  fun p p' h hp => deadcode_transf_program_wt cfg p p' hp h
+
+/-- `rtlPrefix_wt_of_agree` with every pass hypothesis discharged: only the
+input's typing and runtime-call agreement remain. -/
+theorem rtlPrefix_wt_of_agree_discharged (cfg : CompilerConfig)
+    (inlineCfg : Inlining.InliningConfig)
+    (f q : RTL.program) (hf : wt_program cfg f) (hfa : RuntimeCallsAgree f)
+    (h : rtlPrefix cfg inlineCfg f = .OK q) : wt_program cfg q :=
+  rtlPrefix_wt_of_agree cfg inlineCfg (constprop_preserves_wt cfg)
+    (deadcode_preserves_wt cfg) (constprop_preserves_agree cfg) f q hf hfa h
 
 end
 

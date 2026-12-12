@@ -1,14 +1,15 @@
 import CompCert4Lean.Prototype.Services
 
-/-! Constprop does not preserve RTL well-typedness function-locally.
+/-! Constprop once broke RTL well-typedness here.
 
 On x86-64 the 32-bit `Olea (Aglobal g ofs)` has RTL type `([], Tint)`, but its
-abstract value is `Ptr (Gl g ofs)`. Constprop then replaces it with a
-pointer-sized constant (`Oindirectsymbol` or `Oleal`), whose result type is
-`Tlong`, leaving an int-typed register defined by a long-typed operation.
-Selection never emits 32-bit `Olea` with `Aglobal`/`Ainstack` on
-x86-64, so the C frontend cannot reach this; pipeline well-typedness needs that
-invariant. Run with `lake env lean tests/typing/ConstpropLea32.lean`. -/
+abstract value is `Ptr (Gl g ofs)`. Constprop used to replace it with a
+pointer-sized constant (`Oindirectsymbol` or `Oleal`) of type `Tlong`, leaving
+an int-typed register defined by a long-typed operation. Constprop now keeps
+a rewrite only if it type-checks against the function's type assignment
+(`Constprop.instr_ok`), so the function stays well typed. Selection never
+emits this shape on x86-64, so C code never reached it. Run with
+`lake env lean tests/typing/ConstpropLea32.lean`. -/
 
 namespace ConstpropLea32
 
@@ -49,8 +50,7 @@ def result : String :=
 
 #eval result
 
-/- Expected-failure regression: if Constprop stops breaking typing here (for
-example after a result-type guard is added), update this check and the plan. -/
-#guard result == "before: well-typed; after Constprop: ill-typed: At PC  position:1 :  bad definition/use of variable  position:1"
+/- Regression: the typing guard keeps the original `Olea`. -/
+#guard result == "before: well-typed; after Constprop: well-typed"
 
 end ConstpropLea32

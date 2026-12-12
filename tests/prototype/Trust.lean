@@ -82,11 +82,15 @@ import CompCert4Lean.Allocator.ColorabilityProof
 #print axioms CompCert4Lean.Driver.CompilerTyping.inlining_preserves_agree
 #print axioms CompCert4Lean.Backend.RTLgentyping.transl_function_wt
 #print axioms CompCert4Lean.Backend.RTLgentyping.transl_program_wt
+#print axioms CompCert4Lean.Driver.CompilerTyping.rtlPrefix_wt_of_agree_discharged
+#print axioms CompCert4Lean.Backend.Constpropproof.transf_program_correct
 #print axioms CompCert4Lean.Driver.CompilerTyping.transf_rtl_program_prefix
 #print axioms CompCert4Lean.Backend.RTLtyping.deadcode_transf_function_wt
 #print axioms CompCert4Lean.Backend.RTLtyping.deadcode_transf_program_wt
+#print axioms CompCert4Lean.Backend.RTLtyping.deadcode_transf_program_agree
 #print axioms CompCert4Lean.Backend.RTLtyping.constprop_transf_ros_inr
-#print axioms CompCert4Lean.Backend.RTLtyping.constprop_call_origin
+#print axioms CompCert4Lean.Backend.RTLtyping.constprop_transf_program_wt
+#print axioms CompCert4Lean.Backend.RTLtyping.constprop_transf_program_agree
 #print axioms CompCert4Lean.Backend.RTLtyping.constprop_transf_instr_tailcall
 #print axioms CompCert4Lean.Backend.KildallWF.Indexed.backward_invariant
 #print axioms CompCert4Lean.Backend.AllocationComplete.check_function_of_budget
