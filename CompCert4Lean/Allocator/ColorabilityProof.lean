@@ -17,7 +17,7 @@ This file proves the parts of plan §2 that hold for the allocator as written.
   (`registerPool_length_of_reservedWellFormed`).
 
 What remains for §2.1 (design at the end of the file) is to show that the IRC worklist phase
-(`colorWorklists`) produces states satisfying `selectBound` under `asmFits`. `selectBound` is
+(`colorWorklists`) produces states satisfying `selectBound` under `builtinFits`. `selectBound` is
 checked on every allocation round by `--unspillable-demand`, so that obligation is tested on the
 corpus.
 -/
@@ -470,7 +470,7 @@ theorem assignColors_no_unspillable_error (context : AllocationContext) (functio
                 · cases hy
               · cases hy
             · obtain ⟨d, hd⟩ := lowestSlot_isStack
-                (conflictsOf state colors x) (variableInfo function x).type
+                (conflictsOf state colors x) (classSlotType (classTypes function state.parents) function x)
               intro r h
               unfold conflictsOf at hd
               rw [hd] at h
@@ -746,7 +746,7 @@ Revised after an independent review, which found two allocator gaps. Both are no
   could merge two unspillable temporaries joined by an `EF_annot_val` preference.
 
 Fix a class `c ∈ {0,1}` with `K := (selectPool ctx c).length`. Write `deg` for `uncachedDegree`:
-active class-`c` neighbours plus `R`-fixed class-`c` neighbours, reserved registers included.
+active class-`c` neighbours plus `R`-fixed class-`c` neighbours on unreserved registers.
 
 **Goal.** `colorWorklists` never takes the spill branch with an unspillable choice. Suppose it
 does at state `s`. Then simplify, freeze and the work moves are empty, and the spill list is
@@ -770,11 +770,11 @@ union of the `T`-paths from `d w` to the uses of `w`.
 **Demand premise.** Let `L u := #{w unspillable of class c | d u ∈ R w}` (this counts `u`) and
 `P u := #{r of class c | Adj G₀ u r}`, where `G₀` is the uncoalesced graph. The premise is
 `D u := L u + P u ≤ K` for every unspillable `u`. It is not pointwise: `P u` ranges over all
-of `R u`. It must count reserved registers, because `countsNeighbor` does. `reservedAdmissible`
+of `R u`. Reserved registers are not counted, as in `countsNeighbor`. `reservedAdmissible`
 (§2.2) must bound `max D`. Discharging it is a spiller-shape lemma:
 * at most 3 equations of age ≤ `maxAge`;
 * instruction arity;
-* `asmFits`, which now suffices because asm operands are reloaded afresh;
+* `builtinFits`, which now suffices because asm operands are reloaded afresh;
 * equations cleared at call and ret, and around asm.
 
 **Contradiction.** Pick `u* ∈ S` with `d u*` deepest in `T`.

@@ -2,6 +2,8 @@ import CompCert4Lean.Allocator.EntryPremises
 import CompCert4Lean.Allocator.LivenessRounds
 import CompCert4Lean.Allocator.TraceConflicts
 import CompCert4Lean.Allocator.LTLWF
+import CompCert4Lean.Allocator.RangeOrigins
+import CompCert4Lean.Allocator.SpillLiveness
 
 /-!
 # The entry block of a successful allocation (E1)
@@ -999,6 +1001,24 @@ theorem mem_zip_iff {a b : List Nat} {p : Nat × Nat} :
 
 /-- Dead-code elimination keeps exactly the entry moves into a live destination or out of a stack
 slot. -/
+theorem nodup_map_on {α β : Type} {g : α → β} : ∀ {l : List α},
+    (∀ x ∈ l, ∀ y ∈ l, g x = g y → x = y) → l.Nodup → (l.map g).Nodup
+  | [], _, _ => by simp
+  | a :: l, hi, hn => by
+      rw [List.nodup_cons] at hn
+      rw [List.map_cons, List.nodup_cons]
+      refine ⟨fun hm => ?_, nodup_map_on (fun x hx y hy => hi x (.tail _ hx) y (.tail _ hy)) hn.2⟩
+      obtain ⟨b, hb, he⟩ := List.mem_map.1 hm
+      exact hn.1 (hi b (.tail _ hb) a (.head _) he ▸ hb)
+
+theorem map_snd_zip_sublist {α β : Type} : ∀ (l : List α) (d : List β),
+    ((l.zip d).map Prod.snd).Sublist d
+  | [], d => by simp
+  | _ :: _, [] => by simp
+  | _ :: l, b :: d => by
+      simp only [List.zip_cons_cons, List.map_cons]
+      exact (map_snd_zip_sublist l d).cons_cons b
+
 theorem dce_entry (f : XFunction) (A : IndexSet) (locations destinations : List Nat)
     (code : List XInstruction)
     (hcode : (locations = [] ∧ code = []) ∨
@@ -1007,29 +1027,43 @@ theorem dce_entry (f : XFunction) (A : IndexSet) (locations destinations : List 
     ∃ pairs it ft, eliminateBlock f code A = entryCode pairs it ft ∧
       (2 ≤ pairs.length → code = [.parmove locations destinations it ft]) ∧
       (∀ p ∈ pairs, ∃ i : Nat, locations[i]? = some p.1 ∧ destinations[i]? = some p.2) ∧
-      ∀ (i : Nat) x y, locations[i]? = some x → destinations[i]? = some y → x ≠ y →
-        (A.contains y || fixedStack f x) = true → (x, y) ∈ pairs := by
+      (∀ (i : Nat) x y, locations[i]? = some x → destinations[i]? = some y → x ≠ y →
+        (A.contains y || fixedStack f x) = true → (x, y) ∈ pairs) ∧
+      (destinations.Nodup → (pairs.map Prod.snd).Nodup) := by
+  suffices h : ∃ pairs it ft, eliminateBlock f code A = entryCode pairs it ft ∧
+      (2 ≤ pairs.length → code = [.parmove locations destinations it ft]) ∧
+      (∀ p ∈ pairs, ∃ i : Nat, locations[i]? = some p.1 ∧ destinations[i]? = some p.2) ∧
+      (∀ (i : Nat) x y, locations[i]? = some x → destinations[i]? = some y → x ≠ y →
+        (A.contains y || fixedStack f x) = true → (x, y) ∈ pairs) ∧
+      (pairs.length ≤ 1 ∨ (pairs.map Prod.snd).Sublist destinations) by
+    obtain ⟨pairs, it, ft, h1, h2, h3, h4, h5⟩ := h
+    refine ⟨pairs, it, ft, h1, h2, h3, h4, fun hd => ?_⟩
+    rcases h5 with h5 | h5
+    · match pairs, h5 with
+      | [], _ => simp
+      | [_], _ => simp
+    · exact hd.sublist h5
   rcases hcode with ⟨rfl, rfl⟩ | ⟨x, y, rfl, rfl, rfl⟩ | ⟨-, it, ft, rfl⟩
   · exact ⟨[], 0, 0, rfl, fun h => by simp at h, fun p hp => (by cases hp),
-      fun i x y hx => by simp at hx⟩
+      fun i x y hx => by simp at hx, .inl (by simp)⟩
   · by_cases hxy : x = y
     · subst hxy
       refine ⟨[], 0, 0, by simp [eliminateBlock, entryCode], fun h => by simp at h,
-        fun p hp => (by cases hp), ?_⟩
+        fun p hp => (by cases hp), ?_, .inl (by simp)⟩
       intro i a b ha hb hne
       cases i with
       | zero => simp at ha hb; subst ha; subst hb; exact (hne rfl).elim
       | succ i => simp at ha
     · by_cases hk : (A.contains y || fixedStack f x) = true
       · have hk2 : y ∈ A ∨ fixedStack f x = true := by simpa using hk
-        refine ⟨[(x, y)], 0, 0, ?_, fun h => by simp at h, fun p hp => ⟨0, ?_⟩, ?_⟩
+        refine ⟨[(x, y)], 0, 0, ?_, fun h => by simp at h, fun p hp => ⟨0, ?_⟩, ?_, .inl (by simp)⟩
         · simp [eliminateBlock, eliminateInstruction, entryCode, hxy, hk2]
         · simp at hp; subst hp; simp
         intro i a b ha hb _ _
         cases i with
         | zero => simp at ha hb; subst ha; subst hb; simp
         | succ i => simp at ha
-      · refine ⟨[], 0, 0, ?_, fun h => by simp at h, fun p hp => (by cases hp), ?_⟩
+      · refine ⟨[], 0, 0, ?_, fun h => by simp at h, fun p hp => (by cases hp), ?_, .inl (by simp)⟩
         · have hk2 : ¬(y ∈ A ∨ fixedStack f x = true) := by simpa using hk
           simp only [eliminateBlock, eliminateInstruction, entryCode, hxy, ite_false,
             List.foldr_cons, List.foldr_nil]
@@ -1039,11 +1073,373 @@ theorem dce_entry (f : XFunction) (A : IndexSet) (locations destinations : List 
           | zero => simp at ha hb; subst ha; subst hb; exact absurd hk' (by simpa using hk)
           | succ i => simp at ha
   · refine ⟨(locations.zip destinations).filter fun p => A.contains p.2 || fixedStack f p.1, it, ft,
-      ?_, fun _ => rfl, fun p hp => mem_zip_iff.1 (List.mem_filter.1 hp).1, ?_⟩
+      ?_, fun _ => rfl, fun p hp => mem_zip_iff.1 (List.mem_filter.1 hp).1, ?_,
+      .inr ((List.filter_sublist.map _).trans (map_snd_zip_sublist _ _))⟩
     · simp only [eliminateBlock, List.foldr_cons, List.foldr_nil, List.append_nil, eliminateInstruction,
         entryCode]
       rfl
     · intro i x y hx hy _ hk
       exact List.mem_filter.2 ⟨mem_zip_iff.2 ⟨i, hx, hy⟩, hk⟩
+
+
+/-! ## Parameters and their live ranges -/
+
+theorem addRanges_fold_contains (types : RTLtyping.regenv) :
+    ∀ (regs : List reg) (m : IndexMap) (st : RangeState) (k : Nat),
+      (m.contains k = true ∨ ∃ r ∈ regs, regKey r = k) →
+      (regs.foldl (fun (acc : IndexMap × RangeState) register =>
+        if acc.1.contains (regKey register) then acc
+        else ((acc.1.insert (regKey register) (newRange (types register) acc.2).1),
+          (newRange (types register) acc.2).2)) (m, st)).1.contains k = true
+  | [], m, st, k, h => by
+      rcases h with h | ⟨r, hr, _⟩
+      · exact h
+      · cases hr
+  | r :: regs, m, st, k, h => by
+      simp only [List.foldl_cons]
+      by_cases hc : m.contains (regKey r) = true
+      · simp only [hc, ↓reduceIte]
+        refine addRanges_fold_contains types regs _ _ k ?_
+        rcases h with h | ⟨r', hr', rfl⟩
+        · exact .inl h
+        · rcases List.mem_cons.1 hr' with rfl | hr'
+          · exact .inl hc
+          · exact .inr ⟨r', hr', rfl⟩
+      · simp only [hc, Bool.false_eq_true, ↓reduceIte]
+        refine addRanges_fold_contains types regs _ _ k ?_
+        rcases h with h | ⟨r', hr', rfl⟩
+        · exact .inl (by simp [Std.TreeMap.contains_insert, h])
+        · rcases List.mem_cons.1 hr' with rfl | hr'
+          · exact .inl (by simp [Std.TreeMap.contains_insert])
+          · exact .inr ⟨r', hr', rfl⟩
+
+theorem splitRanges_params (source : RTL.function) (types : RTLtyping.regenv)
+    (instructions : Array (RTL.node × RTL.instruction)) (indices : Std.HashMap Nat Nat)
+    (entry : Nat) : ∀ r ∈ source.fn_params,
+      ∃ i, (splitRanges source types instructions indices entry).2[regKey r]? = some i := by
+  intro r hr
+  rw [RangeOrigins.splitRanges_eq]
+  dsimp only
+  unfold addRanges
+  generalize splitFixpoint _ _ _ _ = s3
+  have hc := addRanges_fold_contains types source.fn_params {} s3 (regKey r) (.inr ⟨r, hr, rfl⟩)
+  rw [Std.TreeMap.contains_eq_isSome_getElem?] at hc
+  exact Option.isSome_iff_exists.mp hc
+
+/-- Every parameter has a live range. -/
+theorem splitLiveRanges_params {source : RTL.function} {types : RTLtyping.regenv}
+    {st : RangeState} {params : IndexMap} {instrs : Array (RTL.node × RTL.instruction)}
+    (h : splitLiveRanges source types = .ok (st, params, instrs)) :
+    ∀ r ∈ source.fn_params, ∃ i, params[regKey r]? = some i := by
+  unfold splitLiveRanges at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  repeat' split at h
+  all_goals try (simp [throw, throwThe, MonadExceptOf.throw] at h; done)
+  all_goals
+    simp only [Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl, -⟩ := h
+    exact splitRanges_params _ _ _ _ _
+
+/-- A range root is an unfixed split variable. -/
+theorem root_unfixed {owner : Nat → Option Nat} {st : RangeState} (ho : RangeOrigins.Owned owner st)
+    {i k : Nat} (hk : owner i = some k) :
+    rangeRoot st.parents i < st.variables.size ∧
+      XTLFixed.fixedAt st.variables (rangeRoot st.parents i) = none := by
+  have hr := RangeOrigins.owner_rangeRoot ho i
+  rw [hk] at hr
+  have hlt : rangeRoot st.parents i < st.variables.size := by
+    rw [ho.sizes]
+    rcases Nat.lt_or_ge (rangeRoot st.parents i) st.parents.size with h | h
+    · exact h
+    · rw [ho.fresh _ h] at hr; cases hr
+  refine ⟨hlt, ?_⟩
+  unfold XTLFixed.fixedAt
+  rw [Array.getElem?_eq_getElem hlt]
+  simp only [Option.bind_some]
+  exact ho.unfixed _ _ _ hr (Array.getElem?_eq_getElem hlt)
+
+
+/-! ## Assembly -/
+
+theorem toList_last {α : Type} (a : Array α) (n : Nat) (B : α) (hs : a.size = n + 1)
+    (hb : a[n]? = some B) : a.toList = a.toList.take n ++ [B] := by
+  have h2 : a.toList[n]? = some B := by rw [Array.getElem?_toList]; exact hb
+  have hd : a.toList.drop n = [B] := by
+    apply List.ext_getElem?
+    intro i
+    rw [List.getElem?_drop]
+    cases i with
+    | zero => simpa using h2
+    | succ i =>
+        simp only [List.getElem?_cons_succ, List.getElem?_nil]
+        rw [List.getElem?_eq_none]
+        simp; omega
+  calc a.toList = a.toList.take n ++ a.toList.drop n := (List.take_append_drop n _).symm
+    _ = _ := by rw [hd]
+
+theorem sameCFG_get {a b : Array XBlock} (h : LivenessSound.SameCFG a b) {i : Nat} {y : XBlock}
+    (hy : b[i]? = some y) : ∃ x, a[i]? = some x ∧ x.source = y.source ∧ x.successors = y.successors := by
+  have := h i
+  rw [hy] at this
+  cases hx : a[i]? with
+  | none => rw [hx] at this; cases this
+  | some x =>
+      rw [hx] at this
+      simp only [Option.map_some, Option.some.injEq, LivenessSound.blockShape, Prod.mk.injEq] at this
+      exact ⟨x, rfl, this.1, this.2.1⟩
+
+theorem sameCFG_get' {a b : Array XBlock} (h : LivenessSound.SameCFG a b) {i : Nat} {x : XBlock}
+    (hx : a[i]? = some x) : ∃ y, b[i]? = some y ∧ x.source = y.source ∧ x.successors = y.successors := by
+  have := h i
+  rw [hx] at this
+  cases hy : b[i]? with
+  | none => rw [hy] at this; cases this
+  | some y =>
+      rw [hy] at this
+      simp only [Option.map_some, Option.some.injEq, LivenessSound.blockShape, Prod.mk.injEq] at this
+      exact ⟨y, rfl, this.1, this.2.1⟩
+
+theorem sameCFG_size {a b : Array XBlock} (h : LivenessSound.SameCFG a b) : a.size = b.size := by
+  rcases Nat.lt_trichotomy a.size b.size with hl | he | hl
+  · obtain ⟨x, hx, -⟩ := sameCFG_get h (Array.getElem?_eq_getElem hl)
+    rw [Array.getElem?_eq_none (Nat.le_refl _)] at hx; cases hx
+  · exact he
+  · obtain ⟨y, hy, -⟩ := sameCFG_get' h (Array.getElem?_eq_getElem hl)
+    rw [Array.getElem?_eq_none (Nat.le_refl _)] at hy; cases hy
+
+theorem fixedAt_lt {v : Array Variable} {i : Nat} {l : loc} (h : XTLFixed.fixedAt v i = some l) :
+    i < v.size := by
+  unfold XTLFixed.fixedAt at h
+  rcases Nat.lt_or_ge i v.size with hi | hi
+  · exact hi
+  · rw [Array.getElem?_eq_none hi] at h; cases h
+
+theorem entryCode_short (pairs : List (Nat × Nat)) (h : ¬ 2 ≤ pairs.length) (a b c d : Nat) :
+    entryCode pairs a b = entryCode pairs c d := by
+  match pairs, h with
+  | [], _ => rfl
+  | [_], _ => rfl
+  | _ :: _ :: _, h => simp at h
+
+open SpillLiveness LivenessSound TraceConflicts in
+/-- **E1.** -/
+theorem entryBlock_ext (cfg : Config.CompilerConfig) (context : AllocationContext)
+    (f : RTL.function) (t : Trace) (ht : allocateTrace cfg context f = .ok t) :
+    ∃ eb : EntryBlock cfg f t, (eb.pairs.map Prod.snd).Nodup ∧
+      ∀ s d tmp, eb.moves = [.reload s tmp, .spill tmp d] → t.initial.variables.size ≤ tmp := by
+  obtain ⟨types, htypes, hinit, hL0, instrs, hsplitT⟩ := trace_initial ht
+  have hwt := RTLtyping.type_function_correct cfg f _ htypes
+  obtain ⟨hwf0, hno0, hpred0, -⟩ := Outcome.of_ok (buildXTL_spec cfg f _ hwt) hinit
+  obtain ⟨-, -, hvars1, hentry1, -⟩ := eliminateDeadCode_wf t.initial t.initialLiveness hwf0 hno0
+  obtain ⟨-, -, hcfg⟩ := trace_liveness cfg context f t ht hpred0
+  have hfin := trace_final ht
+  obtain ⟨R, P, I, entry, locations, code0, hsplit, hfind, hbsize, hentry0, hblocksI, hlast0, hRV,
+    hloclen, hlocs, hdlen, hshape, htemps, hpre⟩ := buildXTL_entry hinit
+  rw [hsplitT] at hsplit
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hsplit
+  obtain ⟨hR, hP, -⟩ := hsplit
+  subst hR
+  subst hP
+  obtain ⟨owner, hown, hgood⟩ := RangeOrigins.splitLiveRanges_owned hsplitT
+  have hparams := splitLiveRanges_params hsplitT
+  -- variables of the final round
+  have hvarsT : t.initial.variables.size ≤ t.function.variables.size ∧
+      ∀ v < t.initial.variables.size, t.function.variables[v]? = t.initial.variables[v]? := by
+    rcases hfin.1 with hg | ⟨sp, rd, n, hs⟩
+    · rw [hg, hvars1]; exact ⟨Nat.le_refl _, fun _ _ => rfl⟩
+    · have := insertSpills_ext hs
+      rw [hvars1] at this
+      exact ⟨this.1, this.2.1⟩
+  have hfixT : ∀ v, v < t.initial.variables.size →
+      XTLFixed.fixedAt t.function.variables v = XTLFixed.fixedAt t.initial.variables v := by
+    intro v hv; unfold XTLFixed.fixedAt; rw [hvarsT.2 v hv]
+  have hpsize : t.ranges.parents.size ≤ t.initial.variables.size := hown.sizes ▸ hRV
+  -- destinations and locations
+  have hdest : ∀ (i y : Nat), (f.fn_params.map fun r =>
+      rangeRoot t.ranges.parents ((t.parameters[regKey r]?).getD 0))[i]? = some y →
+      ∃ hi : i < f.fn_params.length, y = paramRoot t f.fn_params[i] ∧
+        y < t.initial.variables.size ∧ XTLFixed.fixedAt t.initial.variables y = none := by
+    intro i y hy
+    rw [List.getElem?_map] at hy
+    cases hr : f.fn_params[i]? with
+    | none => rw [hr] at hy; cases hy
+    | some r =>
+        rw [hr] at hy
+        simp only [Option.map_some, Option.some.injEq] at hy
+        obtain ⟨hi, hri⟩ := List.getElem?_eq_some_iff.1 hr
+        refine ⟨hi, by rw [← hy]; unfold paramRoot; rw [hri], ?_⟩
+        obtain ⟨idx, hidx⟩ := hparams r (List.mem_of_getElem? hr)
+        rw [hidx, Option.getD_some] at hy
+        obtain ⟨hlt, hfx⟩ := root_unfixed hown (hgood _ _ hidx)
+        rw [← hy]
+        refine ⟨Nat.lt_of_lt_of_le hlt hRV, ?_⟩
+        unfold XTLFixed.fixedAt at hfx ⊢
+        rw [hpre.2 _ hlt]; exact hfx
+  have hloc : ∀ (i x : Nat), locations[i]? = some x → ∃ l,
+      (Conventions.loc_parameters cfg f.fn_sig)[i]? = some (.One l) ∧
+        XTLFixed.fixedAt t.initial.variables x = some l := by
+    intro i x hx
+    have hi : i < locations.length := (List.getElem?_eq_some_iff.1 hx).1
+    obtain ⟨l, v, h1, h2, h3⟩ := hlocs i (hloclen ▸ hi)
+    rw [hx] at h2; cases h2
+    exact ⟨l, h1, h3⟩
+  -- dead-code elimination keeps the live parameter moves
+  obtain ⟨pairs, it0, ft0, helim, hpar2, hpidx, hkeep, hnodup⟩ :=
+    dce_entry t.initial (t.initialLiveness.after[I.size]?.getD {}) locations _ code0 hshape
+  have htmp : ∃ it ft, entryCode pairs it0 ft0 = entryCode pairs it ft ∧
+      t.ranges.parents.size ≤ it ∧ t.ranges.parents.size ≤ ft ∧
+      XTLFixed.fixedAt t.function.variables it = none ∧
+      XTLFixed.fixedAt t.function.variables ft = none := by
+    by_cases h2 : 2 ≤ pairs.length
+    · obtain ⟨a1, a2, a3, a4, a5, a6⟩ := htemps it0 ft0 (hpar2 h2)
+      refine ⟨it0, ft0, rfl, hown.sizes ▸ a1, hown.sizes ▸ a2, ?_, ?_⟩
+      · rw [hfixT _ a3]; exact a5
+      · rw [hfixT _ a4]; exact a6
+    · have hN : XTLFixed.fixedAt t.function.variables t.function.variables.size = none := by
+        unfold XTLFixed.fixedAt; rw [Array.getElem?_eq_none (Nat.le_refl _)]; rfl
+      exact ⟨_, _, entryCode_short pairs h2 _ _ _ _, Nat.le_trans hpsize hvarsT.1,
+        Nat.le_trans hpsize hvarsT.1, hN, hN⟩
+  obtain ⟨it, ft, hcodeEq, hit1, hft1, hit2, hft2⟩ := htmp
+  rw [hcodeEq] at helim
+  have hB0 : ∃ B0, (eliminateDeadCode t.initial t.initialLiveness).1.blocks[I.size]? = some B0 ∧
+      B0.instructions = entryCode pairs it ft ++ [.branch f.fn_entrypoint] := by
+    rw [eliminateDeadCode_blocks, hlast0]
+    refine ⟨_, rfl, ?_⟩
+    simp only [eliminatedBlock]
+    rw [eliminateBlock_branch, helim]
+  obtain ⟨B0, hB0, hB0i⟩ := hB0
+  -- the final round's entry block
+  have hfinal : ∃ block moves, t.function.entry = I.size ∧ t.function.blocks[I.size]? = some block ∧
+      block.instructions = moves ++ [.branch f.fn_entrypoint] ∧
+      (moves = entryCode pairs it ft ∨ ∃ s d tmp, pairs = [(s, d)] ∧
+        moves = [.reload s tmp, .spill tmp d] ∧ t.initial.variables.size ≤ tmp ∧ tmp ≠ s ∧ tmp ≠ d) := by
+    rcases hfin.1 with hg | ⟨sp, rd, n, hs⟩
+    · refine ⟨B0, _, by rw [hg, hentry1, hentry0], by rw [hg]; exact hB0, hB0i, .inl rfl⟩
+    · have hb : (eliminateDeadCode t.initial t.initialLiveness).1.blocks[
+          (eliminateDeadCode t.initial t.initialLiveness).1.entry]? = some B0 := by
+        rw [hentry1, hentry0]; exact hB0
+      obtain ⟨hge, maxAge, st, hrun, hgblk⟩ := insertSpills_entry hb hs
+      rw [hB0i] at hrun
+      obtain ⟨stP, hrunP, hcodeP⟩ := spill_branch hrun
+      have hlt : ∀ p ∈ pairs, p.1 < (eliminateDeadCode t.initial t.initialLiveness).1.variables.size ∧
+          p.2 < (eliminateDeadCode t.initial t.initialLiveness).1.variables.size := by
+        intro p hp
+        rw [hvars1]
+        obtain ⟨i, h1, h2⟩ := hpidx p hp
+        obtain ⟨l, -, hl⟩ := hloc i _ h1
+        obtain ⟨-, -, hy, -⟩ := hdest i _ h2
+        exact ⟨fixedAt_lt hl, hy⟩
+      rw [hentry1, hentry0] at hgblk
+      refine ⟨_, stP.code.toList, by rw [hge, hentry1, hentry0], hgblk, hcodeP, ?_⟩
+      rcases spill_entry_shape sp maxAge _ pairs it ft stP hlt hrunP with
+        h | ⟨s, d, tmp, h1, h2, h3, h4, h5⟩
+      · exact .inl h
+      · rw [hvars1] at h3
+        exact .inr ⟨s, d, tmp, h1, h2, by omega, h4, h5⟩
+  obtain ⟨block, moves, hTentry, hblock, hbinstr, hmoves0⟩ := hfinal
+  have hmoves : moves = entryCode pairs it ft ∨ ∃ s d tmp, pairs = [(s, d)] ∧
+      moves = [.reload s tmp, .spill tmp d] ∧ t.ranges.parents.size ≤ tmp ∧ tmp ≠ s ∧ tmp ≠ d := by
+    rcases hmoves0 with h | ⟨s, d, tmp, h1, h2, h3, h4, h5⟩
+    · exact .inl h
+    · exact .inr ⟨s, d, tmp, h1, h2, Nat.le_trans hpsize h3, h4, h5⟩
+  -- the successor
+  obtain ⟨hentryL, hentryP, -⟩ := List.findIdx?_eq_some_iff_getElem.1 hfind
+  have hentryI : entry < I.size := by simpa using hentryL
+  obtain ⟨b0e, hb0e, hb0es⟩ := hblocksI entry hentryI
+  obtain ⟨sb, hsb, hsbs, -⟩ := sameCFG_get hcfg hb0e
+  have hsrc : I[entry].1 = f.fn_entrypoint := by
+    simp only [Array.getElem_toList, beq_iff_eq] at hentryP
+    exact regKey_inj hentryP
+  have hsucc : block.successors = [entry] := by
+    obtain ⟨y, hy, -, hys⟩ := sameCFG_get' hcfg hblock
+    rw [hlast0] at hy; cases hy; exact hys
+  -- emission
+  have hsize : t.function.blocks.size = I.size + 1 := (sameCFG_size hcfg).trans hbsize
+  obtain ⟨a, b, hemit⟩ := hfin.2.2.2
+  obtain ⟨hep, slot, codeB, slot', hslot, hemits, hget⟩ :=
+    emitLTL_last hemit (toList_last _ _ _ hsize hblock) (hTentry ▸ hblock)
+  rw [hbinstr] at hemits
+  obtain ⟨middle, codeP, codeQ, hP, hQ, rfl⟩ := emitsAll_append hemits
+  have hQ' : codeQ = [.Lbranch f.fn_entrypoint] := by
+    cases hQ with
+    | cons _ _ _ m _ first others he hrest =>
+      cases hrest
+      simp only [emitInstruction, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl⟩ := he
+      rfl
+  refine ⟨{
+    block := block
+    pairs := pairs
+    integerTemp := it
+    floatTemp := ft
+    moves := moves
+    successor := entry
+    successorBlock := sb
+    code := codeP
+    slot := slot
+    slot' := middle
+    block_get := hTentry ▸ hblock
+    moves_shape := hmoves
+    temps_fresh := ⟨hit1, hft1, hit2, hft2⟩
+    block_code := hbinstr
+    block_successors := hsucc
+    successor_get := hsb
+    successor_source := by rw [hsbs, hb0es, hsrc]
+    successor_ne := by rw [hTentry]; omega
+    pairs_params := ?_
+    pairs_live := ?_
+    target_code := ?_
+    slot_above := hslot
+    emitted := hP
+    sources_unique := ?_ }, ?_, ?_⟩
+  · intro p hp
+    obtain ⟨i, h1, h2⟩ := hpidx p hp
+    obtain ⟨hi, hy, -, -⟩ := hdest i _ h2
+    obtain ⟨l, hl1, hl2⟩ := hloc i _ h1
+    exact ⟨i, hi, l, hl1, by rw [hfixT _ (fixedAt_lt hl2)]; exact hl2, hy⟩
+  · intro i hi hlive
+    have hy : (f.fn_params.map fun r =>
+        rangeRoot t.ranges.parents ((t.parameters[regKey r]?).getD 0))[i]? =
+        some (paramRoot t f.fn_params[i]) := by
+      rw [List.getElem?_map, List.getElem?_eq_getElem hi]; rfl
+    obtain ⟨-, -, hylt, hyfx⟩ := hdest i _ hy
+    have hA := (trace_live_original ht _ _ hylt).2 hlive
+    rw [hTentry] at hA
+    have hil : i < locations.length := by rw [hdlen]; simpa using hi
+    obtain ⟨l, -, hxl⟩ := hloc i _ (List.getElem?_eq_getElem hil)
+    have hne : locations[i] ≠ paramRoot t f.fn_params[i] := fun he => by
+      rw [he, hyfx] at hxl; cases hxl
+    have hc : (t.initialLiveness.after[I.size]?.getD {}).contains (paramRoot t f.fn_params[i]) = true :=
+      Std.TreeSet.contains_iff_mem.2 hA
+    exact ⟨_, hkeep i _ _ (List.getElem?_eq_getElem hil) hy hne (by rw [hc]; rfl)⟩
+  · rw [hep, hget, hQ']; rfl
+  · intro i i' b b' hb hb' hs
+    obtain ⟨y, hy, hys, -⟩ := sameCFG_get' hcfg hb
+    obtain ⟨y', hy', hys', -⟩ := sameCFG_get' hcfg hb'
+    exact buildXTL_sources_unique hinit i i' y y' hy hy' (by rw [← hys, ← hys', hs])
+  · refine hnodup (nodup_map_on ?_ (nodup_of_norepet hwt.wt_norepet))
+    intro r1 h1 r2 h2 he
+    obtain ⟨i1, hi1⟩ := hparams r1 h1
+    obtain ⟨i2, hi2⟩ := hparams r2 h2
+    rw [hi1, hi2, Option.getD_some, Option.getD_some] at he
+    have o1 := RangeOrigins.owner_rangeRoot hown i1
+    have o2 := RangeOrigins.owner_rangeRoot hown i2
+    rw [hgood _ _ hi1] at o1
+    rw [hgood _ _ hi2, ← he, o1] at o2
+    exact regKey_inj (Option.some.inj o2)
+  · intro s d tmp hm
+    change moves = _ at hm
+    rcases hmoves0 with h | ⟨s', d', tmp', -, h2, h3, -⟩
+    · rw [h] at hm
+      unfold entryCode at hm
+      split at hm <;> simp at hm
+    · rw [h2] at hm
+      simp only [List.cons.injEq, XInstruction.reload.injEq] at hm
+      rw [← hm.1.2]; exact h3
+
+/-- **E1.** -/
+theorem entryBlockFacts (cfg : Config.CompilerConfig) (context : AllocationContext)
+    (f : RTL.function) : EntryBlockFacts cfg context f := fun t ht =>
+  ⟨(entryBlock_ext cfg context f t ht).choose⟩
 
 end CompCert4Lean.Allocator.EntryBlockProof

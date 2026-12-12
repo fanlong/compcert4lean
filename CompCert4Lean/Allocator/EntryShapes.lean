@@ -2,6 +2,9 @@ import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.EntryLayout
 import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.SlotSeparation
+import CompCert4Lean.Allocator.ParMoves
+
+set_option autoImplicit false
 
 /-!
 # The entry obligation, shape by shape (completeness plan §5.8)
@@ -62,7 +65,7 @@ theorem Ctx.coloring (C : Ctx cfg context f env t eb) :
     t.coloring.locations.size = t.function.variables.size ∧
       Proper (buildInterference cfg t.function t.liveness) t.coloring ∧
       FixedColored t.coloring ∧ FixedKept t.function t.coloring :=
-  TraceConflicts.trace_coloring C.ok
+  TraceConflicts.trace_coloring_of C.ok C.slot
 
 /-- Live at the successor's start means live after the entry block. -/
 theorem Ctx.succ_after (C : Ctx cfg context f env t eb) :
@@ -166,12 +169,14 @@ theorem Ctx.pair_types (C : Ctx cfg context f env t eb) {s x key : Nat} (hp : (s
   rw [henv] at hty; cases hty
   refine ⟨?_, hls ▸ hsub⟩
   obtain ⟨_, hxs, hfix, _⟩ := C.range hR
-  rcases C.lay.colour x hxs hfix with ⟨m, hm, _⟩ | ⟨ofs, _, hm⟩
+  rcases C.lay.colour x hxs hfix with ⟨m, hm, _⟩ | ⟨ofs, ty, _, hm, hty⟩
   · rw [hm, type_reg]; exact subtype_any64 _
   · rw [hm]
-    show subtype _ (variableInfo t.function x).type = true
-    rw [(C.lay.range_type x _ hR).2.2 _ rfl]
-    exact subtype_refl _
+    show subtype _ ty = true
+    rcases hty with rfl | rfl
+    · rw [(C.lay.range_type x _ hR).2.2 _ rfl]
+      exact subtype_refl _
+    · exact subtype_any64 _
 
 end
 
@@ -221,12 +226,12 @@ theorem Ctx.colour_avoids (C : Ctx cfg context f env t eb) {x : Nat}
     (hx : x < t.function.variables.size) (hfix : fixedAt t.function.variables x = none) :
     Loc.diff (locOf t.coloring x) (.R FP0) ∧
       ∀ ofs ty, (eb.slot : Int) ≤ intOfZ ofs → Loc.diff (locOf t.coloring x) (.S .Local ofs ty) := by
-  rcases C.lay.colour x hx hfix with ⟨m, hm, hne⟩ | ⟨ofs, hofs, hm⟩
+  rcases C.lay.colour x hx hfix with ⟨m, hm, hne⟩ | ⟨ofs, ty, hofs, hm, -⟩
   · rw [hm]; exact ⟨hne, fun _ _ _ => trivial⟩
   · rw [hm]
     refine ⟨trivial, fun ofs' ty' h => local_diff hofs ?_ h⟩
     have hsz := C.coloring.1
-    have hget : t.coloring.locations[x]? = some (.S .Local ofs (variableInfo t.function x).type) := by
+    have hget : t.coloring.locations[x]? = some (.S .Local ofs ty) := by
       have : x < t.coloring.locations.size := hsz ▸ hx
       rw [Array.getElem?_eq_getElem this]
       unfold locOf at hm
@@ -239,7 +244,7 @@ theorem Ctx.entry_avoids (C : Ctx cfg context f env t eb) {x : Nat}
     (hx : x ∈ t.liveness.before[t.function.entry]?.getD {}) (hlt : x < t.function.variables.size)
     (hfix : fixedAt t.function.variables x = none) :
     ∀ m ∈ destroyed_at_function_entry, Loc.diff (.R m) (locOf t.coloring x) :=
-  fun m hm => TraceConflicts.trace_entry C.ok m hm x hx (C.not_machine hlt hfix m)
+  fun m hm => TraceConflicts.trace_entry_of C.ok C.slot m hm x hx (C.not_machine hlt hfix m)
 
 /-- `x` is not written by `ins`. -/
 def Keeps (x : Nat) : XInstruction → Prop
@@ -291,7 +296,7 @@ theorem destroyed_by_move_sub (a b : loc) :
 
 section
 variable {cfg : Config.CompilerConfig} {context : AllocationContext} {f : RTL.function}
-  {env : RTLtyping.regenv} {eb : EntryBlock cfg f t}
+  {env : RTLtyping.regenv}
 
 /-- A fixed variable has no origin. -/
 theorem Ctx.noOrigin_fixed {A : Annotated cfg context f} {eb : EntryBlock cfg f A.trace}
@@ -506,7 +511,7 @@ theorem Ctx.move_conflict {t : Trace} {eb : EntryBlock cfg f t} (C : Ctx cfg con
     (hsplit : eb.block.instructions = pre ++ ins :: post) {x : Nat}
     (hx : x ∈ post.foldr (liveBefore t.function) (t.liveness.after[t.function.entry]?.getD {}))
     (hxs : x ≠ s) (hxd : x ≠ d) : Loc.diff (locOf t.coloring x) (locOf t.coloring d) := by
-  have h := TraceConflicts.trace_conflicts C.ok _ _ eb.block_get pre ins post hsplit
+  have h := TraceConflicts.trace_conflicts_of C.ok C.slot _ _ eb.block_get pre ins post hsplit
   have hmem : (d, (post.foldr (liveBefore t.function) (t.liveness.after[t.function.entry]?.getD {})).erase s) ∈
       InterferenceSound.requiredEdges cfg ins
         (post.foldr (liveBefore t.function) (t.liveness.after[t.function.entry]?.getD {})) := by
@@ -679,7 +684,7 @@ theorem Ctx.case_parmove {A : Annotated cfg context f} {eb : EntryBlock cfg f A.
       [] ++ XInstruction.parmove (eb.pairs.map Prod.fst) (eb.pairs.map Prod.snd) eb.integerTemp eb.floatTemp :: [.branch f.fn_entrypoint] := by
     rw [eb.block_code, hmv]; rfl
   have hpost : [XInstruction.branch f.fn_entrypoint].foldr (liveBefore A.trace.function) (A.trace.liveness.after[A.trace.function.entry]?.getD {}) = (A.trace.liveness.after[A.trace.function.entry]?.getD {}) := rfl
-  have hconf := TraceConflicts.trace_conflicts C.ok _ _ eb.block_get [] _ _ hinstr
+  have hconf := TraceConflicts.trace_conflicts_of C.ok C.slot _ _ eb.block_get [] _ _ hinstr
   have hextra := EntryConflicts.trace_extra C.ok _ _ eb.block_get [] _ _ hinstr
   rw [hpost] at hconf hextra
   obtain ⟨hsz, _, hfc, _⟩ := C.coloring
@@ -778,9 +783,9 @@ theorem Ctx.case_parmove {A : Annotated cfg context f} {eb : EntryBlock cfg f A.
         have hmi := ((trace_fixedV C.ok).2 temp_for_parent_frame).1
         rw [hfc _ (hsz ▸ hmi)] at hmem
         exact Loc.diff_sym _ _ hmem
-      · rcases C.lay.colour d h1 h2 with ⟨m, hm, _⟩ | ⟨ofs, _, hm⟩
+      · rcases C.lay.colour d h1 h2 with ⟨m, hm, _⟩ | ⟨ofs, ty, _, hm, -⟩
         · exact .inl ⟨m, hm⟩
-        · exact .inr ⟨ofs, _, hm⟩
+        · exact .inr ⟨ofs, ty, hm⟩
   -- the other live range variables
   have hnotds : ∀ x, (∀ s, (s, x) ∉ eb.pairs) → x ∉ eb.pairs.map Prod.snd := by
     intro x hnot hx
@@ -1022,5 +1027,35 @@ theorem Ctx.case_spill {A : Annotated cfg context f} {eb : EntryBlock cfg f A.tr
       exact absurd hs'.2 hxd
 
 end
+
+
+/-! ## The entry obligation -/
+
+/-- **`BudgetObligation.entry`** from E1, E4, E7 and `SlotBlocks` (`ParmoveTrack` is
+`ParMoves.parmoveTrack`). -/
+theorem entry_obligation {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : RTL.function} {env : RTLtyping.regenv} (hwin : X86_64.Archi.win64 cfg = false)
+    (hwt : RTLtyping.wt_function cfg f env) (hE1 : EntryBlockFacts cfg context f)
+    (hE4 : EntryLiveRootsFacts cfg context f) (hE7 : EntryLayoutFacts cfg context f env)
+    (hSB : ∀ t, allocateTrace cfg context f = .ok t → SlotSeparation.SlotBlocks t.function) :
+    ∀ (A : Annotated cfg context f) mv, pair_entrypoints f A.trace.target = some mv →
+      ∃ M, track_moves env mv (A.before f.fn_entrypoint) = some M ∧
+        (compat_entry f.fn_params (Conventions.loc_parameters cfg f.fn_sig) M &&
+          can_undef destroyed_at_function_entry M) = true := by
+  intro A
+  obtain ⟨eb⟩ := hE1 A.trace A.trace_ok
+  have C : Ctx cfg context f env A.trace eb :=
+    { ok := A.trace_ok, lay := hE7 A.trace A.trace_ok,
+      e4 := hE4 A.trace A.trace_ok eb.successor eb.successorBlock eb.successor_get eb.successor_source,
+      win := hwin, wt := hwt,
+      slot := SlotSeparation.trace_slotEdgesSeparated_of A.trace_ok (hSB A.trace A.trace_ok) }
+  have hPT := ParMoves.parmoveTrack
+  rcases eb.moves_shape with hmoves | ⟨s, d, tmp, hp, hmv, htmp, _, _⟩
+  · match hp : eb.pairs with
+    | [] => exact C.case_nil hmoves hp
+    | [(s, d)] => exact C.case_move hPT hmoves hp
+    | p1 :: p2 :: ps =>
+        exact C.case_parmove hPT hmoves (by rw [hp]; simp) (fun p => by rw [hp]; simp)
+  · exact C.case_spill hPT hp hmv htmp
 
 end CompCert4Lean.Allocator.EntryShapes

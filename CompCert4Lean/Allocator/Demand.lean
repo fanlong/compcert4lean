@@ -25,10 +25,16 @@ structure ClassStat where
   unspillableWithSpillableMember : Nat := 0
   /-- size of the `capacity`-core of the unspillable/precolored subgraph -/
   core : Nat := 0
+  /-- the same core for the initial (uncoalesced) graph -/
+  initialCore : Nat := 0
   /-- `Colorability.selectBound` holds for the state handed to `assignColors` (all classes) -/
   selectBound : Bool := true
   /-- every spill/reload temporary in the graph has an unspillable range representative -/
   freshUnspillable : Bool := true
+  /-- every spill-branch choice of `colorWorklists` was spillable (all classes) -/
+  spillPicksSpillable : Bool := true
+  /-- where the first unspillable spill choice happened -/
+  spillPickAt : String := ""
   deriving Inhabited
 
 structure RoundStat where
@@ -98,8 +104,8 @@ def pointwise (function : XFunction) (liveness : Liveness) (graph : Interference
   return stats
 
 /-- Size of the `capacity`-core of the subgraph induced on unspillable representatives together with
-precolored machine registers of the class. -/
-def core (function : XFunction) (state : ColoringState) (classId capacity : Nat) : Nat := Id.run do
+precolored unreserved machine registers of the class (the nodes `countsNeighbor` counts). -/
+def core (context : AllocationContext) (function : XFunction) (state : ColoringState) (classId capacity : Nat) : Nat := Id.run do
   let graph := state.graph
   let mut members : IndexSet := {}
   for index in [:function.variables.size] do
@@ -107,7 +113,7 @@ def core (function : XFunction) (state : ColoringState) (classId capacity : Nat)
         classOfNode function graph index == classId then
       let unspillable := (graph.costs[index]?.getD {}).unspillable
       let fixedRegister := match (variableInfo function index).fixed with
-        | some (.R _) => true | _ => false
+        | some (.R register) => !context.reserved.any (regEqual register) | _ => false
       if unspillable || fixedRegister then members := members.insert index
   let mut changed := true
   let mut guard := members.size + 1
@@ -126,6 +132,7 @@ def core (function : XFunction) (state : ColoringState) (classId capacity : Nat)
 def selectSlack (context : AllocationContext) (function : XFunction) (state : ColoringState)
     (original : Nat) (stats : Array ClassStat) (round : Nat) : Array ClassStat := Id.run do
   let mut stats := stats
+  let slotTypes := classTypes function state.parents
   let mut colors := function.variables.map Variable.fixed
   let mut starts : Array Nat := #[0, 0]
   let mut members : Array Nat := Array.replicate function.variables.size 0
@@ -169,15 +176,41 @@ def selectSlack (context : AllocationContext) (function : XFunction) (state : Co
           let reused := (state.graph.preferences[index]?.getD {}).toList.findSome? fun neighbor =>
             match (colors[rangeRoot state.parents neighbor]?).join with
             | some (.S .Local offset type) =>
-                let ownType := (variableInfo function index).type
+                let ownType := classSlotType slotTypes function index
                 let location := loc.S .Local offset ownType
                 if slotWords ownType <= slotWords type &&
                     (Foundation.Numbers.Rocq.Coq.intOfZ offset).toNat % slotAlignment ownType == 0 &&
                     availableLocation location then some location else none
             | _ => none
-          some (reused.getD (lowestSlot conflicts (variableInfo function index).type))
+          some (reused.getD (lowestSlot conflicts (classSlotType slotTypes function index)))
     colors := colors.set! index location
   return stats
+
+/-- Replays `colorWorklists` (same branch order), reporting the first spill-branch choice that
+is unspillable, with the number of active nodes and the choice's degree and capacity. -/
+def spillPicks (context : AllocationContext) (function : XFunction) :
+    Nat → ColoringState → Option String
+  | 0, _ => some "fuel exhausted"
+  | fuel + 1, state =>
+    match state.simplify.min? with
+    | some index => spillPicks context function fuel (removeNode context function index state)
+    | none =>
+    match state.workMoves.min? with
+    | some move => spillPicks context function fuel (coalesceMove context function move state)
+    | none =>
+    match state.freeze.min? with
+    | some index => spillPicks context function fuel (freezeMoves context function index state)
+    | none =>
+    match state.spill.min? with
+    | some first =>
+        let index := state.spill.foldl (fun best candidate =>
+          if cheaperSpill context function state candidate best then candidate else best) first
+        if (state.graph.costs[index]?.getD {}).unspillable then
+          some s!"node {index} active {state.active.size} spill {state.spill.size} degree {degree context function state index} capacity {nodeCapacity context function state index}"
+        else
+          spillPicks context function fuel
+            (removeNode context function index (freezeMoves context function index state))
+    | none => none
 
 def roundStats (configuration : Config.CompilerConfig) (context : AllocationContext)
     (function : XFunction) (liveness : Liveness) (original round : Nat) :
@@ -190,13 +223,16 @@ def roundStats (configuration : Config.CompilerConfig) (context : AllocationCont
   stats := pointwise function liveness graph stats round
   stats := selectSlack context function state original stats round
   let selectOk := Colorability.selectBound context function state
+  let pick := spillPicks context function
+    (64 * (function.variables.size + initial.moves.size + 16) * (initial.moves.size + 1)) initial
   let fresh := (List.range' original (function.variables.size - original)).all fun index =>
     !state.graph.present.contains index ||
       (state.graph.costs[rangeRoot state.parents index]?.getD {}).unspillable
   for classId in [0, 1] do
-    let size := core function state classId (capacities[classId]?.getD 0)
+    let size := core context function state classId (capacities[classId]?.getD 0)
+    let initialSize := core context function initial classId (capacities[classId]?.getD 0)
     stats := bump stats classId fun stat =>
-      { stat with core := size, selectBound := selectOk, freshUnspillable := fresh }
+      { stat with core := size, initialCore := initialSize, selectBound := selectOk, freshUnspillable := fresh, spillPicksSpillable := pick.isNone, spillPickAt := pick.getD "" }
   return stats
 
 /-- Replays `allocationRounds`, with the same progress test and measure. -/
@@ -249,8 +285,10 @@ def classJson (stat : ClassStat) : Lean.Json :=
     ("minSlackAt", .str stat.minSlackAt),
     ("maxMergedUnspillable", Lean.toJson stat.maxMergedUnspillable),
     ("unspillableWithSpillableMember", Lean.toJson stat.unspillableWithSpillableMember),
-    ("core", Lean.toJson stat.core), ("selectBound", Lean.toJson stat.selectBound),
-    ("freshUnspillable", Lean.toJson stat.freshUnspillable)]
+    ("core", Lean.toJson stat.core), ("initialCore", Lean.toJson stat.initialCore), ("selectBound", Lean.toJson stat.selectBound),
+    ("freshUnspillable", Lean.toJson stat.freshUnspillable),
+    ("spillPicksSpillable", Lean.toJson stat.spillPicksSpillable),
+    ("spillPickAt", Lean.toJson stat.spillPickAt)]
 
 def roundJson (stat : RoundStat) : Lean.Json :=
   .mkObj [("round", Lean.toJson stat.round), ("outcome", .str stat.outcome),

@@ -72,6 +72,47 @@ def ExtractsAs (c : List LTL.instruction) (mv : List move) : Prop :=
     extract_moves accu (c ++ rest) = extract_moves (mv.reverse ++ accu) rest ∧
       extract_moves_ext accu (c ++ rest) = extract_moves_ext (mv.reverse ++ accu) rest
 
+/-- Coloring side conditions for the moves emitted for a move-like `x` with `L'` live after it and
+save slots from `slot` on (discharged later from the interference graph, `NoFP0` and the spill
+invariant). -/
+def MoveSide (t : Trace) (x : XInstruction) (L' : IndexSet) (slot : Nat) : Prop :=
+  match x with
+  | .move s d | .reload s d | .spill s d =>
+      ∀ z ∈ L', z ≠ d →
+        (z = s ∧ ColoringSound.locOf t.coloring s = ColoringSound.locOf t.coloring d) ∨
+        (Loc.diff (ColoringSound.locOf t.coloring z) (ColoringSound.locOf t.coloring d) ∧
+          ∀ m ∈ destroyed_by_move (ColoringSound.locOf t.coloring s)
+              (ColoringSound.locOf t.coloring d),
+            Loc.diff (ColoringSound.locOf t.coloring z) (.R m))
+  | .parmove ss ds it ft =>
+      let srcs := ss.map (ColoringSound.locOf t.coloring)
+      let dsts := ds.map (ColoringSound.locOf t.coloring)
+      dsts.Pairwise Loc.diff ∧
+      (∀ l ∈ srcs ++ dsts, Loc.diff l (.R FP0)) ∧ ColoringSound.locOf t.coloring ft ≠ .R FP0 ∧
+      (∀ l ∈ srcs ++ dsts, ∀ ofs ty, (slot : Int) ≤ intOfZ ofs → Loc.diff l (.S .Local ofs ty)) ∧
+      ((∃ ofs ty, loc.S .Incoming ofs ty ∈ srcs) →
+        (∀ s ∈ srcs, Loc.diff s (.R AX) ∧ ((∃ m, s = .R m) ∨ ∃ ofs ty, s = .S .Incoming ofs ty)) ∧
+        (∀ d ∈ dsts, Loc.diff d (.R AX) ∧ ((∃ m, d = .R m) ∨ ∃ ofs ty, d = .S .Local ofs ty))) ∧
+      ∀ z ∈ L', z ∉ ds →
+        (∀ d ∈ dsts, Loc.diff (ColoringSound.locOf t.coloring z) d) ∧
+        Loc.diff (ColoringSound.locOf t.coloring z) (ColoringSound.locOf t.coloring it) ∧
+        Loc.diff (ColoringSound.locOf t.coloring z) (ColoringSound.locOf t.coloring ft) ∧
+        Loc.diff (ColoringSound.locOf t.coloring z) (.R FP0) ∧
+        (∀ ofs ty, (slot : Int) ≤ intOfZ ofs →
+          Loc.diff (ColoringSound.locOf t.coloring z) (.S .Local ofs ty)) ∧
+        ((∃ ofs ty, loc.S .Incoming ofs ty ∈ srcs) →
+          Loc.diff (ColoringSound.locOf t.coloring z) (.R AX))
+  | _ => True
+
+/-- The side conditions hold at every move-like instruction of a non-entry block, for every save
+slot counter from the coloring's stack words on. -/
+def MoveSideFacts (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) : Prop :=
+  ∀ t, allocateTrace cfg context f = .ok t → ∀ (i : Nat) (b : XBlock),
+    t.function.blocks[i]? = some b → i ≠ t.function.entry →
+    ∀ pre x post, b.instructions = pre ++ x :: post → ShapeMatching.xtok x = .mv →
+    ∀ slot, allocatedStackWords t.coloring ≤ slot →
+      MoveSide t x (post.foldr (liveBefore t.function) (t.liveness.after[i]?.getD {})) slot
+
 /-- **Emission statement.** The moves emitted for a move-like instruction of a non-entry block
 track a set below the key map after it to one below the key map before it. -/
 def MoveStepFacts (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) : Prop :=
@@ -80,6 +121,7 @@ def MoveStepFacts (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.
     ∀ pre x post, b.instructions = pre ++ x :: post → ShapeMatching.xtok x = .mv →
     ∀ slot c slot', allocatedStackWords t.coloring ≤ slot →
       emitInstruction t.coloring x slot = .ok (c, slot') →
+      MoveSide t x (post.foldr (liveBefore t.function) (t.liveness.after[i]?.getD {})) slot →
       ∃ mv, ExtractsAs c mv ∧ ∀ (K K' : Nat → List Nat) (e : eqs),
         KeyFlow x K K' (post.foldr (liveBefore t.function) (t.liveness.after[i]?.getD {})) →
         TypeFit env t K' (post.foldr (liveBefore t.function) (t.liveness.after[i]?.getD {})) →
@@ -141,6 +183,16 @@ def Covered : RTL.instruction → Prop
   | .Iop op args _ _ => X86.Op.is_move_operation op args = none
   | _ => False
 
+/-- XTL instructions that define a value computed from operands (operations and loads). -/
+def isDefInstr : XInstruction → Bool
+  | .op .. | .load .. => true
+  | _ => false
+
+/-- The RTL result of an operation or load whose block lost its operation (dead code). -/
+def deadResult : RTL.instruction → List XInstruction → Option reg
+  | .Iop _ _ res _, xs | .Iload _ _ _ res _, xs => if xs.any isDefInstr then none else some res
+  | _, _ => none
+
 /-- A key trace for block `i` (instructions `xs`, RTL instruction `ins`): it contains the
 annotation's holds at the end, is contained in them at the start, fits the types, and every
 instruction relates consecutive key maps. -/
@@ -154,6 +206,9 @@ structure KeyTrace (env : regenv) (t : Trace) (origin : Array (List Nat)) (sg : 
   types : ∀ p ≤ xs.length, TypeFit env t (K p) (liveAt t i xs p)
   step : ∀ p (hp : p < xs.length),
     LocalKeys t sg ins xs[p] (K p) (K (p + 1)) (liveAt t i xs (p + 1)) (liveAt t i xs p)
+  /-- A dead operation's or load's result is held by nothing live at the end of its block. -/
+  dead : ∀ res, deadResult ins xs = some res → ∀ z ∈ t.liveness.after[i]?.getD {},
+    ∀ k ∈ K xs.length z, PArith.BinPos.Pos.of_nat k ≠ res
 
 /-- **Allocator statement.** Every covered non-entry block of the final round has a key trace. -/
 def ShapeKeys (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)

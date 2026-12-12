@@ -20,6 +20,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   terms. The following are independently written and MIT:
   - in Allocator/: IndexSetCache.lean, Measures.lean, Demand.lean,
     ColorabilityProof.lean, ColoringInvariants.lean, ProvenanceProof.lean,
+    SelectBoundProof.lean, ColorCoverProof.lean, Degenerate.lean,
     SpillProvenance.lean, SpillLoop.lean, RegallocComplete.lean,
     BudgetObligations.lean, RangeOrigins.lean, EntryMoves.lean,
     EntryPremises.lean, EntryObligation.lean, EntryConflicts.lean,
@@ -43,7 +44,8 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     SlotBuild.lean, SpillShape.lean, LTLReady.lean, ClassRespect.lean,
     EmitEdges.lean, EmitReady.lean, ShapeObligations.lean, ShapeKeys.lean,
     EmissionObligations.lean, AsmgenComplete.lean, EntryShapes.lean,
-    SpillLiveness.lean, AsmgenNoAny32.lean, NoAny32Pipeline.lean,
+    SpillLiveness.lean, LiveLeast.lean, ShapeProof.lean, ShapeWebs.lean,
+    MoveStep.lean, AsmgenNoAny32.lean, NoAny32Pipeline.lean,
     CSECondOrSel.lean, SupportedOpsPipeline.lean, the allocator README,
     COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver

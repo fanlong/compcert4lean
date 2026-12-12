@@ -162,7 +162,7 @@ allocator and the bridge accepts its output, given:
   `selection_rtlgen_wt` gives a well-typed RTL program with agreeing runtime calls;
 * `basesReadyB` on each function reaching allocation, under its inferred typing;
 * the allocator premises of `pipeline_complete`: the System V profile, an admissible
-  reservation context, `asmFits`, and `Obligations`;
+  reservation context, `builtinFits`, and `Obligations`;
 * `FunctionPremises` of each allocated function. -/
 theorem pipeline_complete_csyntax (cfg : CompilerConfig) (selOracle : Selection.SelectionOracle)
     (inlineCfg : Inlining.InliningConfig) (context : AllocationContext)
@@ -184,7 +184,7 @@ theorem pipeline_complete_csyntax (cfg : CompilerConfig) (selOracle : Selection.
       BuiltinReadiness.basesReadyB f env = true)
     (hwin : X86_64.Archi.win64 cfg = false) (hres : reservedAdmissible context)
     (hasm : ∀ f, InternalIn q f →
-      ∀ env, RTLtyping.type_function cfg f = .OK env → asmFits context env f = true)
+      ∀ env, RTLtyping.type_function cfg f = .OK env → builtinFits context env f = true)
     (O : ∀ f, InternalIn q f → Obligations cfg context f)
     (hfun : ∀ f tf, InternalIn q f → regalloc cfg context f = .OK tf →
       FunctionPremises cfg service tf) :

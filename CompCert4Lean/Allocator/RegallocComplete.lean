@@ -3,10 +3,15 @@ import CompCert4Lean.Allocator.ErrorsOnly
 import CompCert4Lean.Prototype.Services
 import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.BudgetObligations
+import CompCert4Lean.Allocator.EntryShapes
+import CompCert4Lean.Allocator.EntryLayoutProof
+import CompCert4Lean.Allocator.SlotBuild
 import CompCert4Lean.Allocator.AsmgenProgram
 import CompCert4Lean.Allocator.AsmgenSupport
 import CompCert4Lean.Backend.RTLtypingComplete
 import CompCert4Lean.Driver.CompilerTyping
+
+set_option autoImplicit false
 
 /-!
 # Completeness of the register allocator (plan §5.10)
@@ -25,12 +30,15 @@ named `Prop` structures whose field docstrings name the track expected to discha
 * `ColorabilityObligation`: `findColoring` raises none of `colorMessages`;
 * `EmissionObligation`: `emitLTL` raises none of `ltlMessages` in the final round;
 * `BudgetObligations.BudgetObligation`: the per-shape emission obligations from which
-  `BudgetObligations.budget_of_obligations` builds the checker's `AllocationBudget`.
+  `BudgetObligations.budget_of_obligations` builds the checker's `AllocationBudget`;
+* the entry premise E4 (`EntryPremises.EntryLiveRootsFacts`), from which (with E1
+  `EntryBlockProof.entryBlockFacts`, E7 `EntryLayoutProof.entryLayoutFacts` and
+  `SlotSeparation.trace_slotBlocks`) `EntryShapes.entry_obligation` proves the entry condition (`BudgetObligations.EntryCondition`).
 
 These match `allocate_errors_only` (`ErrorsOnly.lean`): the colouring and LTL-emitter messages
 are the only failures left. `regalloc_complete_driver` instantiates the theorem at the
-configurations and default reservation context the driver uses, and `allocate_requires_asmFits`
-shows `asmFits` is the check `allocate` runs.
+configurations and default reservation context the driver uses, and `allocate_requires_builtinFits`
+shows `builtinFits` is the check `allocate` runs.
 
 `pipeline_complete` is the program-level statement (§3.2 and §5.11): for a well-typed RTL
 program whose runtime calls agree with their declarations, every function reaching register
@@ -71,7 +79,7 @@ structure ColorabilityObligation (cfg : CompilerConfig) (context : AllocationCon
   /-- `findColoring` raises none of `colorMessages` (its only failures,
   `findColoring_outcome`). "Unspillable temporary has no available machine register" is
   excluded by `Colorability.assignColors_no_unspillable_error` once the worklist phase is shown
-  to establish `Colorability.selectBound` (§2.1, using `reservedAdmissible` and `asmFits` for
+  to establish `Colorability.selectBound` (§2.1, using `reservedAdmissible` and `builtinFits` for
   pool sizes and inline-asm demand). "Missing color for an interference node" and "empty
   machine register class" need node indices in range and
   `registerPool_length_of_reservedWellFormed` (§2.2). -/
@@ -103,6 +111,9 @@ structure Obligations (cfg : CompilerConfig) (context : AllocationContext) (f : 
     IsOriginal cfg f env original dead → EmissionObligation cfg context original
   budget : ∀ env, RTLtyping.type_function cfg f = .OK env →
     BudgetObligations.BudgetObligation cfg context f env
+  /-- E4: parameter live ranges at the start of the RTL entry are rooted at the parameters
+  (`EntryPremises.EntryLiveRootsFacts`, entry track). -/
+  entryLiveRoots : EntryPremises.EntryLiveRootsFacts cfg context f
 
 /-! ## The spill loop terminates successfully -/
 
@@ -173,7 +184,7 @@ theorem rounds_ok (cfg : CompilerConfig) (context : AllocationContext) (original
 
 theorem allocate_ok (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
     (env : regenv) (hwin : X86_64.Archi.win64 cfg = false) (hres : reservedAdmissible context)
-    (htype : RTLtyping.type_function cfg f = .OK env) (hasm : asmFits context env f = true)
+    (htype : RTLtyping.type_function cfg f = .OK env) (hasm : builtinFits context env f = true)
     (O : Obligations cfg context f) : ∃ r, allocate cfg context f = .ok r := by
   have hwt := RTLtyping.type_function_correct cfg f env htype
   obtain ⟨initial, hb, hinitial⟩ := outcome_ok (buildXTL_spec cfg f env hwt)
@@ -189,21 +200,21 @@ theorem allocate_ok (cfg : CompilerConfig) (context : AllocationContext) (f : RT
     obtain ⟨r, hr⟩ := rounds_ok cfg context original dead hwf hno hready
       (O.color env original dead htype horig) (O.emit env original dead htype horig)
       _ 0 {} rfl (roundInv_start original)
-    have hnone : asmOverflow context env f = none := by
-      simpa [asmFits, Option.isNone_iff_eq_none] using hasm
+    have hnone : builtinOverflow context env f = none := by
+      simpa [builtinFits, Option.isNone_iff_eq_none] using hasm
     have hwf' : reservedWellFormed context = true := hres
     refine ⟨r, ?_⟩
     unfold allocate
     simp [hwin, hwf', htype, hnone, hb, hl, hd, hr, Bind.bind, Except.bind, pure, Except.pure]
 
-/-- `asmFits` is the inline-assembly check `allocate` runs: when it fails, so does `allocate`. -/
-theorem allocate_requires_asmFits (cfg : CompilerConfig) (context : AllocationContext)
+/-- `builtinFits` is the inline-assembly check `allocate` runs: when it fails, so does `allocate`. -/
+theorem allocate_requires_builtinFits (cfg : CompilerConfig) (context : AllocationContext)
     (f : RTL.function) (env : regenv) (hwin : X86_64.Archi.win64 cfg = false)
     (hres : reservedAdmissible context) (htype : RTLtyping.type_function cfg f = .OK env)
-    (h : asmFits context env f = false) : ∃ m, allocate cfg context f = .error m := by
-  obtain ⟨⟨node, classId, needed, available⟩, hsome⟩ : ∃ x, asmOverflow context env f = some x := by
-    cases hx : asmOverflow context env f with
-    | none => simp [asmFits, hx] at h
+    (h : builtinFits context env f = false) : ∃ m, allocate cfg context f = .error m := by
+  obtain ⟨⟨node, classId, needed, available⟩, hsome⟩ : ∃ x, builtinOverflow context env f = some x := by
+    cases hx : builtinOverflow context env f with
+    | none => simp [builtinFits, hx] at h
     | some x => exact ⟨x, rfl⟩
   have hwf' : reservedWellFormed context = true := hres
   unfold allocate
@@ -219,7 +230,7 @@ The open obligations are the fields of `Obligations`. -/
 theorem regalloc_complete (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
     (hwin : X86_64.Archi.win64 cfg = false) (hres : reservedAdmissible context)
     (hwt : ∃ env, wt_function cfg f env)
-    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env → asmFits context env f = true)
+    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env → builtinFits context env f = true)
     (O : Obligations cfg context f) :
     ∃ env tf, RTLtyping.type_function cfg f = .OK env ∧ regalloc cfg context f = .OK tf ∧
       Allocation.check_function cfg f tf env = .OK () := by
@@ -227,14 +238,19 @@ theorem regalloc_complete (cfg : CompilerConfig) (context : AllocationContext) (
   obtain ⟨env, htype⟩ := RTLtyping.type_function_complete cfg f env0 hw
   obtain ⟨⟨tf, stats⟩, ha⟩ := allocate_ok cfg context f env hwin hres htype (hasm env htype) O
   have hreg : regalloc cfg context f = .OK tf := by simp [regalloc, ha]
-  obtain ⟨B⟩ := BudgetObligations.budget_of_obligations (O.budget env htype) htype hreg
+  have hentry : BudgetObligations.EntryCondition cfg context f env :=
+    EntryShapes.entry_obligation hwin (RTLtyping.type_function_correct cfg f env htype)
+      (EntryBlockProof.entryBlockFacts cfg context f) O.entryLiveRoots
+      (EntryLayoutProof.entryLayoutFacts cfg context f env htype)
+      fun _ ht => SlotSeparation.trace_slotBlocks ht
+  obtain ⟨B⟩ := BudgetObligations.budget_of_obligations (O.budget env htype) hentry htype hreg
   exact ⟨env, tf, htype, hreg, AllocationComplete.check_function_of_budget B⟩
 
 /-- `Allocation.transf_function` with the allocator as oracle succeeds. -/
 theorem transf_function_complete (cfg : CompilerConfig) (context : AllocationContext)
     (f : RTL.function) (hwin : X86_64.Archi.win64 cfg = false)
     (hres : reservedAdmissible context) (hwt : ∃ env, wt_function cfg f env)
-    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env → asmFits context env f = true)
+    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env → builtinFits context env f = true)
     (O : Obligations cfg context f) :
     ∃ tf, regalloc cfg context f = .OK tf ∧
       Allocation.transf_function cfg (regalloc cfg context) f = .OK tf := by
@@ -268,13 +284,13 @@ theorem win64_optimizedCfg : X86_64.Archi.win64 Prototype.optimizedCfg = false :
 /-- **Non-vacuity.** `regalloc_complete` at the configurations the driver uses
 (`Prototype.cfg` at `-O0`, `Prototype.optimizedCfg` at `-O2`) and its default reservation
 context (`AllocationContext.empty`, used when the input names no reserved registers): the
-profile and reservation premises hold, leaving typing, `asmFits` (the check `allocate` runs,
-`allocate_requires_asmFits`) and the open obligations. -/
+profile and reservation premises hold, leaving typing, `builtinFits` (the check `allocate` runs,
+`allocate_requires_builtinFits`) and the open obligations. -/
 theorem regalloc_complete_driver (cfg : CompilerConfig)
     (hcfg : cfg = Prototype.cfg ∨ cfg = Prototype.optimizedCfg) (f : RTL.function)
     (hwt : ∃ env, wt_function cfg f env)
     (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env →
-      asmFits AllocationContext.empty env f = true)
+      builtinFits AllocationContext.empty env f = true)
     (O : Obligations cfg AllocationContext.empty f) :
     ∃ env tf, RTLtyping.type_function cfg f = .OK env ∧
       regalloc cfg AllocationContext.empty f = .OK tf ∧
@@ -331,7 +347,7 @@ theorem pipeline_complete (cfg : CompilerConfig) (inlineCfg : Inlining.InliningC
     (hagree : RuntimeCalls.RuntimeCallsAgree src)
     (hq : rtlPrefix cfg inlineCfg src = .OK q)
     (hasm : ∀ f, InternalIn q f →
-      ∀ env, RTLtyping.type_function cfg f = .OK env → asmFits context env f = true)
+      ∀ env, RTLtyping.type_function cfg f = .OK env → builtinFits context env f = true)
     (O : ∀ f, InternalIn q f → Obligations cfg context f)
     (A : AsmgenObligation cfg context service q) :
     ∃ asm, transf_rtl_program cfg inlineCfg (regalloc cfg context) service src = .OK asm ∧
