@@ -1138,7 +1138,36 @@ theorem parPreP_init {srcs dsts : List loc} (hlen : srcs.length = dsts.length)
     obtain ⟨k, hk, hks, rfl, -⟩ := initMoves_mem hp
     rw [List.findIdx?_eq_none_iff.mp hn _ (List.getElem_mem hk)] at he; cases he
 
-theorem resolve_ok {env : RTLtyping.regenv} {srcs dsts : List loc} {it ft : mreg} {slot : Nat}
+/-- `EntryMoves.ParSafe` with `AX` avoided only when a source is an incoming slot (the only
+case in which the emitted code destroys `AX`). -/
+def ParSafeW (env : RTLtyping.regenv) (srcs dsts : List loc) (it ft : mreg) (slot : Nat)
+    (E : eqs) : Prop :=
+  ∀ q, EqSet.In q E.eqs1 →
+    (∃ i, ∃ (h : i < dsts.length) (hs : i < srcs.length), q.eloc = dsts[i] ∧
+        subtype (sel_type q.ekind (env q.ereg)) (Loc.type dsts[i]) = true ∧
+        subtype (sel_type q.ekind (env q.ereg)) (Loc.type srcs[i]) = true) ∨
+      ((∀ d ∈ dsts, Loc.diff q.eloc d) ∧ Loc.diff q.eloc (.R it) ∧ Loc.diff q.eloc (.R ft) ∧
+        Loc.diff q.eloc (.R FP0) ∧
+        (∀ ofs ty, (slot : Int) ≤ CompCert4Lean.Foundation.Numbers.Rocq.Coq.intOfZ ofs →
+          Loc.diff q.eloc (.S .Local ofs ty)) ∧
+        ((∃ ofs ty, loc.S .Incoming ofs ty ∈ srcs) → Loc.diff q.eloc (.R AX)))
+
+theorem ParSafeW.of {env : RTLtyping.regenv} {srcs dsts : List loc} {it ft : mreg} {slot : Nat}
+    {E : eqs} (h : EntryMoves.ParSafe env srcs dsts it ft slot E) :
+    ParSafeW env srcs dsts it ft slot E := fun q hq => by
+  rcases h q hq with h | ⟨hall, h1, h2, h3, h4, h5⟩
+  · exact .inl h
+  · exact .inr ⟨hall, h1, h2, h4, h5, fun _ => h3⟩
+
+/-- `TracksAs` for `ParSafeW` sets, with the moves' `Ext` form. -/
+def TracksAsW (env : RTLtyping.regenv) (srcs dsts : List loc) (it ft : mreg) (slot : Nat)
+    (code : List LTL.instruction) : Prop :=
+  ∃ mv : List move, Ext code mv ∧ AllMV mv ∧
+    ∀ E, ParSafeW env srcs dsts it ft slot E → ∃ M, track_moves env mv E = some M ∧
+      ∀ q', EqSet.In q' M.eqs1 → ∃ q, EqSet.In q E.eqs1 ∧ q'.ereg = q.ereg ∧
+        q'.ekind = q.ekind ∧ q'.eloc = EntryMoves.parPre srcs dsts q.eloc
+
+theorem resolve_okW {env : RTLtyping.regenv} {srcs dsts : List loc} {it ft : mreg} {slot : Nat}
     {code : List LTL.instruction} {slot' : Nat}
     (hpw : dsts.Pairwise Loc.diff)
     (hfp : (∀ l ∈ srcs ++ dsts, Loc.diff l (.R FP0)) ∧ ft ≠ FP0)
@@ -1149,7 +1178,7 @@ theorem resolve_ok {env : RTLtyping.regenv} {srcs dsts : List loc} {it ft : mreg
       (∀ s ∈ srcs, Loc.diff s (.R AX) ∧ ((∃ m, s = .R m) ∨ ∃ ofs ty, s = .S .Incoming ofs ty)) ∧
       (∀ d ∈ dsts, Loc.diff d (.R AX) ∧ ((∃ m, d = .R m) ∨ ∃ ofs ty, d = .S .Local ofs ty)))
     (h : resolveParallelMoves srcs dsts it ft slot = .ok (code, slot')) :
-    EntryMoves.TracksAs env srcs dsts it ft slot code := by
+    TracksAsW env srcs dsts it ft slot code := by
   unfold resolveParallelMoves at h
   simp only [bind, Except.bind] at h
   split at h
@@ -1190,10 +1219,10 @@ theorem resolve_ok {env : RTLtyping.regenv} {srcs dsts : List loc} {it ft : mreg
         obtain ⟨c, hcode, mv, hext, hallmv, hk⟩ := parallelMoves_ok it ft _ _ _ _ hI _ _ h
         rw [List.nil_append] at hcode
         subst hcode
-        have good : ∀ E, EntryMoves.ParSafe env srcs dsts it ft slot E → ∀ q, EqSet.In q E.eqs1 →
+        have good : ∀ E, ParSafeW env srcs dsts it ft slot E → ∀ q, EqSet.In q E.eqs1 →
             GoodP it ft (initMoves srcs dsts) slot (sel_type q.ekind (env q.ereg)) q.eloc := by
           intro E hE q hq
-          rcases hE q hq with ⟨i, hi, his, heq, ht1, ht2⟩ | ⟨hall, h1, h2, h3, h4, h5⟩
+          rcases hE q hq with ⟨i, hi, his, heq, ht1, ht2⟩ | ⟨hall, h1, h2, h4, h5, h3⟩
           · have hmi : dsts[i] ∈ srcs ++ dsts := List.mem_append_right _ (List.getElem_mem hi)
             by_cases hne : srcs[i] = dsts[i]
             · refine .inr ⟨fun p hp => ?_, ?_⟩
@@ -1207,8 +1236,8 @@ theorem resolve_ok {env : RTLtyping.regenv} {srcs dsts : List loc} {it ft : mreg
             · refine .inl ⟨_, initMoves_get hi his hne, heq, ?_, ?_⟩
               · intro sl o ty he; simp only at he; rw [he] at ht1; exact ht1
               · intro sl o ty he; simp only at he; rw [he] at ht2; exact ht2
-          · exact .inr ⟨fun p hp => hall _ (hsrc p hp).2, h1, h2, h4, h5, fun _ => h3⟩
-        refine ⟨mv, hext, fun E hE => ?_⟩
+          · exact .inr ⟨fun p hp => hall _ (hsrc p hp).2, h1, h2, h4, h5, fun hi' => h3 (hIncP hi')⟩
+        refine ⟨mv, hext, hallmv, fun E hE => ?_⟩
         obtain ⟨M, hM, hM'⟩ := track_ok env mv E hallmv fun q hq => (hk _ _ (good E hE q hq)).1
         refine ⟨M, hM, fun q' hq' => ?_⟩
         obtain ⟨q, hq, hk1, hr, hl⟩ := hM' q' hq'
@@ -1217,6 +1246,21 @@ theorem resolve_ok {env : RTLtyping.regenv} {srcs dsts : List loc} {it ft : mreg
     · cases h
   · cases h
 
+theorem resolve_ok {env : RTLtyping.regenv} {srcs dsts : List loc} {it ft : mreg} {slot : Nat}
+    {code : List LTL.instruction} {slot' : Nat}
+    (hpw : dsts.Pairwise Loc.diff)
+    (hfp : (∀ l ∈ srcs ++ dsts, Loc.diff l (.R FP0)) ∧ ft ≠ FP0)
+    (hbelow : ∀ l ∈ srcs ++ dsts, ∀ ofs ty,
+      (slot : Int) ≤ CompCert4Lean.Foundation.Numbers.Rocq.Coq.intOfZ ofs →
+        Loc.diff l (.S .Local ofs ty))
+    (hinc : (∃ ofs ty, loc.S .Incoming ofs ty ∈ srcs) →
+      (∀ s ∈ srcs, Loc.diff s (.R AX) ∧ ((∃ m, s = .R m) ∨ ∃ ofs ty, s = .S .Incoming ofs ty)) ∧
+      (∀ d ∈ dsts, Loc.diff d (.R AX) ∧ ((∃ m, d = .R m) ∨ ∃ ofs ty, d = .S .Local ofs ty)))
+    (h : resolveParallelMoves srcs dsts it ft slot = .ok (code, slot')) :
+    EntryMoves.TracksAs env srcs dsts it ft slot code := by
+  obtain ⟨mv, hext, -, hk⟩ := resolve_okW (env := env) hpw hfp hbelow hinc h
+  exact ⟨mv, hext, fun E hE => hk E (ParSafeW.of hE)⟩
+
 theorem reg_eq_or_diff (m : mreg) (d : loc) : d = .R m ∨ Loc.diff (.R m) d := by
   cases d with
   | R m' => by_cases h : m' = m
@@ -1224,26 +1268,32 @@ theorem reg_eq_or_diff (m : mreg) (d : loc) : d = .R m ∨ Loc.diff (.R m) d := 
             · exact .inr fun e => h e.symm
   | S => exact .inr trivial
 
+/-- Tracking the single move `d := s` through a `MoveSafe` set. -/
+theorem track_one {env : RTLtyping.regenv} {s d : loc} (E : eqs) (hE : EntryMoves.MoveSafe env s d E) :
+    ∃ M, track_moves env [.MV s d] E = some M ∧
+      ∀ q', EqSet.In q' M.eqs1 → ∃ q, EqSet.In q E.eqs1 ∧ q'.ereg = q.ereg ∧
+        q'.ekind = q.ekind ∧ q'.eloc = if q.eloc = d then s else q.eloc := by
+  have hst : ∀ q, EqSet.In q E.eqs1 → Traj [.MV s d] (sel_type q.ekind (env q.ereg)) q.eloc := by
+    intro q hq
+    refine (traj_one _ _ _ _).mpr ⟨?_, fun m _ => ?_⟩
+    · rcases hE q hq with ⟨heq, ht, _⟩ | ⟨hd, _⟩
+      · refine .inl ⟨heq, fun sl o ty he => ?_⟩
+        rw [he] at ht; exact ht
+      · exact .inr (Loc.diff_sym _ _ hd)
+    · rcases hE q hq with ⟨heq, _⟩ | ⟨_, hm⟩
+      · rw [heq]; exact reg_eq_or_diff m d
+      · exact .inr (Loc.diff_sym _ _ (hm m ‹_›))
+  obtain ⟨M, hM, hM'⟩ := track_ok env _ E (mv_one s d) hst
+  refine ⟨M, hM, fun q' hq' => ?_⟩
+  obtain ⟨q, hq, hk, hr, hl⟩ := hM' q' hq'
+  exact ⟨q, hq, hr, hk, by rw [hl]; rfl⟩
+
 theorem emitMove_tracks {env : RTLtyping.regenv} {s d : loc} {code : List LTL.instruction}
     (h : emitMove s d = .ok code) : EntryMoves.MoveTracks env s d code := by
   rcases emitMove_spec h with ⟨rfl, rfl⟩ | hext
   · refine ⟨[], fun _ _ => rfl, fun E _ => ⟨E, rfl, fun q' hq' => ⟨q', hq', rfl, rfl, ?_⟩⟩⟩
     split <;> simp_all
-  · refine ⟨_, hext, fun E hE => ?_⟩
-    have hst : ∀ q, EqSet.In q E.eqs1 → Traj [.MV s d] (sel_type q.ekind (env q.ereg)) q.eloc := by
-      intro q hq
-      refine (traj_one _ _ _ _).mpr ⟨?_, fun m _ => ?_⟩
-      · rcases hE q hq with ⟨heq, ht, _⟩ | ⟨hd, _⟩
-        · refine .inl ⟨heq, fun sl o ty he => ?_⟩
-          rw [he] at ht; exact ht
-        · exact .inr (Loc.diff_sym _ _ hd)
-      · rcases hE q hq with ⟨heq, _⟩ | ⟨_, hm⟩
-        · rw [heq]; exact reg_eq_or_diff m d
-        · exact .inr (Loc.diff_sym _ _ (hm m ‹_›))
-    obtain ⟨M, hM, hM'⟩ := track_ok env _ E (mv_one s d) hst
-    refine ⟨M, hM, fun q' hq' => ?_⟩
-    obtain ⟨q, hq, hk, hr, hl⟩ := hM' q' hq'
-    exact ⟨q, hq, hr, hk, by rw [hl]; rfl⟩
+  · exact ⟨_, hext, fun E hE => track_one E hE⟩
 
 /-- **The shared emitted-move lemma** (`EntryMoves.ParmoveTrack`). -/
 theorem parmoveTrack : EntryMoves.ParmoveTrack :=
