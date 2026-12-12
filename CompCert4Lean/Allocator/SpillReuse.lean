@@ -1,5 +1,6 @@
 import CompCert4Lean.Allocator.SpillTraversal
 import CompCert4Lean.Allocator.SpillShape
+import CompCert4Lean.Allocator.SpillStep
 
 set_option autoImplicit false
 
@@ -819,6 +820,10 @@ theorem spillInstruction_inv (hroot : ∀ x, V ≤ x → NonRoot origin x) (spil
       cases external
       all_goals dsimp only
       case EF_annot | EF_debug =>
+          try refine SOutcome.bind (SOutcome.mono
+            (SOutcome.forM _ _ fun v _ => kill_inv' (origin := origin) (V := V) (H := H) (m := m)
+              (Pend := []) v (fun _ _ => True))
+            (fun _ h => ⟨h, trivial⟩) (fun _ h => h) fun _ _ h => h.1) fun _ => ?_
           refine SOutcome.bind (saveBuiltin_inv spilled result hres []) fun r => ?_
           obtain ⟨r, after⟩ := r
           refine SOutcome.of_forall fun s ⟨P', hs, hc, hn, hp⟩ => ?_
@@ -887,22 +892,23 @@ def shadowHolds (origin : Array (List Nat)) (f : XFunction) : Array Holds × Arr
     (Array.replicate f.blocks.size {}) (Array.replicate f.blocks.size {})
 
 theorem block_reuse {origin : Array (List Nat)} {V : Nat} (hroot : ∀ x, V ≤ x → NonRoot origin x)
-    (spilled : IndexSet) (maxAge : Nat) (xs : List XInstruction)
+    (spilled : IndexSet) (maxAge : Nat) (b : Bool) (xs : List XInstruction)
     (hdefs : ∀ ins ∈ xs, ∀ x ∈ xtlDefs ins, x < V) (s0 s1 : SpillState) (H : Holds)
     (hS : V ≤ s0.variables.size) (hc : s0.code = #[]) (hI : Reuse origin V s0.equations H s0.variables)
-    (hr : (xs.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1)) :
+    (hr : (xs.forM (spillStep spilled maxAge b)).run s0 = .ok ((), s1)) :
     V ≤ s1.variables.size ∧ s0.variables.size ≤ s1.variables.size ∧
       Reuse origin V s1.equations (s1.code.toList.foldl (holdsStepU origin) H) s1.variables := by
   have hloop := SOutcome.forM (allowed := spillErrors)
     (P := Inv origin V H s0.variables.size []) _ xs fun ins hins =>
-      spillInstruction_inv hroot spilled maxAge ins (hdefs ins hins)
+      SpillStep.soutcome_spillStep (b := b) (fun _ h => ⟨h.1, h.2.1, h.2.2.1, by simp⟩)
+        (spillInstruction_inv hroot spilled maxAge ins (hdefs ins hins))
   have h0 : Inv origin V H s0.variables.size [] s0 := by
     refine ⟨hS, Nat.le_refl _, by simp, fun e he hV => ?_⟩
     obtain ⟨a, b⟩ := hI e he hV
     refine ⟨a, by simp, fun _ => ?_⟩
     simpa [Hof, hc] using b
   have := hloop s0 h0
-  rw [show (xs.forM (spillInstruction spilled maxAge)).run s0 = _ from hr] at this
+  rw [show (xs.forM (spillStep spilled maxAge b)).run s0 = _ from hr] at this
   obtain ⟨h1, h2, -, h4⟩ := this
   refine ⟨Nat.le_trans h1 h2, h2, fun e he hV => ?_⟩
   obtain ⟨a, -, c⟩ := h4 e he hV
@@ -910,7 +916,7 @@ theorem block_reuse {origin : Array (List Nat)} {V : Nat} (hroot : ∀ x, V ≤ 
 
 /-- **Item (c1).** In a spill round from an original function whose instructions define only
 original variables, with fresh variables not range roots: every rewritten block is the run of
-`spillInstruction` over its original block from equations whose fresh temporaries hold their
+`spillStep` over its original block from equations whose fresh temporaries hold their
 values' keys in the unfiltered holds traversal's start of that block. -/
 theorem insertSpills_reuse (origin : Array (List Nat)) {original g : XFunction}
     {spilled : IndexSet} {round n : Nat} (hpred : LivenessSound.PredWF original)
@@ -921,7 +927,8 @@ theorem insertSpills_reuse (origin : Array (List Nat)) {original g : XFunction}
     ∀ (j : Nat) (b : XBlock), g.blocks[j]? = some b →
       ∃ (b0 : XBlock) (s0 s1 : SpillState), original.blocks[j]? = some b0 ∧ s0.code = #[] ∧
         original.variables.size ≤ s0.variables.size ∧
-        (b0.instructions.forM (spillInstruction spilled (roundAge round))).run s0 = .ok ((), s1) ∧
+        (b0.instructions.forM (spillStep spilled (roundAge round) (touchesOutside b0))).run s0 =
+          .ok ((), s1) ∧
         b.instructions = s1.code.toList ∧
         Reuse origin original.variables.size s0.equations
           ((shadowHolds origin g).1[j]?.getD {}) s0.variables := by
@@ -933,7 +940,7 @@ theorem insertSpills_reuse (origin : Array (List Nat)) {original g : XFunction}
     (fun _ _ _ h1 h2 => Nat.le_trans h1 h2) (fun _ _ => Nat.le_refl _)
     (fun _ _ _ _ hR hI e he hV => let ⟨a, b⟩ := hI e he hV; ⟨Nat.lt_of_lt_of_le a hR, b⟩)
     (fun index block hblock s0 s1 H hS hc hI hr =>
-      block_reuse hroot spilled _ block.instructions (hdefs index block hblock) s0 s1 H hS hc hI hr)
+      block_reuse hroot spilled _ _ block.instructions (hdefs index block hblock) s0 s1 H hS hc hI hr)
     (Nat.le_refl _) h
   intro j b hb
   obtain ⟨visited, b0, b', E, s0, s1, hb0, hb', hS0, hc, hE, hr, hcode, hinc, -⟩ := hall j b hb

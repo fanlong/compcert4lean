@@ -723,6 +723,7 @@ theorem pr_spill_rf (N : Nat) (sp : IndexSet) (age : Nat) (x : XInstruction) :
         | exact hrb.bind fun a' _ => hsave a' _ (PR.pure trivial)
         | exact hrb.bind fun a' _ => hsave a' _ pr_clear
         | exact PR.seq pr_clear (hrb.bind fun a' _ => hsave a' _ pr_clear)
+        | exact PR.seq (pr_forM_kill _) (hsave2 args)
   | branch _ => exact pr_emitSpill trivial
   | cond c args a b =>
       have hGn : ∀ v, N ≤ v ∨ v ∈ resOf (.cond c args a b) → N ≤ v := fun v h =>
@@ -736,10 +737,10 @@ theorem pr_spill_rf (N : Nat) (sp : IndexSet) (age : Nat) (x : XInstruction) :
 
 end RFproof
 
-theorem rf_run (sp : IndexSet) (age N : Nat) :
+theorem rf_run (sp : IndexSet) (age N : Nat) (b : Bool) :
     ∀ (L : List XInstruction) (s s' : SpillState), N ≤ s.variables.size →
       (∀ e ∈ s.equations, N ≤ e.temporary) → CodeP (RF N) s →
-      (L.forM (spillInstruction sp age)).run s = .ok ((), s') →
+      (L.forM (spillStep sp age b)).run s = .ok ((), s') →
       N ≤ s'.variables.size ∧ (∀ e ∈ s'.equations, N ≤ e.temporary) ∧ CodeP (RF N) s'
   | [], s, s', h1, h2, h3, h => by
       have h' : (pure () : SpillM Unit).run s = .ok ((), s') := h
@@ -748,11 +749,19 @@ theorem rf_run (sp : IndexSet) (age N : Nat) :
       exact ⟨h1, h2, h3⟩
   | x :: L, s, s', h1, h2, h3, h => by
       obtain ⟨s1, hx, hL⟩ := SpillWindows.run_forM_cons h
-      have hk := pr_spill_rf N sp age x s ⟨h1, fun e he => .inl (h2 e he), h3⟩ () s1 hx
-      have ht := SpillLiveness.spillInstruction_track (V := N) (C := s.code.toList) sp age x s
-        (SpillLiveness.Track.start ⟨h1, fun e he => .inl (h2 e he)⟩)
-      rw [hx] at ht
-      exact rf_run sp age N L s1 s' hk.1.1 (fun e he => (ht.1.2 e he).elim id False.elim) hk.1.2.2 hL
+      obtain ⟨t1, hx1, rfl⟩ := SpillStep.spillStep_run hx
+      have h1' : N ≤ (SpillStep.clearIf b s).variables.size := by simpa using h1
+      have h2' : ∀ e ∈ (SpillStep.clearIf b s).equations, N ≤ e.temporary := fun e he =>
+        h2 e (SpillStep.mem_clearIf he)
+      have h3' : CodeP (RF N) (SpillStep.clearIf b s) := fun y hy => h3 y (by simpa using hy)
+      have hk := pr_spill_rf N sp age x _ ⟨h1', fun e he => .inl (h2' e he), h3'⟩ () t1 hx1
+      have ht := SpillLiveness.spillInstruction_track (V := N)
+        (C := (SpillStep.clearIf b s).code.toList) sp age x _
+        (SpillLiveness.Track.start ⟨h1', fun e he => .inl (h2' e he)⟩)
+      rw [hx1] at ht
+      exact rf_run sp age N b L _ s' (by simpa using hk.1.1)
+        (fun e he => (ht.1.2 e (SpillStep.mem_clearIf he)).elim id False.elim)
+        (fun y hy => hk.1.2.2 y (by simpa using hy)) hL
 
 /-- **Spill rounds reload into and spill from fresh temporaries.** -/
 theorem insertSpills_rf {O F : XFunction} {spilled : IndexSet} {round n : Nat}
@@ -761,12 +770,12 @@ theorem insertSpills_rf {O F : XFunction} {spilled : IndexSet} {round n : Nat}
   obtain ⟨rec, hsz, hall⟩ := SpillIncoming.insertSpills_incomingP
     (fun E => ∀ e ∈ E, O.variables.size ≤ e.temporary) (fun _ he => by simp at he)
     (fun _ _ _ s0 s1 hs0 hc hP hr =>
-      (rf_run _ _ _ _ s0 s1 hs0 hP (fun y hy => by simp [hc] at hy) hr).2.1) hpred h
+      (rf_run _ _ _ _ _ s0 s1 hs0 hP (fun y hy => by simp [hc] at hy) hr).2.1) hpred h
   intro k b hb y hy
   have hk : k < O.blocks.size := by rw [← hsz]; exact (Array.getElem?_eq_some_iff.1 hb).1
   obtain ⟨⟨b0, b', -, hb', hc, hrun, hcode, hv1, -⟩, -, hP⟩ := hall k hk
   rw [hb] at hb'; cases hb'
-  exact (rf_run _ _ _ _ _ _ hv1 hP (fun y hy => by simp [hc] at hy) hrun).2.2 y (hcode ▸ hy)
+  exact (rf_run _ _ _ _ _ _ _ hv1 hP (fun y hy => by simp [hc] at hy) hrun).2.2 y (hcode ▸ hy)
 
 /-! ## I5 and I4 -/
 
@@ -839,7 +848,8 @@ theorem scratch_local (hinit : buildXTL cfg source types = .ok initial) (L0 : Li
     {rest Fpre seg Fpost : List XInstruction} {s s' : SpillState}
     (hx : SpillWindows.Expansion (eliminateDeadCode initial L0).1 F spilled maxAge j pre
       (.parmove ss ds it ft) rest Fpre seg Fpost s s')
-    (hpre : (pre.forM (spillInstruction spilled maxAge)).run (rec j).1 = .ok ((), s))
+    (hpre : (pre.forM (spillStep spilled maxAge
+      (SpillStep.blockTouches (eliminateDeadCode initial L0).1 j))).run (rec j).1 = .ok ((), s))
     {u : Nat} (hu : u = it ∨ u = ft) : LocalCompetitors.Local F L u j Fpre seg Fpost := by
   obtain ⟨b0, hb0, hsplit⟩ := hx.orig
   have hJt : u ∈ temps (.parmove ss ds it ft) := by rcases hu with rfl | rfl <;> simp [temps]
@@ -862,7 +872,8 @@ theorem scratch_local (hinit : buildXTL cfg source types = .ok initial) (L0 : Li
   have hnp : ∀ y ∈ Fpost, temps y = [] := by
     have hP := SpillPreserve.pres_forM_mem
       (I := SegP s'.code.toList.length (fun y => temps y = [])) _ rest
-      (fun x hx => spillInstruction_noTemps spilled maxAge x (hrestnp x hx))
+      (fun x hx => XTLFixed.pres_spillStep (b := SpillStep.blockTouches (eliminateDeadCode initial L0).1 j)
+        (fun _ h => h) (spillInstruction_noTemps spilled maxAge x (hrestnp x hx)))
     rw [pres_unfold] at hP
     have := hP s' (by intro y hy; rw [List.drop_length] at hy; cases hy) _ _ hrun1
     intro y hy

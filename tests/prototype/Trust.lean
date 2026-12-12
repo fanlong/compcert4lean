@@ -134,6 +134,7 @@ import CompCert4Lean.Allocator.CrossingCount
 import CompCert4Lean.Allocator.DegenerateGlue
 import CompCert4Lean.Allocator.MemberOrigin
 import CompCert4Lean.Allocator.SpillChains
+import CompCert4Lean.Allocator.SpillStep
 import CompCert4Lean.Allocator.BuiltinShapesPipeline
 import CompCert4Lean.Allocator.BuiltinBasesPrincipal
 import CompCert4Lean.Allocator.BuiltinShapesFront
@@ -552,6 +553,9 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.SpillChains.Frame.window_chain
 #print axioms CompCert4Lean.Allocator.SpillChains.Frame.window_created
 #print axioms CompCert4Lean.Allocator.SpillChains.Frame.window_local
+#print axioms CompCert4Lean.Allocator.SpillStep.spillStep_run
+#print axioms CompCert4Lean.Allocator.SpillStep.forM_spillStep_inv
+#print axioms CompCert4Lean.Allocator.SpillStep.soutcome_spillStep
 #print axioms CompCert4Lean.Allocator.Provenance.findColoring_registerTemp
 #print axioms CompCert4Lean.Allocator.Provenance.insertSpills_spec
 #print axioms CompCert4Lean.Allocator.Provenance.round_registers

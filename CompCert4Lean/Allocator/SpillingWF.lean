@@ -576,8 +576,11 @@ theorem spillInstruction_spec (spilled : IndexSet) (maxAge bound : Nat)
           · exact Nat.lt_of_lt_of_le (harguments value hvalue) hs'.2
           · exact hsaved value hvalue
         exact SOutcome.bind (emitSpill_spec _ _ hbuiltin) fun _ => forM_emitSpill_spec _ _ hafter
-      cases external <;>
-        first | exact K | exact K2 | exact SOutcome.bind (clear_spec bound) fun _ => K
+      cases external <;> first
+        | exact K
+        | exact K2
+        | exact SOutcome.bind (clear_spec bound) fun _ => K
+        | exact SOutcome.bind (forM_killValue_spec _ bound) fun _ => K2
   | cond condition arguments ifTrue ifFalse =>
       have harguments : ∀ value ∈ arguments, value < bound := fun value h =>
         hv value (by simp [instrVars, h])
@@ -614,6 +617,19 @@ def TraversalPost (original : XFunction) (result : Array XBlock × SpillState ×
         predecessor < original.blocks.size) ∧
       ∀ instruction ∈ block.instructions, InstrWF result.2.1.variables.size instruction
 
+
+theorem spillStep_spec (spilled : IndexSet) (maxAge bound : Nat) (b : Bool)
+    (instruction : XInstruction) (hwf : InstrWF bound instruction)
+    (hspill : isSpillCode instruction = false) :
+    SOutcome [] (SpillAt bound) (fun _ state => SpillAt bound state)
+      (spillStep spilled maxAge b instruction) := by
+  unfold spillStep
+  split
+  · exact SOutcome.bind (clear_spec bound) fun _ =>
+      SOutcome.bind (spillInstruction_spec spilled maxAge bound instruction hwf hspill) fun _ =>
+        clear_spec bound
+  · exact spillInstruction_spec spilled maxAge bound instruction hwf hspill
+
 theorem spillTraversal_spec (original : XFunction) (spilled : IndexSet) (maxAge : Nat)
     (hwf : XWellFormed original) (hno : NoSpillCode original)
     (pending : List (Nat × List Equation)) (visited : IndexSet) (blocks : Array XBlock)
@@ -646,9 +662,9 @@ theorem spillTraversal_spec (original : XFunction) (spilled : IndexSet) (maxAge 
           ⟨⟨fun equation hequation => hentry.2 equation hequation, by simp [start]⟩, Nat.le_refl _⟩
         have hforM : SOutcome [] (SpillAt state.variables.size)
             (fun _ s => SpillAt state.variables.size s)
-            (block.instructions.forM (spillInstruction spilled maxAge)) :=
+            (block.instructions.forM (spillStep spilled maxAge (touchesOutside block))) :=
           SOutcome.forM _ _ fun instruction hinstruction =>
-            spillInstruction_spec spilled maxAge _ instruction
+            spillStep_spec spilled maxAge _ _ instruction
               (((hwf.2 block hmem).2 instruction hinstruction).mono hvars)
               (hno block hmem instruction hinstruction)
         refine Outcome.bind (hforM start hstart) fun result hresult => ?_

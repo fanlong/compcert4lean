@@ -1,5 +1,6 @@
 import CompCert4Lean.Backend.Allocation
 import CompCert4Lean.Allocator.Allocator
+import CompCert4Lean.Allocator.SpillStep
 
 /-!
 # Shape matching and entry pairing for allocator output (§5.5, §5.8)
@@ -1593,11 +1594,13 @@ theorem spillInstruction_faithful (spilled : IndexSet) (maxAge : Nat) (x : XInst
     all_goals try (rename_i h; cases h; done)
     · rename_i heq
       cases heq
+      try refine Emits.silent_bind (silent_forM_killValue _) fun _ => ?_
       refine Emits.save_bind (saveBuiltin_spec spilled _) fun ⟨r, after⟩ hafter => ?_
       exact EmitsF.bind_moves trivial (EmitsF.emitSpill rfl) fun _ =>
         movesOnly_forM_emitSpill after hafter
     · rename_i heq
       cases heq
+      try refine Emits.silent_bind (silent_forM_killValue _) fun _ => ?_
       refine Emits.save_bind (saveBuiltin_spec spilled _) fun ⟨r, after⟩ hafter => ?_
       exact EmitsF.bind_moves trivial (EmitsF.emitSpill rfl) fun _ =>
         movesOnly_forM_emitSpill after hafter
@@ -1656,16 +1659,23 @@ theorem spillInstruction_faithful (spilled : IndexSet) (maxAge : Nat) (x : XInst
       exact EmitsF.bind_moves trivial (EmitsF.emitSpill (by simp [xtok, hl])) fun _ =>
         movesOnly_forM_emitSpill after hafter
 
-theorem forM_spill_pieces (spilled : IndexSet) (maxAge : Nat) :
+theorem spillStep_faithful (spilled : IndexSet) (maxAge : Nat) (b : Bool) (x : XInstruction) :
+    EmitsF (spillStep spilled maxAge b x) (xtok x) := by
+  intro s a s' h
+  obtain ⟨s1, h1, rfl⟩ := SpillStep.spillStep_run h
+  obtain ⟨o, ho, hq⟩ := spillInstruction_faithful spilled maxAge x _ () s1 h1
+  exact ⟨o, by simpa using ho, hq⟩
+
+theorem forM_spill_pieces (spilled : IndexSet) (maxAge : Nat) (b : Bool) :
     ∀ l : List XInstruction,
-      Emits (l.forM (spillInstruction spilled maxAge)) (fun _ o => Pieces (l.map xtok) o)
+      Emits (l.forM (spillStep spilled maxAge b)) (fun _ o => Pieces (l.map xtok) o)
   | [] => by
       unfold List.forM
       exact (Emits.pure _).mono fun _ _ ⟨_, h⟩ => h ▸ Pieces.nil
   | x :: l => by
       unfold List.forM
-      exact (Emits.bind (spillInstruction_faithful spilled maxAge x) fun _ =>
-        forM_spill_pieces spilled maxAge l).mono fun _ _ ⟨_, _, _, h, h1, h2⟩ => h ▸ .cons h1 h2
+      exact (Emits.bind (spillStep_faithful spilled maxAge b x) fun _ =>
+        forM_spill_pieces spilled maxAge b l).mono fun _ _ ⟨_, _, _, h, h1, h2⟩ => h ▸ .cons h1 h2
 
 /-- Blocks rewritten in place from `original`. -/
 def BlocksFrom (original : XFunction) (blocks : Array XBlock) : Prop :=
@@ -1698,7 +1708,7 @@ theorem spillTraversal_blocks (original : XFunction) (spilled : IndexSet) (maxAg
         rw [hblock] at hk
         cases hk
         refine ⟨_, Array.getElem?_setIfInBounds_self_of_lt (by simpa [hsize] using hlt), rfl, ?_⟩
-        obtain ⟨o, ho, hpieces⟩ := forM_spill_pieces spilled maxAge block.instructions st () st' hp
+        obtain ⟨o, ho, hpieces⟩ := forM_spill_pieces spilled maxAge _ block.instructions st () st' hp
         simpa [st, ho] using hpieces
       · obtain ⟨b', hb', hs, hpc⟩ := hblocks k b hk
         exact ⟨b', by simp [Ne.symm hki, hb'], hs, hpc⟩
