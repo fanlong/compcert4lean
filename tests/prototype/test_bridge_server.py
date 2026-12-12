@@ -11,13 +11,13 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from compile_batch import working_directory
 from compile_c import parse_args
-from prototype import BUILD, REPO, BridgeServer, CompileError, LeanSession, compile_source, execute, prepare, tool_environment
+from prototype import BUILD, COMPCERT_ROOT, REPO, BridgeServer, CompileError, LeanSession, compile_source, execute, prepare, tool_environment
 
 
 class BridgeServerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = (REPO.parent / "CompCert").resolve()
+        cls.root = (COMPCERT_ROOT).resolve()
         prepare(cls.root)
         cls.artifacts = Path(tempfile.mkdtemp(prefix="bridge-server-test-", dir=BUILD))
         print(f"Artifacts: {cls.artifacts}", flush=True)

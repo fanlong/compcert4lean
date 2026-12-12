@@ -2,6 +2,7 @@ import CompCert4Lean.Config
 import CompCert4Lean.Driver.Compopts
 import CompCert4Lean.Backend.RTL
 import CompCert4Lean.Backend.Registers
+import CompCert4Lean.Backend.RTLtyping
 import CompCert4Lean.Backend.ValueAnalysis
 import CompCert4Lean.Backend.ValueDomain
 import CompCert4Lean.Common.AST
@@ -24,6 +25,7 @@ namespace CompCert4Lean.Backend.Constprop
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Backend.Registers
 open CompCert4Lean.Backend.RTL
+open CompCert4Lean.Backend.RTLtyping (regenv)
 open CompCert4Lean.Backend.ValueAnalysis
 open CompCert4Lean.Backend.ValueDomain
 open CompCert4Lean.Common.AST
@@ -206,10 +208,102 @@ def transf_instr
           | _ => instr
       | _ => instr
 
+/-! ## Guards
+
+Constprop's rewrites are checked before they are used, and the original
+instruction is kept when a check fails. Keeping an instruction is always
+sound, so the guards cost nothing in the correctness proof. They make two
+properties local to each instruction:
+
+* (G1) when the function has a type assignment, every rewritten instruction is
+  well typed under it. This rules out, for example, folding a 32-bit `Olea` of
+  a global (type `Tint`) to a pointer constant (type `Tlong`);
+* (G2) no rewrite takes the address of an `EF_runtime` helper, and no indirect
+  call becomes a direct call to one. CSE and Deadcode trust a direct helper
+  call's signature, so such calls must come from the source program. -/
+
+/-- The identifiers defined as `EF_runtime` helpers. -/
+def helper_set (defs : List (ident × globdef fundef Unit)) : PTree.t Unit :=
+  defs.foldl (fun t d =>
+    match d.2 with
+    | .Gfun (.External (.EF_runtime _ _)) => PTree.set d.1 () t
+    | _ => t) (PTree.empty Unit)
+
+def helpers_for (p : program) : PTree.t Unit := helper_set p.prog_defs
+
+def is_helper (hs : PTree.t Unit) (id : ident) : Bool := (PTree.get id hs).isSome
+
+/-- Globals whose address an instruction takes (call targets excluded). -/
+def instr_addr_globals : instruction → List ident
+  | .Iop op _ _ _ => globals_operation op
+  | .Iload _ addr _ _ _ => globals_addressing addr
+  | .Istore _ addr _ _ _ => globals_addressing addr
+  | .Ibuiltin _ args _ _ => globals_of_builtin_args args
+  | _ => []
+
+/-- A rewrite may make an indirect call direct only if the callee is not a helper. -/
+def call_target_ok (hs : PTree.t Unit) : instruction → instruction → Bool
+  | .Icall _ (.inl _) _ _ _, .Icall _ (.inr id) _ _ _ => !is_helper hs id
+  | .Itailcall _ (.inl _) _, .Itailcall _ (.inr id) _ => !is_helper hs id
+  | _, _ => true
+
+def succ_ok (f : function) (s : node) : Bool := (PTree.get s f.fn_code).isSome
+
+/-- A Boolean check of the typing rules of `RTLtyping.wt_instr` for the
+instruction forms Constprop can produce from operations, loads, stores,
+builtins and conditions. Calls, jump tables and returns are not checked:
+Constprop keeps their types. -/
+def check_instr (f : function) (env : regenv) : instruction → Bool
+  | .Inop s => succ_ok f s
+  | .Iop .Omove [r1] r s => decide (env r = env r1) && succ_ok f s
+  | .Iop op args res s =>
+      (match op with | .Omove => false | _ => true) &&
+      decide (args.map env = (type_of_operation op).1) &&
+      decide (env res = (type_of_operation op).2) && succ_ok f s
+  | .Iload chunk addr args dst s =>
+      decide (args.map env = type_of_addressing addr) &&
+      decide (env dst = type_of_chunk chunk) && succ_ok f s
+  | .Istore chunk addr args src s =>
+      decide (args.map env = type_of_addressing addr) &&
+      decide (env src = type_of_chunk chunk) && succ_ok f s
+  | .Ibuiltin ef args res s =>
+      (match ef with
+       | .EF_annot _ _ _ | .EF_debug _ _ _ => true
+       | _ => decide (args.map (RTLtyping.type_of_builtin_arg env) = proj_sig_args (ef_sig ef))) &&
+      decide (RTLtyping.type_of_builtin_res env res = proj_sig_res (ef_sig ef)) && succ_ok f s
+  | .Icond cond args s1 s2 =>
+      decide (args.map env = type_of_condition cond) && succ_ok f s1 && succ_ok f s2
+  | _ => true
+
+/-- The type assignment Constprop checks against, if the function has one. -/
+def type_env (cfg : CompilerConfig) (f : function) : Option regenv :=
+  match RTLtyping.type_function cfg f with
+  | .OK env => some env
+  | .Error _ => none
+
+def instr_ok (f : function) (hs : PTree.t Unit) (tenv : Option regenv)
+    (i i' : instruction) : Bool :=
+  (instr_addr_globals i').all (fun id => !is_helper hs id) &&
+  call_target_ok hs i i' &&
+  (match tenv with
+   | some env => check_instr f env i'
+   | none => true)
+
+def transf_instr_checked
+    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
+    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
+    (cfg : CompilerConfig) (f : function) (an : PMap.t VA.t) (rm : romem)
+    (hs : PTree.t Unit) (tenv : Option regenv)
+    (pc : node) (instr : instruction) : instruction :=
+  let instr' := transf_instr
+    (binary64_certificate := binary64_certificate)
+    (binary32_certificate := binary32_certificate) cfg f an rm pc instr
+  if instr_ok f hs tenv instr instr' then instr' else instr
+
 def transf_function
     [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
     [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    (cfg : CompilerConfig) (rm : romem) (f : function) : function :=
+    (cfg : CompilerConfig) (rm : romem) (hs : PTree.t Unit) (f : function) : function :=
   let an := CompCert4Lean.Backend.ValueAnalysis.analyze
     (binary64_certificate := binary64_certificate)
     (binary32_certificate := binary32_certificate) cfg rm f
@@ -217,20 +311,20 @@ def transf_function
     fn_params := f.fn_params
     fn_stacksize := f.fn_stacksize
     fn_code := PTree.map
-      (transf_instr
+      (transf_instr_checked
         (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg f an rm)
+        (binary32_certificate := binary32_certificate) cfg f an rm hs (type_env cfg f))
       f.fn_code
     fn_entrypoint := f.fn_entrypoint }
 
 def transf_fundef
     [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
     [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    (cfg : CompilerConfig) (rm : romem) (fd : fundef) : fundef :=
+    (cfg : CompilerConfig) (rm : romem) (hs : PTree.t Unit) (fd : fundef) : fundef :=
   CompCert4Lean.Common.AST.transf_fundef
     (transf_function
       (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg rm) fd
+      (binary32_certificate := binary32_certificate) cfg rm hs) fd
 
 def transf_program
     [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
@@ -240,6 +334,6 @@ def transf_program
   CompCert4Lean.Common.AST.transform_program
     (transf_fundef
       (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg rm) p
+      (binary32_certificate := binary32_certificate) cfg rm (helpers_for p)) p
 
 end CompCert4Lean.Backend.Constprop

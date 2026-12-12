@@ -1,0 +1,426 @@
+# Allocator completeness: failure-site census
+
+Goal: for every function reaching allocation, `regalloc` succeeds and the
+`Backend.Allocation` validator accepts its output. No fallback allocator. The
+plan, whose section numbers (§) are cited below, is in `COMPLETENESS-PLAN.md`.
+This file tracks every way `allocate` can fail today, and how each is to be
+discharged.
+
+Status values: **open**, **hypothesis** (becomes a theorem premise),
+**proved unreachable**, **removed** (code deleted or made total).
+
+## (h) Theorem hypotheses
+
+| Site | Message | Plan | Status |
+| --- | --- | --- | --- |
+| `Allocator.lean:119` | allocator requires the System V x86-64 profile | premise `¬ win64 cfg` | hypothesis |
+| `Allocator.lean` | inline assembly needs K registers but only M are available (`asmFits`) | premise `asmFits ctx f` | hypothesis |
+| `Allocator.lean:120` | invalid reserved-register allocation context | premise `reservedAdmissible ctx` (§2.2) | hypothesis |
+| `Allocator.lean:123` | register allocator received ill-typed RTL | premise `wt_function`; `type_function_complete` (§3.1, proved) makes this unreachable under it; pipeline discharge (§3.2) open | proved unreachable (under `wt_function`) |
+
+## (i) Termination / fuel
+
+| Site | Message | Plan | Status |
+| --- | --- | --- | --- |
+| `Allocator.lean:56` | spill round made no progress (`noProgressError`; replaces "did not converge within 40 rounds") | WF on `original.variables.size - spilled.size`; `SpillLoop.allocationRounds_retry`: on retry some request is unspilled and all requests are original variables, under `SpillReady` (§4.5) (§4.6) | proved unreachable (under `SpillReady`) |
+| `Coloring.lean:266`, `:588` | coalescing exhausted its worklist bound | WF recursion, measure (active nodes, work+active moves, work moves, frozen) (§4.1) | removed |
+| `SplitRanges.lean:81` | live-range splitting exhausted its worklist bound | WF recursion over use-key count (§4.2) | removed |
+| `SplitRanges.lean:30` | *(silent)* union-find `search` returns current node on fuel-out | search is total (structural); returning a root needs a forest invariant — moved to §5.4 | open |
+| `Spilling.lean:218` | EBB spill traversal exhausted its bound | (unvisited blocks, pending length) (§4.3) | removed |
+| `Analyses.lean:49` | liveness exhausted its worklist bound | WF recursion; live sets joined monotonically (§4.4) | removed |
+| `LTL.lean:37` | parallel move resolution exhausted its bound | WF recursion; cycle broken at first blocking move (§4.4) | removed |
+| `Backend/Allocation.lean:1990` | allocation analysis diverges (validator, `10^12` fuel) | fuel-free solver `Backend/KildallWF.lean`; `analyze_isSome` (§1.5, option b) | proved unreachable |
+
+`Spilling.lean:116` (`trimEquations`, count 0) is the intentional
+three-equation limit, not fuel.
+
+## (ii) Index / well-formedness
+
+| Site | Message | Status |
+| --- | --- | --- |
+| `Analyses.lean:52` | invalid liveness block index | open |
+| `SplitRanges.lean:113` | RTL successor has no instruction | hypothesis (`CfgClosed`, from `wt_function`; `splitLiveRanges_ok`) |
+| `SplitRanges.lean:125` | RTL entry point has no instruction | hypothesis (`CfgClosed`, from `wt_function`) |
+| `XTL.lean:78`, `:83` | mismatched XTL (parallel) move arity | open |
+| `XTL.lean:143` | incomplete live-range map for RTL instruction | open |
+| `XTL.lean:208` | invalid compact RTL index | removed |
+| `XTL.lean:214` | missing RTL entry point | open (lemma `entry_findIdx_isSome`; needs a `buildXTL` success theorem) |
+| `XTL.lean:219` | missing compact entry block | removed (in-range fact for `modify` argued, not proved) |
+| `Spilling.lean:10` | allocation references an invalid variable index | open |
+| `Spilling.lean:76` | spill references an invalid variable | open |
+| `Spilling.lean:223` | invalid block in spill traversal | open |
+| `LTL.lean:43` | invalid parallel move index | removed |
+| `LTL.lean:59` | empty unresolved parallel move | proved unreachable (`blocking_of_not_ready`) |
+| `LTL.lean:177` | invalid allocated function entry | open |
+| `Coloring.lean:367` | missing color for an interference node | open |
+| `Coloring.lean:370` | empty machine register class | open (pools ≥ 9 int / 16 float under `reservedWellFormed`; lemma not yet connected) |
+
+Plan: invariants preserved by `buildXTL`, DCE and spill rounds, or
+bounds-carrying arrays (§4.5).
+
+## (iii) Colorability
+
+| Site | Message | Status |
+| --- | --- | --- |
+| `Coloring.lean:351` | unspillable temporary has no available machine register | open — select phase proved (`assignColors_no_unspillable_error` under `selectBound`); worklist phase ⇒ `selectBound` open (§2.1) |
+| `Allocator.lean:51` | spill temporary could not be allocated | open (§2.3) |
+| `Spilling.lean:15` | machine register required for an allocated operand | open (§2.1/§2.3) |
+
+## (iv) Semantic emission invariants
+
+| Site | Message | Status |
+| --- | --- | --- |
+| `XTL.lean:92`, `:136` | split-long calling convention / result outside x86-64 profile | open (provable from `¬ win64`, 64-bit `Archi`) |
+| `Spilling.lean:135` | spill rounds must restart from original XTL | open |
+| `LTL.lean:19` | unresolved stack-to-stack move | open (§5.7) |
+| `LTL.lean:76` | parallel move arity mismatch | open |
+| `LTL.lean:78` | parallel move temporary has the wrong register class | open (§5.7) |
+| `LTL.lean:81` | parallel move temporary aliases an operand | removed (duplicate check) |
+| `LTL.lean:120` | unhandled parallel move | open |
+| `LTL.lean:127` | two-address result overlaps a remaining operand | open (§5.7) |
+| `LTL.lean:129` | two-address operation has no source operand | open |
+
+## Validator acceptance
+
+All validator rejection paths are §5 of the plan. They include the
+unmatched-block error in `transfer` (`Backend/Allocation.lean:1841`),
+`compat_entry` and the entry-point checks (`:1960-1974`), plus the validator
+fuel listed above.
+
+
+## Decisions
+
+- **Validator fuel (§1.5): option (b), decided 2026-12-11.** Add a fuel-free
+  backward solver used only by `Allocation.analyze`, terminating via a bound on
+  the height of the equation-set lattice (finite universe of equations over the
+  function's registers and locations). It must satisfy the same spec as
+  `Kildall.Backward_Dataflow_Solver.fixpoint_allnodes_solution`, which is the
+  only solver fact `Allocproof.lean` uses (`:6559`). The other Kildall users
+  (CSE, Deadcode, Liveness, Debugvar, Linearize, Unusedglob, ValueAnalysis)
+  keep the shared fuelled solver. No size hypothesis on the theorem.
+
+## Spike results
+
+### §1.4 clobber-model audit (done 2026-12-11)
+
+The allocator's interference model (`Analyses.lean:203-265`) calls the
+validator's own `destroyed_by_*` / `destroyed_at_call`. 15 cases are equal and 4
+are allocator-stricter. There are 3 allocator-weaker cases, all unreachable;
+each becomes a §5 proof obligation:
+
+1. No colored location is `R FP0` (float/single setstack destroys FP0). FP0 is
+   in no pool (`TargetConstraints.lean:54-56`).
+2. A fixed Outgoing variable is never live after a call (`no_caller_saves`).
+3. A parallel move with an Incoming source has no source in AX. Only the entry
+   parmove has Incoming sources (`XTL.lean:215`), stack-fixed nodes never
+   coalesce (`Coloring.lean:293`), and `loc_parameters` excludes AX.
+
+Fixtures: `testClobberModel` in `tests/allocator/Main.lean`.
+
+Draft §5.2 spec: `interference_sound`. Every value live across an instruction
+avoids `validatorKills` and Outgoing slots at calls, entry-live values avoid
+`destroyed_at_function_entry`, and `ParmoveKillSafe` holds.
+
+Outside the validator: fixed operand constraints (CX for shifts, AX/DX for div)
+and two-address placement are checked by Asmgen, not Allocation. They are a
+separate acceptance obligation for whole-pipeline completeness.
+
+### §1.2 unspillable demand (done 2026-12-11)
+
+§2.1 is **false for the current lowering**, but only for inline asm. An asm
+with more simultaneously live `"r"` operands than the class has free registers
+fails at `Coloring.lean:351`. Pinned upstream CompCert also fails on it
+(`Regalloc.ml:771` assertion). Regression inputs: `tests/allocator/demand/asm_r16.c`
+(16 inputs, pool 15) and `reserved_asm10.c` (6 reserved, pool 9, 10 inputs).
+
+Non-asm demand is bounded: at most ~4 register operands, plus ≤3 reload-reuse
+equations, plus ≤3 fixed registers, giving ≤9. That fits even with all 6
+reservations. Corpus (426 units, 7,849 functions, O0 and O2): no failures; at
+most 5 rounds; worst demand int 7/15, float 9/16; minimum select slack 1; the
+K-core of the unspillable+precolored subgraph is empty everywhere.
+
+Design for §2.1:
+1. Premise or frontend check: per inline asm, `"r"` operands plus allocatable
+   clobbers ≤ free registers in the class.
+2. Proof via the IRC simplify argument, not select ordering. Failure needs a
+   non-empty K-core of unspillable+precolored nodes. Show that subgraph is
+   (K−1)-degenerate from the pointwise bound.
+3. Briggs coalescing currently merges unspillable temporaries into spillable
+   ranges (≤8 per round, ranges up to 7 members). Extend the `!unspillable`
+   guard (`Coloring.lean:193`) to Briggs when exactly one side is unspillable,
+   then measure the move-count cost with `compare.py`.
+
+Tooling: `Allocator/Demand.lean`, `--unspillable-demand` mode,
+`tests/allocator/demand.py`, 20 adversarial inputs. Rounds ≥21 (maxAge 0)
+were not exercised.
+
+### §1.3 debug-annotation mismatch (done 2026-12-11)
+
+The mismatch is real; upstream `Regalloc.ml:466` has the same DCE behaviour.
+The checker's `add_equations_debug_args` (`Backend/Allocation.lean:1550`)
+pairs each kept operand with the earliest source operand of matching shape.
+So for `[BA r1 (dead), BA r2]`, the kept `[BA l2]` yields the wrong equation
+`r1@l2`, and the function is rejected. 7 of 12 operand patterns were rejected.
+The C frontend does not reach it (debug annotations have one argument or only
+constants; `__builtin_debug` is not user-callable), but RTL fixtures and
+interchange inputs do.
+
+Fixed on the allocator side, in `Analyses.lean`: `debugShapesMayMatch` and
+`keepDebugArguments` drop a live operand if an operand dropped earlier could
+steal its match. Output is unchanged for everything the frontend emits.
+Regression tests: `debugArgumentCases` / `testDebugArguments`.
+
+### §2.1 coalescing guard (done 2026-12-11)
+
+`canCoalesce` / `canCoalesceCount` (`Coloring.lean:186`, `:549`) now require
+equal unspillable flags for Briggs. George already required both sides to be
+spillable. Merges into a fixed machine register are unchanged. The csimp
+theorems prove unchanged.
+
+Invariant for §2.1: in every reachable coloring state, every member of a merged
+range has its representative's unspillable flag. So unspillable ranges contain
+only reload/spill/parmove temporaries, are confined to one EBB, and are cleared
+at calls.
+
+Corpus (7,889 functions): mixed ranges 8 → 0 per round; largest unspillable
+range 7 → 1 members; validator accepts everything. Cost: moves +0.7%
+(63,057 → 63,512); spills, reloads and stack words unchanged. Worst case:
+`almabench.c` O0 function 98, 39 → 84 moves. `compare.py` pressure fixtures:
+2 → 8 and 4 → 9 moves (upstream: 1). Possible later relaxation: allow the merge
+when the spillable side has no other uses.
+
+### `asmFits` precondition (done 2026-12-11)
+
+Checked in `allocate` right after RTL typing (it needs register types). For each
+`EF_inline_asm` and register class:
+`max(distinct arg regs, distinct result regs) + |clobbers in pool| ≤ |pool \ reserved|`.
+Sound only together with an allocator change in `Spilling.lean`: reload-reuse
+equations are cleared after inline asm, as they are after calls, so no
+unspillable temporary is live across an asm. The check is not tight when
+distinct RTL registers get coalesced. On the corpus it rejected nothing that
+was accepted before. Tests: `testInlineAsmFits`.
+
+### §1.5 fuel-free validator solver (done 2026-12-11)
+
+`Backend/KildallWF.lean` iterates the unchanged `Kildall.Dataflow_Solver.step`
+by well-founded recursion. The measure is lexicographic: (potential over
+targets, worklist size).
+
+The potential comes from a finite equation universe bounded by `shapesBound`
+(max register, max |stack offset| in the block shapes). The universe is
+proof-only. The invariant (stored values are `Error` or bounded) is erased at
+runtime.
+
+Key lemmas:
+- `transfer_bounded` (`transfer` preserves the universe as written)
+- `eqsPot_grow`
+- `KildallWF.Backward.fixpoint_allnodes_solution` (no `= some` premise)
+- `analyze_isSome := rfl`
+
+`Allocation.lean`: about +1,080 lines; `transfer` and the checker are
+unchanged. `Allocproof.lean`: only `analyze_successors` changed. Other Kildall
+users are untouched. Synthetic benchmark: no measurable slowdown.
+
+Follow-ups:
+- Remove the now-dead "diverges" branch.
+- Confirm `shapesBound` is erased.
+- The validator analysis scales about cubically (50 → 200 instructions is
+  about 55× slower) with either solver; track separately.
+
+## Integration (2026-12-11)
+
+All of the above is on branch `allocator-completeness`, one commit per
+workstream. Checked on the combined tree:
+- `lake build` succeeds with no `sorry`/`admit`.
+- `allocatorTests` passes.
+- `test_interchange.py` passes 2/2.
+- Small tests pass at O0 and O2 (139 pass, 0 fail, 9 excluded).
+- `compare.py` runs.
+
+Test drivers locate the pinned CompCert checkout through
+`COMPCERT4LEAN_COMPCERT_ROOT`, defaulting to `../CompCert`.
+
+## §5.1 validator-acceptance specification
+
+`Backend/AllocationComplete.lean` states what the allocator's output must
+satisfy, in terms of the checker's own definitions.
+
+**Budget.** An `AllocationBudget cfg f tf env` gives each node reachable from
+the entry (`live`) two equation sets, `after n` and `before n`.
+- `shape`: the paired block's `transfer_aux` maps every set below `after n`
+  to one below `before n`.
+- `edge`: `before s ⊆ after n` for every successor `s`.
+- `entry`: `check_entrypoints_aux` accepts everything below `before entry`.
+
+**Reduction.** `check_function_of_budget : AllocationBudget cfg f tf env →
+check_function cfg f tf env = OK ()`. It uses the node-indexed solver
+invariant `KildallWF.Indexed.backward_invariant`, with no monotonicity
+assumption.
+
+**Converse.** `budget_of_check_function` holds under `TransferMonotone` and
+`EntryAntitone`, so the specification is no stronger than the checker.
+Backend/AllocationMonotone.lean proves both for every shape
+(`transferMonotone_all`, `entryAntitone`), from an exact characterisation of
+the `subst_reg`/`subst_reg_kind`/`subst_loc` folds and antitonicity of every
+Boolean check. Hence `check_function_iff_budget`: the checker accepts exactly
+the functions that admit a budget. `monotonicityProbe`, kept as a regression
+check, tests the same properties on real output. It runs inside every `validate` in `allocatorTests` and in
+`--allocator-report` (`monotonicityProblems`). Small-test corpus, O0 and O2:
+7,849 functions, 0 violations.
+
+**Phase obligations.** `ShapeObligation` and `EntryObligation` split each
+block into the checker's phases, with intermediate bounds. Soundness:
+`shapeObligation_sound`, `entryObligation_sound`,
+`AllocationBudget.ofObligations`.
+
+**The allocator's budget** (`Allocator/BudgetAnnotation.lean`). At each block
+boundary, every XTL variable `x` live in the final round contributes
+`r = coloring(x)` for each RTL register `r` whose value `x` holds there.
+`before n` uses the block's live-in set and `after n` its live-out set. A
+live-range root holds its RTL register. A reload or spill temporary holds the
+registers of what it copied, propagated forward along edges into
+single-predecessor blocks as the EBB reload equations are. Redefining a
+register removes it from every temporary, as `killValue` does. Holding is
+flow-sensitive: a two-address spill temporary holds its first operand
+before the operation and the result after it, so a static
+temporary-to-register map gives false equations. `annotationOk` checks
+the budget fields with one transfer per block, which is enough by
+monotonicity. `budget_of_annotation` turns a pass into an `AllocationBudget`.
+`allocatorTests` and `--allocator-report` (`budgetProblems`) run the check. On
+the small-test corpus at O0 and O2 (7,849 functions) it finds no
+mismatches between the spec and the algorithm. Proving §5.2–§5.8 means
+proving that `annotationOk` always holds.
+
+| Phase predicate | Shapes | Allocator component (plan §) |
+| --- | --- | --- |
+| `MovesWithin` (`track_moves`) | all; entry moves | LTL emission and parallel moves §5.7, spill/reload §5.6, ABI moves §5.8 |
+| `Within transfer_use_def` | op, load | interference §5.2, coloring §5.4 |
+| `GuardWithin reg_unconstrained` | opdead, loaddead | liveness/DCE §5.3 |
+| `GuardWithin can_undef …` | store, cond, jumptable, builtin | interference (validator kill sets, §1.4) §5.2 |
+| `Within add_equations*` | store, cond, call, tailcall, builtin, return | operand pairing §5.5, coloring §5.4 |
+| `callResultGuard` (`no_caller_saves`) | call | interference across calls §5.2 (§1.4 case b) |
+| `builtinArgsStep` | builtin | debug-operand DCE §5.3 (§1.3 fix), argument shapes §5.5 |
+| `EntryObligation` (`compat_entry`, `destroyed_at_function_entry`) | entry | entry ABI §5.8 |
+| `AllocationBudget.shape` existence and `live_succ` | every reachable node | shape-matching totality §5.5 |
+
+Split-long shapes (`BSmakelong`, `BSlowlong`, `BShighlong`, `BSload2*`,
+`BSstore2`) keep the raw `transfer_aux` condition; they do not occur on x86-64.
+A later Asmgen-acceptance predicate is meant to be conjoined with
+`AllocationBudget`, not folded into it.
+
+**§5.3 progress** (`Allocator/LivenessSound.lean`). `liveBefore` is monotone.
+Dead-code elimination never enlarges an instruction's or a block's liveness
+(`eliminate_sub`, `eliminateBlock_sub`; parallel moves need matching arities),
+so a liveness post-fixpoint stays one after elimination
+(`postFixpoint_eliminate`). Only moves, operations, loads and parallel moves
+are ever deleted (`eliminate_nil`). The worklist returns a post-fixpoint
+(`analyzeLiveness_post`, given `PredWF`: successors are mirrored in
+predecessors). `eliminateDeadCode` is `eliminatedBlock` on every block
+(`eliminateDeadCode_blocks`). Dead-code elimination and spilling keep the CFG
+(`SameCFG`), so the final round's liveness is a post-fixpoint
+(`Allocator/LivenessRounds.lean`: `roundsTrace_liveness`, `trace_liveness`).
+The one remaining premise, `PredWF` of `buildXTL`'s output, is checked by
+`predWFProblems`. `livenessProblems` still checks the post-fixpoint property in
+`allocatorTests` and in `--allocator-report`.
+
+**§5.2 progress** (`Allocator/InterferenceSound.lean`). `interference_sound`:
+for every instruction of every block, the built graph has an edge from each
+defined variable to everything live across it, and from each register the
+validator kills (its own `destroyed_by_*`, `destroyed_at_call`,
+`destroyed_by_builtin`) to everything live across it (`requiredEdges`).
+Entry-live values interfere with `destroyed_at_function_entry`. Combined with
+§5.3 this holds at the final round's liveness. The three allocator-weaker
+§1.4 cases are not graph edges, so they are not in `requiredEdges`.
+
+**§5.4 progress** (`Allocator/ColoringSound.lean`). `rangeRoot_root`:
+`rangeRoot` returns a root of any union-find forest (`Forest`, stated as
+reachability, since `combineNodes` can point a parent to a larger index).
+`conflicts_disjoint`, `killed_disjoint` and `entry_disjoint` take a proper
+coloring (`Proper`, with `Loc.diff` so typed slot overlap counts) that keeps
+machine registers fixed (`FixedColored`). Under that hypothesis they turn
+§5.2's edges into the validator's register-conflict conditions: at every
+instruction a defined variable avoids everything live across it, and nothing
+live across, or live at entry, sits in a killed register. These are the
+conflict parts of `transfer_use_def`'s `reg_loc_unconstrained`/`can_undef` and
+of the `can_undef` guards (store, cond, jumptable, builtin) and
+`no_caller_saves`, at XTL instruction granularity. `findColoring_proper`
+(`Allocator/ColoringProper.lean`) discharges `Proper` and `FixedColored` for
+every successful `findColoring`. It rests on these invariants:
+- the built graph's edges start at present nodes and are symmetric in bounds
+  (`buildInterference_good`);
+- during the worklist phase every original edge joins two distinct, adjacent
+  representatives (`EdgeInv`; `combineGraph` moves the merged node's edges, and
+  adjacent nodes are never merged);
+- linking a root moves exactly its range (`Forest.rangeRoot_set` in
+  `ColoringInvariants.lean`);
+- precolored nodes are never stacked or merged away (`Free`);
+- `lowestSlot` picks a slot disjoint from every conflict.
+
+Its premises are facts about XTL's fixed variables: `FixedSeparated`,
+`MachineFixed` and `SlotEdgesSeparated`. `premiseProblems` checks them in
+`--allocator-report`.
+
+`Allocator/AnnotationEdges.lean` lifts §5.3 to the block-boundary
+annotation's edge condition at the XTL level (`annotation_edge`,
+`trace_annotation_edge`). Along each XTL edge, the successor's start
+equations are among the predecessor's end equations: liveness is a
+post-fixpoint, and holds flow only into single-predecessor blocks
+(`holdsAtBlocks_spec`). Also open: carrying the instruction-level facts through the emitted
+moves to the block-boundary annotation (§5.6–§5.7). `coloringProblems`
+checks the coloring premises and the three allocator-weaker §1.4 cases in
+`allocatorTests` and `--allocator-report`. The small-test corpus (7,849
+functions, O0 and O2) has no violations.
+
+**Strictness hazards** (places where the checker demands more than semantic
+correctness):
+- Typed slot overlap in moves. `subst_loc` fails if an equation partially
+  overlaps the destination slot, and `well_typed_move` requires
+  `loc_type_compat` at stack destinations. Slot reuse must keep
+  type/offset-exact slots for anything live.
+- `can_undef_except` in moves. Getstack from Incoming destroys AX, and float
+  or single setstack destroys FP0 (§1.4 cases a and c).
+- `extract_moves` recognizability. Only `Lgetstack`, `Lsetstack` and
+  `Lop Omove` count as moves, so anything else between an instruction's moves
+  breaks pairing. `pair_instr_block` also requires the exact operand shape
+  per RTL instruction (§5.5).
+- Debug-operand matching is greedy by shape; fixed on the allocator side (§1.3).
+- `add_equations_builtin_args` requires exact shape equality, including
+  constants, between RTL and LTL builtin arguments.
+- Tail calls require a target outside the callee-save registers
+  (`ros_compatible_tailcall`) and matching result signature.
+
+## Round 2 (2026-12-12): pipeline premises and findings
+
+Integrated on `allocator-completeness` (35 commits; every commit builds; CI
+and §6 clean).
+
+Premises the whole-pipeline theorem currently carries, beyond the four
+allocator premises:
+
+| Premise | Source | Status |
+| --- | --- | --- |
+| `CfgClosed` | `cfgClosed_of_wt` from `wt_function` | discharged by §3 |
+| RTL well-typedness at allocation | §3.2: CSE (`CSEtyping.transf_program_wt`, under `RuntimeCallsAgree`), Inlining (`Inliningtyping.transf_program_wt`, `transf_program_agree`), Constprop (guarded; `constprop_transf_program_wt`, `constprop_transf_program_agree`), Deadcode, Tailcall, Renumber, Unusedglob proved; composition `rtlPrefix_wt_of_agree_discharged` proved with every pass hypothesis discharged | RTLgen from a CminorSel typing judgement proved (`RTLgentyping.transl_program_wt`, also yielding `FunAgrees`); open: Selection into that judgement (from Selection's Cminor typing witness), agreement at Selection |
+| `RTLSupported` (no `Omakelong`/`Ohighlong`, float `Osel`, `Many32`/`Many64`, `Cond_or` `Osel`) | §5.11 | open; `Cond_or` case is decision 1 (CSE guard) |
+| `DebugvarConverges` (`-g` only) | §5.11 `debugvar_preserves` | open (needs fuel-free Debugvar analysis) |
+| `BridgeAccepts` (OCaml `check_builtin`, restated as `asmProgramCompatible`) | §5.11 | open |
+| `FrameFits`, `CodeFits`, Linearize oracle success | §5.11 | hypothesis (resource limits / oracle) |
+
+Findings:
+- Inlining inlined direct calls through mismatched function types, producing
+  ill-typed RTL; CompCert 3.17 then fails at `-O2`. Fixed: Inlining now
+  requires the call-site signature to equal the callee's (owner decision,
+  user-visible: such programs now compile at `-O2`).
+- CSE could CSE two calls to one runtime helper with different call-site
+  signatures (RTL-only; C cannot reach it). Handled by the `RuntimeCallsAgree`
+  program invariant (no behaviour change).
+- Constprop folds a 32-bit `Olea (Aglobal g 0)` to a 64-bit pointer constant
+  (RTL-only; x86-64 Selection never emits it). To be fixed by a type guard on
+  folding (no C-visible change). Constprop also turns indirect calls direct;
+  a second guard will refuse direct calls to runtime helpers, avoiding a
+  value-analysis soundness proof.
+- CSE folds `c == 0` on a float comparison into an `Osel` on `Cnotcompf`,
+  which Asmgen cannot emit: CompCert 3.17 fails at `-O2` with
+  `Asmgen.mk_sel` (decision 1).
+- `Backend/Debugvar.lean`: `join`'s second pattern changed from `_, []` to
+  `_ :: _, []` (equivalent) so Lean can generate its equation lemmas.

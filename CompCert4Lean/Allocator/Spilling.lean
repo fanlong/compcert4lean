@@ -1,4 +1,5 @@
 import CompCert4Lean.Allocator.Coloring
+import CompCert4Lean.Allocator.Measures
 
 namespace CompCert4Lean.Allocator
 
@@ -201,6 +202,9 @@ def spillInstruction (spilled : IndexSet) (maxAge : Nat) (instruction : XInstruc
       let (result, after) ← saveBuiltin spilled result
       emitSpill (.builtin external arguments result)
       after.forM emitSpill
+      -- No reload temporary stays live across inline assembly; `inlineAsmDemand` relies on this.
+      if let .EF_inline_asm .. := external then
+        modify fun state => { state with equations := [] }
   | .cond condition arguments ifTrue ifFalse =>
       let arguments ← arguments.mapM (reloadValue spilled)
       emitSpill (.cond condition arguments ifTrue ifFalse)
@@ -212,23 +216,33 @@ def spillInstruction (spilled : IndexSet) (maxAge : Nat) (instruction : XInstruc
       modify fun state => { state with equations := [] }
   | .branch _ => emitSpill instruction
 
-def spillTraversal (original : XFunction) (spilled : IndexSet) (maxAge : Nat) :
-    Nat → List (Nat × List Equation) → IndexSet → Array XBlock → SpillState →
-      Except String (Array XBlock × SpillState × IndexSet)
-  | 0, _, _, _, _ => .error "extended-basic-block spill traversal exhausted its bound"
-  | _ + 1, [], visited, blocks, state => .ok (blocks, state, visited)
-  | fuel + 1, (index, equations) :: pending, visited, blocks, state => do
-      if visited.contains index then spillTraversal original spilled maxAge fuel pending visited blocks state
+def spillTraversal (original : XFunction) (spilled : IndexSet) (maxAge : Nat)
+    (pending : List (Nat × List Equation)) (visited : IndexSet) (blocks : Array XBlock)
+    (state : SpillState) : Except String (Array XBlock × SpillState × IndexSet) :=
+  match pending with
+  | [] => .ok (blocks, state, visited)
+  | (index, equations) :: pending =>
+      if hvisited : visited.contains index then
+        spillTraversal original spilled maxAge pending visited blocks state
       else
-        let some block := original.blocks[index]? | throw "invalid block in spill traversal"
-        let state := { state with equations, code := #[] }
-        let (_, state) ← (block.instructions.forM (spillInstruction spilled maxAge)).run state
-        let blocks := blocks.set! index { block with instructions := state.code.toList }
-        let next := block.successors.filterMap fun successor =>
-          match original.blocks[successor]? with
-          | some next => if next.predecessors.length == 1 then some (successor, state.equations) else none
-          | none => none
-        spillTraversal original spilled maxAge fuel (next ++ pending) (visited.insert index) blocks state
+        match hblock : original.blocks[index]? with
+        | none => throw "invalid block in spill traversal"
+        | some block => do
+            let state := { state with equations, code := #[] }
+            let (_, state) ← (block.instructions.forM (spillInstruction spilled maxAge)).run state
+            let blocks := blocks.set! index { block with instructions := state.code.toList }
+            let next := block.successors.filterMap fun successor =>
+              match original.blocks[successor]? with
+              | some next => if next.predecessors.length == 1 then some (successor, state.equations) else none
+              | none => none
+            spillTraversal original spilled maxAge (next ++ pending) (visited.insert index) blocks state
+termination_by (Measures.unvisited visited original.blocks.size, pending.length)
+decreasing_by
+  · exact Prod.Lex.right _ (by simp)
+  · apply Prod.Lex.left
+    apply Measures.unvisited_insert_lt
+    · exact (Array.getElem?_eq_some_iff.mp hblock).1
+    · exact Bool.eq_false_iff.mpr hvisited
 
 def insertSpills (original : XFunction) (spilled : IndexSet) (round : Nat)
     : Except String (XFunction × Nat) := do
@@ -236,8 +250,7 @@ def insertSpills (original : XFunction) (spilled : IndexSet) (round : Nat)
   let roots := original.entry :: (List.range original.blocks.size).filter fun index =>
     (original.blocks[index]?.map (fun block => block.predecessors.length != 1)).getD false
   let pending := (roots ++ List.range original.blocks.size).map fun index => (index, [])
-  let fuel := pending.length + original.blocks.foldl (fun count block => count + block.successors.length) 0 + 1
-  let (blocks, state, _) ← spillTraversal original spilled maxAge fuel pending {} original.blocks
+  let (blocks, state, _) ← spillTraversal original spilled maxAge pending {} original.blocks
     { variables := original.variables }
   return ({ original with blocks, variables := state.variables }, state.reloadsReused)
 

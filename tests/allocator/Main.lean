@@ -1,4 +1,9 @@
 import CompCert4Lean.Prototype.Services
+import CompCert4Lean.Backend.AllocationComplete
+import CompCert4Lean.Allocator.BudgetAnnotation
+import CompCert4Lean.Allocator.AsmgenReady
+import CompCert4Lean.Allocator.BridgeCompat
+import CompCert4Lean.Allocator.Demand
 
 namespace AllocatorTests
 
@@ -113,6 +118,23 @@ def annotation (registers : List Nat) (type : typ := .Tint) : RTL.node → RTL.i
 def require (condition : Bool) (message : String) : Except String Unit :=
   if condition then .ok () else .error message
 
+/-- §5.11: every validated allocation satisfies `AsmgenReady`, and the passes
+after allocation (Tunneling, Linearize, CleanupLabels, Stacking, Asmgen) accept
+it. -/
+def checkAsmgenReady (name : String) (target : LTL.function) : Except String Unit := do
+  unless AsmgenReady.AsmgenReady Prototype.cfg target do
+    throw s!"{name}: allocated code is not AsmgenReady"
+  let linear ← match Linearize.transf_function Prototype.enumeration
+      (Tunneling.tunnel_function target) with
+    | .OK linear => pure (CleanupLabels.transf_function linear)
+    | .Error errors => throw (name ++ ": linearize: " ++ Prototype.errorText errors)
+  let mach ← match Stacking.transf_function Prototype.cfg linear with
+    | .OK mach => pure mach
+    | .Error errors => throw (name ++ ": stacking: " ++ Prototype.errorText errors)
+  match X86.Asmgen.transf_function mach with
+  | .OK _ => pure ()
+  | .Error errors => throw (name ++ ": asmgen: " ++ Prototype.errorText errors)
+
 def validate (name : String) (source : RTL.function) (context : AllocationContext := {})
     : Except String (LTL.function × AllocationStats) := do
   let (target, stats) ← (allocate Prototype.cfg context source).mapError (name ++ ": " ++ ·)
@@ -120,8 +142,24 @@ def validate (name : String) (source : RTL.function) (context : AllocationContex
     | .OK types => pure types
     | .Error errors => throw (name ++ ": typing: " ++ Prototype.errorText errors)
   match Allocation.check_function Prototype.cfg source target types with
-  | .OK () => return (target, stats)
+  | .OK () =>
+      match AllocationComplete.monotonicityProbe Prototype.cfg source target types with
+      | problem :: _ => throw (name ++ ": monotonicity probe: " ++ problem)
+      | [] =>
+          match BudgetAnnotation.checkAllocation Prototype.cfg context source with
+          | .error message => throw (name ++ ": budget annotation: " ++ message)
+          | .ok [] => pure ()
+          | .ok (problem :: _) => throw (name ++ ": budget annotation: " ++ problem)
+      -- The colorability bounds (`Colorability.selectBound`, fresh temporaries unspillable) hold
+      -- on every allocation round.
+      let rounds ← (Demand.measure Prototype.cfg context source).mapError (name ++ ": demand: " ++ ·)
+      for round in rounds do
+        for stat in round.classes do
+          require stat.selectBound s!"{name}: select bound fails in round {round.round}"
+          require stat.freshUnspillable s!"{name}: spill temporary not unspillable in round {round.round}"
   | .Error errors => throw (name ++ ": validator: " ++ Prototype.errorText errors)
+  checkAsmgenReady name target
+  return (target, stats)
 
 def pressureBody (count : Nat) (float : Bool) : List (RTL.node → RTL.instruction) :=
   let constants := (List.range count).map fun index =>
@@ -282,6 +320,53 @@ def testBuiltins : Except String Unit := do
     | .Lbuiltin (.EF_annot ..) arguments _ => arguments.length == 30 &&
         (params_of_builtin_args arguments).any (fun | .S .. => true | _ => false)
     | _ => false) "large annotation did not use permitted stack locations"
+
+/-- Inline assembly over registers `1..count` (or `float` registers), optionally
+with result register `count + 1`, all operands live again afterwards. `extra`
+argument registers repeat earlier ones. -/
+def inlineAsm (count : Nat) (float : Bool := false) (result : Bool := false)
+    (clobbers : List String := []) (extra : List Nat := []) : RTL.function :=
+  let type : xtype := if float then .Xfloat else .Xint
+  let registers := (List.range count).map (· + 1) ++ extra
+  let define := fun index => if float then floating index else integer index index
+  let asm : RTL.node → RTL.instruction :=
+    .Ibuiltin (.EF_inline_asm (text "nop") (sign (registers.map fun _ => type)
+        (if result then type else .Xvoid)) (clobbers.map text))
+      (registers.map fun index => .BA (positiveOf index))
+      (if result then .BR (positiveOf (count + 1)) else .BR_none)
+  let after := (List.range count).map fun index =>
+    operation (if float then .Oaddf else .Osub) [1, index + 1] 1
+  linear (sign [] type) [] ((List.range count).map (fun index => define (index + 1)) ++
+    [asm] ++ after ++ [ret 1])
+
+def testInlineAsmFits : Except String Unit := do
+  let reserved : AllocationContext := { reserved := integerRemaining }
+  let accepted : List (String × RTL.function × AllocationContext) := [
+    ("15 integer arguments", inlineAsm 15, {}),
+    ("9 integer arguments, 6 reserved", inlineAsm 9, reserved),
+    ("16 float arguments", inlineAsm 16 (float := true), {}),
+    ("15 integer arguments and a result", inlineAsm 15 (result := true), {}),
+    ("16 float arguments and a result", inlineAsm 16 (float := true) (result := true), {}),
+    ("13 integer arguments, 2 clobbers", inlineAsm 13 (clobbers := ["RAX", "R11"]), {}),
+    ("8 arguments, reserved and pool clobber", inlineAsm 8 (clobbers := ["RBX", "RAX"]), reserved),
+    ("15 distinct of 17 arguments", inlineAsm 15 (extra := [1, 7]), {}),
+    ("15 integer arguments, float clobbers", inlineAsm 15 (clobbers := ["XMM0", "XMM1"]), {})]
+  for (name, source, context) in accepted do
+    let _ ← validate ("inline asm " ++ name) source context
+  let rejected : List (String × RTL.function × AllocationContext × String) := [
+    ("16 integer arguments", inlineAsm 16, {}, "needs 16 integer registers but only 15"),
+    ("10 integer arguments, 6 reserved", inlineAsm 10, reserved, "needs 10 integer registers but only 9"),
+    ("17 float arguments", inlineAsm 17 (float := true), {}, "needs 17 floating-point registers but only 16"),
+    ("14 integer arguments, 2 clobbers", inlineAsm 14 (clobbers := ["RAX", "R11"]), {},
+      "needs 16 integer registers but only 15"),
+    ("9 arguments, reserved and pool clobber", inlineAsm 9 (clobbers := ["RBX", "RAX"]), reserved,
+      "needs 10 integer registers but only 9")]
+  for (name, source, context, expected) in rejected do
+    match allocate Prototype.cfg context source with
+    | .ok _ => throw s!"inline asm {name}: accepted beyond the register file"
+    | .error message =>
+        require ((message.splitOn expected).length > 1)
+          s!"inline asm {name}: unexpected error: {message}"
 
 def testReloadReuse : Except String Unit := do
   let variables := #[{ type := typ.Tint }, { type := typ.Tint }, { type := typ.Tint }]
@@ -568,14 +653,219 @@ def testIndexSetCache : Except String Unit := do
             active := state.active.erase removed
             activeCache := IndexSetCache.erase state.active state.activeCache removed }
 
+def debugInfo (arguments : List (builtin_arg positive)) : RTL.node → RTL.instruction :=
+  .Ibuiltin (.EF_debug (positiveOf 1) (positiveOf 100) (arguments.map fun _ => typ.Tint)) arguments .BR_none
+
+def debugRegister (index : Nat) : builtin_arg positive := .BA (positiveOf index)
+
+/-- Debug annotations whose dead operands are dropped by allocator DCE. The validator matches the
+retained operands greedily against the source operands (`add_equations_debug_args`), so the
+retained list must not let an earlier dead operand capture a later live operand's location. -/
+def debugArgumentCases : List (String × RTL.function) :=
+  let body (arguments : List (builtin_arg positive)) (result : Nat := 2) :=
+    linear (sign []) [] [integer 5 1, integer 7 2, integer 9 3, floating 4, debugInfo arguments,
+      operation .Osub [2, 3] 2, ret result]
+  [ ("debug dead before live", body [debugRegister 1, debugRegister 2]),
+    ("debug live before dead", body [debugRegister 2, debugRegister 1]),
+    ("debug dead between live", body [debugRegister 2, debugRegister 1, debugRegister 3]),
+    ("debug duplicate live", body [debugRegister 2, debugRegister 2]),
+    ("debug dead duplicate before live", body [debugRegister 1, debugRegister 1, debugRegister 2]),
+    ("debug dead float before live", body [debugRegister 4, debugRegister 2]),
+    ("debug constant between", body [debugRegister 1, .BA_int (Lib.Integers.Int.repr (number 3)), debugRegister 2]),
+    ("debug dead addptr before live addptr",
+      body [.BA_addptr (debugRegister 1) (debugRegister 4), .BA_addptr (debugRegister 2) (debugRegister 3)]),
+    ("debug dead before live addptr",
+      body [debugRegister 1, .BA_addptr (debugRegister 2) (debugRegister 3)]),
+    ("debug all dead", body [debugRegister 1, debugRegister 4]),
+    ("debug dead parameter before live",
+      linear (sign [.Xint, .Xint]) [1, 2] [debugInfo [debugRegister 1, debugRegister 2], ret 2]),
+    ("debug dead stack slot before live",
+      linear (sign []) [] ([integer 5 1] ++ pressureBody 20 false ++
+        [debugInfo [debugRegister 1, debugRegister 2, debugRegister 3], operation .Osub [2, 3] 1, ret 1])) ]
+
+def debugArgumentCounts (target : LTL.function) : List Nat :=
+  (PTree.elements target.fn_code).flatMap fun (_, block) =>
+    block.filterMap fun | .Lbuiltin (.EF_debug ..) arguments _ => some arguments.length | _ => none
+
+def testDebugArguments : Except String Unit := do
+  let failures := debugArgumentCases.filterMap fun (name, source) =>
+    match validate name source with
+    | .ok _ => none
+    | .error message => some message
+  unless failures.isEmpty do throw (String.intercalate "; " failures)
+  -- Retained operands: live prefixes and shape-separated operands survive.
+  for (name, expected) in [("debug live before dead", [1]), ("debug dead before live", [0]),
+      ("debug dead between live", [1]), ("debug duplicate live", [2]),
+      ("debug constant between", [2]), ("debug dead before live addptr", [1]), ("debug all dead", [0])] do
+    let some (_, source) := debugArgumentCases.find? (·.1 == name) | throw s!"missing case {name}"
+    let (target, _) ← validate name source
+    require (debugArgumentCounts target == expected)
+      s!"{name}: retained debug operands {debugArgumentCounts target}, expected {expected}"
+
+/-- Clobber-model audit (§1.4): the allocator's interference graph omits three
+validator kill sets because no allocated location can occupy them: `FP0`
+(`destroyed_by_setstack` for floats), outgoing slots across calls
+(`no_caller_saves`) and `AX` for parallel-move sources beside an incoming
+getstack. These fixtures stress each case and check the structural facts. -/
+def clobberInvariants (name : String) (target : LTL.function) : Except String Unit := do
+  for (node, block) in PTree.elements target.fn_code do
+    let entry := node == target.fn_entrypoint
+    for instruction in (show List LTL.instruction from block) do
+      require (!(instructionRegisters instruction).any (regEqual .FP0))
+        (name ++ ": allocated code mentions FP0")
+      match instruction with
+      | .Lgetstack .Incoming .. =>
+          require entry (name ++ ": incoming slot read outside the entry block")
+      | .Lgetstack .Outgoing .. => throw (name ++ ": outgoing slot read")
+      | .Lsetstack _ .Incoming .. => throw (name ++ ": incoming slot written")
+      | _ => pure ()
+      match instruction with
+      | .Lbuiltin _ arguments _ =>
+          require (!(params_of_builtin_args arguments).any fun
+            | .S .Outgoing .. | .S .Incoming .. => true | _ => false)
+            (name ++ ": builtin operand in a frame-interface slot")
+      | _ => pure ()
+
+def testClobberModel : Except String Unit := do
+  -- Eight integer and ten float parameters: two of each arrive in incoming slots.
+  let integers := List.range 8 |>.map (· + 1)
+  let floats := List.range 10 |>.map (· + 9)
+  let parameterSign := sign (integers.map (fun _ => .Xint) ++ floats.map (fun _ => .Xfloat)) .Xint
+  let parameters := integers ++ floats
+  -- A permuted call forwarding every parameter, with all parameters live after it.
+  let permuted := integers.reverse ++ floats.reverse
+  let callSign := sign (permuted.map fun index => if index ≤ 8 then .Xint else .Xfloat) .Xint
+  let uses := (integers.drop 1).map (fun index => operation .Osub [1, index] 1) ++
+    (floats.drop 1).map (fun index => operation .Oaddf [9, index] 9)
+  let forwarding := linear parameterSign parameters
+    ([(.Icall callSign (.inr (positiveOf 100)) (permuted.map positiveOf) (positiveOf 30))] ++ uses ++
+      [operation .Osub [1, 30] 1, ret 1])
+  let (target, _) ← validate "incoming parameters forwarded to stack arguments" forwarding
+  clobberInvariants "incoming parameters forwarded" target
+  -- Back-to-back calls with outgoing arguments and float values live across both.
+  let twice := linear parameterSign parameters
+    ([(.Icall callSign (.inr (positiveOf 100)) (permuted.map positiveOf) (positiveOf 30)),
+      (.Icall callSign (.inr (positiveOf 101)) (parameters.map positiveOf) (positiveOf 31))] ++ uses ++
+      [operation .Osub [30, 31] 30, operation .Osub [1, 30] 1, ret 1])
+  let (target, _) ← validate "consecutive calls with outgoing arguments" twice
+  clobberInvariants "consecutive calls" target
+  -- Float pressure across a call forces float spills (setstack Tfloat, which destroys FP0).
+  let floatValues := List.range 24 |>.map (· + 40)
+  let floatPressure := linear (sign [.Xint] .Xfloat) [1]
+    (floatValues.map floating ++
+      [(.Icall (sign [.Xint] .Xint) (.inr (positiveOf 100)) [positiveOf 1] (positiveOf 2))] ++
+      (floatValues.drop 1).map (fun index => operation .Oaddf [40, index] 40) ++ [ret 40])
+  let (target, _) ← validate "float spills across a call" floatPressure
+  clobberInvariants "float spills" target
+  require ((PTree.elements target.fn_code).any fun (_, block) => block.any fun
+    | .Lsetstack _ .Local _ .Tfloat => true | _ => false) "float pressure did not spill"
+  -- Indirect tail call through a parameter, with stack-free register arguments.
+  let tailSign := sign [.Xint, .Xint, .Xint] .Xint
+  let tail := linear (sign [.Xptr, .Xint, .Xint, .Xint] .Xint) [1, 2, 3, 4]
+    [fun _ => .Itailcall tailSign (.inl (positiveOf 1)) [positiveOf 4, positiveOf 2, positiveOf 3]]
+  let (target, _) ← validate "indirect tail call" tail
+  require ((PTree.elements target.fn_code).any fun (_, block) => block.any fun
+    | .Ltailcall _ (.inl register) => !X86.Conventions1.is_callee_save Prototype.cfg register &&
+        !regEqual register .AX
+    | _ => false) "indirect tail call target is not a caller-save non-AX register"
+  -- Ocmp destroys AX and CX while other values stay live; jump-table destruction covered by Ocmp
+  -- operands and results that may occupy the destroyed registers.
+  let comparisons := linear (sign [.Xint, .Xint, .Xint, .Xint]) [1, 2, 3, 4]
+    [operation (.Ocmp (.Ccomp .Clt)) [1, 2] 5, operation (.Ocmp (.Ccomp .Ceq)) [3, 4] 6,
+     operation .Osub [5, 6] 5, operation .Osub [5, 1] 5, operation .Osub [5, 2] 5,
+     operation .Osub [5, 3] 5, operation .Osub [5, 4] 5, ret 5]
+  let (target, _) ← validate "comparisons destroying AX and CX" comparisons
+  clobberInvariants "comparisons" target
+  -- Inline assembly clobbering every caller-save integer register, with values live across it.
+  let clobbers := ["RAX", "RCX", "RDX", "RSI", "RDI", "R8", "R9", "R10", "R11", "ST0"].map text
+  let asm := .EF_inline_asm (text "nop") (sign [.Xint] .Xint) clobbers
+  let inline := linear (sign [.Xint, .Xint, .Xint, .Xint]) [1, 2, 3, 4]
+    [(.Ibuiltin asm [.BA (positiveOf 1)] (.BR (positiveOf 5))),
+     operation .Osub [5, 1] 5, operation .Osub [5, 2] 5, operation .Osub [5, 3] 5,
+     operation .Osub [5, 4] 5, ret 5]
+  let (target, _) ← validate "inline assembly clobbers" inline
+  clobberInvariants "inline assembly" target
+  let destroyed := X86.Machregs.destroyed_by_clobber clobbers
+  require ((PTree.elements target.fn_code).all fun (_, block) => block.all fun
+    | instruction@(.Lbuiltin (.EF_inline_asm ..) _ _) =>
+        !(instructionRegisters instruction).any fun register => destroyed.any (regEqual register)
+    | _ => true) "inline assembly operand placed in a clobbered register"
+
+/-- Hand-written LTL that the allocation validator's type checks cannot see
+(on x86-64 every register has type `Tany64`) but Asmgen rejects: each case
+must fail `AsmgenReady` and be rejected downstream. -/
+def testAsmgenReadyRejects : Except String Unit := do
+  let sig : signature := sign []
+  let single (instruction : LTL.instruction) : LTL.function :=
+    { fn_sig := sig, fn_stacksize := .Z0, fn_entrypoint := positiveOf 1
+      fn_code := PTree.set (positiveOf 1) [instruction, .Lreturn] (PTree.empty LTL.bblock) }
+  let cases : List (String × LTL.instruction) := [
+    ("two-address result differs from first operand", .Lop .Osub [.AX, .BX] .CX),
+    ("integer operation into an SSE register", .Lop .Oneg [.X0] .X0),
+    ("division operand outside AX", .Lop .Odiv [.BX, .CX] .AX),
+    ("shift count outside CX", .Lop .Oshl [.AX, .DX] .AX),
+    ("move across register classes", .Lop .Omove [.AX] .X1),
+    ("integer reload into an SSE register", .Lgetstack .Local (.Zpos (positiveOf 1)) .Tint .X2),
+    ("float load into an integer register",
+      .Lload .Mfloat64 (.Aindexed .Z0) [.AX] .BX)]
+  for (name, instruction) in cases do
+    let target := single instruction
+    if AsmgenReady.AsmgenReady Prototype.cfg target then
+      throw s!"AsmgenReady accepted: {name}"
+    if (checkAsmgenReady name target |>.toOption).isSome then
+      throw s!"downstream accepted: {name}"
+
+/-- The Lean restatement of the bridge's `check_builtin` agrees with the
+bridge's own placement fixtures (`bridge.ml`, `test_builtin_placement`). -/
+def testBridgeCompat : Except String Unit := do
+  let rs (text : String) : Foundation.RocqString.Rocq.Coq.Strings.String.string :=
+    text.toUTF8.toList.foldr .String .EmptyString
+  let sig : signature := sign []
+  let reg (r : X86.Asm.ireg) : builtin_arg X86.Asm.preg := .BA (.IR r)
+  let stack : builtin_arg X86.Asm.preg := .BA_addrstack Ptrofs.zero
+  let offset (r : X86.Asm.ireg) : builtin_arg X86.Asm.preg :=
+    .BA_addptr (reg r) (.BA_long (Int64.repr (.Zpos (positiveOf 8))))
+  let memcpy (size : Nat) : external_function := .EF_memcpy (.Zpos (positiveOf size)) (.Zpos (positiveOf 8))
+  let vaStart : external_function := .EF_builtin (rs "__builtin_va_start") sig
+  let cases : List (Bool × Bool × external_function × List (builtin_arg X86.Asm.preg) ×
+      builtin_res X86.Asm.preg) := [
+    (true, true, memcpy 16, [reg .RAX, reg .RDX], .BR_none),
+    (true, true, memcpy 16, [stack, reg .RAX], .BR_none),
+    (true, true, memcpy 16, [reg .RAX, stack], .BR_none),
+    (true, true, memcpy 16, [stack, stack], .BR_none),
+    (false, true, memcpy 16, [reg .RCX, reg .RDX], .BR_none),
+    (true, true, memcpy 128, [reg .RDI, reg .RSI], .BR_none),
+    (true, true, memcpy 128, [stack, reg .RDI], .BR_none),
+    (true, true, memcpy 128, [reg .RDI, stack], .BR_none),
+    (true, true, memcpy 128, [offset .RDI, offset .RSI], .BR_none),
+    (false, true, memcpy 128, [reg .RSI, stack], .BR_none),
+    (false, true, memcpy 128, [reg .RDI, reg .RDI], .BR_none),
+    (true, true, vaStart, [reg .RDX], .BR_none),
+    (false, true, vaStart, [reg .RAX], .BR_none),
+    (false, false, vaStart, [reg .RDX], .BR_none),
+    (false, true, .EF_vstore .Many64, [reg .RAX, reg .RDX], .BR_none),
+    (false, true, .EF_vload .Mint32, [.BA_int Int.zero], .BR (.IR .RAX)),
+    (false, true, .EF_builtin (rs "__builtin_sqrt") sig, [reg .RAX], .BR (.IR .RAX)),
+    (true, true, .EF_builtin (rs "__builtin_sqrt") sig, [.BA (.FR .XMM0)], .BR (.FR .XMM1)),
+    (true, true, .EF_annot (positiveOf 1) (rs "test") (List.replicate 8 .Tint),
+      List.replicate 8 (.BA_loadstack .Mint32 Ptrofs.zero), .BR_none)]
+  for (index, (expected, variadic, ef, args, res)) in cases.zipIdx.map (fun (c, i) => (i, c)) do
+    unless BridgeCompat.builtinCompatible variadic ef args res == expected do
+      throw s!"bridge compatibility case {index} disagrees with bridge.ml"
+
 def tests : Except String (List (String × AllocationStats)) := do
+  testAsmgenReadyRejects
+  testBridgeCompat
   testIndexSetCache
   testClassification
   testFixedLocationLookup
   testBasic
+  testDebugArguments
   let results ← testPressure
   testCallsAndConstraints
   testBuiltins
+  testInlineAsmFits
+  testClobberModel
   testReloadReuse
   testMoveActivation
   testDegreeCache

@@ -204,8 +204,8 @@ def buildXTL (configuration : Config.CompilerConfig) (source : RTL.function)
     (1 + instructions.foldl (fun highest pair => max highest (regKey pair.1)) 0)
   let action : BuildM (Array XBlock) := do
     let mut blocks := #[]
-    for index in [:instructions.size] do
-      let some (node, instruction) := instructions[index]? | throw "invalid compact RTL index"
+    for h : index in [:instructions.size] do
+      let (node, instruction) := instructions[index]
       let info := ranges.entries[index]?.getD {}
       let code ← makeBlock configuration source.fn_sig types ranges info instruction
       blocks := blocks.push { source := node, instructions := code
@@ -216,8 +216,9 @@ def buildXTL (configuration : Config.CompilerConfig) (source : RTL.function)
     let destinations := source.fn_params.map fun register =>
       rangeRoot ranges.parents ((parameters[regKey register]?).getD 0)
     let code ← parallel locations destinations
-    let some first := blocks[entry]? | throw "missing compact entry block"
-    blocks := blocks.set! entry { first with predecessors := blocks.size :: first.predecessors }
+    -- `entry` indexes `instructions`, which has one block each, so this always applies.
+    let count := blocks.size
+    blocks := blocks.modify entry fun first => { first with predecessors := count :: first.predecessors }
     return blocks.push { source := entryNode
                          instructions := code ++ [.branch source.fn_entrypoint]
                          successors := [entry] }

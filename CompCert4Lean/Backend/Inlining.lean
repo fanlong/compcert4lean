@@ -498,20 +498,27 @@ def add_moves : List reg → List reg → node → mon node
         (fun next => add_moves srcs dsts next)
   | _, _, succ => ret succ
 
-inductive inline_decision (fenv : funenv) (ros : Sum reg ident) : Type where
+/-- Inlining is only attempted when the call-site signature matches the
+callee's own signature. Upstream CompCert inlines regardless; a mismatched
+direct call (undefined behaviour if executed) then yields RTL that joins
+registers of different types and is rejected at register allocation. -/
+inductive inline_decision (fenv : funenv) (sg : signature) (ros : Sum reg ident) : Type where
   | Cannot_inline
   | Can_inline (id : ident) (f : function)
       (target : ros = .inr id) (lookup : PTree.get id fenv = some f)
+      (sig : f.fn_sig = sg)
 
 export inline_decision (Cannot_inline Can_inline)
 
-def can_inline (fenv : funenv) (ros : Sum reg ident) : inline_decision fenv ros :=
+def can_inline (fenv : funenv) (sg : signature) (ros : Sum reg ident) :
+    inline_decision fenv sg ros :=
   match ros with
   | .inl _ => .Cannot_inline
   | .inr id =>
       match h : PTree.get id fenv with
       | none => .Cannot_inline
-      | some f => .Can_inline id f rfl h
+      | some f =>
+          if hs : f.fn_sig = sg then .Can_inline id f rfl h hs else .Cannot_inline
 
 def inline_function (fenv : funenv)
     (rec : ∀ fenv', size_fenv fenv' < size_fenv fenv → context → function → mon Unit)
@@ -559,22 +566,22 @@ def expand_instr (fenv : funenv)
       set_instr (spc ctx pc)
         (.Istore chunk (saddr ctx addr) (sregs ctx args) (sreg ctx src) (spc ctx succ))
   | .Icall sig ros args result succ =>
-      match can_inline fenv ros with
+      match can_inline fenv sig ros with
       | .Cannot_inline =>
           set_instr (spc ctx pc)
             (.Icall sig (sros ctx ros) (sregs ctx args) (sreg ctx result) (spc ctx succ))
-      | .Can_inline id f _ lookup =>
+      | .Can_inline id f _ lookup _ =>
           bind (inline_function fenv rec ctx id f lookup args succ result) (fun next =>
             set_instr (spc ctx pc) (.Inop next))
   | .Itailcall sig ros args =>
-      match can_inline fenv ros with
+      match can_inline fenv sig ros with
       | .Cannot_inline =>
           match ctx.retinfo with
           | none =>
               set_instr (spc ctx pc) (.Itailcall sig (sros ctx ros) (sregs ctx args))
           | some (rpc, rreg) =>
               set_instr (spc ctx pc) (.Icall sig (sros ctx ros) (sregs ctx args) rreg rpc)
-      | .Can_inline id f _ lookup =>
+      | .Can_inline id f _ lookup _ =>
           bind (inline_tail_function fenv rec ctx id f lookup args) (fun next =>
             set_instr (spc ctx pc) (.Inop next))
   | .Ibuiltin ef args result succ =>

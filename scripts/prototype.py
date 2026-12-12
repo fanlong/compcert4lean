@@ -13,6 +13,8 @@ import tempfile
 import time
 
 REPO = Path(__file__).resolve().parents[1]
+# Pinned upstream CompCert checkout; override with COMPCERT4LEAN_COMPCERT_ROOT.
+COMPCERT_ROOT = Path(os.environ.get("COMPCERT4LEAN_COMPCERT_ROOT") or REPO.parent / "CompCert")
 PIN = "7b1f02b09954b9b916eb2a91d283c9b5355bf172"
 SWITCH = "compcert-3.17"
 ALLOCATOR = "irc"
