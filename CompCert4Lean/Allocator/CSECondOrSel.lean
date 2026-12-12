@@ -27,10 +27,6 @@ private abbrev BinaryNormalizeCertificate :=
   CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
 private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
-theorem condIsOr_eq_select_swap (c : condition) :
-    condIsOr c = CompCert4Lean.X86.SelectOp.select_swap c := by
-  cases c <;> (try rename_i cmp) <;> (try cases cmp) <;> rfl
-
 theorem condIsOr_negate_of_select_swap (c : condition)
     (h : CompCert4Lean.X86.SelectOp.select_swap c = true) :
     condIsOr (negate_condition c) = false := by
