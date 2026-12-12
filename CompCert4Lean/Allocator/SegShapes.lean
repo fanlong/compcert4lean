@@ -218,11 +218,13 @@ structure RLsSum (s0 : SpillState) (vs vs' : List Nat) (s1 : SpillState) : Prop 
   res : ∀ v' ∈ vs', (v' ∈ vs ∧ spilled.contains v' = false) ∨
     v' ∈ s0.equations.map (·.temporary) ∨
     (s0.variables.size ≤ v' ∧ v' < s1.variables.size)
+  /-- Every variable the chain creates is one of its results. -/
+  fresh : ∀ x, s0.variables.size ≤ x → x < s1.variables.size → x ∈ vs'
 
 theorem rls_sum : ∀ {s0 s1 : SpillState} {vs vs' : List Nat}, RLs spilled s0 vs vs' s1 →
     RLsSum spilled s0 vs vs' s1
   | _, _, _, _, .nil s => ⟨⟨[], by simp, by simp⟩, Nat.le_refl _, fun _ _ => rfl,
-      ⟨[], by simp, by simp⟩, rfl, by simp⟩
+      ⟨[], by simp, by simp⟩, rfl, by simp, fun _ h1 h2 => absurd h2 (Nat.not_lt.2 h1)⟩
   | s0, s2, v :: vs, v' :: vs', .cons (s1 := s1) h1 hr => by
       have ih := rls_sum hr
       obtain ⟨c, hc, hci⟩ := ih.code
@@ -235,23 +237,24 @@ theorem rls_sum : ∀ {s0 s1 : SpillState} {vs vs' : List Nat}, RLs spilled s0 v
           (∃ N1, s1.equations = N1 ++ s0.equations ∧ ∀ e ∈ N1, e.age = 0 ∧
             s0.variables.size ≤ e.temporary ∧ e.temporary < s1.variables.size) ∧
           ((v' = v ∧ spilled.contains v' = false) ∨ v' ∈ s0.equations.map (·.temporary) ∨
-            (s0.variables.size ≤ v' ∧ v' < s1.variables.size)) := by
+            (s0.variables.size ≤ v' ∧ v' < s1.variables.size)) ∧
+          (∀ x, s0.variables.size ≤ x → x < s1.variables.size → x = v') := by
         rcases h1 with ⟨hsp, rfl, rfl⟩ | ⟨hsp, ⟨e, he, -, rfl⟩, rfl⟩ | ⟨hsp, info, -, rfl, rfl⟩
         · exact ⟨Nat.le_refl _, fun _ _ => rfl, ⟨[], by simp, by simp⟩, ⟨[], by simp, by simp⟩,
-            .inl ⟨rfl, hsp⟩⟩
+            .inl ⟨rfl, hsp⟩, fun _ h1 h2 => absurd h2 (Nat.not_lt.2 h1)⟩
         · exact ⟨Nat.le_refl _, fun _ _ => rfl, ⟨[], by simp, by simp⟩, ⟨[], by simp, by simp⟩,
-            .inr (.inl (List.mem_map_of_mem he))⟩
+            .inr (.inl (List.mem_map_of_mem he)), fun _ h1 h2 => absurd h2 (Nat.not_lt.2 h1)⟩
         · refine ⟨by simp, fun i hi => by simp [Array.getElem?_push, show i ≠ s0.variables.size by omega],
             ⟨[.reload v s0.variables.size], by simp, fun ins hi => ?_⟩,
             ⟨[{ value := v, temporary := s0.variables.size }], by simp, by simp⟩,
-            .inr (.inr ⟨Nat.le_refl _, by simp⟩)⟩
+            .inr (.inr ⟨Nat.le_refl _, by simp⟩), fun x h1 h2 => by simp at h2; omega⟩
           simp only [List.mem_singleton] at hi; subst hi
           exact ⟨rfl, hsp, Nat.le_refl _, by simp⟩
-      obtain ⟨hs1, hp1, ⟨c1, hc1, hc1i⟩, ⟨N1, hN1, hN1i⟩, hv'⟩ := step
+      obtain ⟨hs1, hp1, ⟨c1, hc1, hc1i⟩, ⟨N1, hN1, hN1i⟩, hv', hf1⟩ := step
       refine ⟨⟨c1 ++ c, by rw [hc, hc1, List.append_assoc], fun ins hi => ?_⟩,
         Nat.le_trans hs1 ih.size, fun i hi => (ih.pre i (by omega)).trans (hp1 i hi),
         ⟨N ++ N1, by rw [hN, hN1, List.append_assoc], fun e he => ?_⟩, by simp [ih.length],
-        fun w hw => ?_⟩
+        fun w hw => ?_, fun x h1 h2 => ?_⟩
       · rcases List.mem_append.1 hi with hi | hi
         · obtain ⟨rfl, hsp, h0, h1'⟩ := hc1i ins hi
           exact ⟨v, v', rfl, List.mem_cons_self, hsp, h0, Nat.lt_of_lt_of_le h1' ih.size,
@@ -278,5 +281,9 @@ theorem rls_sum : ∀ {s0 s1 : SpillState} {vs vs' : List Nat}, RLs spilled s0 v
               exact .inr (.inr ⟨h0, Nat.lt_of_lt_of_le h1' ih.size⟩)
             · exact .inr (.inl hx)
           · exact .inr (.inr ⟨Nat.le_trans hs1 h0, h1'⟩)
+
+      · by_cases hx : x < s1.variables.size
+        · exact List.mem_cons.2 (.inl (hf1 x h1 hx))
+        · exact List.mem_cons_of_mem _ (ih.fresh x (Nat.le_of_not_lt hx) h2)
 
 end CompCert4Lean.Allocator.SegShapes

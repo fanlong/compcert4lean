@@ -124,6 +124,7 @@ import CompCert4Lean.Allocator.SegShapes
 import CompCert4Lean.Allocator.D1Simple
 import CompCert4Lean.Allocator.D1Temps
 import CompCert4Lean.Allocator.OArity
+import CompCert4Lean.Allocator.D1Lsc
 import CompCert4Lean.Allocator.D1Call
 import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
@@ -510,6 +511,10 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.D1Temps.temps_part
 #print axioms CompCert4Lean.Allocator.D1Temps.machine_fixed
 #print axioms CompCert4Lean.Allocator.OArity.o_arity
+#print axioms CompCert4Lean.Allocator.D1Lsc.d1_load
+#print axioms CompCert4Lean.Allocator.D1Lsc.d1_store
+#print axioms CompCert4Lean.Allocator.D1Lsc.d1_cond
+#print axioms CompCert4Lean.Allocator.D1Lsc.lsc_cover
 #print axioms CompCert4Lean.Allocator.D1Call.d1_call
 #print axioms CompCert4Lean.Allocator.D1Call.d1_tailcall
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_older_prefix
