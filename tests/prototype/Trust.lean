@@ -36,6 +36,7 @@ import CompCert4Lean.Cfrontend.CsyntaxTy
 import CompCert4Lean.Cfrontend.FrontendComplete
 import CompCert4Lean.Cfrontend.CminorgenReady
 import CompCert4Lean.Cfrontend.CshmgenReady
+import CompCert4Lean.Cfrontend.SimplLocalsReady
 import CompCert4Lean.Prototype.SwitchBound
 import CompCert4Lean.Prototype.SwitchValid
 import CompCert4Lean.Prototype.FrontendSuccess
@@ -438,6 +439,7 @@ import CompCert4Lean.Allocator.EmissionObligations
 #print axioms CompCert4Lean.Cfrontend.FrontendComplete.simplExpr_succeeds
 #print axioms CompCert4Lean.Cfrontend.CminorgenReady.transl_program_ready
 #print axioms CompCert4Lean.Cfrontend.CshmgenReady.transl_program_ready
+#print axioms CompCert4Lean.Cfrontend.SimplLocalsReady.transf_program_ready
 #print axioms CompCert4Lean.Prototype.FrontendSuccess.frontend_succeeds_source
 #print axioms CompCert4Lean.Prototype.FrontendInputs.frontend_inputs
 #print axioms CompCert4Lean.Prototype.FrontendInputs.pipeline_complete_source

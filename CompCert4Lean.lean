@@ -209,6 +209,7 @@ import CompCert4Lean.Cfrontend.SimplExprspec
 import CompCert4Lean.Cfrontend.SimplLocals
 import CompCert4Lean.Cfrontend.CminorgenReady
 import CompCert4Lean.Cfrontend.CshmgenReady
+import CompCert4Lean.Cfrontend.SimplLocalsReady
 import CompCert4Lean.Cfrontend.SimplLocalsproof
 import CompCert4Lean.Common.AST
 import CompCert4Lean.Common.Behaviors
