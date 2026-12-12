@@ -1,6 +1,7 @@
 import CompCert4Lean.Allocator.StartCurrent
 import CompCert4Lean.Allocator.EntryLayoutProof
 import CompCert4Lean.Allocator.EntryObligation
+import CompCert4Lean.Allocator.ShapeWebsProof
 
 set_option autoImplicit false
 
@@ -77,5 +78,581 @@ theorem entryShape (cfg : Config.CompilerConfig) (context : AllocationContext) (
       exact hsrc p hp
   · rw [List.mem_singleton] at hy
     exact .inr (.inr ⟨_, hy⟩)
+
+/-! ## What `makeBlock` defines -/
+
+section MakeBlock
+
+open EntryLiveRoots SpillLiveness
+
+/-- Instructions that leave the function. -/
+def IsExit : XInstruction → Prop
+  | .ret _ | .tailcall .. => True
+  | _ => False
+
+theorem parallel_defs {a b : List Nat} {s s' : BuildState} {code : List XInstruction}
+    (h : (parallel a b).run s = .ok (code, s')) : ∀ c ∈ code, ∀ x ∈ xtlDefs c, x ∈ b := by
+  obtain ⟨-, -, hshape⟩ := run_parallel a b h
+  intro c hc x hx
+  rcases hshape with ⟨-, rfl⟩ | ⟨x', y', -, rfl, rfl⟩ | ⟨-, it, ft, rfl⟩
+  · cases hc
+  · split at hc
+    · cases hc
+    · simp at hc; subst hc; simpa [xtlDefs] using hx
+  · simp at hc; subst hc; simpa [xtlDefs] using hx
+
+theorem parallel_noExit {a b : List Nat} {s s' : BuildState} {code : List XInstruction}
+    (h : (parallel a b).run s = .ok (code, s')) : ∀ c ∈ code, ¬ IsExit c := by
+  obtain ⟨-, -, hshape⟩ := run_parallel a b h
+  intro c hc
+  rcases hshape with ⟨-, rfl⟩ | ⟨x', y', -, rfl, rfl⟩ | ⟨-, it, ft, rfl⟩
+  · cases hc
+  · split at hc
+    · cases hc
+    · simp at hc; subst hc; exact id
+  · simp at hc; subst hc; exact id
+
+theorem moveList_defs {a b : List Nat} {r : List XInstruction} (h : moveList a b = .ok r) :
+    (∀ c ∈ r, ∀ x ∈ xtlDefs c, ∃ y, (y, x) ∈ a.zip b ∧ y ≠ x) ∧ ∀ c ∈ r, ¬ IsExit c := by
+  obtain ⟨-, m1, -⟩ := moveList_mem h
+  refine ⟨fun c hc x hx => ?_, fun c hc => ?_⟩
+  · obtain ⟨y, z, hyz, hne, rfl⟩ := m1 c hc
+    simp only [xtlDefs, List.mem_singleton] at hx
+    subst hx
+    exact ⟨y, hyz, hne⟩
+  · obtain ⟨y, z, -, -, rfl⟩ := m1 c hc
+    exact id
+
+/-- **`makeBlock`'s definitions.** Every variable a block defines is created during the run or
+fixed, or is the root `defV` of some register; only blocks of instructions without successors
+leave the function. -/
+theorem makeBlock_kd {cfg : Config.CompilerConfig} {sg : signature} {types : RTLtyping.regenv}
+    {R : RangeState} {info : RangeInfo} {ins : RTL.instruction} {s s' : BuildState}
+    {code : List XInstruction} (hs : BInv s)
+    (h : (makeBlock cfg sg types R info ins).run s = .ok (code, s')) :
+    (∀ c ∈ code, ∀ x ∈ xtlDefs c, Gs s s' x ∨ ∃ r, x = defV R info r) ∧
+    (∀ c ∈ code, IsExit c → RTL.successors_instr ins = []) := by
+  have hP : Prefix s.variables s'.variables := by
+    have := g_makeBlock s.variables cfg sg types R info ins
+    unfold Pres at this
+    exact (this s ⟨hs, Prefix.refl _⟩ code s' h).2
+  unfold makeBlock at h
+  dsimp only at h
+  split at h
+  rotate_left
+  · exfalso
+    obtain ⟨_, _, h1, _⟩ := run_bind h
+    exact run_throw h1
+  rename_i hchk
+  clear hchk
+  cases ins
+  all_goals try dsimp only at h
+  case Inop =>
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    refine ⟨fun c hc x hx => ?_, fun c hc he => ?_⟩
+    · simp at hc; subst hc; simp [xtlDefs] at hx
+    · simp at hc; subst hc; exact he.elim
+  case Iload chunk addr args dst succ =>
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    refine ⟨fun c hc x hx => ?_, fun c hc he => ?_⟩
+    · simp at hc
+      rcases hc with rfl | rfl
+      · simp only [xtlDefs, List.mem_singleton] at hx
+        exact .inr ⟨dst, hx⟩
+      · simp [xtlDefs] at hx
+    · simp at hc; rcases hc with rfl | rfl <;> exact he.elim
+  case Istore chunk addr args src succ =>
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    refine ⟨fun c hc x hx => ?_, fun c hc he => ?_⟩
+    · simp at hc; rcases hc with rfl | rfl <;> simp [xtlDefs] at hx
+    · simp at hc; rcases hc with rfl | rfl <;> exact he.elim
+  case Icond cond args s1 s2 =>
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    refine ⟨fun c hc x hx => ?_, fun c hc he => ?_⟩
+    · simp at hc; subst hc; simp [xtlDefs] at hx
+    · simp at hc; subst hc; exact he.elim
+  case Ijumptable arg tbl =>
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    refine ⟨fun c hc x hx => ?_, fun c hc he => ?_⟩
+    · simp at hc; subst hc; simp [xtlDefs] at hx
+    · simp at hc; subst hc; exact he.elim
+  case Ireturn res =>
+    cases res with
+    | none =>
+        obtain ⟨rfl, rfl⟩ := run_pure h
+        refine ⟨fun c hc x hx => ?_, fun _ _ _ => rfl⟩
+        simp at hc; subst hc; simp [xtlDefs] at hx
+    | some arg =>
+        dsimp only at h
+        obtain ⟨m, hm⟩ := resultLocation_eq sg
+        rw [hm, pure_bind] at h
+        obtain ⟨c1, s1, h1, h⟩ := run_bind h
+        obtain ⟨rfl, rfl⟩ := run_pure h
+        have d1 := parallel_defs h1
+        refine ⟨fun c hc x hx => ?_, fun _ _ _ => rfl⟩
+        simp only [List.mem_append, List.mem_singleton] at hc
+        rcases hc with hc | rfl
+        · have := d1 c hc x hx
+          simp at this; subst this
+          exact .inl (Gs.machine hs hP m)
+        · simp [xtlDefs] at hx
+  case Icall csg callee args dst succ =>
+    obtain ⟨locs, s1, h1, h⟩ := run_bind h
+    obtain ⟨m, hm⟩ := resultLocation_eq csg
+    rw [hm, pure_bind] at h
+    obtain ⟨c1, s2, h2, h⟩ := run_bind h
+    obtain ⟨c2, s3, h3, h⟩ := run_bind h
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    have hf1 := mem_fixed_of_fixedPairs hs h1
+    obtain ⟨p2, -, -⟩ := parallel_uk h2
+    obtain ⟨p3, -, -⟩ := parallel_uk h3
+    have d2 := parallel_defs h2
+    have d3 := parallel_defs h3
+    have e2 := parallel_noExit h2
+    have e3 := parallel_noExit h3
+    refine ⟨fun c hc x hx => ?_, fun c hc he => ?_⟩
+    · simp only [List.mem_append, List.mem_singleton] at hc
+      rcases hc with ((hc | rfl) | hc) | rfl
+      · obtain ⟨l, hl⟩ := hf1 x (d2 c hc x hx)
+        exact .inl (.inr ⟨l, (p2.trans p3).fixedAt hl⟩)
+      · simp only [xtlDefs, List.mem_singleton] at hx
+        subst hx
+        exact .inl (Gs.machine hs hP m)
+      · have := d3 c hc x hx
+        simp at this; subst this
+        exact .inr ⟨dst, rfl⟩
+      · simp [xtlDefs] at hx
+    · simp only [List.mem_append, List.mem_singleton] at hc
+      rcases hc with ((hc | rfl) | hc) | rfl
+      · exact (e2 c hc he).elim
+      · exact he.elim
+      · exact (e3 c hc he).elim
+      · exact he.elim
+  case Itailcall csg callee args =>
+    obtain ⟨locs, s1, h1, h⟩ := run_bind h
+    obtain ⟨c1, s2, h2, h⟩ := run_bind h
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    have hf1 := mem_fixed_of_fixedPairs hs h1
+    obtain ⟨p2, -, -⟩ := parallel_uk h2
+    have d2 := parallel_defs h2
+    refine ⟨fun c hc x hx => ?_, fun _ _ _ => rfl⟩
+    simp only [List.mem_append, List.mem_singleton] at hc
+    rcases hc with hc | rfl
+    · obtain ⟨l, hl⟩ := hf1 x (d2 c hc x hx)
+      exact .inl (.inr ⟨l, p2.fixedAt hl⟩)
+    · simp [xtlDefs] at hx
+  case Iop op args dst succ =>
+    split at h
+    case h_2 _ a dst' succ' heq =>
+      cases heq
+      obtain ⟨c1, s1, h1, hrest⟩ := run_bind h
+      obtain ⟨hm1, rfl⟩ := run_liftM' h1
+      obtain ⟨rfl, rfl⟩ := run_pure hrest
+      obtain ⟨k1, x1⟩ := moveList_defs hm1
+      refine ⟨fun c hc x hx => ?_, fun c hc he => ?_⟩
+      · simp only [List.mem_append, List.mem_singleton] at hc
+        rcases hc with hc | rfl
+        · obtain ⟨y, hy, -⟩ := k1 c hc x hx
+          simp at hy
+          exact .inr ⟨dst, hy.2⟩
+        · simp [xtlDefs] at hx
+      · simp only [List.mem_append, List.mem_singleton] at hc
+        rcases hc with hc | rfl
+        · exact (x1 c hc he).elim
+        · exact he.elim
+    case h_3 _ op' args' dst' succ' hnot heq =>
+      cases heq
+      have hfin : ∀ (aa : List Nat) (ar : Nat) (c1 c2 : List XInstruction),
+          moveList (args.map (useV R info)) aa = .ok c1 → moveList [ar] [defV R info dst] = .ok c2 →
+          (∀ x y, (x, y) ∈ (args.map (useV R info)).zip aa → x ≠ y → Gs s s' y) →
+          (ar = defV R info dst ∨ Gs s s' ar) →
+          (∀ c ∈ c1 ++ [XInstruction.op op aa ar] ++ c2 ++ [.branch succ], ∀ x ∈ xtlDefs c,
+            Gs s s' x ∨ ∃ r, x = defV R info r) ∧
+          ∀ c ∈ c1 ++ [XInstruction.op op aa ar] ++ c2 ++ [.branch succ], IsExit c →
+            RTL.successors_instr (RTL.Iop op args dst succ) = [] := by
+        intro aa ar c1 c2 hm1 hm2 haa har
+        obtain ⟨k1, x1⟩ := moveList_defs hm1
+        obtain ⟨k2, x2⟩ := moveList_defs hm2
+        refine ⟨fun c hc x hx => ?_, fun c hc he => ?_⟩
+        · simp only [List.mem_append, List.mem_singleton] at hc
+          rcases hc with ((hc | rfl) | hc) | rfl
+          · obtain ⟨y, hy, hne⟩ := k1 c hc x hx
+            exact .inl (haa y x hy hne)
+          · simp only [xtlDefs, List.mem_singleton] at hx
+            subst hx
+            exact har.elim (fun e => .inr ⟨dst, e⟩) .inl
+          · obtain ⟨y, hy, -⟩ := k2 c hc x hx
+            simp at hy
+            exact .inr ⟨dst, hy.2⟩
+          · simp [xtlDefs] at hx
+        · simp only [List.mem_append, List.mem_singleton] at hc
+          rcases hc with ((hc | rfl) | hc) | rfl
+          · exact (x1 c hc he).elim
+          · exact he.elim
+          · exact (x2 c hc he).elim
+          · exact he.elim
+      have hcz : ∀ x y, (x, y) ∈ (args.map (useV R info)).zip
+          (constrainRegisters (args.map (useV R info)) (operationConstraints op).1) → x ≠ y →
+          Gs s s' y := by
+        intro x y hxy hne
+        rcases ShapeWebsProof.zip_constrain _ _ x y hxy with he | ⟨m, rfl⟩
+        · exact absurd he.symm hne
+        · exact Gs.machine hs hP m
+      split at h
+      · obtain ⟨t, s1, h1, h2⟩ := run_bind h
+        obtain ⟨ht, -⟩ := run_fresh_eq _ h1
+        have hts : Gs s s' t := .inl (by omega)
+        obtain ⟨x, s2, h3, h4⟩ := run_bind h2
+        obtain ⟨rfl, rfl⟩ := run_pure h3
+        obtain ⟨c1, s3, h5, h6⟩ := run_bind h4
+        obtain ⟨hm1, rfl⟩ := run_liftM' h5
+        obtain ⟨c2, s4, h7, h8⟩ := run_bind h6
+        obtain ⟨hm2, rfl⟩ := run_liftM' h7
+        obtain ⟨rfl, rfl⟩ := run_pure h8
+        exact hfin _ _ c1 c2 hm1 hm2 (fun x y hxy hne => by
+          rcases ShapeWebsProof.zip_temp hxy with rfl | hxy
+          · exact hts
+          · exact hcz x y hxy hne) (.inr hts)
+      · obtain ⟨x, s2, h3, h4⟩ := run_bind h
+        obtain ⟨rfl, rfl⟩ := run_pure h3
+        obtain ⟨c1, s3, h5, h6⟩ := run_bind h4
+        obtain ⟨hm1, rfl⟩ := run_liftM' h5
+        obtain ⟨c2, s4, h7, h8⟩ := run_bind h6
+        obtain ⟨hm2, rfl⟩ := run_liftM' h7
+        obtain ⟨rfl, rfl⟩ := run_pure h8
+        refine hfin _ _ c1 c2 hm1 hm2 hcz ?_
+        cases (operationConstraints op).2 with
+        | none => exact .inl rfl
+        | some m => exact .inr (Gs.machine hs hP m)
+    all_goals (rename_i heq; cases heq)
+  case Ibuiltin ef ra rr succ =>
+    obtain ⟨c1, s1, h1, h2⟩ := run_bind h
+    obtain ⟨hm1, rfl⟩ := run_liftM' h1
+    obtain ⟨c2, s2, h3, h4⟩ := run_bind h2
+    obtain ⟨hm2, rfl⟩ := run_liftM' h3
+    obtain ⟨rfl, rfl⟩ := run_pure h4
+    have hCA := (BuiltinFacts.constrainBuiltinArgs_pin (ra.map (map_builtin_arg (useV R info)))
+      (builtinConstraints ef).1).1.params
+    have hRm := (BuiltinFacts.resMatch_map (defV R info) rr).params
+    have hCR := (BuiltinFacts.constrainBuiltinResult_pin (map_builtin_res (defV R info) rr)
+      (builtinConstraints ef).2).1.params
+    obtain ⟨k1, x1⟩ := moveList_defs hm1
+    obtain ⟨k2, x2⟩ := moveList_defs hm2
+    have hres : ∀ y ∈ params_of_builtin_res (map_builtin_res (defV R info) rr),
+        ∃ r, y = defV R info r := by
+      intro y hy
+      obtain ⟨r, -, rfl⟩ := hRm.mem y hy
+      exact ⟨r, rfl⟩
+    refine ⟨fun c hc x hx => ?_, fun c hc he => ?_⟩
+    · simp only [List.mem_append, List.mem_singleton] at hc
+      rcases hc with ((hc | rfl) | hc) | rfl
+      · obtain ⟨y, hy, hne⟩ := k1 c hc x hx
+        obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hy
+        obtain ⟨ha, hb⟩ := List.getElem?_zip_eq_some.mp hi
+        obtain ⟨y', hy', hp⟩ := hCA.get i _ hb
+        have hyy : y' = y := Option.some.inj (hy'.symm.trans ha)
+        subst hyy
+        rcases hp with he | ⟨m, -, rfl⟩
+        · exact absurd he.symm hne
+        · exact .inl (Gs.machine hs hP m)
+      · simp only [xtlDefs] at hx
+        obtain ⟨y, hy, hp⟩ := hCR.mem x hx
+        rcases hp with rfl | ⟨m, -, rfl⟩
+        · exact .inr (hres _ hy)
+        · exact .inl (Gs.machine hs hP m)
+      · obtain ⟨y, hy, -⟩ := k2 c hc x hx
+        exact .inr (hres _ (List.of_mem_zip hy).2)
+      · simp [xtlDefs] at hx
+    · simp only [List.mem_append, List.mem_singleton] at hc
+      rcases hc with ((hc | rfl) | hc) | rfl
+      · exact (x1 c hc he).elim
+      · exact he.elim
+      · exact (x2 c hc he).elim
+      · exact he.elim
+
+end MakeBlock
+
+/-! ## Dead-code elimination and liveness -/
+
+section Elim
+
+open SpillLiveness
+
+theorem elimInstr_defs (f : XFunction) (i : XInstruction) (A : IndexSet) {y : XInstruction}
+    (hy : y ∈ eliminateInstruction f i A) : (∀ x ∈ xtlDefs y, x ∈ xtlDefs i) ∧ (IsExit y → IsExit i) := by
+  cases i with
+  | parmove ss ds it ft =>
+      simp only [eliminateInstruction] at hy
+      split at hy
+      · cases hy
+      · rename_i s d hp
+        rw [List.mem_singleton] at hy
+        subst hy
+        have hm : (s, d) ∈ (ss.zip ds).filter fun (source, destination) =>
+            A.contains destination || fixedStack f source := by rw [hp]; simp
+        have hz := (List.mem_filter.1 hm).1
+        refine ⟨fun x hx => ?_, fun h => h.elim⟩
+        simp only [xtlDefs, List.mem_singleton] at hx
+        subst hx
+        exact (List.of_mem_zip hz).2
+      · rw [List.mem_singleton] at hy
+        subst hy
+        refine ⟨fun x hx => ?_, fun h => h.elim⟩
+        simp only [xtlDefs, List.mem_map] at hx
+        obtain ⟨⟨a, b⟩, hab, rfl⟩ := hx
+        exact (List.of_mem_zip (List.mem_filter.1 hab).1).2
+  | builtin e args res =>
+      cases e <;> simp only [eliminateInstruction, List.mem_singleton] at hy <;> subst hy <;>
+        exact ⟨fun x hx => by simpa [xtlDefs] using hx, id⟩
+  | move a d =>
+      simp only [eliminateInstruction] at hy
+      split at hy
+      · rw [List.mem_singleton] at hy; subst hy; exact ⟨fun _ h => h, id⟩
+      · cases hy
+  | op o a d =>
+      simp only [eliminateInstruction] at hy
+      split at hy
+      · rw [List.mem_singleton] at hy; subst hy; exact ⟨fun _ h => h, id⟩
+      · cases hy
+  | load c a as d =>
+      simp only [eliminateInstruction] at hy
+      split at hy
+      · rw [List.mem_singleton] at hy; subst hy; exact ⟨fun _ h => h, id⟩
+      · cases hy
+  | _ =>
+      simp only [eliminateInstruction, List.mem_singleton] at hy
+      subst hy; exact ⟨fun _ h => h, id⟩
+
+theorem elim_defs (f : XFunction) :
+    ∀ (is : List XInstruction) (A : IndexSet), ∀ y ∈ eliminateBlock f is A,
+      ∃ y0 ∈ is, (∀ x ∈ xtlDefs y, x ∈ xtlDefs y0) ∧ (IsExit y → IsExit y0)
+  | [], A, y, hy => by simp [eliminateBlock] at hy
+  | i :: is, A, y, hy => by
+      unfold eliminateBlock at hy
+      rw [List.foldr_cons] at hy
+      rcases List.mem_append.1 hy with hy | hy
+      · exact ⟨i, List.mem_cons_self .., elimInstr_defs f i _ hy⟩
+      · obtain ⟨y0, hy0, h⟩ := elim_defs f is A y hy
+        exact ⟨y0, List.mem_cons_of_mem _ hy0, h⟩
+
+theorem liveBefore_lower (f : XFunction) (ins : XInstruction) (S : IndexSet) (x : Nat)
+    (hx : x ∈ S) (hk : ¬ LKill ins x) : x ∈ liveBefore f ins S := by
+  cases ins with
+  | builtin e args res =>
+      cases e <;> simp only [liveBefore, mem_addUses, mem_setRemove, LKill] at hk ⊢ <;> grind
+  | _ =>
+      simp only [liveBefore, LKill] at hk ⊢
+      repeat' split
+      all_goals
+        try simp only [mem_addUses, mem_setRemove, mem_insert', mem_erase', mem_setOfList]
+        grind
+
+theorem foldr_lower (f : XFunction) (x : Nat) :
+    ∀ (is : List XInstruction) (S : IndexSet), x ∈ S → (∀ y ∈ is, ¬ LKill y x) →
+      x ∈ is.foldr (liveBefore f) S
+  | [], _, hx, _ => hx
+  | i :: is, T, hx, hk => by
+      rw [List.foldr_cons]
+      exact liveBefore_lower f i _ x (foldr_lower f x is T hx fun y hy => hk y (List.mem_cons_of_mem _ hy))
+        (hk i (List.mem_cons_self ..))
+
+theorem lkill_cases {y : XInstruction} {x : Nat} (h : LKill y x) : x ∈ xtlDefs y ∨ IsExit y := by
+  cases y <;> simp_all [LKill, xtlDefs, IsExit]
+
+end Elim
+
+/-! ## Edges of the dead-code-eliminated first XTL -/
+
+section Edge
+
+open EntryLiveRoots SpillLiveness
+
+/-- Conjuncts 1 and 2 of `EdgeCurrent`. -/
+def EdgeLeft (cfg : Config.CompilerConfig) (context : AllocationContext) (f : RTL.function) : Prop :=
+  ∀ t origin, allocateTrace cfg context f = .ok t → rangeOrigins t = .ok origin →
+    ∀ (p : Nat) (b0 : XBlock), (eliminateDeadCode t.initial t.initialLiveness).1.blocks[p]? = some b0 →
+    ∀ j ∈ b0.successors, ∀ v, Current t origin j v →
+      (p ≠ t.initial.entry → Current t origin p v ∨ ∃ y ∈ b0.instructions, v ∈ xtlDefs y) ∧
+      (∀ y ∈ b0.instructions, ∀ d ∈ xtlDefs y, d ≠ v →
+        ∀ k ∈ origin[d]?.getD [], k ∉ origin[v]?.getD [])
+
+theorem edgeLeft (cfg : Config.CompilerConfig) (context : AllocationContext) (f : RTL.function) :
+    EdgeLeft cfg context f := by
+  intro t origin ht ho p b0 hb0 j hj v hcur
+  obtain ⟨types, htypes, hinit, hL0, instrs, hsplitT⟩ := SpillLiveness.trace_initial ht
+  have hwt := RTLtyping.type_function_correct cfg f _ htypes
+  obtain ⟨hwf0, -, hpred0, -⟩ := Outcome.of_ok (buildXTL_spec cfg f _ hwt) hinit
+  obtain ⟨hpost0, -, -⟩ := LivenessSound.trace_liveness cfg context f t ht hpred0
+  have hcl := cfgClosed_of_wt cfg f _ hwt
+  obtain ⟨owner, hown, hgood⟩ := RangeOrigins.splitLiveRanges_owned hsplitT
+  obtain ⟨R, P, I0, entry, locations, code0, hsplit, hfind, hbsize, hentry0, -, hlast0, -,
+    -, -, -, hshape, -, -⟩ := buildXTL_entry hinit
+  rw [hsplitT] at hsplit
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hsplit
+  obtain ⟨hR, hP, hI'⟩ := hsplit
+  subst hR
+  subst hP
+  subst hI'
+  obtain ⟨e, hIe, he, hsr⟩ := splitLiveRanges_unfold hsplitT
+  have hst := SplitStable.splitRanges_stable f types instrs (compactIndices instrs) e
+  rw [hsr] at hst
+  obtain ⟨-, hstab, hpar⟩ := hst
+  have hfacts := splitRanges_spec f types instrs (compactIndices instrs) e
+  rw [hsr] at hfacts
+  -- a variable with a key is owned by it
+  have hlab : ∀ x k, k ∈ origin[x]?.getD [] → owner x = some k := by
+    intro x k hk
+    cases hox : origin[x]? with
+    | none => rw [hox] at hk; cases hk
+    | some l =>
+      rw [hox, Option.getD_some] at hk
+      rcases EntryObligation.origin_sound ho x l hox with rfl | ⟨k', rfl, m, hm, i, hi, rfl⟩
+      · cases hk
+      · rw [List.mem_singleton] at hk
+        subst hk
+        rw [RangeOrigins.owner_rangeRoot hown]
+        exact EntryLayoutProof.rangeOf_owner hown hgood hm hi
+  obtain ⟨⟨k, i, hok, hbi, hri⟩, hlive⟩ := hcur
+  have hbi' : (entryOf t.ranges j).before[k]? = some i := hbi
+  have hvk : origin[v]?.getD [] = [k] := by rw [hok]; rfl
+  have hown_v : owner v = some k := hlab v k (by rw [hvk]; exact List.mem_singleton_self _)
+  rw [eliminateDeadCode_blocks] at hb0
+  obtain ⟨bX, hbX, rfl⟩ := Option.map_eq_some_iff.1 hb0
+  have hpX : p < instrs.size + 1 := hbsize ▸ (Array.getElem?_eq_some_iff.1 hbX).1
+  by_cases hpI : p = instrs.size
+  · -- the entry block
+    subst hpI
+    rw [hlast0] at hbX
+    cases hbX
+    refine ⟨fun hne => absurd hentry0.symm hne, ?_⟩
+    have hjE : j = entry := by simpa [eliminatedBlock] using hj
+    subst hjE
+    have hnd : (instrs.toList.map fun q => regKey q.1).Nodup := by
+      have hnodup : (instrs.toList.map Prod.fst).Nodup := by
+        rw [hIe]; exact nodup_of_norepet (Lib.Maps.PTree.elements_keys_norepet f.fn_code)
+      have hq : instrs.toList.Pairwise (fun a b => a.1 ≠ b.1) := List.pairwise_map.mp hnodup
+      exact List.Pairwise.map (R := fun (a b : RTL.node × RTL.instruction) => a.1 ≠ b.1)
+        (S := fun x y : Nat => x ≠ y) (fun q => regKey q.1)
+        (fun a b hab => (fun he => hab (regKey_inj he) : regKey a.1 ≠ regKey b.1)) hq
+    obtain ⟨hev, hek⟩ := compactIndices_get instrs hnd _ e he
+    obtain ⟨hjL, hjP, -⟩ := List.findIdx?_eq_some_iff_getElem.1 hfind
+    have hej : e = j := by
+      have hl1 : e < (instrs.toList.map fun q => regKey q.1).length := by simpa using hev
+      have hl2 : j < (instrs.toList.map fun q => regKey q.1).length := by simpa using hjL
+      refine (List.Nodup.getElem_inj (hi := hl1) (hj := hl2) hnd).1 ?_
+      simp only [List.getElem_map, Array.getElem_toList]
+      rw [hek]
+      simp only [Array.getElem_toList, beq_iff_eq] at hjP
+      exact hjP.symm
+    subst hej
+    intro y hy d hd hne k' hk' hk'v
+    rw [hvk, List.mem_singleton] at hk'v
+    subst hk'v
+    obtain ⟨y0, hy0, hdd, -⟩ := elim_defs _ _ _ y hy
+    have hd0 := hdd d hd
+    have hdest : d ∈ f.fn_params.map fun r =>
+        rangeRoot t.ranges.parents ((t.parameters[regKey r]?).getD 0) := by
+      rcases List.mem_append.1 hy0 with hy0 | hy0
+      · rcases hshape with ⟨-, rfl⟩ | ⟨x', y', -, hy', rfl⟩ | ⟨-, it, ft, rfl⟩
+        · cases hy0
+        · split at hy0
+          · cases hy0
+          · rw [List.mem_singleton] at hy0
+            subst hy0
+            simp only [xtlDefs, List.mem_singleton] at hd0
+            rw [hy', hd0]; exact List.mem_singleton_self _
+        · rw [List.mem_singleton] at hy0
+          subst hy0
+          exact hd0
+      · rw [List.mem_singleton] at hy0
+        subst hy0
+        simp [xtlDefs] at hd0
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hdest
+    obtain ⟨ip, hip⟩ := splitLiveRanges_params hsplitT r hr
+    have hod := hlab _ k' hk'
+    rw [hip, Option.getD_some, RangeOrigins.owner_rangeRoot hown, hgood _ _ hip] at hod
+    cases hod
+    rw [hip, Option.getD_some, hpar _ ip i hip hbi', hri] at hne
+    exact hne rfl
+  · -- a block of an RTL instruction
+    have hp : p < instrs.size := by omega
+    obtain ⟨R', P', I', hs', -, hblk⟩ := buildXTL_blocks hinit
+    rw [hsplitT] at hs'
+    simp only [Except.ok.injEq, Prod.mk.injEq] at hs'
+    obtain ⟨rfl, rfl, rfl⟩ := hs'
+    obtain ⟨b', t1, code, t1', hb', -, hcode, hsucc, hbinv, hpre1, hrun, -⟩ := hblk p hp
+    rw [hbX] at hb'
+    cases hb'
+    have hkd := makeBlock_kd hbinv hrun
+    have hPt : Prefix t1.variables t1'.variables := by
+      have := g_makeBlock t1.variables cfg f.fn_sig types t.ranges (entryOf t.ranges p) instrs[p].2
+      unfold Pres at this
+      exact (this t1 ⟨hbinv, Prefix.refl _⟩ code t1' hrun).2
+    have hdef : ∀ y ∈ (eliminatedBlock t.initial t.initialLiveness p bX).instructions,
+        ∀ x ∈ xtlDefs y, owner x = none ∨ ∃ r, x = defV t.ranges (entryOf t.ranges p) r := by
+      intro y hy x hx
+      obtain ⟨y0, hy0, hd, -⟩ := elim_defs _ _ _ y hy
+      rw [hcode] at hy0
+      rcases hkd.1 y0 hy0 x (hd x hx) with hg | hr
+      · exact .inl (owner_none_of_Gs hown hpre1 hPt hg)
+      · exact .inr hr
+    have howner0 : owner 0 = none := by
+      have h0 : machineIndex .AX = 0 := by decide
+      have := owner_none_of_Gs hown hpre1 hPt (Gs.machine hbinv hPt .AX)
+      rwa [h0] at this
+    have hKF : ∀ r x k', x = defV t.ranges (entryOf t.ranges p) r → owner x = some k' →
+        ∃ id, (entryOf t.ranges p).definitions[k']? = some id ∧ rangeRoot t.ranges.parents id = x := by
+      intro r x k' hx hox
+      unfold defV at hx
+      cases hd : (entryOf t.ranges p).definitions[regKey r]? with
+      | none =>
+          rw [hd, Option.getD_none] at hx
+          rw [hx, RangeOrigins.owner_rangeRoot hown, howner0] at hox
+          cases hox
+      | some id =>
+          rw [hd, Option.getD_some] at hx
+          have h1 : owner id = some (regKey r) := (hown.entries p).2.2.2 _ _ hd
+          rw [hx, RangeOrigins.owner_rangeRoot hown, h1] at hox
+          cases hox
+          exact ⟨id, hd, hx.symm⟩
+    have hj' : j ∈ (entryOf t.ranges p).successors := by rw [← hsucc]; exact hj
+    obtain ⟨ja, hja, hrja⟩ := (hstab p).1 j hj' k i hbi'
+    refine ⟨fun _ => ?_, ?_⟩
+    · have hva : v ∈ t.initialLiveness.after[p]?.getD {} :=
+        (hpost0 p bX hbX).1 j (by rw [hsucc]; exact hj') v (mem_iff_contains'.1 hlive)
+      by_cases hk : ∃ y ∈ (eliminatedBlock t.initial t.initialLiveness p bX).instructions, LKill y v
+      · obtain ⟨y, hy, hky⟩ := hk
+        rcases lkill_cases hky with hd | hx
+        · exact .inr ⟨y, hy, hd⟩
+        · exfalso
+          obtain ⟨y0, hy0, -, hex⟩ := elim_defs _ _ _ y hy
+          rw [hcode] at hy0
+          have hnil := hkd.2 y0 hy0 (hex hx)
+          have hEF := (hfacts.facts p hp).2.2
+          rw [hnil] at hEF
+          rw [hEF] at hj'
+          exact List.not_mem_nil (show j ∈ ([] : List Nat) from hj')
+      · have hk' : ∀ y ∈ (eliminatedBlock t.initial t.initialLiveness p bX).instructions, ¬ LKill y v :=
+          fun y hy hky => hk ⟨y, hy, hky⟩
+        have hfold := foldr_lower t.initial v _ _ hva hk'
+        have hmem : bX ∈ t.initial.blocks.toList := by
+          rw [Array.mem_toList_iff]; exact Array.mem_of_getElem? hbX
+        have hwfb : ∀ q ∈ bX.instructions, LivenessSound.ParmoveWF q := fun q hq =>
+          parmoveWF_of_wf ((hwf0.2 bX hmem).2 q hq)
+        have hb := (hpost0 p bX hbX).2 v (eliminateBlock_sub _ _ _ hwfb v hfold)
+        obtain ⟨i0, h0, hr0⟩ :=
+          (live_roots hinit hsplitT hL0 hpost0 hcl hown p hp v k hown_v).1 hb
+        exact .inl ⟨⟨k, i0, hok, h0, hr0⟩, mem_iff_contains'.2 hb⟩
+    · intro y hy d hd hne k' hk' hk'v
+      rw [hvk, List.mem_singleton] at hk'v
+      subst hk'v
+      have hod := hlab d k' hk'
+      rcases hdef y hy d hd with h0 | ⟨r, hr⟩
+      · rw [h0] at hod; cases hod
+      · obtain ⟨id, hid, hrid⟩ := hKF r d k' hr hod
+        have hc := (hstab p).2.2.1 k' id ja hid hja
+        exact hne (hrid.symm.trans (hc.trans (hrja.trans hri)))
+
+end Edge
 
 end CompCert4Lean.Allocator.StartCurrentProof
