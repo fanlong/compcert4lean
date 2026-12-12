@@ -120,6 +120,7 @@ import CompCert4Lean.Allocator.LocalCompetitors
 import CompCert4Lean.Allocator.WindowCounts
 import CompCert4Lean.Allocator.FixedRanges
 import CompCert4Lean.Allocator.D1Kinds
+import CompCert4Lean.Allocator.D1VarsPrefix
 import CompCert4Lean.Allocator.SegShapes
 import CompCert4Lean.Allocator.D1Simple
 import CompCert4Lean.Allocator.D1Temps
@@ -514,6 +515,8 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.D1Kinds.d1_of_kinds
 #print axioms CompCert4Lean.Allocator.D1Kinds.d1_of_cover
 #print axioms CompCert4Lean.Allocator.D1Kinds.competes_cases
+#print axioms CompCert4Lean.Allocator.D1Kinds.D1Ctx.vars_prefix
+#print axioms CompCert4Lean.Allocator.SpillIncoming.run_ext
 #print axioms CompCert4Lean.Allocator.SegShapes.reloads_rls
 #print axioms CompCert4Lean.Allocator.SegShapes.rls_sum
 #print axioms CompCert4Lean.Allocator.SegShapes.reloadBuiltins_rbs
