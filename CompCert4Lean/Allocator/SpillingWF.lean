@@ -555,7 +555,8 @@ theorem spillInstruction_spec (spilled : IndexSet) (maxAge bound : Nat)
         split
         · exact clear_spec _
         · exact SOutcome.pure fun _ hs => hs
-      cases external <;> first | exact emitSpill_spec _ bound hwf | exact K
+      cases external <;>
+        first | exact emitSpill_spec _ bound hwf | exact K | exact SOutcome.bind (clear_spec bound) fun _ => K
   | cond condition arguments ifTrue ifFalse =>
       have harguments : ∀ value ∈ arguments, value < bound := fun value h =>
         hv value (by simp [instrVars, h])
