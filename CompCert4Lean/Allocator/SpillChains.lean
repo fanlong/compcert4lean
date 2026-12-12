@@ -628,6 +628,144 @@ theorem Frame.disjoint : CrossingCount.Disjoint O F spilled maxAge fr.runs := by
   obtain ⟨h1, -, h3, h4, h5, h6, h7⟩ := fr.window_unique hw hw'
   exact ⟨rfl, h1, h3, h4, h5, h6, h7⟩
 
+/-! ## Chains of fresh liveness -/
+
+section Chain
+
+variable (hO : OrigVars O) (hpred : PredWF O) (hcfg : SameCFG F.blocks O.blocks) {L : Liveness}
+  (hL : analyzeLiveness F = .ok L) (hpost : PostFixpoint F L)
+include hO hpred hcfg hL
+
+/-- A fresh variable live at a cut of block `i` is a temporary of the run's equations there. -/
+theorem Frame.live_temps {x i : Nat} (hV : O.variables.size ≤ x) {b0 b : XBlock}
+    {pre rest : List XInstruction} {t : SpillState} (hb0 : O.blocks[i]? = some b0)
+    (hb : F.blocks[i]? = some b) (hsplit : b0.instructions = pre ++ rest)
+    (ht : (pre.forM (spillInstruction spilled maxAge)).run (fr.runs i).1 = .ok ((), t))
+    (hx : x ∈ (b.instructions.drop t.code.toList.length).foldr (liveBefore F)
+      (L.after[i]?.getD {})) :
+    x ∈ temps t.equations ∧ x < t.variables.size := by
+  have hj : i < O.blocks.size := (Array.getElem?_eq_some_iff.1 hb0).1
+  obtain ⟨b0', b', hb0', hb', -, hrun, hbc, -⟩ := fr.ran i hj
+  rw [hb0] at hb0'; cases hb0'
+  rw [hb] at hb'; cases hb'
+  rw [hsplit] at hrun
+  obtain ⟨t', h1, h2⟩ := SpillWindows.run_forM_append pre rest hrun
+  rw [ht] at h1; cases h1
+  have hrestV : ∀ J ∈ rest, ∀ y ∈ instrVars J, y < O.variables.size := fun J hJ =>
+    hO i b0 hb0 J (by rw [hsplit]; exact List.mem_append_right _ hJ)
+  have hpreV : ∀ J ∈ pre, ∀ y ∈ instrVars J, y < O.variables.size := fun J hJ =>
+    hO i b0 hb0 J (by rw [hsplit]; exact List.mem_append_left _ hJ)
+  obtain ⟨-, hbf⟩ := block_fresh F spilled maxAge O.variables.size rest t (fr.runs i).2 hrestV h2
+  have hmem := visStart_sub maxAge rest _ (hbf (L.after[i]?.getD {})
+    (fun y hy hVy => temps_trim 3 maxAge _ (live_after fr.rec_ok hpred hcfg hO
+      ((LiveLeast.analyzeLiveness_live hL i y).2 hy) hVy)) x (by rw [← hbc]; exact hx) hV)
+  refine ⟨hmem, ?_⟩
+  have hE := run_eqsLt spilled maxAge _ pre _ _ hpreV ht (fr.eqsLt hO hj).1
+  obtain ⟨e, he, rfl⟩ := List.mem_map.1 hmem
+  exact hE e he hV
+
+include hpost in
+/-- **The chain, at a cut.** -/
+theorem Frame.chain_cut {x : Nat} (hV : O.variables.size ≤ x) :
+    ∀ n i, fr.ord i = n → ∀ m (pre : List XInstruction), pre.length = m →
+      ∀ (b0 b : XBlock) (rest : List XInstruction) (t : SpillState),
+      O.blocks[i]? = some b0 → F.blocks[i]? = some b → b0.instructions = pre ++ rest →
+      (pre.forM (spillInstruction spilled maxAge)).run (fr.runs i).1 = .ok ((), t) →
+      x ∈ (b.instructions.drop t.code.toList.length).foldr (liveBefore F) (L.after[i]?.getD {}) →
+      ∃ i0 pre0 J0 rest0 Fpre0 seg0 Fpost0 s0 s0',
+        Window fr i0 pre0 J0 rest0 Fpre0 seg0 Fpost0 s0 s0' ∧ CrossingCount.In s0 s0' x ∧
+        x ∈ Fpost0.foldr (liveBefore F) (L.after[i0]?.getD {}) := by
+  intro n
+  induction n using Nat.strongRecOn with
+  | _ n ihn =>
+  intro i hn m
+  induction m using Nat.strongRecOn with
+  | _ m ihm =>
+  intro pre hm b0 b rest t hb0 hb hsplit ht hx
+  have hj : i < O.blocks.size := (Array.getElem?_eq_some_iff.1 hb0).1
+  obtain ⟨htemps, hlt⟩ := fr.live_temps hO hpred hcfg hL hV hb0 hb hsplit ht hx
+  rcases List.eq_nil_or_concat pre with hnil | ⟨pre1, J1, rfl⟩
+  · -- block start: follow the equation link to the predecessor
+    subst hnil
+    have ht0 := forM_nil_run ht
+    subst ht0
+    obtain ⟨b0', b', hb0', hb', hc, -⟩ := fr.ran i hj
+    rw [hb] at hb'; cases hb'
+    rw [hc] at hx
+    simp only [Array.toList_empty, List.length_nil, List.drop_zero] at hx
+    have hbefore := (hpost i b hb).2 x hx
+    rcases fr.link i hj with h0 | ⟨-, p, bp, hbp, hip, hord, hE⟩
+    · rw [h0] at htemps; simp [temps] at htemps
+    · have hp : p < O.blocks.size := (Array.getElem?_eq_some_iff.1 hbp).1
+      obtain ⟨bpF, hbpF⟩ := fr.block_F hp
+      have hsucc : i ∈ bpF.successors := by rw [successors_eq hcfg hbpF hbp]; exact hip
+      have hafter := (hpost p bpF hbpF).1 i hsucc x hbefore
+      obtain ⟨bp0, bp', hbp0, hbp', -, hrunp, hbcp, -⟩ := fr.ran p hp
+      rw [hbp] at hbp0; cases hbp0
+      rw [hbpF] at hbp'; cases hbp'
+      refine ihn (fr.ord p) (by omega) p rfl _ bp.instructions rfl bp bpF [] (fr.runs p).2 hbp hbpF
+        (by simp) hrunp ?_
+      rw [hbcp, List.drop_length]; exact hafter
+  · -- the previous window of the block
+    rw [List.concat_eq_append] at ht hsplit hm
+    have hsplit1 : b0.instructions = pre1 ++ J1 :: rest := by rw [hsplit]; simp
+    obtain ⟨t1, h1, h2⟩ := SpillWindows.run_forM_append pre1 [J1] ht
+    obtain ⟨t2', h3, h4⟩ := SpillWindows.run_forM_cons h2
+    have e := forM_nil_run h4
+    subst e
+    obtain ⟨Fpre1, seg1, Fpost1, s', hw⟩ := fr.window_of hb0 hsplit1 h1
+    have e := hw.exp.run
+    rw [h3] at e; cases e
+    obtain ⟨b'', hb'', hbi⟩ := hw.exp.block
+    rw [hb] at hb''; cases hb''
+    have hc1 : Fpre1 = t1.code.toList := hw.exp.code.1.symm
+    have hc2 : t.code.toList = Fpre1 ++ seg1 := hw.exp.code.2
+    have hd : (Fpre1 ++ seg1 ++ Fpost1).drop (Fpre1 ++ seg1).length = Fpost1 := List.drop_left
+    rw [hbi, hc2, hd] at hx
+    by_cases hin : t1.variables.size ≤ x
+    · exact ⟨i, pre1, J1, rest, Fpre1, seg1, Fpost1, t1, t, hw, ⟨hin, hlt⟩, hx⟩
+    · have hJ1 : ∀ y ∈ instrVars J1, y < O.variables.size :=
+        hO i b0 hb0 J1 (by rw [hsplit1]; exact List.mem_append_right _ (List.mem_cons_self ..))
+      obtain ⟨o, z, hcode, hq, -, -, hzf, hzt⟩ := spill_shape spilled maxAge _ J1 hJ1 t1 () t h3
+      cases hex : isExit J1
+      · have hz := hzf hex
+        subst hz
+        have hseg : seg1 = o := by
+          rw [hc2, hc1, List.append_nil] at hcode; exact List.append_cancel_left hcode
+        have hpreV : ∀ J ∈ pre1, ∀ y ∈ instrVars J, y < O.variables.size := fun J hJ =>
+          hO i b0 hb0 J (by rw [hsplit1]; exact List.mem_append_left _ hJ)
+        have hE1 := run_eqsLt spilled maxAge _ pre1 _ _ hpreV h1 (fr.eqsLt hO hj).1
+        have hwb := spillInstruction_wb (V0 := O.variables.size) (W := t1.variables.size)
+          (C := t1.code.toList) spilled maxAge J1 hJ1 t1 rfl rfl hE1 t1 rfl () t h3
+        have hsegOf : segOf t1.code.toList t = seg1 := by
+          simp only [segOf, hc2, hc1, List.drop_left]
+        have hx' : x ∈ (seg1 ++ Fpost1).foldr (liveBefore F) (L.after[i]?.getD {}) := by
+          rw [List.foldr_append]
+          refine foldr_keep F _ x hx seg1 fun y hy => ⟨(hq y (hseg ▸ hy)).1, fun hd => hin ?_⟩
+          exact (hwb.defs x (by rw [hsegOf]; exact List.mem_flatMap.2 ⟨y, hy, hd⟩) hV).1
+        refine ihm pre1.length (by simp at hm; omega) pre1 rfl b0 b (J1 :: rest) t1 hb0 hb
+          hsplit1 h1 ?_
+        rw [hbi, ← hc1, List.append_assoc, List.drop_left]; exact hx'
+      · rw [hzt hex] at htemps; simp [temps] at htemps
+
+include hpost in
+/-- **W3. The chain.** A fresh variable live at the start of a window's segment was created by
+a window at whose end it is live. -/
+theorem Frame.window_chain {i : Nat} {pre : List XInstruction} {J : XInstruction}
+    {rest Fpre seg Fpost : List XInstruction} {s s' : SpillState}
+    (hw : Window fr i pre J rest Fpre seg Fpost s s') {x : Nat} (hV : O.variables.size ≤ x)
+    (hx : x ∈ (seg ++ Fpost).foldr (liveBefore F) (L.after[i]?.getD {})) :
+    ∃ i0 pre0 J0 rest0 Fpre0 seg0 Fpost0 s0 s0',
+      Window fr i0 pre0 J0 rest0 Fpre0 seg0 Fpost0 s0 s0' ∧ CrossingCount.In s0 s0' x ∧
+      x ∈ Fpost0.foldr (liveBefore F) (L.after[i0]?.getD {}) := by
+  obtain ⟨b0, hb0, hsplit⟩ := hw.exp.orig
+  obtain ⟨b, hb, hbi⟩ := hw.exp.block
+  refine fr.chain_cut hO hpred hcfg hL hpost hV _ i rfl _ pre rfl b0 b (J :: rest) s hb0 hb hsplit
+    hw.run ?_
+  rw [hbi, ← hw.exp.code.1, List.append_assoc, List.drop_left]; exact hx
+
+end Chain
+
 end Frame
 
 end CompCert4Lean.Allocator.SpillChains
