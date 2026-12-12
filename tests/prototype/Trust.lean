@@ -37,6 +37,7 @@ import CompCert4Lean.Allocator.SpillLoop
 import CompCert4Lean.Allocator.SpillingWF
 import CompCert4Lean.Allocator.XTLBuildWF
 import CompCert4Lean.Allocator.ErrorsOnly
+import CompCert4Lean.Allocator.RegallocComplete
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -207,3 +208,8 @@ import CompCert4Lean.Allocator.ErrorsOnly
 #print axioms CompCert4Lean.Allocator.findColoring_outcome
 #print axioms CompCert4Lean.Allocator.allocationRounds_outcome
 #print axioms CompCert4Lean.Allocator.allocate_errors_only
+#print axioms CompCert4Lean.Allocator.RegallocComplete.rounds_ok
+#print axioms CompCert4Lean.Allocator.RegallocComplete.allocate_ok
+#print axioms CompCert4Lean.Allocator.RegallocComplete.regalloc_complete
+#print axioms CompCert4Lean.Allocator.RegallocComplete.transf_function_complete
+#print axioms CompCert4Lean.Allocator.RegallocComplete.pipeline_complete

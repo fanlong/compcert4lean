@@ -6,6 +6,14 @@ plan, whose section numbers (§) are cited below, is in `COMPLETENESS-PLAN.md`.
 This file tracks every way `allocate` can fail today, and how each is to be
 discharged.
 
+The final theorem is stated and proved in `RegallocComplete.lean`
+(`regalloc_complete`, and `pipeline_complete` for `transf_rtl_program`). Every
+site still open below is a field of one of its hypothesis structures
+(`XFunctionWF`, `SpillObligation`, `ColorabilityObligation`,
+`EmissionObligation`, `BudgetObligation`; `PrefixObligation` and
+`AsmgenObligation` for the pipeline), so that file is the machine-checked gap
+list.
+
 Status values: **open**, **hypothesis** (becomes a theorem premise),
 **proved unreachable**, **removed** (code deleted or made total).
 
