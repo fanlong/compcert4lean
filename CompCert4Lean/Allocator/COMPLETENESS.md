@@ -19,7 +19,7 @@ condition are proved). Emission is
 proved (`EmitReady.emissionObligation`). For the pipeline, `AsmgenObligation`
 is built by `asmgenObligation_of` from `ReadyPremises` (`RTLSupported` and
 `NoAny32`, both proved on the Csyntax path) and `FunctionPremises` (executable
-checks). That file is the machine-checked gap list; the integration-8 section
+checks). That file is the machine-checked gap list; the integration-9 section
 below lists every hypothesis with its owner.
 `BudgetObligation` is in `BudgetObligations.lean`: one field per block shape
 the validator pairs (the cases of `ShapeObligation`), the XTL edge
@@ -1034,3 +1034,75 @@ each, compared with the worktree paths normalised), so the D2 clears and the
 entries, 426 units, 7,849 functions, every field 7,849/7,849, 0 budget and 0
 monotonicity problems, at most 5 rounds; the same six sources stop in the
 frontend.
+
+## Integration 9 (2026-12-12)
+
+Branch `integration-9` merges alloc-final `129d761` into `9b8f88e` as one merge
+commit. The only conflict was in this file (two summary lines both branches
+had rewritten), resolved to alloc-final's text. No code glue.
+
+### Changes since integration 8
+
+- **`keysFit` narrowed to `slotFlow`** (alloc-keytypes `54de759`).
+  `BudgetAssembly.keysFit` proves `KeyFinish.KeysFit` from
+  `KeyTypesShapes.terminalAll`, `KeyTypesEnd.endTypedAll` (from
+  `KeyTypesMovesProof`: every initial XTL move is typed) and the open
+  `KeyTypesStart.SlotFlowAll`, which is the new field `OpenBudget.slotFlow`
+  (under `SimpleBuiltins`).
+- **`liveDest` proved** (`LiveDestProof.liveDest`, alloc-emission `662fb02`,
+  ported to `spillStep` in `3cb033e`). With `CoreFactsProof.coreArgs` it gives
+  `KeyFinish.CoreFacts`, so the whole key trace except `DebugKeys` and the
+  slot-flow part of `KeysFit` is proved.
+- **Compiler changes**, each byte-identical on the corpus:
+  - *debug-kill* (`4a73fe5`): `spillInstruction` kills a debug annotation's
+    argument equations before it, so a later use of an annotated spilled
+    value reloads it and every kept debug operand is live at its annotation
+    (for `DebugKeys`). `EF_debug` is unreachable from the driver. Regression
+    `testDebugLastUse`.
+  - *builtin-pinned* (`f513c0e`): `builtinDemand` counts pinned operand
+    positions by the distinct pool registers they pin (`operandDemand`,
+    `pinnedRegisters`, `unpinnedRegisters`); unpinned positions still count
+    by type class. This closes the float-in-pinned-position gap:
+    `__builtin_addl` with four float operands at its pinned positions and 15
+    spilled integer operands passed `builtinFits`, yet the first reload
+    temporary had 18 class-0 competitors against 15 registers (a D1
+    counterexample). `BuiltinFitsPipeline.operandDemand_le` keeps
+    `builtinFits_of_ready`. Regression `testPinnedDemand`.
+  - *D2 v3* (d2-local `1d8b9dc`, merged as `7582822`): `spillTraversal` runs
+    `forM (spillStep spilled maxAge (touchesOutside block))`. A block touches
+    outside when it names a machine register other than `AX`/`CX`/`DX`, or
+    holds a call, tailcall, parallel move or `clearsAroundBuiltin` builtin;
+    `spillStep` then clears the reload equations before and after each
+    instruction. `spillStep .. false` is `spillInstruction` by `rfl`. New
+    `SpillStep.lean`; all 53 `forM spillInstruction` proof sites ported.
+
+### Open fields and owners
+
+| Field | Statement | Owner |
+| --- | --- | --- |
+| `Obligations.degenerate` | `Degenerate.Degenerate` of every round's interference graph | a241bcc (track (B)) |
+| `OpenBudget.slotFlow` | `KeyTypesStart.SlotFlowAll` under `SimpleBuiltins` | af511b (alloc-webs) |
+| `OpenBudget.debugKeys` | `KeyFinish.DebugKeys` | aad2534 (alloc-shapes) |
+
+The track (B) sub-obligations behind `degenerate` are D1 (6 of 10
+instruction kinds proved, on branches), D2, `hK`, `hirr` and `hbound`.
+`LiveReaders` is proved on alloc-degenerate and not yet merged.
+
+Planned: a proof-side premise `builtinFitsStrict`, for inline assembly that
+clobbers `ST0` at full float demand. It is not yet in the statement.
+
+### Checks
+
+Checks on the tip (§6): `lake build`, `lake build
+CompCert4Lean.Allocator.EntryBlockProof`, `allocatorTests`, NoSorry (122,471
+declarations across 418 modules), Trust via `check_trust.py` (548 reports for
+548 `#print axioms` lines, only `propext`, `Classical.choice`, `Quot.sound`),
+RuntimeHelpers/TargetHeader/CodecDecoding/CSESignature/ConstpropLea32,
+`test_interchange.py`, `test_optimization.py`, `test_frontend_checker.py`,
+`test_frontend_premises.py` and `compare.py` all pass. No `sorry` or `admit`
+in tracked sources (the one textual hit is the word "admit" in a docstring,
+`AllocationMonotone.lean:863`). Small tests O0 and O2: 139 pass, 0 fail, 9
+excluded. Assembly is byte-identical to `9b8f88e` at O0 and O2 (486 `.s` files
+each, with worktree paths normalised). Corpus report: 438 entries, 426 units,
+7,849 functions, every field 7,849/7,849, 0 budget and 0 monotonicity
+problems, at most 5 rounds; the same six sources stop in the frontend.
