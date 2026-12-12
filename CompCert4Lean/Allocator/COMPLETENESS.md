@@ -348,7 +348,7 @@ allocator premises:
 | Premise | Source | Status |
 | --- | --- | --- |
 | `CfgClosed` | `cfgClosed_of_wt` from `wt_function` | discharged by §3 |
-| RTL well-typedness at allocation | §3.2: CSE (`CSEtyping.transf_program_wt`, under `RuntimeCallsAgree`), Inlining (`Inliningtyping.transf_program_wt`, `transf_program_agree`), Deadcode, Tailcall, Renumber, Unusedglob proved; composition `rtlPrefix_wt_of_agree` proved | open: RTLgen (from Selection's Cminor typing witness), Constprop (counterexample, guard planned), agreement at Selection |
+| RTL well-typedness at allocation | §3.2: CSE (`CSEtyping.transf_program_wt`, under `RuntimeCallsAgree`), Inlining (`Inliningtyping.transf_program_wt`, `transf_program_agree`), Deadcode, Tailcall, Renumber, Unusedglob proved; composition `rtlPrefix_wt_of_agree` proved | RTLgen from a CminorSel typing judgement proved (`RTLgentyping.transl_program_wt`, also yielding `FunAgrees`); open: Selection into that judgement (from Selection's Cminor typing witness), Constprop (counterexample, guard planned), agreement at Selection |
 | `RTLSupported` (no `Omakelong`/`Ohighlong`, float `Osel`, `Many32`/`Many64`, `Cond_or` `Osel`) | §5.11 | open; `Cond_or` case is decision 1 (CSE guard) |
 | `DebugvarConverges` (`-g` only) | §5.11 `debugvar_preserves` | open (needs fuel-free Debugvar analysis) |
 | `BridgeAccepts` (OCaml `check_builtin`, restated as `asmProgramCompatible`) | §5.11 | open |

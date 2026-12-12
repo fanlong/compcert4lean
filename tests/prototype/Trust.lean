@@ -10,6 +10,7 @@ import CompCert4Lean.Backend.RTLtypingPreserve
 import CompCert4Lean.Backend.CSEtyping
 import CompCert4Lean.Backend.RTLruntimeCalls
 import CompCert4Lean.Backend.Inliningtyping
+import CompCert4Lean.Backend.RTLgentyping
 import CompCert4Lean.Driver.CompilerTyping
 import CompCert4Lean.Backend.RTLtypingDeadcode
 import CompCert4Lean.Backend.RTLtypingConstprop
@@ -79,6 +80,8 @@ import CompCert4Lean.Allocator.ColorabilityProof
 #print axioms CompCert4Lean.Backend.Inliningtyping.transf_program_agree
 #print axioms CompCert4Lean.Driver.CompilerTyping.inlining_preserves_wt
 #print axioms CompCert4Lean.Driver.CompilerTyping.inlining_preserves_agree
+#print axioms CompCert4Lean.Backend.RTLgentyping.transl_function_wt
+#print axioms CompCert4Lean.Backend.RTLgentyping.transl_program_wt
 #print axioms CompCert4Lean.Driver.CompilerTyping.transf_rtl_program_prefix
 #print axioms CompCert4Lean.Backend.RTLtyping.deadcode_transf_function_wt
 #print axioms CompCert4Lean.Backend.RTLtyping.deadcode_transf_program_wt

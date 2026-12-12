@@ -65,7 +65,7 @@ Proofs not started.
    - RTL `wt_function` already includes valid successors and entry point (`RTLtyping.lean:285`). That gives the CFG well-formedness §4.5 needs.
    - Optional extension: show the earlier passes always succeed (Clight → Cminor typing).
    - **RTLgen design (round 3).** The middle step is a CminorSel judgement, `Backend/CminorSeltyping.lean`. Its rules mirror the RTL rule for each emitted instruction. It also carries runtime-call agreement for a helper predicate `H`, so one proof yields both RTL `wt_function` and `FunAgrees`.
-     - *RTLgen half* (`CminorSeltyping.wt_function` → RTL `wt_function` ∧ `FunAgrees`): a state-monad invariant like `Inliningtyping`'s.
+     - *RTLgen half* (`CminorSeltyping.wt_function` → RTL `wt_function` ∧ `FunAgrees`) — **DONE**, `RTLgentyping.transl_program_wt`. It is a state-monad invariant like `Inliningtyping`'s.
        - The register typing grows: each `new_reg` is typed by the expression that fills it.
        - Variable and let-variable registers are typed by `env` and `le`.
        - Every written instruction is well typed in any function with the same signature whose code holds its successors.

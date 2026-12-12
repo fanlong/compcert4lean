@@ -1717,6 +1717,160 @@ theorem add_vars_ok :
       · refine .cons _ (fun hm' => ?_) hnr1
         exact Nat.lt_irrefl _ (hrl1 _ hm').2
 
+theorem transl_function_wt {f : CminorSel.function} {f' : RTL.function}
+    (hwt : CminorSeltyping.wt_function cfg venv H f)
+    (h : transl_function f = .OK f') :
+    ∃ env, RTLtyping.wt_function cfg f' env ∧ FunAgrees H f' := by
+  unfold transl_function at h
+  cases ht : transl_fun f init_state with
+  | Error _ => rw [ht] at h; cases h
+  | OK v s6 inc =>
+  rw [ht] at h
+  obtain ⟨nentry, rparams⟩ := v
+  simp only at h
+  cases h
+  simp only [transl_fun] at ht
+  obtain ⟨ngoto, s1, i1, _, h1, ht⟩ := bind_inv ht
+  obtain ⟨c1, r1, l1⟩ := reserve_labels_inv f.fn_body h1
+  obtain ⟨⟨rparams', map1⟩, s2, i2, _, h2, ht⟩ := bind_inv ht
+  simp only at ht
+  obtain ⟨⟨_, map2⟩, s3, i3, _, h3, ht⟩ := bind_inv ht
+  simp only at ht
+  obtain ⟨rret, s4, i4, _, h4, ht⟩ := bind_inv ht
+  obtain ⟨nret, s5, i5, _, h5, ht⟩ := bind_inv ht
+  obtain ⟨nentry', s6, i6, _, h6, ht⟩ := bind_inv ht
+  obtain ⟨he, rfl⟩ := ret_inv ht
+  cases he
+  have hm0 : MapOK venv (fun _ => Tint) [] init_mapping s1.st_nextreg :=
+    ⟨(fun id r hr => by
+        simp only [init_mapping] at hr
+        exact nomatch hr.symm.trans (PTree.gempty reg (show positive from id))),
+      fun n r hr => by simp [init_mapping] at hr⟩
+  obtain ⟨env2, -, hm2, hl2, hmap2, hrl2, hnr2, hc2, hple2⟩ :=
+    add_vars_ok f.fn_params h2 hm0 rfl
+  obtain ⟨env3, hag3, hm3, -, -, -, -, hc3, hple3⟩ := add_vars_ok f.fn_vars h3 hm2 hl2
+  obtain ⟨rfl, hc4, hr4⟩ := new_reg_inv h4
+  let rsig := f.fn_sig
+  let env4 := tset env3 s3.st_nextreg (proj_sig_res rsig)
+  have hag4 : ∀ x, Plt x s3.st_nextreg → env4 x = env3 x := fun x hx => tset_below hx
+  have hple4 : Ple s3.st_nextreg s4.st_nextreg := by rw [hr4]; exact Nat.le_of_lt (plt_succ _)
+  have hlt4 : Plt s3.st_nextreg s4.st_nextreg := by rw [hr4]; exact plt_succ _
+  let P0 : node → Prop := fun m => ∃ lbl, PTree.get lbl ngoto = some m
+  have hempty4 : ∀ n i, PTree.get n s4.st_code = some i → False := by
+    intro n i hi
+    rw [hc4, hc3, hc2, c1] at hi
+    exact nomatch hi.symm.trans (PTree.gempty instruction n)
+  have hinv4 : Inv cfg rsig H s4 env4 P0 :=
+    ⟨fun n i hi => (hempty4 n i hi).elim, fun n i hi => (hempty4 n i hi).elim,
+      fun n i hi => (hempty4 n i hi).elim⟩
+  have hgood : Good cfg rsig H env4 (Ireturn (ret_reg f.fn_sig s3.st_nextreg)) := by
+    refine ⟨noaddr_simple (fun _ _ _ _ _ he => by cases he) (fun _ _ _ he => by cases he) rfl,
+      fun g hg _ => ?_⟩
+    unfold ret_reg
+    split
+    · rename_i hv; exact wt_Ireturn_none (by rw [hg]; exact hv)
+    · rename_i hv
+      exact wt_Ireturn_some _ _ (by rw [hg]; exact hv) (by rw [hg]; exact tset_same _ _ _) rfl
+  obtain ⟨hinv5, hget5, hreg5⟩ := add_instr_inv h5 hinv4 hgood
+    (fun r hr => by
+      unfold ret_reg at hr
+      split at hr
+      · simp [instr_regs, instr_uses, instr_defs] at hr
+      · simp only [instr_regs, instr_uses, instr_defs, List.append_nil] at hr
+        cases hr with
+        | head => exact hlt4
+        | tail _ h => cases h)
+    (fun m hm => by simp [successors_instr] at hm)
+  have hag24 : ∀ x, Plt x s2.st_nextreg → env4 x = env2 x := fun x hx =>
+    (hag4 x (plt_ple hx hple3)).trans (hag3 x hx)
+  have hctx : Ctx cfg rsig venv H env4 s5 P0 map2 [] nret (ret_reg f.fn_sig s3.st_nextreg)
+      f.fn_sig.sig_res := by
+    refine ⟨mapok_transport hm3 hag4 (by rw [hreg5]; exact hple4), (fun _ h => by cases h),
+      Or.inl (by rw [hget5]; simp), ?_⟩
+    unfold ret_reg
+    by_cases hv : f.fn_sig.sig_res = Xvoid
+    · rw [if_pos hv]; exact hv
+    · rw [if_neg hv]; exact ⟨hv, tset_same _ _ _, by rw [hreg5]; exact hlt4⟩
+  have hwtb := hwt.body
+  obtain ⟨⟨env6, hinv6, hag6, hreach6, hple6⟩, hlab⟩ := stmt_ok (rsig := rsig) rfl f.fn_body hwtb
+    h6 hinv5 hctx (Or.inl (by rw [hget5]; simp)) (fun lbl m hm => ⟨lbl, hm⟩)
+  have hP : ∀ m, P0 m → PTree.get m s6.st_code ≠ none := by
+    rintro m ⟨lbl, hm⟩
+    rcases l1 lbl m hm with hm' | hm'
+    · exact nomatch hm'.symm.trans (PTree.gempty node (show positive from lbl))
+    · obtain ⟨m', hm'', hd⟩ := hlab lbl hm'
+      rw [hm] at hm''; cases hm''; exact hd
+  have hvalid : ∀ m, Reach s6 P0 m → ∃ i, PTree.get m s6.st_code = some i := by
+    rintro m (hd | hd)
+    · cases hg : PTree.get m s6.st_code with
+      | none => exact absurd hg hd
+      | some i => exact ⟨i, rfl⟩
+    · have := hP m hd
+      cases hg : PTree.get m s6.st_code with
+      | none => exact absurd hg this
+      | some i => exact ⟨i, rfl⟩
+  refine ⟨env6, ⟨?_, hnr2, ?_, ?_⟩, ?_⟩
+  · show rparams.map env6 = proj_sig_args f.fn_sig
+    have hlt : ∀ r, r ∈ rparams → Plt r s5.st_nextreg := fun r hr => by
+      rw [hreg5]; exact plt_ple (plt_ple (hrl2 r hr).2 hple3) hple4
+    exact (List.map_congr_left (fun r hr => hag6 r (hlt r hr))).trans
+      ((List.map_congr_left (fun r hr => hag24 r (hrl2 r hr).2)).trans (hmap2.trans hwt.params))
+  · intro pc i hi
+    exact (hinv6.good pc i hi).2 _ rfl (fun m hm => hvalid m (hinv6.succ pc i hi m hm))
+  · exact hvalid _ hreach6
+  · intro pc i hi
+    exact (hinv6.good pc i hi).1
+
 end Fun
+
+/-! ## Programs -/
+
+section Prog
+
+open CompCert4Lean.Common.Errors
+
+variable {cfg : Cfg} {H : ident → signature → Prop}
+
+/-- RTLgen output is well typed, and its functions agree with `H`, when
+every CminorSel function is well typed for some variable typing. -/
+theorem transl_program_wt {p : CminorSel.program} {p' : RTL.program}
+    (hp : ∀ i f, (i, Gfun (Internal f)) ∈ p.prog_defs →
+      ∃ venv, CminorSeltyping.wt_function cfg venv H f)
+    (h : transl_program p = .OK p') :
+    wt_program cfg p' ∧ ∀ i f, (i, Gfun (Internal f)) ∈ p'.prog_defs → FunAgrees H f := by
+  unfold transl_program transform_partial_program transform_partial_program2 at h
+  cases hd : transf_globdefs (fun _ f => transl_fundef f) (fun _ v => (Common.Errors.OK v : res Unit))
+      p.prog_defs with
+  | Error _ => simp [hd] at h
+  | OK defs =>
+      simp [hd] at h
+      cases h
+      have key : ∀ i fd', (i, Gfun fd') ∈ defs → ∃ fd, (i, Gfun fd) ∈ p.prog_defs ∧
+          transl_fundef fd = Common.Errors.OK fd' := fun i fd' hm => transf_globdefs_mem _ _ _ _ hd i fd' hm
+      have hfun : ∀ i f', (i, Gfun (Internal f')) ∈ defs →
+          ∃ env, RTLtyping.wt_function cfg f' env ∧ FunAgrees H f' := by
+        intro i f' hm
+        obtain ⟨fd, hin, hfd⟩ := key i _ hm
+        cases fd with
+        | External ef =>
+          simp only [transl_fundef, transf_partial_fundef] at hfd
+          cases hfd
+        | Internal f =>
+            simp only [transl_fundef, transf_partial_fundef] at hfd
+            cases hf : transl_function f with
+            | Error _ => simp [hf] at hfd
+            | OK g =>
+                simp [hf] at hfd
+                cases hfd
+                obtain ⟨venv, hw⟩ := hp i f hin
+                exact transl_function_wt hw hf
+      refine ⟨fun i fd' hm => ?_, fun i f' hm => (hfun i f' hm).elim fun _ h => h.2⟩
+      cases fd' with
+      | External ef => exact wt_fundef_external ef
+      | Internal f' =>
+          obtain ⟨env, hw, -⟩ := hfun i f' hm
+          exact wt_function_internal _ env hw
+
+end Prog
 
 end CompCert4Lean.Backend.RTLgentyping
