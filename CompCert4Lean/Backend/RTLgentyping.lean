@@ -321,4 +321,395 @@ theorem alloc_regs_ok {le : List typ} {map : mapping} :
 
 end Alloc
 
+/-! ## Expressions -/
+
+section Expr
+
+variable {cfg : Cfg} {rsig : signature} {venv : ident → typ} {H : ident → signature → Prop}
+
+/-- The outcome of translating an expression from `s` to `s'`, ending at `n`. -/
+def Res (cfg : Cfg) (rsig : signature) (H : ident → signature → Prop) (env : regenv)
+    (s s' : RTLgen.state) (P : node → Prop) (n : node) : Prop :=
+  ∃ env' : regenv, Inv cfg rsig H s' env' P ∧ (∀ r, Plt r s.st_nextreg → env' r = env r) ∧
+    Reach s' P n ∧ Ple s.st_nextreg s'.st_nextreg
+
+theorem res_trans {env env1 : regenv} {s s1 s' : RTLgen.state} {P : node → Prop} {n : node}
+    (hag1 : ∀ r, Plt r s.st_nextreg → env1 r = env r) (hple1 : Ple s.st_nextreg s1.st_nextreg)
+    (h : Res cfg rsig H env1 s1 s' P n) : Res cfg rsig H env s s' P n := by
+  obtain ⟨env', h1, h2, h3, h4⟩ := h
+  exact ⟨env', h1, fun r hr => (h2 r (plt_ple hr hple1)).trans (hag1 r hr), h3,
+    ple_trans hple1 h4⟩
+
+theorem mapok_letvar {env : regenv} {le : List typ} {map : mapping} {b : positive} {r : reg}
+    {t : typ} {b' : positive} (h : MapOK venv env le map b) (hr : env r = t) (hlt : Plt r b')
+    (hb : Ple b b') : MapOK venv env (t :: le) (add_letvar map r) b' := by
+  refine ⟨fun id r' hr' => ?_, fun n r' hr' => ?_⟩
+  · obtain ⟨h1, h2⟩ := h.vars id r' hr'
+    exact ⟨h1, plt_ple h2 hb⟩
+  · cases n with
+    | zero =>
+        simp only [add_letvar, List.getElem?_cons_zero, Option.some.injEq] at hr'
+        subst hr'
+        exact ⟨⟨t, rfl, hr⟩, hlt⟩
+    | succ n =>
+        simp only [add_letvar, List.getElem?_cons_succ] at hr'
+        obtain ⟨⟨t', ht', h1⟩, h2⟩ := h.lets n r' hr'
+        exact ⟨⟨t', by simpa using ht', h1⟩, plt_ple h2 hb⟩
+
+theorem move_good {env : regenv} {src dst : reg} {succ : node} (h : env dst = env src) :
+    Good cfg rsig H env (Iop Omove [src] dst succ) := by
+  refine ⟨⟨fun _ _ _ _ _ _ heq => (by cases heq), fun _ _ _ _ heq => (by cases heq),
+    fun _ hid => (by simp [addr_globals, globals_operation] at hid)⟩, ?_⟩
+  intro g _ hs
+  exact wt_Iopmove src dst succ h (hs succ (by simp [successors_instr]))
+
+theorem add_move_ok {env : regenv} {P : node → Prop} {rs rd : reg} {nd n : node}
+    {s s' : RTLgen.state} {inc : state_incr s s'} (h : add_move rs rd nd s = .OK n s' inc)
+    (hinv : Inv cfg rsig H s env P) (hty : env rd = env rs) (hrs : Plt rs s.st_nextreg)
+    (hrd : Plt rd s.st_nextreg) (hnd : Reach s P nd) : Res cfg rsig H env s s' P n := by
+  unfold add_move at h
+  split at h
+  · obtain ⟨rfl, rfl⟩ := ret_inv h
+    exact ⟨env, hinv, fun _ _ => rfl, hnd, Nat.le_refl _⟩
+  · obtain ⟨h1, h2, h3⟩ := add_instr_inv h hinv (move_good hty)
+      (fun r hr => by
+        simp [instr_regs, instr_uses, instr_defs] at hr
+        rcases hr with rfl | rfl <;> assumption)
+      (fun m hm => by simp [successors_instr] at hm; subst hm; exact hnd)
+    exact ⟨env, h1, fun _ _ => rfl, Or.inl (by rw [h2]; simp), by rw [h3]; exact Nat.le_refl _⟩
+
+/-- Emitting one instruction, then translating its arguments. -/
+theorem emit_ok {env env1 : regenv} {P : node → Prop} {i : instruction} {n0 : node}
+    {s s1 s2 : RTLgen.state} {i2 : state_incr s1 s2}
+    (hag1 : ∀ r, Plt r s.st_nextreg → env1 r = env r) (hple1 : Ple s.st_nextreg s1.st_nextreg)
+    (hinv1 : Inv cfg rsig H s1 env1 P)
+    (hadd : add_instr i s1 = .OK n0 s2 i2) (hg : Good cfg rsig H env1 i)
+    (hr : ∀ r, r ∈ instr_regs i → Plt r s1.st_nextreg)
+    (hs : ∀ m, m ∈ successors_instr i → Reach s1 P m) :
+    Inv cfg rsig H s2 env1 P ∧ Reach s2 P n0 ∧ s2.st_nextreg = s1.st_nextreg := by
+  obtain ⟨h1, h2, h3⟩ := add_instr_inv hadd hinv1 hg hr hs
+  exact ⟨h1, Or.inl (by rw [h2]; simp), h3⟩
+
+theorem noaddr_call {i : instruction} (hc : ∀ sg ros args res s, i ≠ Icall sg ros args res s)
+    (ht : ∀ sg ros args, i ≠ Itailcall sg ros args)
+    (hn : ∀ id, id ∈ addr_globals i → ∀ sg, ¬ H id sg) : InstrAgrees H i :=
+  ⟨fun sg _ args res s _ heq => absurd heq (hc sg _ args res s),
+    fun sg _ args _ heq => absurd heq (ht sg _ args), hn⟩
+
+theorem params_ba : ∀ rl : List reg, params_of_builtin_args (rl.map (BA (A := reg))) = rl
+  | [] => rfl
+  | x :: xs => by
+      have := params_ba xs
+      simp only [params_of_builtin_args, List.map, List.foldr, params_of_builtin_arg] at this ⊢
+      rw [this]; rfl
+
+theorem globals_ba : ∀ rl : List reg, globals_of_builtin_args (rl.map (BA (A := reg))) = []
+  | [] => rfl
+  | x :: xs => by
+      have := globals_ba xs
+      simp only [globals_of_builtin_args, List.map, List.foldr, globals_of_builtin_arg] at this ⊢
+      rw [this]; rfl
+
+mutual
+
+theorem expr_ok : ∀ (a : CminorSel.expr) {le : List typ} {t : typ} {map : mapping} {rd : reg}
+    {nd n : node} {s s' : RTLgen.state} {inc : state_incr s s'} {env : regenv}
+    {P : node → Prop},
+    wt_expr venv H le a t → transl_expr map a rd nd s = .OK n s' inc →
+    Inv cfg rsig H s env P → MapOK venv env le map s.st_nextreg → env rd = t →
+    Plt rd s.st_nextreg → Reach s P nd → Res cfg rsig H env s s' P n
+  | .Evar v, le, t, map, rd, nd, n, s, s', inc, env, P, hwt, h, hinv, hm, hty, hrd, hnd => by
+      simp only [transl_expr] at h
+      obtain ⟨r, s1, i1, i2, h1, h2⟩ := bind_inv h
+      obtain ⟨hr, rfl⟩ := find_var_inv h1
+      cases hwt
+      obtain ⟨hr1, hr2⟩ := hm.vars v r hr
+      exact add_move_ok h2 hinv (hty.trans hr1.symm) hr2 hrd hnd
+  | .Eletvar k, le, t, map, rd, nd, n, s, s', inc, env, P, hwt, h, hinv, hm, hty, hrd, hnd => by
+      simp only [transl_expr] at h
+      obtain ⟨r, s1, i1, i2, h1, h2⟩ := bind_inv h
+      obtain ⟨hr, rfl⟩ := find_letvar_inv h1
+      cases hwt with
+      | wt_Eletvar _ _ _ hk =>
+          obtain ⟨⟨t', ht', hr1⟩, hr2⟩ := hm.lets k r hr
+          rw [hk] at ht'; cases ht'
+          exact add_move_ok h2 hinv (hty.trans hr1.symm) hr2 hrd hnd
+  | .Eop op al, le, t, map, rd, nd, n, s, s', inc, env, P, hwt, h, hinv, hm, hty, hrd, hnd => by
+      simp only [transl_expr] at h
+      obtain ⟨rl, s1, i1, _, h1, h⟩ := bind_inv h
+      obtain ⟨n0, s2, i2, _, h2, h3⟩ := bind_inv h
+      cases hwt with
+      | wt_Eopmove _ a _ ha =>
+          have hal : wt_exprlist venv H le (.Econs a .Enil) [t] :=
+            .wt_Econs _ _ _ _ _ ha (.wt_Enil _)
+          obtain ⟨env1, hag1, hmap1, hlt1, hc1, hple1⟩ := alloc_regs_ok hal h1 hm
+          have hinv1 := inv_regs_mono (inv_extend hinv hag1) hc1 hple1
+          match rl, hmap1, hlt1, h2, h3 with
+          | [r1], hmap1, hlt1, h2, h3 =>
+            have hr1 : env1 r1 = t := List.cons.inj hmap1 |>.1
+            obtain ⟨hinv2, hreach2, hreg2⟩ := emit_ok hag1 hple1 hinv1 h2
+              (move_good ((hag1 rd hrd).trans (hty.trans hr1.symm)))
+              (fun r hr => by
+                simp [instr_regs, instr_uses, instr_defs] at hr
+                rcases hr with rfl | rfl
+                · exact hlt1 _ (by simp)
+                · exact plt_ple hrd hple1)
+              (fun m hm' => by
+                simp [successors_instr] at hm'; subst hm'
+                exact incr_reach i1 hnd)
+            refine res_trans hag1 hple1 ?_
+            refine res_trans (fun _ _ => rfl) (by rw [hreg2]; exact Nat.le_refl _) ?_
+            exact exprlist_ok _ hal h3 hinv2 (mapok_transport hm hag1 (by rw [hreg2]; exact hple1))
+              hmap1 (fun r hr => by rw [hreg2]; exact hlt1 r hr) hreach2
+      | wt_Eop _ _ _ hop hno hal =>
+          obtain ⟨env1, hag1, hmap1, hlt1, hc1, hple1⟩ := alloc_regs_ok hal h1 hm
+          have hinv1 := inv_regs_mono (inv_extend hinv hag1) hc1 hple1
+          obtain ⟨hinv2, hreach2, hreg2⟩ := emit_ok hag1 hple1 hinv1 h2
+            ⟨noaddr_call (fun _ _ _ _ _ he => by cases he) (fun _ _ _ he => by cases he)
+                (fun id hid => hno id hid),
+              fun g _ hs => wt_Iop op rl rd nd hop hmap1 ((hag1 rd hrd).trans hty)
+                (hs nd (by simp [successors_instr]))⟩
+            (fun r hr => by
+              simp [instr_regs, instr_uses, instr_defs] at hr
+              rcases hr with hr | rfl
+              · exact hlt1 _ hr
+              · exact plt_ple hrd hple1)
+            (fun m hm' => by
+              simp [successors_instr] at hm'; subst hm'
+              exact incr_reach i1 hnd)
+          refine res_trans hag1 hple1 ?_
+          refine res_trans (fun _ _ => rfl) (by rw [hreg2]; exact Nat.le_refl _) ?_
+          exact exprlist_ok _ hal h3 hinv2 (mapok_transport hm hag1 (by rw [hreg2]; exact hple1))
+            hmap1 (fun r hr => by rw [hreg2]; exact hlt1 r hr) hreach2
+  | .Eload chunk addr al, le, t, map, rd, nd, n, s, s', inc, env, P, hwt, h, hinv, hm, hty,
+      hrd, hnd => by
+      simp only [transl_expr] at h
+      obtain ⟨rl, s1, i1, _, h1, h⟩ := bind_inv h
+      obtain ⟨n0, s2, i2, _, h2, h3⟩ := bind_inv h
+      cases hwt with
+      | wt_Eload _ _ _ _ hno hal =>
+          obtain ⟨env1, hag1, hmap1, hlt1, hc1, hple1⟩ := alloc_regs_ok hal h1 hm
+          have hinv1 := inv_regs_mono (inv_extend hinv hag1) hc1 hple1
+          obtain ⟨hinv2, hreach2, hreg2⟩ := emit_ok hag1 hple1 hinv1 h2
+            ⟨noaddr_call (fun _ _ _ _ _ he => by cases he) (fun _ _ _ he => by cases he)
+                (fun id hid => hno id hid),
+              fun g _ hs => wt_Iload chunk addr rl rd nd hmap1 ((hag1 rd hrd).trans hty)
+                (hs nd (by simp [successors_instr]))⟩
+            (fun r hr => by
+              simp [instr_regs, instr_uses, instr_defs] at hr
+              rcases hr with hr | rfl
+              · exact hlt1 _ hr
+              · exact plt_ple hrd hple1)
+            (fun m hm' => by
+              simp [successors_instr] at hm'; subst hm'
+              exact incr_reach i1 hnd)
+          refine res_trans hag1 hple1 ?_
+          refine res_trans (fun _ _ => rfl) (by rw [hreg2]; exact Nat.le_refl _) ?_
+          exact exprlist_ok _ hal h3 hinv2 (mapok_transport hm hag1 (by rw [hreg2]; exact hple1))
+            hmap1 (fun r hr => by rw [hreg2]; exact hlt1 r hr) hreach2
+  | .Ebuiltin ef al, le, t, map, rd, nd, n, s, s', inc, env, P, hwt, h, hinv, hm, hty,
+      hrd, hnd => by
+      simp only [transl_expr] at h
+      obtain ⟨rl, s1, i1, _, h1, h⟩ := bind_inv h
+      obtain ⟨n0, s2, i2, _, h2, h3⟩ := bind_inv h
+      cases hwt with
+      | wt_Ebuiltin _ _ _ hal =>
+          obtain ⟨env1, hag1, hmap1, hlt1, hc1, hple1⟩ := alloc_regs_ok hal h1 hm
+          have hinv1 := inv_regs_mono (inv_extend hinv hag1) hc1 hple1
+          have hba : List.map (type_of_builtin_arg env1) (rl.map BA) = rl.map env1 := by
+            rw [List.map_map]; rfl
+          have hpar := params_ba rl
+          have hglob := globals_ba rl
+          obtain ⟨hinv2, hreach2, hreg2⟩ := emit_ok hag1 hple1 hinv1 h2
+            ⟨noaddr_call (fun _ _ _ _ _ he => by cases he) (fun _ _ _ he => by cases he)
+                (fun id hid => by simp [addr_globals, hglob] at hid),
+              fun g _ hs => wt_Ibuiltin ef (rl.map BA) (BR rd) nd
+                (by cases ef <;> first | trivial | (show List.map _ _ = _; rw [hba]; exact hmap1))
+                ((hag1 rd hrd).trans hty)
+                (hs nd (by simp [successors_instr]))⟩
+            (fun r hr => by
+              simp only [instr_regs, instr_uses, instr_defs, hpar, List.mem_append,
+                List.mem_singleton] at hr
+              rcases hr with hr | rfl
+              · exact hlt1 _ hr
+              · exact plt_ple hrd hple1)
+            (fun m hm' => by
+              simp [successors_instr] at hm'; subst hm'
+              exact incr_reach i1 hnd)
+          refine res_trans hag1 hple1 ?_
+          refine res_trans (fun _ _ => rfl) (by rw [hreg2]; exact Nat.le_refl _) ?_
+          exact exprlist_ok _ hal h3 hinv2 (mapok_transport hm hag1 (by rw [hreg2]; exact hple1))
+            hmap1 (fun r hr => by rw [hreg2]; exact hlt1 r hr) hreach2
+  | .Eexternal id sg al, le, t, map, rd, nd, n, s, s', inc, env, P, hwt, h, hinv, hm, hty,
+      hrd, hnd => by
+      simp only [transl_expr] at h
+      obtain ⟨rl, s1, i1, _, h1, h⟩ := bind_inv h
+      obtain ⟨n0, s2, i2, _, h2, h3⟩ := bind_inv h
+      cases hwt with
+      | wt_Eexternal _ _ _ _ hsig hal =>
+          obtain ⟨env1, hag1, hmap1, hlt1, hc1, hple1⟩ := alloc_regs_ok hal h1 hm
+          have hinv1 := inv_regs_mono (inv_extend hinv hag1) hc1 hple1
+          obtain ⟨hinv2, hreach2, hreg2⟩ := emit_ok hag1 hple1 hinv1 h2
+            ⟨⟨(fun sg0 id0 args0 res0 s0 sg' heq hh => by
+                cases heq; exact hsig sg' hh),
+              (fun _ _ _ _ he => by cases he),
+              (fun _ hid => by simp [addr_globals] at hid)⟩,
+              fun g _ hs => wt_Icall sg (.inr id) rl rd nd trivial hmap1 ((hag1 rd hrd).trans hty)
+                (hs nd (by simp [successors_instr]))⟩
+            (fun r hr => by
+              simp [instr_regs, instr_uses, instr_defs] at hr
+              rcases hr with hr | rfl
+              · exact hlt1 _ hr
+              · exact plt_ple hrd hple1)
+            (fun m hm' => by
+              simp [successors_instr] at hm'; subst hm'
+              exact incr_reach i1 hnd)
+          refine res_trans hag1 hple1 ?_
+          refine res_trans (fun _ _ => rfl) (by rw [hreg2]; exact Nat.le_refl _) ?_
+          exact exprlist_ok _ hal h3 hinv2 (mapok_transport hm hag1 (by rw [hreg2]; exact hple1))
+            hmap1 (fun r hr => by rw [hreg2]; exact hlt1 r hr) hreach2
+  | .Econdition c a b, le, t, map, rd, nd, n, s, s', inc, env, P, hwt, h, hinv, hm, hty,
+      hrd, hnd => by
+      simp only [transl_expr] at h
+      obtain ⟨nf, s1, i1, _, h1, h⟩ := bind_inv h
+      obtain ⟨nt, s2, i2, _, h2, h3⟩ := bind_inv h
+      cases hwt with
+      | wt_Econdition _ _ _ _ _ hc ha hb =>
+          obtain ⟨env1, hinv1, hag1, hr1, hple1⟩ := expr_ok b hb h1 hinv hm hty hrd hnd
+          refine res_trans hag1 hple1 ?_
+          obtain ⟨env2, hinv2, hag2, hr2, hple2⟩ := expr_ok a ha h2 hinv1
+            (mapok_transport hm hag1 hple1) ((hag1 rd hrd).trans hty) (plt_ple hrd hple1)
+            (incr_reach i1 hnd)
+          refine res_trans hag2 hple2 ?_
+          exact cond_ok c hc h3 hinv2 (mapok_transport (mapok_transport hm hag1 hple1) hag2 hple2)
+            hr2 (incr_reach i2 hr1)
+  | .Elet b c, le, t, map, rd, nd, n, s, s', inc, env, P, hwt, h, hinv, hm, hty, hrd, hnd => by
+      simp only [transl_expr] at h
+      obtain ⟨r, s1, i1, _, h1, h⟩ := bind_inv h
+      obtain ⟨nc, s2, i2, _, h2, h3⟩ := bind_inv h
+      cases hwt with
+      | wt_Elet _ _ _ t1 _ hb hc =>
+          obtain ⟨rfl, hc1, hr1⟩ := new_reg_inv h1
+          let env1 := tset env s.st_nextreg t1
+          have hag1 : ∀ x, Plt x s.st_nextreg → env1 x = env x := fun x hx => tset_below hx
+          have hple1 : Ple s.st_nextreg s1.st_nextreg := by
+            rw [hr1]; exact Nat.le_of_lt (plt_succ _)
+          have hlt1 : Plt s.st_nextreg s1.st_nextreg := by rw [hr1]; exact plt_succ _
+          have hinv1 := inv_regs_mono (inv_extend hinv hag1) hc1 hple1
+          have hnd1 : Reach s1 P nd := by
+            rcases hnd with h0 | h0
+            · left; rw [hc1]; exact h0
+            · exact Or.inr h0
+          refine res_trans hag1 hple1 ?_
+          obtain ⟨env2, hinv2, hag2, hr2, hple2⟩ := expr_ok c hc h2 hinv1
+            (mapok_letvar (mapok_transport hm hag1 (Nat.le_refl _)) (tset_same _ _ _) hlt1 hple1)
+            ((hag1 rd hrd).trans hty) (plt_ple hrd hple1) hnd1
+          refine res_trans hag2 hple2 ?_
+          exact expr_ok b hb h3 hinv2 (mapok_transport (mapok_transport hm hag1 hple1) hag2 hple2)
+            ((hag2 _ hlt1).trans (tset_same _ _ _)) (plt_ple hlt1 hple2) hr2
+
+theorem exprlist_ok : ∀ (al : CminorSel.exprlist) {le : List typ} {tl : List typ}
+    {map : mapping} {rl : List reg} {nd n : node} {s s' : RTLgen.state}
+    {inc : state_incr s s'} {env : regenv} {P : node → Prop},
+    wt_exprlist venv H le al tl → transl_exprlist map al rl nd s = .OK n s' inc →
+    Inv cfg rsig H s env P → MapOK venv env le map s.st_nextreg → rl.map env = tl →
+    (∀ r, r ∈ rl → Plt r s.st_nextreg) → Reach s P nd → Res cfg rsig H env s s' P n
+  | .Enil, le, tl, map, rl, nd, n, s, s', inc, env, P, hwt, h, hinv, hm, hty, hrl, hnd => by
+      cases rl with
+      | nil =>
+          simp only [transl_exprlist] at h
+          obtain ⟨rfl, rfl⟩ := ret_inv h
+          exact ⟨env, hinv, fun _ _ => rfl, hnd, Nat.le_refl _⟩
+      | cons r rs => simp [transl_exprlist, RTLgen.error] at h
+  | .Econs b bs, le, tl, map, rl, nd, n, s, s', inc, env, P, hwt, h, hinv, hm, hty, hrl,
+      hnd => by
+      cases rl with
+      | nil => simp [transl_exprlist, RTLgen.error] at h
+      | cons r rs =>
+          simp only [transl_exprlist] at h
+          obtain ⟨no, s1, i1, _, h1, h2⟩ := bind_inv h
+          cases hwt with
+          | wt_Econs _ _ _ t tl' hb hbs =>
+              have hty' := List.cons.inj (show env r :: rs.map env = t :: tl' from hty)
+              obtain ⟨env1, hinv1, hag1, hr1, hple1⟩ := exprlist_ok bs hbs h1 hinv hm hty'.2
+                (fun x hx => hrl x (List.mem_cons_of_mem _ hx)) hnd
+              have hr : Plt r s.st_nextreg := hrl r (List.mem_cons_self ..)
+              refine res_trans hag1 hple1 ?_
+              exact expr_ok b hb h2 hinv1 (mapok_transport hm hag1 hple1)
+                ((hag1 r hr).trans hty'.1) (plt_ple hr hple1) hr1
+
+theorem cond_ok : ∀ (c : CminorSel.condexpr) {le : List typ} {map : mapping}
+    {ntrue nfalse n : node} {s s' : RTLgen.state} {inc : state_incr s s'} {env : regenv}
+    {P : node → Prop},
+    wt_condexpr venv H le c → transl_condexpr map c ntrue nfalse s = .OK n s' inc →
+    Inv cfg rsig H s env P → MapOK venv env le map s.st_nextreg →
+    Reach s P ntrue → Reach s P nfalse → Res cfg rsig H env s s' P n
+  | .CEcond cond al, le, map, ntrue, nfalse, n, s, s', inc, env, P, hwt, h, hinv, hm, ht,
+      hf => by
+      simp only [transl_condexpr] at h
+      obtain ⟨rl, s1, i1, _, h1, h⟩ := bind_inv h
+      obtain ⟨n0, s2, i2, _, h2, h3⟩ := bind_inv h
+      cases hwt with
+      | wt_CEcond _ _ _ hal =>
+          obtain ⟨env1, hag1, hmap1, hlt1, hc1, hple1⟩ := alloc_regs_ok hal h1 hm
+          have hinv1 := inv_regs_mono (inv_extend hinv hag1) hc1 hple1
+          obtain ⟨hinv2, hreach2, hreg2⟩ := emit_ok hag1 hple1 hinv1 h2
+            ⟨noaddr_call (fun _ _ _ _ _ he => by cases he) (fun _ _ _ he => by cases he)
+                (fun id hid => by simp [addr_globals] at hid),
+              fun g _ hs => wt_Icond cond rl ntrue nfalse hmap1
+                (hs ntrue (by simp [successors_instr])) (hs nfalse (by simp [successors_instr]))⟩
+            (fun r hr => by
+              simp [instr_regs, instr_uses, instr_defs] at hr
+              exact hlt1 _ hr)
+            (fun m hm' => by
+              simp [successors_instr] at hm'
+              rcases hm' with rfl | rfl
+              · exact incr_reach i1 ht
+              · exact incr_reach i1 hf)
+          refine res_trans hag1 hple1 ?_
+          refine res_trans (fun _ _ => rfl) (by rw [hreg2]; exact Nat.le_refl _) ?_
+          exact exprlist_ok _ hal h3 hinv2 (mapok_transport hm hag1 (by rw [hreg2]; exact hple1))
+            hmap1 (fun r hr => by rw [hreg2]; exact hlt1 r hr) hreach2
+  | .CEcondition a b c, le, map, ntrue, nfalse, n, s, s', inc, env, P, hwt, h, hinv, hm, ht,
+      hf => by
+      simp only [transl_condexpr] at h
+      obtain ⟨nc, s1, i1, _, h1, h⟩ := bind_inv h
+      obtain ⟨nb, s2, i2, _, h2, h3⟩ := bind_inv h
+      cases hwt with
+      | wt_CEcondition _ _ _ _ ha hb hc =>
+          obtain ⟨env1, hinv1, hag1, hr1, hple1⟩ := cond_ok c hc h1 hinv hm ht hf
+          refine res_trans hag1 hple1 ?_
+          obtain ⟨env2, hinv2, hag2, hr2, hple2⟩ := cond_ok b hb h2 hinv1
+            (mapok_transport hm hag1 hple1) (incr_reach i1 ht) (incr_reach i1 hf)
+          refine res_trans hag2 hple2 ?_
+          exact cond_ok a ha h3 hinv2 (mapok_transport (mapok_transport hm hag1 hple1) hag2 hple2)
+            hr2 (incr_reach i2 hr1)
+  | .CElet b c, le, map, ntrue, nfalse, n, s, s', inc, env, P, hwt, h, hinv, hm, ht, hf => by
+      simp only [transl_condexpr] at h
+      obtain ⟨r, s1, i1, _, h1, h⟩ := bind_inv h
+      obtain ⟨nc, s2, i2, _, h2, h3⟩ := bind_inv h
+      cases hwt with
+      | wt_CElet _ _ _ t1 hb hc =>
+          obtain ⟨rfl, hc1, hr1⟩ := new_reg_inv h1
+          let env1 := tset env s.st_nextreg t1
+          have hag1 : ∀ x, Plt x s.st_nextreg → env1 x = env x := fun x hx => tset_below hx
+          have hple1 : Ple s.st_nextreg s1.st_nextreg := by
+            rw [hr1]; exact Nat.le_of_lt (plt_succ _)
+          have hlt1 : Plt s.st_nextreg s1.st_nextreg := by rw [hr1]; exact plt_succ _
+          have hinv1 := inv_regs_mono (inv_extend hinv hag1) hc1 hple1
+          have hre : ∀ m, Reach s P m → Reach s1 P m := by
+            rintro m (h0 | h0)
+            · left; rw [hc1]; exact h0
+            · exact Or.inr h0
+          refine res_trans hag1 hple1 ?_
+          obtain ⟨env2, hinv2, hag2, hr2, hple2⟩ := cond_ok c hc h2 hinv1
+            (mapok_letvar (mapok_transport hm hag1 (Nat.le_refl _)) (tset_same _ _ _) hlt1 hple1) (hre _ ht) (hre _ hf)
+          refine res_trans hag2 hple2 ?_
+          exact expr_ok b hb h3 hinv2 (mapok_transport (mapok_transport hm hag1 hple1) hag2 hple2)
+            ((hag2 _ hlt1).trans (tset_same _ _ _)) (plt_ple hlt1 hple2) hr2
+
+end
+
+end Expr
+
 end CompCert4Lean.Backend.RTLgentyping
