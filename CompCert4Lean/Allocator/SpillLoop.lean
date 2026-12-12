@@ -396,7 +396,8 @@ theorem spillInstruction_clean (maxAge : Nat) (ins : XInstruction) :
     intro x hx
     simp only [requiresRegister] at hx
     exact hr.1 x hx
-  · refine Hoare.bind (saveBuiltin_unsp spilled hsp _) fun r => Hoare.intro fun hr => ?_
+  · refine Hoare.bind (kills_spec spilled _) fun _ => ?_
+    refine Hoare.bind (saveBuiltin_unsp spilled hsp _) fun r => Hoare.intro fun hr => ?_
     obtain ⟨r, after⟩ := r
     refine Hoare.seq (emit_spec spilled _ (clean_of_requires spilled ?_ (by intro _ _ h; cases h)))
       (emits_spec spilled after hr.2)

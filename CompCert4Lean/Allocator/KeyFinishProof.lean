@@ -749,6 +749,11 @@ theorem spill_dok {sp : IndexSet} {age : Nat} {s s' : SpillState} {x : XInstruct
         | (obtain ⟨⟨r', after⟩, s2, h2, h⟩ := run_bind h
            obtain ⟨i2, hr', ha⟩ := saveBuiltin_dok r hI1 hr h2
            exact fin i2 hr' ha h)
+        | (obtain ⟨_, s1', h1', h⟩ := run_bind h
+           obtain ⟨hk1, hk2, -⟩ := OperandChainsProof.run_forM_kill _ h1'
+           obtain ⟨⟨r', after⟩, s2, h2, h⟩ := run_bind h
+           obtain ⟨i2, hr', ha⟩ := saveBuiltin_dok r (hI1.mono hk1 (by simp [hk2])) hr h2
+           exact fin i2 hr' ha h)
         | (obtain ⟨us, s2, h2, h⟩ := run_bind h
            have i2 := reloadBuiltins_dok args hI1 h2
            obtain ⟨⟨r', after⟩, s3, h3, h⟩ := run_bind h
@@ -1624,6 +1629,10 @@ theorem spill_core {sp : IndexSet} {age : Nat} {s s' : SpillState} {x0 : XInstru
       all_goals first
         | (obtain ⟨r', s2, h2, h⟩ := run_bind h
            exact tail hA1 h2 (.inl h))
+        | (obtain ⟨_, s1', h1', h⟩ := run_bind h
+           obtain ⟨hk1, hk2, -⟩ := OperandChainsProof.run_forM_kill _ h1'
+           obtain ⟨r', s2, h2, h⟩ := run_bind h
+           exact tail (hA1.trans (FreshApp.of hk1 (by simp [hk2]))) h2 (.inl h))
         | (obtain ⟨us, s2, h2, h⟩ := run_bind h
            have hA2 := hA1.trans (reloadBuiltins_app args h2)
            obtain ⟨r', s3, h3, h⟩ := run_bind h

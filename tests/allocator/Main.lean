@@ -5,6 +5,7 @@ import CompCert4Lean.Allocator.AsmgenReady
 import CompCert4Lean.Allocator.BridgeCompat
 import CompCert4Lean.Allocator.BridgeLTL
 import CompCert4Lean.Allocator.Demand
+import CompCert4Lean.Allocator.ShapeKeys
 
 namespace AllocatorTests
 
@@ -784,6 +785,32 @@ def testDebugArguments : Except String Unit := do
     require (debugArgumentCounts target == expected)
       s!"{name}: retained debug operands {debugArgumentCounts target}, expected {expected}"
 
+/-- Regression for `DebugKeys` ("last use"): twenty live values; for each `pk`, `t = t' - pk`,
+`debug [pk]`, `t = t - pk`, the last use of `pk`. Before spilling killed a debug annotation's
+argument equations, the use after the annotation reused the reload temporary from before it, so a
+spilled `pk` was dead at its annotation in the final liveness. Every kept operand must be live. -/
+def debugLastUse : RTL.function :=
+  let sub := fun a b d => operation .Osub [a, b] d
+  let debug := fun r => (RTL.instruction.Ibuiltin (.EF_debug (positiveOf 1) (positiveOf 7) [.Tint])
+    [.BA (positiveOf r)] .BR_none : RTL.node → RTL.instruction)
+  linear (sign (List.replicate 20 .Xint)) ((List.range 20).map (· + 1))
+    ((List.range 20).flatMap (fun m =>
+        [sub (if m = 0 then 1 else 99 + m) (m + 1) (100 + m), debug (m + 1), sub (100 + m) (m + 1) (100 + m)]) ++
+      [ret 119])
+
+def testDebugLastUse : Except String Unit := do
+  let (target, _) ← validate "debug last use" debugLastUse
+  require (debugArgumentCounts target == List.replicate 20 1)
+    s!"debug last use: retained debug operands {debugArgumentCounts target}"
+  let trace ← (BudgetAnnotation.allocateTrace Prototype.cfg {} debugLastUse).mapError
+    ("debug last use: " ++ ·)
+  for (block, i) in trace.function.blocks.toList.zipIdx do
+    for (x, p) in block.instructions.zipIdx do
+      if let XInstruction.builtin (.EF_debug ..) xargs _ := x then
+        for v in params_of_builtin_args xargs do
+          require ((ShapeKeys.liveAt trace i block.instructions p).contains v)
+            s!"debug last use: operand v{v} dead at its annotation (block {i}, position {p})"
+
 /-- Clobber-model audit (§1.4): the allocator's interference graph omits three
 validator kill sets because no allocated location can occupy them: `FP0`
 (`destroyed_by_setstack` for floats), outgoing slots across calls
@@ -1104,6 +1131,37 @@ def testBuiltinFits : Except String Unit := do
         require ((message.splitOn expected).length > 1)
           s!"builtin {name}: unexpected error: {message}"
 
+/-- `__builtin_addl` pins its first four argument positions to `DX`, `AX`, `CX` and `BX`
+(`builtinConstraints`), whatever the signature types them as. Here four float registers sit at
+the pinned positions, followed by `count` integer registers. The pinned positions occupy four
+integer registers, so `builtinDemand` counts them in the integer class by register: by RTL type
+they would count as floats, and 15 spilled integer arguments plus the four pinned registers would
+compete for 15 integer registers (the D1 counterexample). -/
+def pinnedFloatBuiltin (count : Nat) : RTL.function :=
+  let types := [xtype.Xfloat, .Xfloat, .Xfloat, .Xfloat] ++ (List.range count).map fun _ => xtype.Xint
+  linear (sign [] .Xint) [] ((List.range 4).map (fun index => floating (index + 1)) ++
+    (List.range count).map (fun index => integer index (index + 5)) ++
+    [.Ibuiltin (.EF_builtin (text "__builtin_addl") (sign types .Xvoid))
+      ((List.range (count + 4)).map fun index => .BA (positiveOf (index + 1))) .BR_none,
+     ret 5])
+
+def testPinnedDemand : Except String Unit := do
+  for (count, needed) in [(11, 15), (15, 19)] do
+    let source := pinnedFloatBuiltin count
+    let types ← match RTLtyping.type_function Prototype.cfg source with
+      | .OK types => pure types
+      | .Error errors => throw ("pinned builtin: typing: " ++ Prototype.errorText errors)
+    let found := (Lib.Maps.PTree.elements source.fn_code).filterMap fun
+      | (_, .Ibuiltin ef args res _) =>
+          some (builtinDemand {} types 0 args res (builtinConstraints ef) (destroyed_by_builtin ef)).1
+      | _ => none
+    require (found == [needed]) s!"pinned builtin {count}: integer demand {found}, expected {needed}"
+  match allocate Prototype.cfg {} (pinnedFloatBuiltin 15) with
+  | .ok _ => throw "pinned builtin 15: accepted beyond the register file"
+  | .error message =>
+      require ((message.splitOn "needs 19 integer registers but only 15").length > 1)
+        s!"pinned builtin 15: unexpected error: {message}"
+
 /-- Allocate and validate `source`, and require an empty unspillable core in every round's
 initial interference graph (`Degenerate`), with no spill pick of an unspillable node. -/
 def validateEmptyCore (name : String) (source : RTL.function) (context : AllocationContext)
@@ -1284,6 +1342,7 @@ def tests : Except String (List (String × AllocationStats)) := do
   testBuiltinCross
   testFreshCallTargets
   testBuiltinFits
+  testPinnedDemand
   testVstoreResults
   testParallelSaveType
   testParallelSaveCopyClass
@@ -1298,6 +1357,7 @@ def tests : Except String (List (String × AllocationStats)) := do
   testFixedLocationLookup
   testBasic
   testDebugArguments
+  testDebugLastUse
   let results ← testPressure
   testCallsAndConstraints
   testBuiltins

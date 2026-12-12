@@ -804,6 +804,7 @@ theorem spillInstruction_ft (spilled : IndexSet) (maxAge : Nat) (J : XInstructio
       all_goals dsimp only
       case EF_annot | EF_debug =>
           refine Provenance.Hoare.mono ?_ (start rfl) (fun _ _ h => h)
+          try refine Provenance.Hoare.bind (forM_kill_ft [] [] _) fun _ => ?_
           refine Provenance.Hoare.bind (saveBuiltin_ft spilled res [] []) fun r => ?_
           obtain ⟨r1, after⟩ := r
           exact builtin_tail0 _ args r1 after (fun x hx hV => absurd hV (Nat.not_le.2 (hargs x hx)))

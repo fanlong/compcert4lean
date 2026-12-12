@@ -1100,27 +1100,58 @@ theorem hs_spillInstruction (maxAge : Nat) (x : XInstruction) :
       split at h
       all_goals first | (exfalso; rename_i heq; cases heq; done) | skip
       -- annotations and debug: arguments unchanged
-      iterate 2
-        rename_i heq; cases heq
-        obtain ⟨hb, hA, hR⟩ := hx1
-        obtain ⟨p, s2, h2, h⟩ := run_bind h
-        obtain ⟨hs2, hE2, hrel, haf⟩ := hs_saveBuiltin hT0 hsp _ s1 p s2 hs1
-          (fun v hv => ⟨hb v (by simp [instrVars, hv]), hR v hv⟩) h2
-        have hP2 := Prefix.of_ext hE2
-        have hres := rel_res hrel fun v hv => notInc_mono (hR v hv).2 (hb v (by simp [instrVars, hv])) hP2
-        obtain ⟨u3, s3, h3, h⟩ := run_bind h
-        obtain ⟨hs3, hE3, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.builtin _ _ p.1) (fun _ => True) s2 u3 s3 hs2
-          ⟨trivial, fun v hv => by
-              simp only [instrVars, List.mem_append] at hv
-              rcases hv with hv | hv
-              · exact Nat.lt_of_lt_of_le (hb v (by simp [instrVars, hv])) hE2.1
-              · exact (hres v hv).1,
-            fun v hv => ⟨good_mono (hA v hv).1 (hb v (by simp [instrVars, hv])) hP2,
-              notSlot_mono (hA v hv).2 (hb v (by simp [instrVars, hv])) hP2⟩,
-            fun v hv => (hres v hv).2⟩ h3
-        obtain ⟨hs4, hE4, -⟩ := hs_forM_emit (cfg := cfg) (V0 := V0) (fun _ => True) _ s3 u s' hs3
-          ⟨trivial, cxs_mono _ _ _ hE3 haf⟩ h
-        exact ⟨hs4, hE1.trans (hE2.trans (hE3.trans hE4)), trivial⟩
+      rename_i heq; cases heq
+      obtain ⟨hb, hA, hR⟩ := hx1
+      obtain ⟨p, s2, h2, h⟩ := run_bind h
+      obtain ⟨hs2, hE2, hrel, haf⟩ := hs_saveBuiltin hT0 hsp _ s1 p s2 hs1
+        (fun v hv => ⟨hb v (by simp [instrVars, hv]), hR v hv⟩) h2
+      have hP2 := Prefix.of_ext hE2
+      have hres := rel_res hrel fun v hv => notInc_mono (hR v hv).2 (hb v (by simp [instrVars, hv])) hP2
+      obtain ⟨u3, s3, h3, h⟩ := run_bind h
+      obtain ⟨hs3, hE3, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.builtin _ _ p.1) (fun _ => True) s2 u3 s3 hs2
+        ⟨trivial, fun v hv => by
+            simp only [instrVars, List.mem_append] at hv
+            rcases hv with hv | hv
+            · exact Nat.lt_of_lt_of_le (hb v (by simp [instrVars, hv])) hE2.1
+            · exact (hres v hv).1,
+          fun v hv => ⟨good_mono (hA v hv).1 (hb v (by simp [instrVars, hv])) hP2,
+            notSlot_mono (hA v hv).2 (hb v (by simp [instrVars, hv])) hP2⟩,
+          fun v hv => (hres v hv).2⟩ h3
+      obtain ⟨hs4, hE4, -⟩ := hs_forM_emit (cfg := cfg) (V0 := V0) (fun _ => True) _ s3 u s' hs3
+        ⟨trivial, cxs_mono _ _ _ hE3 haf⟩ h
+      exact ⟨hs4, hE1.trans (hE2.trans (hE3.trans hE4)), trivial⟩
+      rename_i heq; cases heq
+      -- debug: the argument equations are killed first
+      obtain ⟨_, s1k, hk, h'⟩ := run_bind h
+      obtain ⟨hs1k, hE1k, -⟩ := hs_forM_kill (cfg := cfg) (V0 := V0) (fun _ => True) _ s1 _ s1k hs1
+        trivial hk
+      have hx1k := cx_mono (cfg := cfg) _ _ _ hE1k hx1
+      have hE1k' := hE1.trans hE1k
+      clear h hx1 hs1 hE1 hk
+      have h := h'
+      have hx1 := hx1k
+      have hs1 := hs1k
+      have hE1 := hE1k'
+      clear h' hx1k hs1k hE1k'
+      obtain ⟨hb, hA, hR⟩ := hx1
+      obtain ⟨p, s2, h2, h⟩ := run_bind h
+      obtain ⟨hs2, hE2, hrel, haf⟩ := hs_saveBuiltin hT0 hsp _ s1k p s2 hs1
+        (fun v hv => ⟨hb v (by simp [instrVars, hv]), hR v hv⟩) h2
+      have hP2 := Prefix.of_ext hE2
+      have hres := rel_res hrel fun v hv => notInc_mono (hR v hv).2 (hb v (by simp [instrVars, hv])) hP2
+      obtain ⟨u3, s3, h3, h⟩ := run_bind h
+      obtain ⟨hs3, hE3, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.builtin _ _ p.1) (fun _ => True) s2 u3 s3 hs2
+        ⟨trivial, fun v hv => by
+            simp only [instrVars, List.mem_append] at hv
+            rcases hv with hv | hv
+            · exact Nat.lt_of_lt_of_le (hb v (by simp [instrVars, hv])) hE2.1
+            · exact (hres v hv).1,
+          fun v hv => ⟨good_mono (hA v hv).1 (hb v (by simp [instrVars, hv])) hP2,
+            notSlot_mono (hA v hv).2 (hb v (by simp [instrVars, hv])) hP2⟩,
+          fun v hv => (hres v hv).2⟩ h3
+      obtain ⟨hs4, hE4, -⟩ := hs_forM_emit (cfg := cfg) (V0 := V0) (fun _ => True) _ s3 u s' hs3
+        ⟨trivial, cxs_mono _ _ _ hE3 haf⟩ h
+      exact ⟨hs4, hE1.trans (hE2.trans (hE3.trans hE4)), trivial⟩
       rename_i heq; cases heq
       -- inline assembly clears the equations first
       split at h

@@ -60,6 +60,8 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     CoreFactsProof.lean, MoveChainProof.lean, MoveReuseProof.lean, MoveRootsProof.lean,
     CallKeysProof.lean, KeyFinishLive.lean, MoveKeysProof.lean, KilledDeadProof.lean,
     CallShapesProof.lean,
+    KeyTypesProof.lean, KeyTypesFacts.lean, KeyTypesStart.lean, KeyTypesShapes.lean,
+    KeyTypesMoves.lean, KeyTypesMovesProof.lean, KeyTypesEnd.lean,
     the allocator README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
     step; the solver it iterates keeps the INRIA terms), AllocationBounds.lean

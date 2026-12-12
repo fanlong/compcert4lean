@@ -723,6 +723,7 @@ theorem pr_spill_rf (N : Nat) (sp : IndexSet) (age : Nat) (x : XInstruction) :
         | exact hrb.bind fun a' _ => hsave a' _ (PR.pure trivial)
         | exact hrb.bind fun a' _ => hsave a' _ pr_clear
         | exact PR.seq pr_clear (hrb.bind fun a' _ => hsave a' _ pr_clear)
+        | exact PR.seq (pr_forM_kill _) (hsave2 args)
   | branch _ => exact pr_emitSpill trivial
   | cond c args a b =>
       have hGn : ∀ v, N ≤ v ∨ v ∈ resOf (.cond c args a b) → N ≤ v := fun v h =>

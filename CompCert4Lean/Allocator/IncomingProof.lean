@@ -733,6 +733,7 @@ theorem pr_spill_good (hG : ∀ v, N ≤ v → G v) (sp : IndexSet) (age : Nat) 
             hsave a' (ha hargs) _ (PR.pure trivial)
         | exact (pr_reloadBuiltins hG sp args (fun v hv => hq v (hargs v hv))).bind fun a' ha =>
             hsave a' (ha hargs) _ pr_clear
+        | exact PR.seq (pr_forM_kill _) (hsave2 args hargs)
         | exact PR.seq pr_clear ((pr_reloadBuiltins hG sp args (fun v hv => hq v (hargs v hv))).bind
             fun a' ha => hsave a' (ha hargs) _ pr_clear)
   | branch _ => exact pr_emitSpill hx

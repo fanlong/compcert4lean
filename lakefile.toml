@@ -20,3 +20,7 @@ root = "tests.prototype.CSEReproducer"
 [[lean_exe]]
 name = "keysProbe"
 root = "tests.allocator.keys.KeysProbe"
+
+[[lean_exe]]
+name = "keyTypesProbe"
+root = "tests.allocator.keytypes.KeyTypesProbe"

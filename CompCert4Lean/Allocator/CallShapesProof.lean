@@ -228,6 +228,7 @@ theorem spill_shape {P : XInstruction → Prop} (hh : Helpers P) (sp : IndexSet)
       | exact hreload _ fun args' ha => hsaveK args' ha _ fun _ => pres_pure _ _
       | exact pres_bind (codeP_modify P _ fun _ => rfl) fun _ =>
           hreload _ fun args' ha => hsaveK args' ha _ fun _ => codeP_modify P _ fun _ => rfl
+      | exact pres_bind (pres_forM_mem _ _ fun v _ => codeP_killValue P v) fun _ => hsave args rfl
 
 /-! ## Dead-code elimination keeps shapes -/
 

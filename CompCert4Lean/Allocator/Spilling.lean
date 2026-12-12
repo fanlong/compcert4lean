@@ -232,9 +232,16 @@ def spillInstruction (spilled : IndexSet) (maxAge : Nat) (instruction : XInstruc
         | .inr symbol => pure (Sum.inr symbol)
       emitSpill (.tailcall sign target arguments)
       modify fun state => { state with equations := [] }
-  | .builtin external@(.EF_annot ..) arguments result
+  | .builtin external@(.EF_annot ..) arguments result =>
+      -- Annotation arguments may stay on the stack; LTL builtin results are registers.
+      let (result, after) ← saveBuiltin spilled result
+      emitSpill (.builtin external arguments result)
+      after.forM emitSpill
   | .builtin external@(.EF_debug ..) arguments result =>
-      -- Annotation and debug arguments may stay on the stack; LTL builtin results are registers.
+      -- Debug arguments may stay on the stack. Their reload equations are dropped: a later use
+      -- reloads the value instead of reusing a temporary, so the value stays live across the
+      -- annotation, which names its location.
+      (params_of_builtin_args arguments).forM killValue
       let (result, after) ← saveBuiltin spilled result
       emitSpill (.builtin external arguments result)
       after.forM emitSpill

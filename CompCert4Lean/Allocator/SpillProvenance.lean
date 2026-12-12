@@ -587,11 +587,13 @@ theorem spillInstruction_spec (maxAge : Nat) (ins : XInstruction) (hins : OrigRe
       exact Hoare.map _ (reload_spec orig cov spilled hW [] _)
     · exact Hoare.bind (Hoare.pure _ fun s h => h) fun _ =>
         Hoare.seq (plain [] _ rfl) (clearEquations_spec orig cov hW [])
-  · refine Hoare.bind (saveBuiltin_spec orig cov spilled hW [] _) fun r => ?_
+  · try refine Hoare.bind (forM_kill_spec orig cov hW [] _) fun _ => ?_
+    refine Hoare.bind (saveBuiltin_spec orig cov spilled hW [] _) fun r => ?_
     obtain ⟨r, after⟩ := r
     exact Hoare.seq (plain _ _ rfl) (Hoare.mono (forM_emit_spec orig cov hW [] after)
       (fun st h => ⟨by simpa using h.1, h.2⟩) (fun _ _ h => h))
-  · refine Hoare.bind (saveBuiltin_spec orig cov spilled hW [] _) fun r => ?_
+  · try refine Hoare.bind (forM_kill_spec orig cov hW [] _) fun _ => ?_
+    refine Hoare.bind (saveBuiltin_spec orig cov spilled hW [] _) fun r => ?_
     obtain ⟨r, after⟩ := r
     exact Hoare.seq (plain _ _ rfl) (Hoare.mono (forM_emit_spec orig cov hW [] after)
       (fun st h => ⟨by simpa using h.1, h.2⟩) (fun _ _ h => h))

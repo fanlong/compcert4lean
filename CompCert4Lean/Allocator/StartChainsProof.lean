@@ -527,6 +527,8 @@ theorem spillInstruction_defs (spilled : IndexSet) (maxAge : Nat) (x : XInstruct
              | exact builtin_tail_defs spilled _ args' res _ (tail_bind (ext_pure _)) h v hv
              | exact builtin_tail_defs spilled _ args' res _
                  (tail_bind (by exact ext_modify _ fun _ => rfl)) h v hv)
+        | (obtain ⟨_, s2, -, h⟩ := OperandChainsProof.run_bind h
+           exact builtin_tail_defs spilled _ args res _ tail_plain h v hv)
   | reload a d | spill a d =>
       intro v _
       unfold spillInstruction at hr
