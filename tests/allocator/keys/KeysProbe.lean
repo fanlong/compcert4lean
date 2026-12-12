@@ -1,6 +1,7 @@
 import CompCert4Lean.Allocator.KeyTraceProof
 import CompCert4Lean.Allocator.MoveBlockProof
 import CompCert4Lean.Allocator.CallKeysProof
+import CompCert4Lean.Backend.Allocation
 import CompCert4Lean.Prototype.Services
 import CompCert4Lean.Prototype.Main
 
@@ -286,4 +287,138 @@ def runCorpus (files : List String) : IO Unit := do
     for m in ms do IO.println m
   IO.println s!"corpus: {files.length} files, {fns} functions, {bad} failing"
 
-def main (args : List String) : IO Unit := runCorpus args
+/-! ## Debug annotations
+
+The corpus has no `EF_debug` builtins, so `DebugKeys` is checked on hand-written RTL functions:
+debug annotations over live and dead registers, constants, repeated shapes, spilled values and
+values across a call. -/
+
+def pos (n : Nat) : positive := PArith.BinPos.Pos.of_nat n
+
+def dbg (args : List (builtin_arg reg)) (s : Nat) : RTL.instruction :=
+  .Ibuiltin (.EF_debug (pos 1) (pos 7) (args.map fun _ => .Tint)) args .BR_none (pos s)
+
+def chainFn (params : List Nat) (code : List (RTL.instruction)) : RTL.function :=
+  { fn_sig := { sig_args := params.map fun _ => .Xint, sig_res := .Xint, sig_cc := cc_default }
+    fn_params := params.map pos, fn_stacksize := ZArith.BinInt.Z.of_nat 0, fn_entrypoint := pos 1
+    fn_code := (code.zipIdx 1).foldl (fun c (ins, n) => PTree.set (pos n) ins c)
+      (PTree.empty RTL.instruction) }
+
+def callSg : signature := { sig_args := [.Xint], sig_res := .Xint, sig_cc := cc_default }
+
+def debugTests : List (String × RTL.function) :=
+  let ba := fun n => builtin_arg.BA (pos n)
+  let add := fun a b d s => RTL.instruction.Iop .Osub [pos a, pos b] (pos d) (pos s)
+  let many := (List.range 20).map (· + 1)
+  [ ("live and dead", chainFn [1, 2] [dbg [ba 1, ba 2] 2, .Ireturn (some (pos 1))]),
+    ("dead then live, same shape", chainFn [1, 2] [dbg [ba 2, ba 1] 2, .Ireturn (some (pos 1))]),
+    ("live then dead", chainFn [1, 2] [dbg [ba 1, ba 2] 2, .Ireturn (some (pos 1))]),
+    ("constants", chainFn [1, 2]
+      [dbg [.BA_int (Lib.Integers.Int.repr (ZArith.BinInt.Z.of_nat 3)), ba 2, .BA_int (Lib.Integers.Int.repr (ZArith.BinInt.Z.of_nat 4)), ba 1] 2,
+       .Ireturn (some (pos 2))]),
+    ("defined then debug", chainFn [1, 2]
+      [add 1 2 3 2, dbg [ba 3, ba 1, ba 2] 3, add 3 1 4 4, .Ireturn (some (pos 4))]),
+    ("moved value", chainFn [1]
+      [.Iop .Omove [pos 1] (pos 2) (pos 2), dbg [ba 2, ba 1] 3, .Ireturn (some (pos 2))]),
+    ("across a call", chainFn [1, 2]
+      [.Icall callSg (.inr (pos 100)) [pos 1] (pos 3) (pos 2), dbg [ba 1, ba 2, ba 3] 3,
+       add 1 2 4 4, add 4 3 5 5, .Ireturn (some (pos 5))]),
+    ("twenty live values", chainFn many
+      ([dbg (many.map ba) 2] ++ (List.range 19).map (fun j => add (j + 1) (if j = 0 then 2 else 20 + j) (21 + j) (j + 3)) ++
+       [.Ireturn (some (pos 39))])),
+    ("twenty, half dead", chainFn many
+      ([dbg (many.map ba) 2] ++ (List.range 9).map (fun j => add (j + 1) (if j = 0 then 2 else 20 + j) (21 + j) (j + 3)) ++
+       [.Ireturn (some (pos 29))])),
+    ("two debugs", chainFn [1, 2]
+      [dbg [ba 1, ba 2] 2, add 1 2 3 3, dbg [ba 3, ba 2, ba 1] 4, .Ireturn (some (pos 3))]) ]
+
+def runDebug : IO Unit := do
+  let cfg := CompCert4Lean.Prototype.cfg
+  let mut bad := 0
+  for (name, fn) in debugTests do
+    let fails := checkFn cfg {} fn
+    let valid := match allocate cfg {} fn, RTLtyping.type_function cfg fn with
+      | .ok (target, _), .OK env =>
+          match Allocation.check_function cfg fn target env with
+          | .OK () => "validated"
+          | .Error _ => "REJECTED"
+      | .error e, _ => s!"alloc error {e}"
+      | _, .Error _ => "ill-typed"
+    unless fails.isEmpty && valid == "validated" do bad := bad + 1
+    let kept := match allocateTrace cfg {} fn with
+      | .ok t => t.function.blocks.toList.flatMap fun (b : XBlock) => b.instructions.filterMap fun
+          | XInstruction.builtin (.EF_debug ..) xargs _ => some xargs.length
+          | _ => none
+      | .error _ => []
+    IO.println s!"{name}: {valid}; kept debug operands {kept}; {if fails.isEmpty then "keys ok" else toString fails}"
+  IO.println s!"debug: {debugTests.length} functions, {bad} failing"
+
+/-! ## A final dead-code pass
+
+How many instructions a dead-code pass over the final round, with the final liveness, would
+change. -/
+
+def changes (f : XFunction) (x : XInstruction) (after : IndexSet) : Bool :=
+  match x with
+  | .move s d => !(after.contains d || fixedStack f s)
+  | .op _ _ d | .load _ _ _ d => !after.contains d
+  | .parmove ss ds _ _ => !((ss.zip ds).all fun (s, d) => after.contains d || fixedStack f s)
+  | .builtin (.EF_debug ..) args res =>
+      let across := setRemove (params_of_builtin_res res) after
+      (keepDebugArguments (fun a => (params_of_builtin_arg a).all across.contains) args).length != args.length
+  | _ => false
+
+def dceCount (f : XFunction) (L : Liveness) : Nat × Nat :=
+  f.blocks.toList.zipIdx.foldl (fun (n, total) (b, i) =>
+      let (_, c) := b.instructions.foldr (fun x (after, c) =>
+        (liveBefore f x after, c + if changes f x after then 1 else 0))
+        (L.after[i]?.getD {}, 0)
+      (n + c, total + b.instructions.length)) (0, 0)
+
+/-- The count for the final round, or (with `initial`) for the first liveness, as a check that
+`changes` sees what the first dead-code pass removes. -/
+def finalDce (cfg : Config.CompilerConfig) (ctx : AllocationContext) (fn : RTL.function)
+    (initial : Bool := false) : Option (Nat × Nat) :=
+  match allocateTrace cfg ctx fn with
+  | .ok t => some (if initial then dceCount t.initial t.initialLiveness else dceCount t.function t.liveness)
+  | .error _ => none
+
+open Lean in
+def finalDceFile (path : String) (initial : Bool) : IO (Nat × Nat × Nat) := do
+  let text ← IO.FS.readFile path
+  let r : Except String (Nat × Nat × Nat) := do
+    let input ← Json.parse text
+    let (source, fresh) ← CompCert4Lean.Prototype.decodeSource input
+    let cfg ← CompCert4Lean.Prototype.decodeConfiguration input
+    let inl ← CompCert4Lean.Prototype.decodeInlining input
+    let ctx ← CompCert4Lean.Prototype.decodeAllocationContext input
+    let rtl ← CompCert4Lean.Prototype.reportRTL cfg inl source fresh
+    let mut fns := 0
+    let mut changed := 0
+    let mut total := 0
+    for (_, d) in rtl.prog_defs do
+      if let .Gfun (.Internal fn) := d then
+        fns := fns + 1
+        if let some (c, n) := finalDce cfg ctx fn initial then
+          changed := changed + c; total := total + n
+    return (fns, changed, total)
+  match r with
+  | .ok v => return v
+  | .error e => IO.println s!"{path}: skipped ({e.take 80})"; return (0, 0, 0)
+
+def runFinalDce (files : List String) (initial : Bool := false) : IO Unit := do
+  let mut fns := 0
+  let mut changed := 0
+  let mut total := 0
+  for f in files do
+    let (a, c, n) ← finalDceFile f initial
+    if c > 0 then IO.println s!"{f}: {c} instructions changed"
+    fns := fns + a; changed := changed + c; total := total + n
+  IO.println s!"finaldce: {files.length} files, {fns} functions, {total} instructions, {changed} changed"
+
+def main (args : List String) : IO Unit :=
+  match args with
+  | ["--debug"] => runDebug
+  | "--finaldce" :: files => runFinalDce files
+  | "--initialdce" :: files => runFinalDce files true
+  | _ => runCorpus args
