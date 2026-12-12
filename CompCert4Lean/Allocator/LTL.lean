@@ -331,7 +331,7 @@ def parallelMoves (integerTemp floatTemp : mreg) (moves : List (loc × loc)) (ne
           match hpick : moves.find? (fun (source, _) => blocksMoves moves source) with
           | none => (blocking_of_not_ready moves (by simpa using hempty) hready hpick).elim
           | some (source, sourceDestination) =>
-              let temporary := if locationClass source == 0 then integerTemp else floatTemp
+              let temporary := copyTemp source sourceDestination integerTemp floatTemp
               if hused : moves.any (fun (source, _) => locEqual source (.R temporary)) then
                 let fresh := freshSlot moves nextSlot
                 let type := typ.Tany64
@@ -370,9 +370,9 @@ decreasing_by
        have hblocks : blocksMoves moves source = true := by
          have := List.find?_some hpick; simpa using this
        first
-         | exact cycle_saved_lt _ _ _ hsafe _ _ hmem hblocks _ (by split <;> simp) _
+         | exact cycle_saved_lt _ _ _ hsafe _ _ hmem hblocks _ (by unfold copyTemp; dsimp only; split <;> split <;> simp) _
              (freshSlot_ge _ _).2 _
-         | exact cycle_lt _ _ _ hsafe _ _ hmem hblocks _ (by split <;> simp))
+         | exact cycle_lt _ _ _ hsafe _ _ hmem hblocks _ (by unfold copyTemp; dsimp only; split <;> split <;> simp))
 
 def resolveParallelMoves (sources destinations : List loc) (integerTemp floatTemp : mreg)
     (nextSlot : Nat) : Except String (List instruction × Nat) := do

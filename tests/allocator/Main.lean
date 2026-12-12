@@ -909,9 +909,24 @@ def testParallelSaveCopyClass : Except String Unit := do
     require (Allocation.track_moves env moves equations).isSome
       "parallel move float cycle cannot be tracked"
 
+def testParallelCycleAnyClass : Except String Unit := do
+  -- A float value in a `Tany64` colour slot swapped with a float register: the cycle break must
+  -- route through the float temporary, never `Lop Omove` between register classes.
+  let sources := [loc.S .Local (number 0) .Tany64, .R .X0]
+  let destinations := [loc.R .X0, .S .Local (number 0) .Tany64]
+  let (code, _) ← resolveParallelMoves sources destinations .R11 .X15 4
+  checkParallel sources destinations
+  for instruction in code do
+    match instruction with
+    | .Lop .Omove [source] destination =>
+        require (machineClass source == machineClass destination)
+          "parallel move cycle copies a float through the integer temporary"
+    | _ => pure ()
+
 def tests : Except String (List (String × AllocationStats)) := do
   testParallelSaveType
   testParallelSaveCopyClass
+  testParallelCycleAnyClass
   testAnnotationResults
   testAsmgenReadyRejects
   testBridgeCompat

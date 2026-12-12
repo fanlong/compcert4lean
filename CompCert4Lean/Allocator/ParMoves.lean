@@ -1027,8 +1027,8 @@ theorem parallelMoves_ok (it ft : mreg) (P : Mv) (n : Nat) (code : List LTL.inst
       have hmem := List.mem_of_find?_eq_some hpick
       have hblocks : blocksMoves P s0 = true := by simpa using List.find?_some hpick
       have hs0 : ∃ q ∈ P, q.1 = s0 := ⟨_, hmem, rfl⟩
-      have hT := temp_cases s0 it ft
-      have hs0T : s0 ≠ .R (if locationClass s0 == 0 then it else ft) := fun he =>
+      have hT := copyTemp_cases s0 sd it ft
+      have hs0T : s0 ≠ .R (copyTemp s0 sd it ft) := fun he =>
         absurd (locEqual_eq.mpr he) (by rw [locEqual_temp_false _ _ _ hsafe _ hblocks _ hT]; simp)
       dsimp only at h
       rcases dite_cases' h with ⟨hused, h⟩ | ⟨hused, h⟩
@@ -1040,21 +1040,21 @@ theorem parallelMoves_ok (it ft : mreg) (P : Mv) (n : Nat) (code : List LTL.inst
           · rename_i copy hcopy
             have hf := (freshSlot_ge P n).1
             obtain ⟨hstep, hI'⟩ := step_cycle_save hI hnoinc hs0 hT hs0T hf
-            have hspill' : Ext spill [.MV (.R (if locationClass s0 == 0 then it else ft))
+            have hspill' : Ext spill [.MV (.R (copyTemp s0 sd it ft))
                 (savedAt (freshSlot P n))] := by
               rcases emitMove_spec hspill with ⟨he, _⟩ | he
               · cases he
               · exact he
-            have hcopy' : Ext copy [.MV s0 (.R (if locationClass s0 == 0 then it else ft))] := by
+            have hcopy' : Ext copy [.MV s0 (.R (copyTemp s0 sd it ft))] := by
               rcases emitMove_spec hcopy with ⟨he, _⟩ | he
               · exact absurd he hs0T
               · exact he
             have hdec : Prod.Lex (· < ·) (· < ·)
-                (blockingCount (replaceMoveSources s0 (.R (if locationClass s0 == 0 then it else ft))
-                  (replaceMoveSources (.R (if locationClass s0 == 0 then it else ft))
+                (blockingCount (replaceMoveSources s0 (.R (copyTemp s0 sd it ft))
+                  (replaceMoveSources (.R (copyTemp s0 sd it ft))
                     (savedAt (freshSlot P n)) P)),
-                  (replaceMoveSources s0 (.R (if locationClass s0 == 0 then it else ft))
-                  (replaceMoveSources (.R (if locationClass s0 == 0 then it else ft))
+                  (replaceMoveSources s0 (.R (copyTemp s0 sd it ft))
+                  (replaceMoveSources (.R (copyTemp s0 sd it ft))
                     (savedAt (freshSlot P n)) P)).length)
                 (blockingCount P, P.length) :=
               Prod.Lex.left _ _ (cycle_saved_lt _ _ _ hsafe _ _ hmem hblocks _ hT _
@@ -1065,16 +1065,16 @@ theorem parallelMoves_ok (it ft : mreg) (P : Mv) (n : Nat) (code : List LTL.inst
       · split at h
         · cases h
         · rename_i copy hcopy
-          have hfree : ∀ p ∈ P, p.1 ≠ .R (if locationClass s0 == 0 then it else ft) :=
+          have hfree : ∀ p ∈ P, p.1 ≠ .R (copyTemp s0 sd it ft) :=
             fun p hp hpe => hused (List.any_eq_true.mpr ⟨p, hp, locEqual_eq.mpr hpe⟩)
           obtain ⟨hstep, hI'⟩ := step_cycle hI hnoinc hs0 hT hfree
-          have hcopy' : Ext copy [.MV s0 (.R (if locationClass s0 == 0 then it else ft))] := by
+          have hcopy' : Ext copy [.MV s0 (.R (copyTemp s0 sd it ft))] := by
             rcases emitMove_spec hcopy with ⟨he, _⟩ | he
             · exact absurd he hs0T
             · exact he
           have hdec : Prod.Lex (· < ·) (· < ·)
-              (blockingCount (replaceMoveSources s0 (.R (if locationClass s0 == 0 then it else ft)) P),
-                (replaceMoveSources s0 (.R (if locationClass s0 == 0 then it else ft)) P).length)
+              (blockingCount (replaceMoveSources s0 (.R (copyTemp s0 sd it ft)) P),
+                (replaceMoveSources s0 (.R (copyTemp s0 sd it ft)) P).length)
               (blockingCount P, P.length) :=
             Prod.Lex.left _ _ (cycle_lt _ _ _ hsafe _ _ hmem hblocks _ hT)
           obtain ⟨c', rfl, hc'⟩ := parallelMoves_ok it ft _ _ _ _ hI' code' n' h
