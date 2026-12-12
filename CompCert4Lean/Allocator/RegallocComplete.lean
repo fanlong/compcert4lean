@@ -37,8 +37,8 @@ named `Prop` structures whose field docstrings name the track expected to discha
 
 These match `allocate_errors_only` (`ErrorsOnly.lean`): the colouring and LTL-emitter messages
 are the only failures left. `regalloc_complete_driver` instantiates the theorem at the
-configurations and default reservation context the driver uses, and `allocate_requires_asmFits`
-shows `asmFits` is the check `allocate` runs.
+configurations and default reservation context the driver uses, and `allocate_requires_builtinFits`
+shows `builtinFits` is the check `allocate` runs.
 
 `pipeline_complete` is the program-level statement (§3.2 and §5.11): for a well-typed RTL
 program whose runtime calls agree with their declarations, every function reaching register
@@ -79,7 +79,7 @@ structure ColorabilityObligation (cfg : CompilerConfig) (context : AllocationCon
   /-- `findColoring` raises none of `colorMessages` (its only failures,
   `findColoring_outcome`). "Unspillable temporary has no available machine register" is
   excluded by `Colorability.assignColors_no_unspillable_error` once the worklist phase is shown
-  to establish `Colorability.selectBound` (§2.1, using `reservedAdmissible` and `asmFits` for
+  to establish `Colorability.selectBound` (§2.1, using `reservedAdmissible` and `builtinFits` for
   pool sizes and inline-asm demand). "Missing color for an interference node" and "empty
   machine register class" need node indices in range and
   `registerPool_length_of_reservedWellFormed` (§2.2). -/
@@ -184,7 +184,7 @@ theorem rounds_ok (cfg : CompilerConfig) (context : AllocationContext) (original
 
 theorem allocate_ok (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
     (env : regenv) (hwin : X86_64.Archi.win64 cfg = false) (hres : reservedAdmissible context)
-    (htype : RTLtyping.type_function cfg f = .OK env) (hasm : asmFits context env f = true)
+    (htype : RTLtyping.type_function cfg f = .OK env) (hasm : builtinFits context env f = true)
     (O : Obligations cfg context f) : ∃ r, allocate cfg context f = .ok r := by
   have hwt := RTLtyping.type_function_correct cfg f env htype
   obtain ⟨initial, hb, hinitial⟩ := outcome_ok (buildXTL_spec cfg f env hwt)
@@ -200,21 +200,21 @@ theorem allocate_ok (cfg : CompilerConfig) (context : AllocationContext) (f : RT
     obtain ⟨r, hr⟩ := rounds_ok cfg context original dead hwf hno hready
       (O.color env original dead htype horig) (O.emit env original dead htype horig)
       _ 0 {} rfl (roundInv_start original)
-    have hnone : asmOverflow context env f = none := by
-      simpa [asmFits, Option.isNone_iff_eq_none] using hasm
+    have hnone : builtinOverflow context env f = none := by
+      simpa [builtinFits, Option.isNone_iff_eq_none] using hasm
     have hwf' : reservedWellFormed context = true := hres
     refine ⟨r, ?_⟩
     unfold allocate
     simp [hwin, hwf', htype, hnone, hb, hl, hd, hr, Bind.bind, Except.bind, pure, Except.pure]
 
-/-- `asmFits` is the inline-assembly check `allocate` runs: when it fails, so does `allocate`. -/
-theorem allocate_requires_asmFits (cfg : CompilerConfig) (context : AllocationContext)
+/-- `builtinFits` is the inline-assembly check `allocate` runs: when it fails, so does `allocate`. -/
+theorem allocate_requires_builtinFits (cfg : CompilerConfig) (context : AllocationContext)
     (f : RTL.function) (env : regenv) (hwin : X86_64.Archi.win64 cfg = false)
     (hres : reservedAdmissible context) (htype : RTLtyping.type_function cfg f = .OK env)
-    (h : asmFits context env f = false) : ∃ m, allocate cfg context f = .error m := by
-  obtain ⟨⟨node, classId, needed, available⟩, hsome⟩ : ∃ x, asmOverflow context env f = some x := by
-    cases hx : asmOverflow context env f with
-    | none => simp [asmFits, hx] at h
+    (h : builtinFits context env f = false) : ∃ m, allocate cfg context f = .error m := by
+  obtain ⟨⟨node, classId, needed, available⟩, hsome⟩ : ∃ x, builtinOverflow context env f = some x := by
+    cases hx : builtinOverflow context env f with
+    | none => simp [builtinFits, hx] at h
     | some x => exact ⟨x, rfl⟩
   have hwf' : reservedWellFormed context = true := hres
   unfold allocate
@@ -230,7 +230,7 @@ The open obligations are the fields of `Obligations`. -/
 theorem regalloc_complete (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
     (hwin : X86_64.Archi.win64 cfg = false) (hres : reservedAdmissible context)
     (hwt : ∃ env, wt_function cfg f env)
-    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env → asmFits context env f = true)
+    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env → builtinFits context env f = true)
     (O : Obligations cfg context f) :
     ∃ env tf, RTLtyping.type_function cfg f = .OK env ∧ regalloc cfg context f = .OK tf ∧
       Allocation.check_function cfg f tf env = .OK () := by
@@ -250,7 +250,7 @@ theorem regalloc_complete (cfg : CompilerConfig) (context : AllocationContext) (
 theorem transf_function_complete (cfg : CompilerConfig) (context : AllocationContext)
     (f : RTL.function) (hwin : X86_64.Archi.win64 cfg = false)
     (hres : reservedAdmissible context) (hwt : ∃ env, wt_function cfg f env)
-    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env → asmFits context env f = true)
+    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env → builtinFits context env f = true)
     (O : Obligations cfg context f) :
     ∃ tf, regalloc cfg context f = .OK tf ∧
       Allocation.transf_function cfg (regalloc cfg context) f = .OK tf := by
@@ -284,13 +284,13 @@ theorem win64_optimizedCfg : X86_64.Archi.win64 Prototype.optimizedCfg = false :
 /-- **Non-vacuity.** `regalloc_complete` at the configurations the driver uses
 (`Prototype.cfg` at `-O0`, `Prototype.optimizedCfg` at `-O2`) and its default reservation
 context (`AllocationContext.empty`, used when the input names no reserved registers): the
-profile and reservation premises hold, leaving typing, `asmFits` (the check `allocate` runs,
-`allocate_requires_asmFits`) and the open obligations. -/
+profile and reservation premises hold, leaving typing, `builtinFits` (the check `allocate` runs,
+`allocate_requires_builtinFits`) and the open obligations. -/
 theorem regalloc_complete_driver (cfg : CompilerConfig)
     (hcfg : cfg = Prototype.cfg ∨ cfg = Prototype.optimizedCfg) (f : RTL.function)
     (hwt : ∃ env, wt_function cfg f env)
     (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env →
-      asmFits AllocationContext.empty env f = true)
+      builtinFits AllocationContext.empty env f = true)
     (O : Obligations cfg AllocationContext.empty f) :
     ∃ env tf, RTLtyping.type_function cfg f = .OK env ∧
       regalloc cfg AllocationContext.empty f = .OK tf ∧
@@ -347,7 +347,7 @@ theorem pipeline_complete (cfg : CompilerConfig) (inlineCfg : Inlining.InliningC
     (hagree : RuntimeCalls.RuntimeCallsAgree src)
     (hq : rtlPrefix cfg inlineCfg src = .OK q)
     (hasm : ∀ f, InternalIn q f →
-      ∀ env, RTLtyping.type_function cfg f = .OK env → asmFits context env f = true)
+      ∀ env, RTLtyping.type_function cfg f = .OK env → builtinFits context env f = true)
     (O : ∀ f, InternalIn q f → Obligations cfg context f)
     (A : AsmgenObligation cfg context service q) :
     ∃ asm, transf_rtl_program cfg inlineCfg (regalloc cfg context) service src = .OK asm ∧
