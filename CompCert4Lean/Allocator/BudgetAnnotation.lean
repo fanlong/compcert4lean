@@ -45,6 +45,8 @@ structure Trace where
   liveness : Liveness
   coloring : Coloring
   target : LTL.function
+  /-- The RTL function allocated. -/
+  source : RTL.function
 
 /-- `allocationRounds`, keeping the final round's internals. -/
 def roundsTrace (cfg : CompilerConfig) (context : AllocationContext) (original : XFunction)
@@ -80,7 +82,8 @@ def allocateTrace (cfg : CompilerConfig) (context : AllocationContext) (source :
   let initialLiveness := liveness
   let (original, _) := eliminateDeadCode initial liveness
   let (function, liveness, coloring, target) ← roundsTrace cfg context original 0 {}
-  return { initial, initialLiveness, ranges, parameters, function, liveness, coloring, target }
+  return ⟨initial, initialLiveness, ranges, parameters, function, liveness, coloring, target,
+    source⟩
 
 /-- The RTL register key of each live-range root (`SplitRanges`). -/
 def rangeOrigins (t : Trace) : Except String (Array (List Nat)) := do
@@ -139,9 +142,11 @@ def pushSingles (blocks : Array XBlock) (out : Holds) (successors : List Nat) (s
     if (blocks[successor]?.map (·.predecessors.length == 1)).getD false then
       start.set! successor out else start) start
 
-/-- The holds at the end of `block` from `start`. -/
-def blockHolds (origin : Array (List Nat)) (block : XBlock) (start : Holds) : Holds :=
-  block.instructions.foldl (holdsStep origin) start
+/-- The holds at the end of `block` from `start`: the instruction step `step` over its
+instructions, then `close` at the block end. -/
+def blockHolds (step : Holds → XInstruction → Holds) (close : XBlock → Holds → Holds)
+    (block : XBlock) (start : Holds) : Holds :=
+  close block (block.instructions.foldl step start)
 
 /-- The successors of `block` with a single predecessor, in order. -/
 def singleSuccessors (blocks : Array XBlock) (block : XBlock) : List Nat :=
@@ -150,20 +155,20 @@ def singleSuccessors (blocks : Array XBlock) (block : XBlock) : List Nat :=
 
 /-- The worklist behind `holdsAtBlocks`, in `spillTraversal`'s order: visit a block, record its
 end holds, and pass them on to its single-predecessor successors, which are visited next. -/
-def holdsTraversal (blocks : Array XBlock) (origin : Array (List Nat)) (pending : List Nat)
-    (visited : IndexSet) (start finish : Array Holds) : Array Holds × Array Holds :=
+def holdsTraversal (blocks : Array XBlock) (step : Holds → XInstruction → Holds)
+    (close : XBlock → Holds → Holds) (pending : List Nat) (visited : IndexSet) (start finish : Array Holds) : Array Holds × Array Holds :=
   match pending with
   | [] => (start, finish)
   | index :: rest =>
       if hvisited : visited.contains index then
-        holdsTraversal blocks origin rest visited start finish
+        holdsTraversal blocks step close rest visited start finish
       else
         match hblock : blocks[index]? with
-        | none => holdsTraversal blocks origin rest visited start finish
+        | none => holdsTraversal blocks step close rest visited start finish
         | some block =>
-            holdsTraversal blocks origin (singleSuccessors blocks block ++ rest) (visited.insert index)
-              (pushSingles blocks (blockHolds origin block (start[index]?.getD {})) block.successors start)
-              (finish.set! index (blockHolds origin block (start[index]?.getD {})))
+            holdsTraversal blocks step close (singleSuccessors blocks block ++ rest) (visited.insert index)
+              (pushSingles blocks (blockHolds step close block (start[index]?.getD {})) block.successors start)
+              (finish.set! index (blockHolds step close block (start[index]?.getD {})))
 termination_by (Measures.unvisited visited blocks.size, pending.length)
 decreasing_by
   · exact Prod.Lex.right _ (by simp)
@@ -173,13 +178,39 @@ decreasing_by
     · exact (Array.getElem?_eq_some_iff.mp hblock).1
     · exact Bool.eq_false_iff.mpr hvisited
 
+/-- The variables an XTL instruction defines (as `SlotSeparation.instrDefs`). -/
+def xtlDefs : XInstruction → List Nat
+  | .move _ d | .reload _ d | .spill _ d => [d]
+  | .parmove _ ds _ _ => ds
+  | .op _ _ r | .load _ _ _ r => [r]
+  | .call _ _ _ res => res
+  | .builtin _ _ res => params_of_builtin_res res
+  | _ => []
+
+/-- The keys among `keys` that no instruction of `xs` defines as a range root: an RTL definition
+the XTL block does not realise (dead-code elimination removed it). -/
+def lostDefs (origin : Array (List Nat)) (xs : List XInstruction) (keys : List Nat) : List Nat :=
+  let rootKeys := (xs.flatMap xtlDefs).flatMap fun z => origin[z]?.getD []
+  keys.filter fun k => !rootKeys.contains k
+
+/-- The holds at the end of `block`, after its instructions: a register its RTL instruction
+defines but the block does not realise is held by no non-root variable. The instruction step never
+sees such a definition. -/
+def holdsClose (t : Trace) (origin : Array (List Nat)) (block : XBlock) (holds : Holds) : Holds :=
+  match PTree.get block.source t.source.fn_code with
+  | none => holds
+  | some ins =>
+      let keys := lostDefs origin block.instructions ((RTL.instr_defs ins).toList.map regKey)
+      holds.map fun z held =>
+        if (origin[z]?.getD []).isEmpty then held.filter (!keys.contains ·) else held
+
 /-- `Holds` at the start and end of each block. Values flow only along edges
 into single-predecessor blocks, as reload equations do (`spillTraversal`, same order). -/
 def holdsAtBlocks (t : Trace) (origin : Array (List Nat)) : Array Holds × Array Holds :=
   let blocks := t.function.blocks
   let roots := t.function.entry :: (List.range blocks.size).filter fun index =>
     (blocks[index]?.map (fun block => block.predecessors.length != 1)).getD false
-  holdsTraversal blocks origin (roots ++ List.range blocks.size) {}
+  holdsTraversal blocks (holdsStep origin) (holdsClose t origin) (roots ++ List.range blocks.size) {}
     (Array.replicate blocks.size {}) (Array.replicate blocks.size {})
 
 /-- The equations at one program point: `key = location(x)` for each live variable `x` with a

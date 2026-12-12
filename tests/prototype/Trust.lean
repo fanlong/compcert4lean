@@ -1,3 +1,4 @@
+import CompCert4Lean.Allocator.SpillTraversal
 import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.EntryBlockProof
 import CompCert4Lean.Allocator.EntryLayoutProof
@@ -219,6 +220,7 @@ import CompCert4Lean.Allocator.SpillPreserve
 #print axioms CompCert4Lean.Allocator.ColoringProper.findColoring_proper
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.equationsOf_spec
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.holdsAtBlocks_spec
+#print axioms CompCert4Lean.Allocator.AnnotationEdges.holdsAtBlocks_close
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.annotation_edge
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.trace_annotation_edge
 #print axioms CompCert4Lean.Allocator.XTLFixed.splitRanges_ext
@@ -379,3 +381,4 @@ import CompCert4Lean.Allocator.SpillPreserve
 #print axioms CompCert4Lean.Allocator.SpillPreserve.eliminateDeadCode_preserves
 #print axioms CompCert4Lean.Allocator.SpillPreserve.eliminateInstruction_cases
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
+#print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs
