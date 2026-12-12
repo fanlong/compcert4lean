@@ -34,7 +34,8 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     BuiltinShapesInlining.lean, BuiltinShapesRTLgen.lean,
     BuiltinShapesSelection.lean, BuiltinShapesPipeline.lean,
     BuiltinBasesPrincipal.lean, BuiltinShapesFront.lean,
-    BuiltinShapesClight.lean, BuiltinShapesSimpl.lean, BuiltinEmission.lean, Errors.lean, ErrorsOnly.lean,
+    BuiltinShapesClight.lean, BuiltinShapesSimpl.lean, BuiltinShapesSimplExpr.lean,
+    BuiltinEmission.lean, Errors.lean, ErrorsOnly.lean,
     WellFormed.lean, XTLWF.lean, XTLBuildWF.lean, SpillingWF.lean, LTLWF.lean,
     ShapeMatching.lean, EmissionLocations.lean, NoFP0.lean, BuiltinFacts.lean,
     RangeTypes.lean, the allocator README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
