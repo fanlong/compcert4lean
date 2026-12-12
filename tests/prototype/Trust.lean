@@ -51,6 +51,7 @@ import CompCert4Lean.Allocator.ErrorsOnly
 import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.RangeOrigins
 import CompCert4Lean.Allocator.EntryMoves
+import CompCert4Lean.Allocator.ParMoves
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -299,3 +300,5 @@ import CompCert4Lean.Allocator.EntryMoves
 #print axioms CompCert4Lean.Allocator.RangeOrigins.trace_annotation_ok
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.equationsOf_ok
 #print axioms CompCert4Lean.Allocator.EntryMoves.parameters_avoid_entry
+#print axioms CompCert4Lean.Allocator.ParMoves.subst_loc_ok
+#print axioms CompCert4Lean.Allocator.ParMoves.track_ok
