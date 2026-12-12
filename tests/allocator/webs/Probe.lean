@@ -393,6 +393,27 @@ def multiKeys (f : RTL.function) : Nat := Id.run do
         if (holdsOf origin (fi[i]?.getD {}) z).length ≥ 2 then c := c + 1
     return c
 
+/-- s (r1) and d (r2) live across pressure, few uses: `mode` 0 = no redefinition, 1 = dead
+redefinition of r1 after the copy, 2 = live redefinition (r1 used at the end). -/
+def progE (n reps mode : Nat) (sumReg : Nat) : RTL.function :=
+  let ps := (List.range n).map (· + 10)
+  let defs := ps.map fun p => integer p p
+  let round := ps.map fun p => operation .Osub [sumReg, p] sumReg
+  let redef := match mode with | 0 => [] | _ => [integer 8 1]
+  let finalUse := if mode == 2 then [operation .Osub [sumReg, 1] sumReg] else []
+  let body := [integer 7 1, integer 0 sumReg] ++ defs ++ ((List.range reps).flatMap fun _ => round) ++
+    [copy 1 2] ++ redef ++ [store 2] ++ ((List.range reps).flatMap fun _ => round) ++ finalUse ++ [store 2]
+  linear (sign [] .Xint) [] (body ++ [ret sumReg])
+
+/-- Counterexample to the restated `DefWebs` (alloc-final 6653180) and to `annotationOk`:
+a both-spilled copy `r2 = r1` leaves a reload temporary holding keys 1 and 2; the redefinition
+`r1 = 8` at node 36 is dead and removed, so nothing filters key 1, and the temporary stays live
+for r2's reuse by the store at node 37. The validator accepts the allocation. -/
+def deadCounterexample : RTL.function := progE 16 1 1 3
+
+#eval IO.println s!"restated DefWebs on the dead-redefinition counterexample: {checkNewWebs deadCounterexample}"
+#eval IO.println s!"annotation problems there: {match checkAllocation Prototype.cfg {} deadCounterexample with | .ok ps => s!"{ps}" | .error e => e}"
+#eval IO.println s!"allocate (with validator): {match allocate Prototype.cfg {} deadCounterexample with | .ok _ => "ok" | .error e => e}"
 #eval IO.println s!"counterexample (original statement): {check (prog 15 2 false)}"
 #eval IO.println s!"candidate key trace on it: {checkKeys (prog 15 2 false) false}"
 #eval do
