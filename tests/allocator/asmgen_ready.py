@@ -1,6 +1,7 @@
 """Diagnostic: check that allocated LTL satisfies AsmgenReady and that the
 downstream passes (Tunneling, Linearize, CleanupLabels, Stacking, Asmgen)
-accept it, over C sources. Agreement between the two is also reported.
+accept it, over C sources. It also counts the `FunctionPremises` checks of
+`Allocator/FunctionChecks.lean` (`enumerateOK`). Agreement between the two is also reported.
 
 usage: python3 tests/allocator/asmgen_ready.py [--compcert-root DIR] [--jobs N] [-O 0|2 ...] SOURCES_OR_DIRS...
 """
@@ -64,11 +65,13 @@ def summarize(results):
     counts = {"functions": 0, "rtl_supported": 0, "ready": 0, "downstream_ok": 0, "bridge_compatible": 0,
               "ltl_builtins_ok": 0, "rtl_builtins_ready": 0,
               "builtin_shapes_ready": 0, "builtin_bases_ok": 0,
+              "enumerate_ok": 0,
               "cminor_ready": 0, "cminor_ok": 0, "variadic_noinline": 0, "csyntax_ready": 0,
               "front_unmatched": 0}
     unready, rejected, disagreements, missing, unsupported, obligation, bridge_rejected = [], [], [], [], [], [], []
     builtins_rejected, builtins_disagree, rtl_unready = [], [], []
     shapes_unready, bases_bad = [], []
+    premise_failed = []
     front_bad = []
     for result in results:
         if "functions" not in result:
@@ -87,6 +90,11 @@ def summarize(results):
             if supported and not ready:
                 obligation.append(where + (function["firstUnready"],))
             counts["downstream_ok"] += ok
+            for key, field in (("enumerate_ok", "enumerateOK"),):
+                if function.get(field):
+                    counts[key] += 1
+                else:
+                    premise_failed.append(where + (field,))
             if function.get("bridgeCompatible"):
                 counts["bridge_compatible"] += 1
             elif ok:
@@ -133,7 +141,8 @@ def summarize(results):
                       "ltl_builtins_ok_but_bridge_rejected": builtins_disagree,
                       "rtl_builtins_unready": rtl_unready[:50],
                       "builtin_shapes_unready": shapes_unready[:50], "builtin_bases_bad": bases_bad[:50],
-                      "front_premises_failed": front_bad[:50], "not_measured": len(missing),
+                      "front_premises_failed": front_bad[:50],
+                      "function_premises_failed": premise_failed[:50], "not_measured": len(missing),
                       "not_measured_examples": missing[:10]}, indent=1, default=str))
 
 

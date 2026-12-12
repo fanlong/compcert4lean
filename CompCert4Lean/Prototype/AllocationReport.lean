@@ -4,6 +4,7 @@ import CompCert4Lean.Backend.AllocationComplete
 import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.AsmgenReady
 import CompCert4Lean.Allocator.AsmgenSupport
+import CompCert4Lean.Allocator.FunctionChecks
 import CompCert4Lean.Allocator.BridgeCompat
 import CompCert4Lean.Allocator.BuiltinReadiness
 import CompCert4Lean.Allocator.BuiltinShapesPipeline
@@ -101,6 +102,7 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
         | .error message => [message]
       let ready := Allocator.AsmgenReady.AsmgenReady configuration target
       let supported := Allocator.AsmgenReady.RTLSupported function
+      let enumerateOK := Allocator.AsmgenReady.enumerateB enumeration target
       let builtinsOK := Allocator.BridgeLTL.LTLBuiltinsOK target
       let builtinsReady := Allocator.BridgeAllocation.rtlBuiltinsReadyB function types
       let shapesReady := Allocator.BuiltinReadiness.shapesReadyB function
@@ -130,6 +132,7 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
         ("coalesced", toJson stats.coalesced), ("movesRemoved", toJson stats.movesRemoved),
         ("monotonicityProblems", toJson probe), ("budgetProblems", toJson budget),
         ("asmgenReady", toJson ready), ("rtlSupported", toJson supported), ("firstUnready", unready), ("downstream", downstream),
+        ("enumerateOK", toJson enumerateOK),
         ("bridgeCompatible", bridge), ("ltlBuiltinsOK", toJson builtinsOK),
         ("rtlBuiltinsReady", toJson builtinsReady),
         ("builtinShapesReady", toJson shapesReady), ("builtinBasesOK", toJson basesReady)] ++ front))

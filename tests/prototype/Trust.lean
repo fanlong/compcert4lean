@@ -13,6 +13,7 @@ import CompCert4Lean.Prototype.Main
 import CompCert4Lean.Allocator.AsmgenPipeline
 import CompCert4Lean.Allocator.AsmgenSupport
 import CompCert4Lean.Allocator.CSECondOrSel
+import CompCert4Lean.Allocator.FunctionChecks
 import CompCert4Lean.Allocator.SupportedOpsPipeline
 import CompCert4Lean.Allocator.AsmgenProgram
 import CompCert4Lean.Allocator.AsmgenDebugvar
@@ -424,3 +425,4 @@ import CompCert4Lean.Allocator.EmissionObligations
 #print axioms CompCert4Lean.Allocator.SupportedOpsPipeline.rtlPrefix_supported
 #print axioms CompCert4Lean.Allocator.SupportedOpsPipeline.rtlSupported_clight
 #print axioms CompCert4Lean.Allocator.AsmgenComplete.rtlSupported_of_csyntax
+#print axioms CompCert4Lean.Allocator.AsmgenReady.enumerateB_sound

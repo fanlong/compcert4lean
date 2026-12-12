@@ -495,7 +495,8 @@ allocator premises:
 | `RTLSupported` (no `Omakelong`/`Ohighlong`, float `Osel`, `Many32`/`Many64`, `Cond_or` `Osel`) | §5.11 | proved: `SupportedOpsPipeline.rtlSupported_clight` (every function reaching allocation, no premise; `Cond_or` via upstream a3606608 in CSE and the strengthened `RTLSupportedOps.opOK`) |
 | `DebugvarConverges` (`-g` only) | §5.11 `debugvar_preserves` | open (needs fuel-free Debugvar analysis) |
 | `BridgeAccepts` (OCaml `check_builtin`, restated as `asmProgramCompatible`) | §5.11 | open |
-| `FrameFits`, `CodeFits`, Linearize oracle success | §5.11 | hypothesis (resource limits / oracle) |
+| Linearize enumeration success (`FunctionPremises.enumerate`) | §5.11 | oracle hypothesis: the proposal comes from an untrusted service (`Prototype.enumerateBlocks`; upstream `Linearizeaux.enumerate_aux`) that `Linearize.enumerate` validates; checker `enumerateB` (`enumerateB_sound`, `FunctionChecks`), report field `enumerateOK`, 7,849/7,849 |
+| `FrameFits`, `CodeFits` | §5.11 | hypothesis (resource limits) |
 
 Findings:
 - Inlining inlined direct calls through mismatched function types, producing
