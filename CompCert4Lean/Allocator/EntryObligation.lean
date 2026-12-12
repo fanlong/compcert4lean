@@ -294,13 +294,7 @@ theorem setHolds_in {origin : Array (List Nat)} {H : Holds} {K : Nat → Nat →
   intro y k hy
   unfold setHolds at hy
   split at hy
-  · rw [Std.TreeMap.getD_map] at hy
-    cases hg : H[y]? with
-    | none => rw [hg] at hy; simp at hy
-    | some held =>
-        rw [hg] at hy
-        simp only [Option.map_some, Option.getD_some, List.mem_filter] at hy
-        exact hH y k (by rw [Std.TreeMap.getD_eq_getD_getElem?, hg]; exact hy.1)
+  · exact hH y k hy
   · rw [Std.TreeMap.getD_insert] at hy
     split at hy
     · next he => rw [Nat.compare_eq_eq] at he; subst he; exact hk k hy

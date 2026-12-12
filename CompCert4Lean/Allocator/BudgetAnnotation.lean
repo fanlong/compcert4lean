@@ -107,11 +107,12 @@ def holdsOf (origin : Array (List Nat)) (holds : Holds) (x : Nat) : List Nat :=
   | some (key :: rest) => key :: rest
   | _ => holds.getD x []
 
-/-- `x` receives a value holding `keys`. Redefining a range root kills its
-register in every temporary (as `killValue` does for reload equations). -/
+/-- `x` receives a value holding `keys`. A range root always holds its own key, so redefining it
+changes nothing here; temporaries keep their keys (a temporary of another range of the same
+register is dead there, `ShapeWebs.DefWebs`), as reload equations do. -/
 def setHolds (origin : Array (List Nat)) (x : Nat) (keys : List Nat) (holds : Holds) : Holds :=
   match origin[x]? with
-  | some defined@(_ :: _) => holds.map fun _ held => held.filter (!defined.contains ·)
+  | some (_ :: _) => holds
   | _ => holds.insert x keys
 
 /-- Forward effect of one instruction on `Holds`. -/
