@@ -13,8 +13,8 @@ configurations; `pipeline_complete` for `transf_rtl_program`;
 open is exactly its hypothesis structures. `Obligations` has two fields:
 `degenerate` (every spill round's interference graph has an empty unspillable
 K-core; colourability follows, `SpillPickProof.findColoring_ok_of_degenerate`)
-and `budget` (`BudgetAssembly.OpenBudget`: `keys`, `callKeys`, `moveKeys`; the
-rest of `BudgetObligation` and the entry condition are proved). Emission is
+and `budget` (`BudgetAssembly.OpenBudget`: `keys`, `callKeys`, `keysFit` and the other
+`KeyFinish` premises; the rest of `BudgetObligation` and the entry condition are proved). Emission is
 proved (`EmitReady.emissionObligation`). For the pipeline, `AsmgenObligation`
 is built by `asmgenObligation_of` from `ReadyPremises` (`RTLSupported` and
 `NoAny32`, both proved on the Csyntax path) and `FunctionPremises` (executable
@@ -38,6 +38,7 @@ Status values: **open**, **hypothesis** (becomes a theorem premise),
 | `Allocator.lean` | a builtin needs more registers than its class pool has (`builtinFits`, widened from `asmFits` in `2084017`) | premise `builtinFits ctx env f` | hypothesis (necessary) |
 | `Allocator.lean:120` | invalid reserved-register allocation context | premise `reservedAdmissible ctx` (§2.2) | hypothesis |
 | `Allocator.lean:123` | register allocator received ill-typed RTL | premise `wt_function`; `type_function_complete` (§3.1, proved) makes this unreachable under it; pipeline discharge (§3.2) open | proved unreachable (under `wt_function`) |
+| `AllocationTransfer.remove_equations_builtin_res` (validator) | `check_function` rejects every RTL builtin with a `BR_splitlong` result (as upstream `Allocation.v`); RTL typing accepts it | premise `KeyFinish.SimpleBuiltins f` (every `Ibuiltin` result is `BR _` or `BR_none`); discharged in the pipeline corollary from `BuiltinShapes` (selection never emits `BR_splitlong`); regression `tests/allocator` `splitlongResult` | hypothesis |
 | `BridgeCompat.builtinCompatible` (Asm bridge) | builtin rejected by the bridge: `BA_addptr` base register not integer-class | premise `BuiltinReadiness.BasesReady f env` (checker `basesReadyB`, report field `builtinBasesOK`); corpus 7849/7849; principal typing is proved (`BuiltinBasesPrincipal.basesReady_of_typing`: `BasesReady` for any well-typing of `f` gives it for the inferred `env`), so what remains is an environment-free invariant: some well-typing gives `BA_addptr` bases an integer class, carried from Selection through the RTL passes (RTL typing leaves `BA_addptr` subarguments unconstrained, as upstream) | hypothesis |
 
 ## (i) Termination / fuel
@@ -637,7 +638,7 @@ builtins-aarch64.c, builtins-powerpc.c, extasm.c and funct1.c.
 | `builtinFits context env f` | both | `builtinOverflow`, run by `allocate` (`allocate_requires_builtinFits`) | 7,849/7,849 | hypothesis (necessary) |
 | `Obligations.degenerate` | both | `tests/allocator/demand.py` (`initialCore`) | max `initialCore` 0 over 9,259 rounds (small tests O0+O2, track (B) on `2084017`) | open (owner a241bcc, track (B)); colourability proved from it (`SpillPickProof.findColoring_ok_of_degenerate`); the `Jump.lean` counterexample is fixed (`d98d688`, `testFreshCallTargets`) |
 | `EmissionObligation` | both | — | — | proved (`EmitReady.emissionObligation`; no longer an `Obligations` field) |
-| `Obligations.budget` (`OpenBudget`) | both | `checkAllocation` (`budgetProblems`), `monotonicityProbe` (`monotonicityProblems`) | 0/7,849 problems each | `BudgetAssembly.budget_of_open` proves every `BudgetObligation` field: `pairs`, `split_long`, `xtl_edge` (`XTLEdge.xtl_edge`), the shape fields from `ShapeProof.Premises` with `MoveSideFacts` proved (`IncomingProof`, `TempsDeadProof`, `DstsNodupProof`), `move` (`MoveBlock.move_ok`). Open, as stated in `RegallocComplete.Obligations`: `keys` (`ShapeKeys`) and `callKeys` (`CallKeys`), owner alloc-shapes (aad2534, `KeyTraceProof`); `moveKeys` (`MoveBlock.MoveKeys`), owner alloc-emission (aa078b6) |
+| `Obligations.budget` (`OpenBudget`) | both | `checkAllocation` (`budgetProblems`), `monotonicityProbe` (`monotonicityProblems`) | 0/7,849 problems each | `BudgetAssembly.budget_of_open` proves every `BudgetObligation` field: `pairs`, `split_long`, `xtl_edge` (`XTLEdge.xtl_edge`), the shape fields from `ShapeProof.Premises` with `MoveSideFacts` proved (`IncomingProof`, `TempsDeadProof`, `DstsNodupProof`), `move` (`MoveBlock.move_ok`). Open, as stated in `RegallocComplete.Obligations`: `keys` (`ShapeKeys`) and `callKeys` (`CallKeys`), owner alloc-shapes (aad2534, `KeyTraceProof`); `keysFit` (`KeysFit`); `MoveKeys` is `MoveKeysProof.moveKeys_of` with `MoveRootsProof.moveRoots` and `MoveChainProof.moveChain` proved |
 | entry condition | both | — | — | proved (`EntryShapes.entry_obligation` from E1 `entryBlockFacts`, E4 `EntryLiveRoots.entryLiveRootsFacts`, E7 `entryLayoutFacts`); no longer a premise |
 | `wt_program cfg src` | `pipeline_complete` | `type_function` per function | 7,849/7,849 | discharged from Cminor under `SelectionPremises` (`selection_rtlgen_wt`, used by `pipeline_complete_csyntax`) |
 | `RuntimeCallsAgree src` | `pipeline_complete` | — | — | discharged with the previous row |
@@ -645,6 +646,15 @@ builtins-aarch64.c, builtins-powerpc.c, extasm.c and funct1.c.
 | `AsmgenObligation.bridge` | `pipeline_complete` | `asmProgramCompatible` (`bridgeCompatible`) | 7,849/7,849 | proved from `CsyntaxReadyProgram`, `VariadicNoinline` and `basesReadyB` (`AsmgenComplete.bridge_of_ready`); those are premises of `pipeline_complete_csyntax`: `csyntaxReady`, `variadicNoinline`, `builtinBasesOK` each 7,849/7,849 |
 | `AsmgenObligation.functionHyps` | `pipeline_complete` | `ready` from `AsmgenFinal.regalloc_asmgenReady` under `ReadyPremises`; `FunctionPremises`: enumeration (`enumerateOK`), `FrameFits` (`frameFits`), `CodeFits` (`codeFits`), `AsmgenComplete.functionPremises_of_checks` | 7,849/7,849 each | `ready` proved from `ReadyPremises`, both of whose fields are proved on the Csyntax path: `supported` (`rtlSupported_of_csyntax`) and `noAny32` (`NoAny32Pipeline.pipeline_noAny32`); `ParmovesShared` is no longer needed (`5de04b7`). `FunctionPremises` are executable checks: enumeration is the Linearize oracle, `FrameFits` and `CodeFits` resource limits |
 | `SelectionPremises`, frontend success | `pipeline_complete_csyntax` | §7 predicates (`cminorReady`, `cminorOK`) | 7,849/7,849 | partly discharged (§7). `Prototype.FrontendSuccess.frontend_succeeds_source`: SimplExpr through Selection succeed from the source checks alone. Success of SimplLocals, Cshmgen, Cminorgen and Selection (prototype oracle) is proved from SimplExpr success and the source checks `programOk`, `programTy`, `FreshIdents`, `StackFits`, `HelpersDeclared` (`Prototype.FrontendSuccess.frontend_succeeds`; Selection's failure sites are `get_helpers`, `type_function` and `validate_switch` only, `sel_program_succeeds`). Composed with RTLgen and `SelectionPremises`: `Prototype.FrontendInputs.frontend_inputs` derives `h0`–`h5` and `hsel` from `programOk`, `programTy`, `FreshIdents`, `StackFits`, `HelpersDeclared`, `NoHelperRefs`, `HelperUnique` and `cxProgramReady` (which gives the Cminor premise `CmReadyOut`, RTLgen's `FunReady` before Selection, through the four frontend passes: `cmReadyOut_of_source`); `pipeline_complete_source` is the end-to-end corollary, adding the source check `CsyntaxReadyProgram` |
+
+### Counterexamples kept as hypotheses
+
+- **Split-long builtin result.** An RTL `Ibuiltin` with a `BR_splitlong` result is
+  well typed (`type_builtin_res` only checks the result type is `Tint`) and the
+  allocator accepts it, but the validator's `remove_equations_builtin_res`
+  rejects every RTL `BR_splitlong` result, as upstream does. No allocation can
+  pass `check_function`, so `regalloc_complete` assumes `SimpleBuiltins f`
+  (allocator test `splitlongResult`).
 
 ### Counterexamples found and fixed
 
@@ -798,7 +808,7 @@ corpus test).
 | `Obligations.degenerate` | `Degenerate.Degenerate` of every round's interference graph | a241bcc (track (B)); false for the current allocator (`Jump.lean` below) |
 | `OpenBudget.keys` | `ShapeKeys` | alloc-shapes (aad2534, `KeyTraceProof`) |
 | `OpenBudget.callKeys` | `CallPremises.CallKeys` | alloc-shapes (aad2534, `KeyTraceProof`) |
-| `OpenBudget.moveKeys` | `MoveBlock.MoveKeys` | alloc-emission (aa078b6) |
+| `OpenBudget.keysFit` | `KeyFinish.KeysFit` (shared by `ShapeKeys` and `MoveKeysProof.moveKeys_of`) | alloc-keytypes (ac1c75) |
 | `OpenReady.noAny32` | `AsmgenNoAny32.NoAny32` | a06153c |
 | `OpenReady.shared` | `AsmgenFinal.ParmovesShared` | ac1c75 (alloc-parmove; false in general, below) |
 | `FunctionPremises` | enumeration, `FrameFits`, `CodeFits` (checks `enumerateB`, `frameB`, `codeB`) | alloc-function-premises; corpus 7,849/7,849 each (`enumerateOK`, `frameFits`, `codeFits`; largest frame 2,144, code 3,267) |

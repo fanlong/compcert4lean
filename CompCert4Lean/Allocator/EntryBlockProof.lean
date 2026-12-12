@@ -543,11 +543,18 @@ theorem spill_entry_shape (spilled : IndexSet) (maxAge : Nat) (V : Array Variabl
       simp only [Bool.and_eq_true, not_and] at hc
       have hc' : (spilled.contains src && spilled.contains dst) = false := by
         cases h1 : spilled.contains src <;> cases h2 : spilled.contains dst <;> simp_all
-      simp [hc', spillInstruction, reloadValue, spillTemporary, emitSpill, killValue, rememberValue,
-        trimEquations, StateT.run, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, set,
-        StateT.set, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, StateT.pure,
-        Except.bind, Except.pure] at h1
-      subst h1; rfl
+      by_cases hf : (fixedOutside dst && !spilled.contains dst) = true
+      · simp [hf, spillInstruction, emitSpill, killValue,
+          trimEquations, StateT.run, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, set,
+          StateT.set, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, StateT.pure,
+          Except.bind, Except.pure] at h1
+        subst h1; rfl
+      · simp only [Bool.not_eq_true] at hf
+        simp [hf, hc', spillInstruction, reloadValue, spillTemporary, emitSpill, killValue, rememberValue,
+          trimEquations, StateT.run, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, set,
+          StateT.set, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, StateT.pure,
+          Except.bind, Except.pure] at h1
+        subst h1; rfl
   · rename_i hnil hone
     simp only [List.forM] at h
     obtain ⟨u, st1, h1, h⟩ := run_bind h

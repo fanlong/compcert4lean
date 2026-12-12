@@ -566,6 +566,8 @@ theorem pr_spill_good (hG : ∀ v, N ≤ v → G v) (sp : IndexSet) (age : Nat) 
       have hd : G d := hx d (by simp [instrVars])
       dsimp only
       split
+      · exact PR.seq pr_clear (PR.seq (pr_emitSpill hx) pr_clear)
+      split
       · exact (pr_reloadValue hG sp a (hq a ha)).bind fun t ht =>
           PR.seq (pr_emitSpill (by intro w hw; simp [instrVars] at hw; rcases hw with rfl | rfl
                                    · exact ht.1 ha
@@ -761,6 +763,8 @@ theorem pr_spill_entry (hG : ∀ v, N ≤ v → G v) (sp : IndexSet) (age : Nat)
   cases x with
   | move a d =>
       dsimp only
+      split
+      · exact PR.seq pr_clear (PR.seq (pr_emitSpill (hQ _)) pr_clear)
       split
       · rename_i hc
         have ha : sp.contains a = true := by simp at hc; exact hc.1

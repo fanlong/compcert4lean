@@ -508,6 +508,14 @@ theorem spillInstruction_track (spilled : IndexSet) (maxAge : Nat) (ins : XInstr
   refine SOutcome.bind (trim_track maxAge) fun _ => ?_
   cases ins with
   | move source destination =>
+      refine SOutcome.ite (fun _ => ?_) fun _ => ?_
+      · refine SOutcome.bind clear_track fun _ => ?_
+        refine SOutcome.bind (emit_track _) fun _ => ?_
+        refine SOutcome.mono clear_track (fun _ h => h) (fun _ h => h) fun _ _ h => ?_
+        refine h.mono (fun _ h => h) (fun x _ hx => .inr hx) (fun x hV hx => ?_)
+        rcases hx with hx | ⟨hx, _⟩
+        · exact hx.elim
+        · exact hx
       refine SOutcome.ite (fun hboth => ?_) fun _ => ?_
       · simp only [Bool.and_eq_true] at hboth
         refine SOutcome.bind (reloadValue_track spilled source) fun temporary => ?_
@@ -855,7 +863,11 @@ theorem liveCond_of_elim (f : XFunction) (i : XInstruction) (A : IndexSet) (ins 
 theorem live_exact (f : XFunction) (A : IndexSet) (ins : XInstruction) (hc : LiveCond f A ins)
     (x : Nat) (h : (x ∈ A ∧ ¬ LKill ins x) ∨ LUse ins x) : x ∈ liveBefore f ins A := by
   cases ins with
-  | move s d | reload s d | spill s d =>
+  | spill s d =>
+      simp only [liveBefore, Bool.or_true, ↓reduceIte]
+      simp only [mem_insert', mem_erase', LKill, LUse, instructionUses, List.mem_singleton] at h ⊢
+      grind
+  | move s d | reload s d =>
       simp only [liveBefore, LiveCond] at hc ⊢
       simp only [hc, ↓reduceIte]
       simp only [mem_insert', mem_erase', LKill, LUse, instructionUses, List.mem_singleton] at h ⊢

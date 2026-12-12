@@ -444,6 +444,13 @@ theorem run_spill_move (spilled : IndexSet) (maxAge : Nat) (a d : Nat) :
     · exact .inr (.inr ho)
   dsimp only
   split
+  · refine (Run.bind (Run.modify (fun state : SpillState => { state with equations := [] })) fun _ =>
+      Run.bind (run_emitSpill _) fun _ =>
+        Run.modify (fun state : SpillState => { state with equations := [] })).mono
+      fun s _ s' ⟨_, s1, h1, _, s2, h2, h3⟩ => ?_
+    subst h1 h2 h3
+    exact ⟨Nat.le_refl _, [.move a d], by simp, .inl rfl⟩
+  split
   · refine (Run.bind (run_reloadValue spilled a) fun r => Run.bind (run_emitSpill _) fun _ =>
       Run.bind (run_killValue d) fun _ => run_rememberValue d r).mono
       fun s _ s' ⟨r, s1, h1, _, s2, h2, _, s3, h3, h4⟩ => ?_
@@ -1533,11 +1540,17 @@ def DefShape (k : Nat) (o : List XInstruction) : Prop :=
     ∀ p t w q, x :: post = p ++ .spill t w :: q → origin[w]? = some [k] →
       ∃ y ∈ p, t ∈ SlotSeparation.instrDefs y
 
+/-- A covered instruction is no self-move: the block realises all its definitions. -/
+theorem closedDefs_covered {ins : Backend.RTL.instruction} (h : ShapeKeys.Covered ins) :
+    closedDefs ins = (Backend.RTL.instr_defs ins).toList.map regKey := by
+  unfold closedDefs selfMove
+  cases ins <;> simp only [ShapeKeys.Covered] at h <;> simp [h]
+
 /-- **The non-root case.** A non-root holding `k` at the end of a block whose RTL instruction
 defines `k` is defined at or after an operation or load of the block. -/
 theorem nonRoot_end {t : Trace} (hs : Single origin) {b : XBlock} {ins : Backend.RTL.instruction}
     (hget : Lib.Maps.PTree.get b.source t.source.fn_code = some ins) {k : Nat}
-    (hk : k ∈ (Backend.RTL.instr_defs ins).toList.map regKey) (hshape : DefShape (origin := origin) k b.instructions)
+    (hk : k ∈ closedDefs ins) (hshape : DefShape (origin := origin) k b.instructions)
     (hpm : ParmovesOK b.instructions) (H : Holds) {z : Nat} (hz : NonRoot origin z)
     (h : k ∈ (blockHolds (holdsStep origin) (holdsClose t origin) b H).getD z []) :
     ∃ pre x post, b.instructions = pre ++ x :: post ∧ ShapeKeys.isDefInstr x = true ∧
@@ -1883,8 +1896,8 @@ theorem defWebs (cfg : Config.CompilerConfig) (context : AllocationContext)
       (SlotSeparation.trace_predWF ht)
     obtain ⟨-, -, -, -, -, -, hsrc⟩ := trace_parts ht
     have hget' : Lib.Maps.PTree.get b.source t.source.fn_code = some ins := by rw [hsrc]; exact hget
-    have hdefs : regKey res ∈ (Backend.RTL.instr_defs ins).toList.map regKey :=
-      List.mem_map_of_mem (defResult_mem hres)
+    have hdefs : regKey res ∈ closedDefs ins := by
+      rw [closedDefs_covered hcov]; exact List.mem_map_of_mem (defResult_mem hres)
     have hshape' := defShape_of (origin := origin) (k := regKey res) (fun z h => h) hshape
     have hpm := trace_parmovesOK ht hb
     rcases AnnotationEdges.holdsAtBlocks_close t origin hpred i b hb with he | he | he

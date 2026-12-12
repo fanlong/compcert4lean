@@ -193,14 +193,28 @@ def lostDefs (origin : Array (List Nat)) (xs : List XInstruction) (keys : List N
   let rootKeys := (xs.flatMap xtlDefs).flatMap fun z => origin[z]?.getD []
   keys.filter fun k => !rootKeys.contains k
 
+/-- An RTL self-move `r := r`: it changes no value, and splitting may give its definition the
+range of its use, so that `makeBlock` drops it. -/
+def selfMove : RTL.instruction → Bool
+  | .Iop op args d _ =>
+      match X86.Op.is_move_operation op args with
+      | some r => r == d
+      | none => false
+  | _ => false
+
+/-- The RTL definitions a block must realise: those of its RTL instruction, unless that is a
+self-move. -/
+def closedDefs (ins : RTL.instruction) : List Nat :=
+  if selfMove ins then [] else (RTL.instr_defs ins).toList.map regKey
+
 /-- The holds at the end of `block`, after its instructions: a register its RTL instruction
-defines but the block does not realise is held by no non-root variable. The instruction step never
-sees such a definition. -/
+defines but the block does not realise is held by no non-root variable (a self-move defines
+nothing new). The instruction step never sees such a definition. -/
 def holdsClose (t : Trace) (origin : Array (List Nat)) (block : XBlock) (holds : Holds) : Holds :=
   match PTree.get block.source t.source.fn_code with
   | none => holds
   | some ins =>
-      let keys := lostDefs origin block.instructions ((RTL.instr_defs ins).toList.map regKey)
+      let keys := lostDefs origin block.instructions (closedDefs ins)
       holds.map fun z held =>
         if (origin[z]?.getD []).isEmpty then held.filter (!keys.contains ·) else held
 
