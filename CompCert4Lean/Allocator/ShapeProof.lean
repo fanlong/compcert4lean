@@ -2269,11 +2269,50 @@ theorem loaddead_ok (P : Premises cfg context f env) {chunk : memory_chunk}
 
 /-! ## Calls and tail calls -/
 
+theorem callSites (S : CallPremises.CallSites cfg context f) (N : NodeBlock A n sh) :
+    ∀ x ∈ N.block.instructions, CallPremises.CallFixed cfg A.trace.function x :=
+  S A.trace A.trace_ok N.block (mem_of_get N.block_get)
+
+/-- A fixed variable of the final round is colored with its fixed location. -/
+theorem fixed_loc {t : Trace} (ht : allocateTrace cfg context f = .ok t) {x : Nat} {l : loc}
+    (hx : x < t.function.variables.size) (hf : (variableInfo t.function x).fixed = some l) :
+    t.coloring.locations[x]? = some l := by
+  obtain ⟨hsz, -, -, hkept⟩ := TraceConflicts.trace_coloring_of ht
+    (SlotSeparation.trace_slotEdgesSeparated ht)
+  have hlt : x < t.coloring.locations.size := hsz ▸ hx
+  have := hkept x l hlt hf
+  simp only [ColoringSound.locOf, Array.getElem?_eq_getElem hlt] at this ⊢
+  exact congrArg some this
+
+/-- A machine-register variable of the final round is colored with its register. -/
+theorem machine_loc {t : Trace} (ht : allocateTrace cfg context f = .ok t) (m : mreg) :
+    t.coloring.locations[machineIndex m]? = some (.R m) := by
+  obtain ⟨hsz, -, hfix, -⟩ := TraceConflicts.trace_coloring_of ht
+    (SlotSeparation.trace_slotEdgesSeparated ht)
+  have hlt : machineIndex m < t.coloring.locations.size := hsz ▸ ((XTLFixed.trace_fixedV ht).2 m).1
+  have := hfix m hlt
+  simp only [ColoringSound.locOf, Array.getElem?_eq_getElem hlt] at this ⊢
+  exact congrArg some this
+
+theorem argLocs_of {t : Trace} (ht : allocateTrace cfg context f = .ok t) {sg : signature}
+    {locs : List Nat} (h : CallPremises.ArgsFixed cfg t.function sg locs) :
+    CallPremises.ArgLocs cfg t sg locs := by
+  refine ⟨h.1, h.2.1, fun j h1 h2 => ?_⟩
+  obtain ⟨hlt, l, hl, hf⟩ := h.2.2 j h1 h2
+  exact ⟨l, hl, fixed_loc ht hlt hf⟩
+
+theorem tailcall_is_possible_of {cfg : CompilerConfig} {sg : signature}
+    (h : Conventions.tailcall_possible cfg sg) : Conventions.tailcall_is_possible cfg sg = true := by
+  unfold Conventions.tailcall_is_possible
+  refine (Foundation.Logic.Rocq.Coq.Lists.List.forallb_forall _ _).mpr fun l hl => ?_
+  have := h l hl
+  cases l <;> simp_all
+
 theorem callKeys (C : CallPremises.CallKeys cfg context f env) (N : NodeBlock A n sh)
     (hc : CallPremises.CallLike N.ins) :
     ∃ K, Trail env A.trace A.origin N.idx N.block.instructions K ∧
       ∀ p (hp : p < N.block.instructions.length),
-        CallPremises.CallCore cfg env A.trace f.fn_sig N.ins N.block.instructions[p] (K p) (K (p + 1))
+        CallPremises.CallCore cfg env A.trace N.ins N.block.instructions[p] (K p) (K (p + 1))
           (liveAt A.trace N.idx N.block.instructions (p + 1))
           (liveAt A.trace N.idx N.block.instructions p) :=
   C A.trace A.origin A.trace_ok A.origin_ok N.idx N.block N.block_get N.not_entry N.ins
@@ -2309,6 +2348,8 @@ theorem callee_cases {cfg : CompilerConfig} {m : mreg}
 
 /-- **Tail-call blocks.** -/
 theorem tailcall_ok (P : Premises cfg context f env) (C : CallPremises.CallKeys cfg context f env)
+    (S : CallPremises.CallSites cfg context f) (hwt : RTLtyping.wt_function cfg f env)
+    (hwin : X86_64.Archi.win64 cfg = false)
     {sg : signature} {ros : Sum reg ident} {args : List reg} {mv1 : moves}
     {ros' : Sum mreg ident} (hsh : A.code n = some (.BStailcall sg ros args mv1 ros')) :
     ShapeObligations.TransferOK cfg f env (.BStailcall sg ros args mv1 ros') (A.after n)
@@ -2332,7 +2373,16 @@ theorem tailcall_ok (P : Premises cfg context f env) (C : CallPremises.CallKeys 
   have hc := core_at (rest := []) hsplit hcore
   rw [hins] at hc
   simp only [CallPremises.CallCore] at hc
-  obtain ⟨hak, hal, htk, hposs, hres, hcomp⟩ := hc
+  obtain ⟨hak, htk⟩ := hc
+  obtain ⟨haf, hnf0⟩ : CallPremises.CallFixed cfg A.trace.function (.tailcall sg tgt locs) :=
+    callSites S N _ (by rw [hsplit]; simp)
+  have hal := argLocs_of A.trace_ok haf
+  have hwi := hwt.wt_instrs _ _ N.ins_get
+  rw [hins] at hwi
+  obtain ⟨hposs, hres⟩ : Conventions.tailcall_is_possible cfg sg = true ∧
+      sg.sig_res = f.fn_sig.sig_res := by
+    cases hwi with
+    | wt_Itailcall _ _ _ _ _ hres hpossible => exact ⟨tailcall_is_possible_of hpossible, hres⟩
   have hpair := N.pair
   rw [hins] at hpair
   simp only [pair_instr_block, (hext []).2, List.append_nil, extract_moves_ext] at hpair
@@ -2352,7 +2402,7 @@ theorem tailcall_ok (P : Premises cfg context f env) (C : CallPremises.CallKeys 
         rename_i r' hr'
         cases htgt
         have hl := allocatedRegister_loc' hr'
-        obtain ⟨hnf, hwin⟩ := hcomp v rfl
+        have hnf := hnf0 v rfl
         simp only [ros_compatible_tailcall, Bool.not_eq_true']
         cases hcs : X86.Conventions1.is_callee_save cfg r' with
         | false => rfl
@@ -2366,7 +2416,7 @@ theorem tailcall_ok (P : Premises cfg context f env) (C : CallPremises.CallKeys 
               ((mem_setOfList _ _).2 (by simp)) (Ne.symm (hnf r'))
             rw [locOf_some hl] at this
             exact this rfl
-          · exact hwin hw r' hl hmem
+          · rw [hwin] at hw; cases hw
     | inr id =>
         simp only [allocatedTarget, pure, Except.pure] at htgt
         cases htgt; rfl
@@ -2399,6 +2449,7 @@ theorem result_destroyed {cfg : CompilerConfig} {sg : signature} {m : mreg}
 
 /-- **Call blocks.** -/
 theorem call_ok (P : Premises cfg context f env) (C : CallPremises.CallKeys cfg context f env)
+    (S : CallPremises.CallSites cfg context f)
     {sg : signature} {ros : Sum reg ident} {args : List reg} {res : reg} {mv1 : moves}
     {ros' : Sum mreg ident} {mv2 : moves} {s : RTL.node}
     (hsh : A.code n = some (.BScall sg ros args res mv1 ros' mv2 s)) :
@@ -2440,7 +2491,12 @@ theorem call_ok (P : Premises cfg context f env) (C : CallPremises.CallKeys cfg 
   have hc := core_at hsplit hcore
   rw [hins] at hc
   simp only [CallPremises.CallCore] at hc
-  obtain ⟨r, m, rfl, hres, hrm, hloc, hdk, hout, hal, htk⟩ := hc
+  obtain ⟨r, rfl, hdk, hout, htk⟩ := hc
+  obtain ⟨⟨m, hres, hrm0⟩, haf⟩ : CallPremises.CallFixed cfg A.trace.function
+      (.call sg tgt locs [r]) := callSites S N _ (by rw [hsplit]; simp)
+  have hrm : r = machineIndex m := by simpa using hrm0
+  have hloc : A.trace.coloring.locations[r]? = some (.R m) := hrm ▸ machine_loc A.trace_ok m
+  have hal := argLocs_of A.trace_ok haf
   obtain ⟨hl0, hl1⟩ := liveAt_split (t := A.trace) (i := N.idx) (pre := xa)
     (x := .call sg tgt locs [r]) (rest := xc ++ [.branch s])
   rw [← hsplit] at hl0 hl1
@@ -2667,7 +2723,9 @@ theorem return_some_field : ∀ (A : BudgetObligations.Annotated cfg context f) 
         empty_eqs = some e1 ∧ MovesWithin env mv e1 (A.before n) :=
   fun _ _ _ _ h => ShapeObligations.shapeObligation_of_transfer rfl (return_ok P h)
 
-theorem tailcall_field (C : CallPremises.CallKeys cfg context f env) :
+theorem tailcall_field (C : CallPremises.CallKeys cfg context f env)
+    (S : CallPremises.CallSites cfg context f) (hwt : RTLtyping.wt_function cfg f env)
+    (hwin : X86_64.Archi.win64 cfg = false) :
     ∀ (A : BudgetObligations.Annotated cfg context f) n sg ros args mv1 ros',
     A.code n = some (.BStailcall sg ros args mv1 ros') →
     (Conventions.tailcall_is_possible cfg sg && decide (sg.sig_res = f.fn_sig.sig_res) &&
@@ -2676,9 +2734,10 @@ theorem tailcall_field (C : CallPremises.CallKeys cfg context f env) :
         add_equations_args args (proj_sig_args sg) (X86.Conventions1.loc_arguments cfg sg) e1 =
           some e2 ∧
         MovesWithin env mv1 e2 (A.before n) :=
-  fun _ _ _ _ _ _ _ h => ShapeObligations.tailcallObligation_of_transfer (tailcall_ok P C h)
+  fun _ _ _ _ _ _ _ h => ShapeObligations.tailcallObligation_of_transfer (tailcall_ok P C S hwt hwin h)
 
-theorem call_field (C : CallPremises.CallKeys cfg context f env) :
+theorem call_field (C : CallPremises.CallKeys cfg context f env)
+    (S : CallPremises.CallSites cfg context f) :
     ∀ (A : BudgetObligations.Annotated cfg context f) n sg ros args res mv1 ros' mv2 s,
     A.code n = some (.BScall sg ros args res mv1 ros' mv2 s) →
     ∃ M1 M2 M3 M4, MovesWithin env mv2 (A.after n) M1 ∧
@@ -2688,7 +2747,7 @@ theorem call_field (C : CallPremises.CallKeys cfg context f env) :
       Within (add_equations_args args (proj_sig_args sg) (X86.Conventions1.loc_arguments cfg sg))
         M3 M4 ∧
       MovesWithin env mv1 M4 (A.before n) :=
-  fun _ _ _ _ _ _ _ _ _ _ h => ShapeObligations.callObligation_of_transfer (call_ok P C h)
+  fun _ _ _ _ _ _ _ _ _ _ h => ShapeObligations.callObligation_of_transfer (call_ok P C S h)
 
 theorem builtin_field (C : CallPremises.CallKeys cfg context f env) :
     ∀ (A : BudgetObligations.Annotated cfg context f) n ef args res mv1 args' res' mv2 s,

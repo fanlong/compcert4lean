@@ -10,11 +10,16 @@ different core instruction, so their key traces are stated here, in two parts:
 * `Trail`: the parts of a key trace that only concern the block's ends, its moves and its
   branch (the annotation at both ends, types, key flow through moves, keys passing a branch).
   Every `ShapeKeys.KeyTrace` is a `Trail` (`KeyTrace.trail`).
-* `CallCore`: the key relation at the core instruction, together with the facts about its fixed
-  operands that the validator's call checks read.
+* `CallCore`: the key relation at the core instruction.
 
-`CallKeys` (allocator statement) says that every non-entry call, tail-call or builtin block of
-the final round has a trail whose core instruction satisfies `CallCore`.
+Two allocator statements:
+
+* `CallSites` (structural, no keys): calls and tail calls of the final round have their result
+  and arguments fixed to the calling convention's locations, and a tail call's register target
+  is not a machine variable. `ShapeProof` derives the colouring facts (`ArgLocs`, the result
+  register) from it with `FixedKept`/`FixedColored`.
+* `CallKeys` (keys): every non-entry call, tail-call or builtin block of the final round has a
+  trail whose core instruction satisfies `CallCore`.
 -/
 
 namespace CompCert4Lean.Allocator.CallPremises
@@ -78,15 +83,6 @@ def TargetKeys (ros : Sum reg ident) (tgt : Sum Nat ident) (K : Nat → List Nat
 keys after it (calls clobber outgoing slots). -/
 def OutgoingDead (t : Trace) (K' : Nat → List Nat) (L' : IndexSet) (r : Nat) : Prop :=
   ∀ z ∈ L', z ≠ r → ∀ ofs ty, t.coloring.locations[z]? = some (.S .Outgoing ofs ty) → K' z = []
-
-/-- The register target of a tail call is not a machine-register variable, and under the Windows
-ABI it is not colored with a register that is callee-save there but not under ELF (`SI`, `DI`,
-`X8`–`X15`). The allocator separates the target from `AX` and the ELF callee-save integer
-registers (`requiredEdges` of `.tailcall`); this covers the rest of `ros_compatible_tailcall`. -/
-def TailTarget (cfg : CompilerConfig) (t : Trace) (tgt : Sum Nat ident) : Prop :=
-  ∀ v, tgt = .inl v → (∀ m, v ≠ machineIndex m) ∧
-    (X86_64.Archi.win64 cfg = true → ∀ m, t.coloring.locations[v]? = some (.R m) →
-      m ∉ [.SI, .DI, .X8, .X9, .X10, .X11, .X12, .X13, .X14, .X15])
 
 /-- A builtin operand of the RTL instruction and its XTL counterpart: the same shape and
 constants, with each register leaf held by a live XTL operand. -/
@@ -167,21 +163,17 @@ def resVar : builtin_res Nat → Option Nat
   | .BR v => some v
   | _ => none
 
-/-- The key relation and fixed-operand facts at the core instruction `x` of the block of RTL
-instruction `ins` (`fsg` is the signature of the function being allocated); `True` for other
-instructions. -/
-def CallCore (cfg : CompilerConfig) (env : regenv) (t : Trace) (fsg : signature) (ins : RTL.instruction)
+/-- The key relation at the core instruction `x` of the block of RTL instruction `ins`; `True`
+for other instructions. -/
+def CallCore (cfg : CompilerConfig) (env : regenv) (t : Trace) (ins : RTL.instruction)
     (x : XInstruction) (K K' : Nat → List Nat) (L' L : IndexSet) : Prop :=
   match x, ins with
-  | .call sg tgt locs results, .Icall _ ros args res _ =>
-      ∃ r m, results = [r] ∧ X86.Conventions1.loc_result sg = .One m ∧ r = machineIndex m ∧
-        t.coloring.locations[r]? = some (.R m) ∧
+  | .call _ tgt locs results, .Icall _ ros args res _ =>
+      ∃ r, results = [r] ∧
         DefKeys args res locs r (X86.Conventions1.destroyed_at_call cfg) K K' L' L ∧
-        OutgoingDead t K' L' r ∧ ArgLocs cfg t sg locs ∧ TargetKeys ros tgt K L
-  | .tailcall sg tgt locs, .Itailcall _ ros args =>
-      ArgKeys args locs K L ∧ ArgLocs cfg t sg locs ∧ TargetKeys ros tgt K L ∧
-        Conventions.tailcall_is_possible cfg sg = true ∧ sg.sig_res = fsg.sig_res ∧
-        TailTarget cfg t tgt
+        OutgoingDead t K' L' r ∧ TargetKeys ros tgt K L
+  | .tailcall _ tgt locs, .Itailcall _ ros args =>
+      ArgKeys args locs K L ∧ TargetKeys ros tgt K L
   | .builtin ef xargs xres, .Ibuiltin _ args res _ =>
       ResKeys res xres K K' L' ∧
         Killed (destroyed_by_builtin ef) (resVar xres) K' L' ∧
@@ -190,13 +182,37 @@ def CallCore (cfg : CompilerConfig) (env : regenv) (t : Trace) (fsg : signature)
         | _ => ArgsMatch K L args xargs
   | _, _ => True
 
+/-- The fixed operands of a call or tail call with signature `sg`: XTL operand `j` is a variable
+fixed to the `j`-th location of the calling convention. -/
+def ArgsFixed (cfg : CompilerConfig) (f : XFunction) (sg : signature) (locs : List Nat) : Prop :=
+  locs.length = (X86.Conventions1.loc_arguments cfg sg).length ∧
+    (proj_sig_args sg).length = locs.length ∧
+    ∀ j (h1 : j < locs.length) (h2 : j < (X86.Conventions1.loc_arguments cfg sg).length),
+      locs[j] < f.variables.size ∧ ∃ l, (X86.Conventions1.loc_arguments cfg sg)[j] = .One l ∧
+        (variableInfo f locs[j]).fixed = some l
+
+/-- The structural facts about the fixed operands of a call or tail call (no keys involved): the
+result is the machine variable of `loc_result`, the arguments are fixed to `loc_arguments`, and a
+tail call's register target is not a machine variable. -/
+def CallFixed (cfg : CompilerConfig) (f : XFunction) : XInstruction → Prop
+  | .call sg _ locs results => (∃ m, X86.Conventions1.loc_result sg = .One m ∧
+      results = [machineIndex m]) ∧ ArgsFixed cfg f sg locs
+  | .tailcall sg tgt locs => ArgsFixed cfg f sg locs ∧ ∀ v, tgt = .inl v → ∀ m, v ≠ machineIndex m
+  | _ => True
+
+/-- **Allocator statement (structural).** The calls and tail calls of the final round have their
+operands fixed as `buildXTL` placed them (dead-code elimination and spilling keep them). -/
+def CallSites (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) : Prop :=
+  ∀ t, allocateTrace cfg context f = .ok t → ∀ b ∈ t.function.blocks.toList,
+    ∀ x ∈ b.instructions, CallFixed cfg t.function x
+
 /-- The RTL instructions whose blocks this file covers. -/
 def CallLike : RTL.instruction → Prop
   | .Icall .. | .Itailcall .. | .Ibuiltin .. => True
   | _ => False
 
-/-- **Allocator statement.** Every non-entry call, tail-call or builtin block of the final round
-has a trail whose instructions satisfy `CallCore`. -/
+/-- **Allocator statement (keys).** Every non-entry call, tail-call or builtin block of the final
+round has a trail whose instructions satisfy `CallCore`. -/
 def CallKeys (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
     (env : regenv) : Prop :=
   ∀ t origin, allocateTrace cfg context f = .ok t → rangeOrigins t = .ok origin →
@@ -204,7 +220,7 @@ def CallKeys (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.funct
     ∀ ins, PTree.get b.source f.fn_code = some ins → CallLike ins →
       ∃ K, Trail env t origin i b.instructions K ∧
         ∀ p (hp : p < b.instructions.length),
-          CallCore cfg env t f.fn_sig ins b.instructions[p] (K p) (K (p + 1))
+          CallCore cfg env t ins b.instructions[p] (K p) (K (p + 1))
             (liveAt t i b.instructions (p + 1)) (liveAt t i b.instructions p)
 
 end CompCert4Lean.Allocator.CallPremises
