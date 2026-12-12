@@ -52,6 +52,7 @@ import CompCert4Lean.Allocator.ShapeKeys
 import CompCert4Lean.Allocator.EntryPremises
 import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.EntryLayout
+import CompCert4Lean.Allocator.EntryShapes
 import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.RegallocComplete
