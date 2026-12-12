@@ -96,6 +96,7 @@ import CompCert4Lean.Allocator.LiveReadersBuild
 import CompCert4Lean.Allocator.MemberClass
 import CompCert4Lean.Allocator.DegenerateBuild
 import CompCert4Lean.Allocator.OpFirstArg
+import CompCert4Lean.Allocator.RoundDegenerate
 import CompCert4Lean.Allocator.MemberOrigin
 import CompCert4Lean.Allocator.SpillChains
 import CompCert4Lean.Allocator.SpillStep
