@@ -16,6 +16,8 @@ import CompCert4Lean.Allocator.MoveRootsProof
 import CompCert4Lean.Allocator.MoveChainProof
 import CompCert4Lean.Allocator.KilledDeadProof
 import CompCert4Lean.Allocator.CallShapesProof
+import CompCert4Lean.Allocator.KeyTypesShapes
+import CompCert4Lean.Allocator.KeyTypesEnd
 
 /-!
 # `BudgetObligation` from the proved fields and the remaining premises
@@ -28,6 +30,8 @@ import CompCert4Lean.Allocator.CallShapesProof
   `MoveSideFacts` from `MoveSideProof` (`TempsDead` for I-c, `DstsNodup` for I-d);
 * `MoveKeysProof.moveKeys_of` for the `Omove` key trace, with `MoveRootsProof.moveRoots` and
   `MoveChainProof.moveChain`;
+* `keysFit` (`KeyFinish.KeysFit`) from `KeyTypesShapes.terminalAll`, `KeyTypesEnd.endTypedAll` and
+  `OpenBudget.slotFlow`;
 * the open premises collected in `OpenBudget`.
 -/
 
@@ -46,12 +50,21 @@ structure OpenBudget (cfg : CompilerConfig) (context : AllocationContext) (f : R
   `CoreFactsProof.coreArgs`). Owner: aa078b6, pending the coordinator's choice between a
   lower-bound proof and an allocator change. -/
   liveDest : CoreFactsProof.LiveDest cfg context f
-  /-- Keys fit their variable types (`KeyFinish.KeysFit`), shared by `shapeKeys`, `callKeys` and
-  `MoveKeysProof.moveKeys_of`. Owner: ac1c75 (alloc-keytypes). -/
-  keysFit : KeyFinish.KeysFit cfg context f env
+  /-- A move into a slot-coloured variable carries a value of the variable's own type
+  (`KeyTypesStart.SlotFlowAll`, the open part of `KeyFinish.KeysFit`; `keysFit` proves the rest).
+  Owner: af511b (alloc-webs). -/
+  slotFlow : KeyFinish.SimpleBuiltins f → KeyTypesStart.SlotFlowAll cfg context f env
   /-- Debug-annotation operands keep their keys (`KeyFinish.DebugKeys`). Owner: alloc-shapes
   (aad2534). -/
   debugKeys : KeyFinish.DebugKeys cfg context f env
+
+/-- **`KeysFit`** from `KeyTypesShapes.terminalAll`, `KeyTypesEnd.endTypedAll` and the open
+`OpenBudget.slotFlow` (`KeyTypesStart.keysFit`). -/
+theorem keysFit {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
+    {env : regenv} (hsimple : KeyFinish.SimpleBuiltins f) (O : OpenBudget cfg context f env) :
+    KeyFinish.KeysFit cfg context f env :=
+  KeyTypesStart.keysFit cfg context f env (KeyTypesShapes.terminalAll cfg context f)
+    (KeyTypesEnd.endTypedAll cfg context f) (O.slotFlow hsimple)
 
 /-- `ShapeKeys` from the open premises (`KeyFinish.shapeKeys_of`) and the proved ones:
 `KeyFinishProof.rootDefs`, `defChains`, `ShapeWebsProof.defWebs`,
@@ -65,7 +78,7 @@ theorem shapeKeys {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.
     (KeyFinishProof.defChains cfg context f) (KeyFinishLive.clobberDead cfg context f)
     (KeyFinishLive.terminal cfg context f)
     (ShapeWebsProof.defWebs cfg context f) (OperandChainsProof.writtenOperands' cfg context f)
-    (StartChainsProof.startChains cfg context f) (KilledDeadProof.killedDead cfg context f) (CoreFactsProof.coreFacts_of O.liveDest) O.keysFit
+    (StartChainsProof.startChains cfg context f) (KilledDeadProof.killedDead cfg context f) (CoreFactsProof.coreFacts_of O.liveDest) (keysFit hsimple O)
 
 /-- `CallKeys` from the open premises (`KeyFinish.callKeys_of`) and the proved ones. -/
 theorem callKeys {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
@@ -76,7 +89,7 @@ theorem callKeys {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.f
     (KeyFinishProof.defChains cfg context f) (KeyFinishLive.clobberDead cfg context f)
     (KeyFinishLive.terminal cfg context f)
     (ShapeWebsProof.defWebs cfg context f) (OperandChainsProof.writtenOperands' cfg context f)
-    (StartChainsProof.startChains cfg context f) (CallShapesProof.callShapes cfg context f) O.debugKeys O.keysFit
+    (StartChainsProof.startChains cfg context f) (CallShapesProof.callShapes cfg context f) O.debugKeys (keysFit hsimple O)
 
 theorem moveSideFacts {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
     : ShapeKeys.MoveSideFacts cfg context f :=
@@ -97,7 +110,7 @@ theorem budget_of_open {cfg : CompilerConfig} {context : AllocationContext} {f :
       nop := ShapeProof.nop_field P
       move := MoveBlock.move_ok P.moves P.side
         (MoveKeysProof.moveKeys_of htype (MoveRootsProof.moveRoots cfg context f)
-          (MoveChainProof.moveChain cfg context f) O.keysFit)
+          (MoveChainProof.moveChain cfg context f) (keysFit hsimple O))
       op := ShapeProof.op_field P
       opdead := ShapeProof.opdead_field P
       load := ShapeProof.load_field P

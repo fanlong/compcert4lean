@@ -120,6 +120,13 @@ import CompCert4Lean.Allocator.CoreFactsProof
 import CompCert4Lean.Allocator.MoveRootsProof
 import CompCert4Lean.Allocator.KeyAssembly
 import CompCert4Lean.Allocator.CallKeysProof
+import CompCert4Lean.Allocator.KeyTypesProof
+import CompCert4Lean.Allocator.KeyTypesFacts
+import CompCert4Lean.Allocator.KeyTypesStart
+import CompCert4Lean.Allocator.KeyTypesShapes
+import CompCert4Lean.Allocator.KeyTypesMoves
+import CompCert4Lean.Allocator.KeyTypesEnd
+import CompCert4Lean.Allocator.KeyTypesMovesProof
 import CompCert4Lean.Allocator.CallShapesProof
 import CompCert4Lean.Allocator.EntryPremises
 import CompCert4Lean.Allocator.SpillLiveness
