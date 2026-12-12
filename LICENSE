@@ -40,7 +40,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     EntryBlockProof.lean, ColourTypes.lean, FixedKinds.lean, EntryLayoutProof.lean,
     SplitStable.lean, EntryLiveRoots.lean, MoveSideProof.lean, SpillPreserve.lean,
     IncomingProof.lean, XTLEdgeProof.lean, DstsNodupProof.lean, TempsDeadProof.lean,
-    StartArgsProof.lean, FilteredReuse.lean, StartCurrent.lean,
+    StartArgsProof.lean, FilteredReuse.lean, StartCurrent.lean, StartCurrentProof.lean,
     BudgetAssembly.lean, BridgeLTL.lean, BridgeAllocation.lean, BuiltinReadiness.lean,
     BuiltinShapesPasses.lean, BuiltinShapesInlining.lean, BuiltinShapesRTLgen.lean,
     BuiltinShapesSelection.lean, BuiltinShapesPipeline.lean, BuiltinBasesPrincipal.lean,

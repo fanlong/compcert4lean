@@ -114,6 +114,7 @@ import CompCert4Lean.Allocator.TempsDeadProof
 import CompCert4Lean.Allocator.StartArgsProof
 import CompCert4Lean.Allocator.FilteredReuse
 import CompCert4Lean.Allocator.StartCurrent
+import CompCert4Lean.Allocator.StartCurrentProof
 import CompCert4Lean.Allocator.DstsNodupProof
 import CompCert4Lean.Allocator.MoveBlockProof
 import CompCert4Lean.Allocator.OperandChains
