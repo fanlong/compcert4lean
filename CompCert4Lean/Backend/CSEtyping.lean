@@ -834,11 +834,16 @@ theorem combine_op_typed (hg : GetTyped tv get) {T : typ} {op op' : operation}
         · cases h
           exact Or.inl ⟨rfl, show [tv x] = [T] by rw [hx, hres]⟩
         · split at h
-          · cases h
-            rename_i hc
-            refine Or.inr ⟨by simp, ?_, hres⟩
-            show tv x :: tv y :: _ = ty :: ty :: _
-            rw [hx, hy, combine_cond_typed hg hc]
+          · rename_i hc
+            split at h
+            · cases h
+              refine Or.inr ⟨by simp, ?_, hres⟩
+              show tv y :: tv x :: _ = ty :: ty :: _
+              rw [hx, hy, negate_condition_type, combine_cond_typed hg hc]
+            · cases h
+              refine Or.inr ⟨by simp, ?_, hres⟩
+              show tv x :: tv y :: _ = ty :: ty :: _
+              rw [hx, hy, combine_cond_typed hg hc]
           · cases h
   | _ => simp [combine_op] at h
 

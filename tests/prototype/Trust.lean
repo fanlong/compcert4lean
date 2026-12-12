@@ -13,6 +13,7 @@ import CompCert4Lean.Backend.Inliningproof
 import CompCert4Lean.Backend.RTLtypingComplete
 import CompCert4Lean.Backend.RTLtypingPreserve
 import CompCert4Lean.Backend.CSEtyping
+import CompCert4Lean.Backend.CSEproof
 import CompCert4Lean.Backend.RTLruntimeCalls
 import CompCert4Lean.Backend.Inliningtyping
 import CompCert4Lean.Backend.RTLgentyping
@@ -84,6 +85,8 @@ import CompCert4Lean.Allocator.SpillLoop
 #print axioms CompCert4Lean.Backend.RTLtyping.wt_program_transform_partial_mem
 #print axioms CompCert4Lean.Backend.CSEtyping.transf_function_wt
 #print axioms CompCert4Lean.Backend.CSEtyping.transf_program_wt
+#print axioms CompCert4Lean.X86.CombineOpproof.combine_op_sound
+#print axioms CompCert4Lean.Backend.CSEproof.transf_program_correct
 #print axioms CompCert4Lean.Backend.RuntimeCalls.cse_premise
 #print axioms CompCert4Lean.Backend.RuntimeCalls.tailcall_agree
 #print axioms CompCert4Lean.Backend.RuntimeCalls.renumber_agree

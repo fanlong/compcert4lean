@@ -107,6 +107,26 @@ class OptimizationTests(unittest.TestCase):
             execute([executable], timeout=10)
             self.assertRegex((folder / "output.s").read_text(), r"(call|jmp)\tg\b")
 
+    def test_cse_select_condition_swapped(self):
+        # Upstream CompCert a3606608 (AbsInt/CompCert#619): CSE may combine an
+        # Osel condition into one that Asmgen.mk_sel cannot emit; the combined
+        # condition must be negated and the arms swapped, as Selection does.
+        source = self.folder / "select.c"
+        source.write_text("int f(double a, double b, int x, int y) { int c = a == b; return c == 0 ? x : y; }\n"
+                          "int g(float x) { return (1 ^ (x == 0.0f)) ? 3 : 5; }\n"
+                          "volatile double one = 1.0, two = 2.0;\n"
+                          "volatile float zero = 0.0f, onef = 1.0f;\n"
+                          "int main(void) {\n"
+                          "  if (f(one, one, 7, 9) != 9 || f(one, two, 7, 9) != 7) return 1;\n"
+                          "  if (g(zero) != 5 || g(onef) != 3) return 2;\n"
+                          "  return 0;\n"
+                          "}\n")
+        for flag in ["-O0", "-O2"]:
+            folder = self.folder / ("select-" + flag[1:])
+            executable = self.folder / ("select-" + flag[1:] + ".exe")
+            compile_source(parse_args([str(source), flag, "-o", str(executable)]), prepared=True, artifact_dir=folder)
+            execute([executable], timeout=10)
+
     def test_optimized_printer_snapshot(self):
         folder = self.folder / "printer-profile"
         folder.mkdir()
