@@ -37,10 +37,11 @@ def competitors (function : XFunction) (g0 : Interference) (rank : Nat → Nat) 
     List Nat :=
   (g0.adjacency[u]?.getD {}).toList.filter (competes function g0 rank (nodeClass function g0 u) u)
 
-/-- Every unspillable, unfixed node has fewer competitors than its class has registers. -/
+/-- Every present, unspillable, unfixed node has fewer competitors than its class has
+registers. -/
 def Degenerate (context : AllocationContext) (function : XFunction) (g0 : Interference) : Prop :=
-  ∃ rank : Nat → Nat, ∀ u, (g0.costs[u]?.getD {}).unspillable = true →
-    precolored function u = false →
+  ∃ rank : Nat → Nat, ∀ u, g0.present.contains u = true →
+    (g0.costs[u]?.getD {}).unspillable = true → precolored function u = false →
     (competitors function g0 rank u).length < (selectPool context (nodeClass function g0 u)).length
 
 end CompCert4Lean.Allocator.Degenerate
