@@ -567,6 +567,7 @@ import CompCert4Lean.Allocator.KeyTypesStart
 #print axioms CompCert4Lean.Allocator.KeyTypesStart.trace_originTyped
 #print axioms CompCert4Lean.Allocator.KeyTypesStart.start_typed
 #print axioms CompCert4Lean.Allocator.KeyTypesStart.types_field
+#print axioms CompCert4Lean.Allocator.KeyTypesStart.keysFit
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
 #print axioms CompCert4Lean.Allocator.SplitStable.splitRanges_stable
 #print axioms CompCert4Lean.Allocator.EntryLiveRoots.live_roots
