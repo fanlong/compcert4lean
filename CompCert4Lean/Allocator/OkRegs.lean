@@ -493,4 +493,120 @@ theorem ht_makeBlock_ok (cfg : Config.CompilerConfig) (sg : signature) (types : 
     · rw [pure_bind]
       exact K _ _ _ (fun V h => ⟨h, hCA V h, hCR V h⟩) hM
 
+/-! ## `buildXTL` -/
+
+theorem loc_parameters_regs (cfg : Config.CompilerConfig) (sg : signature) :
+    ∀ p ∈ Conventions.loc_parameters cfg sg, ∀ r, p = .One (.R r) → r ∈ okRegs := by
+  intro p hp r hr
+  simp only [Conventions.loc_parameters, List.mem_map] at hp
+  obtain ⟨q, hq, rfl⟩ := hp
+  cases q with
+  | One l =>
+      cases l with
+      | R r' =>
+          simp only [map_rpair, Conventions.parameter_of_argument, rpair.One.injEq,
+            loc.R.injEq] at hr
+          subst hr
+          exact paramRegs_ok (D1Call.loc_arguments_regs cfg sg _ hq _ rfl)
+      | S sl n ty =>
+          cases sl <;> simp [map_rpair, Conventions.parameter_of_argument] at hr
+  | Twolong _ _ => simp [map_rpair] at hr
+
+theorem ht_fixedPairs_params {Inv : Array Variable → Prop} (hR : Mono Inv) (cfg : Config.CompilerConfig)
+    (sg : signature) :
+    HT Inv (fun xs V => Inv V ∧ OkL V xs ∧ FixedList V (Conventions.loc_parameters cfg sg) xs)
+      (fixedPairs (Conventions.loc_parameters cfg sg)) :=
+  ht_mono (ht_fixedPairs _ hR) (fun _ h => h) fun xs V h => ⟨h.1, fun x hx => by
+    obtain ⟨p, hp, l, rfl, hl⟩ := D1Call.fixedList_mem h.2 x hx
+    refine ⟨fixedAt_lt hl, fun r hr => ?_⟩
+    rw [hl] at hr
+    cases hr
+    exact loc_parameters_regs cfg sg _ hp r rfl, h.2⟩
+
+/-- Every variable of every block `buildXTL` builds is unfixed or fixed to a register of
+`okRegs` (or a stack slot). -/
+theorem buildXTL_ok {cfg : Config.CompilerConfig} {src : RTL.function}
+    {types : RTLtyping.regenv} {f : XFunction} (h : buildXTL cfg src types = .ok f)
+    (hsimple : KeyFinish.SimpleBuiltins src) :
+    ∀ b ∈ f.blocks.toList, OkC f.variables b.instructions := by
+  unfold buildXTL at h
+  obtain ⟨r, hr, h⟩ := ex_bind_eq_ok h
+  obtain ⟨R, P, I⟩ := r
+  obtain ⟨owner, hown, hgood⟩ := RangeOrigins.splitLiveRanges_owned hr
+  obtain ⟨-, hI, -⟩ := EntryLiveRoots.splitLiveRanges_unfold hr
+  have hV := splitLiveRanges_ext hr
+  dsimp only at h
+  obtain ⟨a, hx, h⟩ := ex_bind_eq_ok h
+  obtain ⟨blocks, st⟩ := a
+  simp only [pure, Except.pure, Except.ok.injEq] at h
+  subst h
+  have hroot : ∀ {i k}, owner i = some k → OkV R.variables (rangeRoot R.parents i) := fun hk =>
+    okV_unfixed (EntryBlockProof.root_unfixed hown hk).1 (EntryBlockProof.root_unfixed hown hk).2
+  have huse : ∀ (j : Nat) (r : Registers.reg),
+      ((R.entries[j]?.getD {}).before).contains (regKey r) = true →
+      OkV R.variables (rangeRoot R.parents (((R.entries[j]?.getD {}).before[regKey r]?).getD 0)) := by
+    intro j r hc
+    rw [Std.TreeMap.contains_eq_isSome_getElem?] at hc
+    obtain ⟨i, hi⟩ := Option.isSome_iff_exists.1 hc
+    rw [hi, Option.getD_some]
+    exact hroot ((hown.entries j).1 _ _ hi)
+  have hdef : ∀ (j : Nat) (r : Registers.reg),
+      ((R.entries[j]?.getD {}).definitions).contains (regKey r) = true →
+      OkV R.variables
+        (rangeRoot R.parents (((R.entries[j]?.getD {}).definitions[regKey r]?).getD 0)) := by
+    intro j r hc
+    rw [Std.TreeMap.contains_eq_isSome_getElem?] at hc
+    obtain ⟨i, hi⟩ := Option.isSome_iff_exists.1 hc
+    rw [hi, Option.getD_some]
+    exact hroot ((hown.entries j).2.2.2 _ _ hi)
+  have hparam : ∀ r ∈ src.fn_params, OkV R.variables (rangeRoot R.parents ((P[regKey r]?).getD 0)) := by
+    intro r hm
+    obtain ⟨i, hi⟩ := EntryBlockProof.splitLiveRanges_params hr r hm
+    rw [hi, Option.getD_some]
+    exact hroot (hgood _ _ hi)
+  let Inv : Array XBlock → Array Variable → Prop := fun bs V =>
+    Pre R.variables V ∧ ∀ b ∈ bs.toList, OkC V b.instructions
+  have hInv : ∀ bs, Mono (Inv bs) := fun _ V V' h he =>
+    ⟨pre_mono _ V V' h.1 he, fun b hb => okC_mono he (h.2 b hb)⟩
+  have hB := binv_init hV
+  refine ((?_ : HT (Inv #[]) (fun bs V => ∀ b ∈ bs.toList, OkC V b.instructions) _) _
+    hB ⟨⟨Extends.refl _, hB.choose_spec.2.2.2.2⟩, by simp⟩ _ _ hx).2.2
+  refine ht_bind (Q1 := Inv) ?_ fun bs => ?_
+  · rw [Std.Legacy.Range.forIn'_eq_forIn'_range']
+    refine ht_forIn' Inv _ _ _ fun i hi bs => ?_
+    have hi' : i < I.size := by simpa using hi
+    have hs : ∀ ef args res s, (I[i]'hi').2 = .Ibuiltin ef args res s → KeyFinish.SimpleRes res := by
+      intro ef args res s he
+      have hmem : (I[i]'hi') ∈ (Lib.Maps.PTree.elements src.fn_code) := by
+        have hT : I.toList = Lib.Maps.PTree.elements src.fn_code := by rw [hI]
+        have := Array.mem_toList_iff.2 (Array.getElem_mem hi')
+        rwa [hT] at this
+      have hget : Lib.Maps.PTree.get (I[i]'hi').1 src.fn_code = some (I[i]'hi').2 :=
+        Lib.Maps.PTree.elements_complete_proof _ _ _ hmem
+      rw [he] at hget
+      exact hsimple _ _ _ _ _ hget
+    refine ht_bind (ht_mono (ht_frame (F := Inv bs)
+      (ht_makeBlock_ok cfg src.fn_sig types R _ _ (huse i) (hdef i) hs) (hInv bs))
+      (fun V h => ⟨h.1, h⟩) (fun _ _ h => h)) fun code =>
+        ht_pure fun V h => ⟨h.2.1, fun b hb => ?_⟩
+    simp only [ForInStep.value, Array.toList_push, List.mem_append, List.mem_singleton] at hb
+    rcases hb with hb | rfl
+    · exact h.2.2 b hb
+    · exact h.1
+  · split
+    · refine ht_bind (ht_fixedPairs_params (hInv bs) _ _) fun locs => ?_
+      refine ht_bind (ht_mono (ht_parallel_ok (Inv := fun V => Inv bs V ∧ OkL V locs)
+        (fun V V' h he => ⟨hInv bs V V' h.1 he, okL_mono he h.2⟩) _ _)
+        (fun V h => ⟨⟨h.1, h.2.1⟩, h.2.1, fun x hx => ?_⟩) fun _ _ h => h) fun code => ?_
+      · obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hx
+        exact okV_mono h.1.1.1 (hparam r hr)
+      refine ht_pure fun V h => fun b hb => ?_
+      simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hb
+      rcases hb with hb | rfl
+      · rcases mem_modify hb with hb | ⟨b0, hb0, rfl⟩
+        · exact h.1.1.2 b hb
+        · exact h.1.1.2 b0 hb0
+      · exact okC_append h.2 (okC_branch V _)
+    · exact ht_throw _
+
 end CompCert4Lean.Allocator.OkRegs
