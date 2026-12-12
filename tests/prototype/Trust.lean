@@ -38,6 +38,7 @@ import CompCert4Lean.Prototype.SwitchBound
 import CompCert4Lean.Prototype.SwitchValid
 import CompCert4Lean.Prototype.FrontendSuccess
 import CompCert4Lean.Backend.RTLgenSucceeds
+import CompCert4Lean.Backend.SelectionReady
 import CompCert4Lean.Cfrontend.FrontendFresh
 import CompCert4Lean.Cfrontend.FrontendForms
 import CompCert4Lean.Cfrontend.FrontendHelpers
@@ -434,6 +435,7 @@ import CompCert4Lean.Allocator.EmissionObligations
 #print axioms CompCert4Lean.Cfrontend.FrontendComplete.simplExpr_succeeds
 #print axioms CompCert4Lean.Prototype.FrontendSuccess.frontend_succeeds_source
 #print axioms CompCert4Lean.Backend.RTLgenSucceeds.transl_program_succeeds
+#print axioms CompCert4Lean.Backend.SelectionReady.rtlgen_succeeds
 #print axioms CompCert4Lean.Allocator.ParMoves.parallelMoves_ok
 #print axioms CompCert4Lean.Allocator.ParMoves.parmoveTrack
 #print axioms CompCert4Lean.Allocator.EmissionObligations.pairs

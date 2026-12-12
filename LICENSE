@@ -59,7 +59,8 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     RTLSupportedOpsPasses.lean (their preservation by Constprop, CSE and
     Deadcode), CminortypingComplete.lean (completeness of Cminor type
     inference), RTLgenSucceeds.lean (RTLgen succeeds on well-formed
-    CminorSel),
+    CminorSel), SelectionReady.lean (Selection's output is well formed for
+    RTLgen),
     SelectionSupportedOps.lean, RTLgenSupportedOps.lean,
     RTLSupportedOpsPreserve.lean and InliningSupportedOps.lean (Selection and
     RTLgen establish them, and the remaining RTL passes keep them), and
