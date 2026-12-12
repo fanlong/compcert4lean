@@ -178,6 +178,8 @@ import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 #print axioms CompCert4Lean.Allocator.XTLFixed.trace_machineFixed
 #print axioms CompCert4Lean.Allocator.TraceConflicts.trace_final
 #print axioms CompCert4Lean.Allocator.TraceConflicts.trace_coloring
+#print axioms CompCert4Lean.Allocator.TraceConflicts.trace_wf
+#print axioms CompCert4Lean.Allocator.TraceConflicts.analyzeLiveness_bound
 #print axioms CompCert4Lean.Allocator.TraceConflicts.trace_conflicts
 #print axioms CompCert4Lean.Allocator.TraceConflicts.trace_killed
 #print axioms CompCert4Lean.Allocator.TraceConflicts.trace_entry
