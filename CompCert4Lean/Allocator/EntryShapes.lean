@@ -417,4 +417,42 @@ theorem Ctx.finish_plain {A : Annotated cfg context f} {eb : EntryBlock cfg f A.
 
 end
 
+/-! ## Emitted code of single moves -/
+
+theorem locOf_of_alloc {c : Coloring} {x : Nat} {l : loc} (h : allocatedLocation c x = .ok l) :
+    locOf c x = l ∧ x < c.locations.size := by
+  have := Provenance.allocatedLocation_ok h
+  exact ⟨by simp [locOf, this], (Array.getElem?_eq_some_iff.1 this).1⟩
+
+theorem emit_single {c : Coloring} {s d n n' : Nat} {code : List LTL.instruction}
+    {ins : XInstruction} (hins : ins = .move s d ∨ ins = .reload s d ∨ ins = .spill s d)
+    (h : emitInstruction c ins n = .ok (code, n')) :
+    emitMove (locOf c s) (locOf c d) = .ok code ∧ s < c.locations.size ∧ d < c.locations.size := by
+  have key : ∀ (e : Except String (List LTL.instruction × Nat)),
+      e = (do
+        let a ← allocatedLocation c s
+        let b ← allocatedLocation c d
+        let m ← emitMove a b
+        pure (m, n)) → e = .ok (code, n') →
+      emitMove (locOf c s) (locOf c d) = .ok code ∧ s < c.locations.size ∧ d < c.locations.size := by
+    intro e he h
+    subst he
+    cases hs : allocatedLocation c s with
+    | error _ => simp [hs, bind, Except.bind] at h
+    | ok a =>
+    cases hd : allocatedLocation c d with
+    | error _ => simp [hs, hd, bind, Except.bind] at h
+    | ok b =>
+    cases hm : emitMove a b with
+    | error _ => simp [hs, hd, hm, bind, Except.bind] at h
+    | ok m =>
+    simp only [hs, hd, hm, bind, Except.bind, pure, Except.pure, Except.ok.injEq,
+      Prod.mk.injEq] at h
+    obtain ⟨h0, -⟩ := h
+    subst h0
+    obtain ⟨h1, h2⟩ := locOf_of_alloc hs
+    obtain ⟨h3, h4⟩ := locOf_of_alloc hd
+    exact ⟨by rw [h1, h3]; exact hm, h2, h4⟩
+  rcases hins with rfl | rfl | rfl <;> exact key _ rfl h
+
 end CompCert4Lean.Allocator.EntryShapes
