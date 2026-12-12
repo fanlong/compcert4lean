@@ -622,6 +622,171 @@ theorem coreShape_goal {ins : Backend.RTL.instruction} {U : Backend.Registers.re
 end Assembly
 
 
+/-! ## Constraint moves -/
+
+section Constraints
+
+open X86.Machregs
+
+/-- The machine variables a constraint list names. -/
+def mis (cs : List (Option mreg)) : List Nat := (cs.filterMap id).map machineIndex
+
+theorem mis_none (cs : List (Option mreg)) : mis (none :: cs) = mis cs := by simp [mis]
+
+theorem mis_some (m : mreg) (cs : List (Option mreg)) :
+    mis (some m :: cs) = machineIndex m :: mis cs := by simp [mis]
+
+theorem mis_tail_sub (cs : List (Option mreg)) : (mis cs.tail).Sublist (mis cs) := by
+  cases cs with
+  | nil => exact List.Sublist.refl _
+  | cons c cs =>
+      cases c with
+      | none => rw [mis_none]; exact List.Sublist.refl _
+      | some m => rw [mis_some]; exact List.sublist_cons_self _ _
+
+theorem constrain_class : ∀ (vs : List Nat) (cs : List (Option mreg)) (q : Nat × Nat),
+    q ∈ vs.zip (constrainRegisters vs cs) → q.2 = q.1 ∨ q.2 ∈ mis cs
+  | [], _, _, h => by simp [constrainRegisters] at h
+  | v :: vs, [], q, h => by
+      simp only [constrainRegisters] at h
+      exact .inl (zip_self _ q h)
+  | v :: vs, c :: cs, q, h => by
+      simp only [constrainRegisters, List.zip_cons_cons, List.mem_cons] at h
+      rcases h with rfl | h
+      · cases c with
+        | none => exact .inl rfl
+        | some m => exact .inr (by rw [mis_some]; exact List.mem_cons_self)
+      · rcases constrain_class vs cs q h with h | h
+        · exact .inl h
+        · refine .inr ?_
+          cases c with
+          | none => rw [mis_none]; exact h
+          | some m => rw [mis_some]; exact List.mem_cons_of_mem _ h
+
+theorem constrain_nil (vs : List Nat) : constrainRegisters vs [] = vs := by
+  cases vs <;> rfl
+
+theorem constrain_tail (vs : List Nat) (cs : List (Option mreg)) :
+    (constrainRegisters vs cs).tail = constrainRegisters vs.tail cs.tail := by
+  cases vs with
+  | nil => simp [constrainRegisters]
+  | cons v vs =>
+      cases cs with
+      | nil => simp [constrainRegisters, constrain_nil]
+      | cons c cs => simp [constrainRegisters]
+
+theorem constrain_A : ∀ (vs : List Nat) (cs : List (Option mreg)), (∀ v ∈ vs, v ∉ mis cs) →
+    (mis cs).Nodup → ∀ p ∈ vs.zip (constrainRegisters vs cs),
+      ∀ q ∈ vs.zip (constrainRegisters vs cs), p.2 = q.2 → p.1 = q.1
+  | [], _, _, _, p, hp, _, _, _ => by simp [constrainRegisters] at hp
+  | v :: vs, [], _, _, p, hp, q, hq, he => by
+      simp only [constrainRegisters] at hp hq
+      rw [← zip_self _ p hp, ← zip_self _ q hq]; exact he
+  | v :: vs, c :: cs, hr, hnd, p, hp, q, hq, he => by
+      have hr' : ∀ v ∈ vs, v ∉ mis cs := fun x hx hm => hr x (List.mem_cons_of_mem _ hx) (by
+        cases c with
+        | none => rw [mis_none]; exact hm
+        | some m => rw [mis_some]; exact List.mem_cons_of_mem _ hm)
+      have hnd' : (mis cs).Nodup := by
+        cases c with
+        | none => rw [mis_none] at hnd; exact hnd
+        | some m => rw [mis_some] at hnd; exact (List.nodup_cons.1 hnd).2
+      -- the head pair against a tail pair
+      have head : ∀ q ∈ vs.zip (constrainRegisters vs cs),
+          q.2 = (c.map machineIndex |>.getD v) → q.1 = v := by
+        intro q hq hqe
+        have hq1 : q.1 ∈ vs := (List.of_mem_zip hq).1
+        rcases constrain_class vs cs q hq with h | h
+        · cases c with
+          | none => simp only [Option.map_none, Option.getD_none] at hqe; rw [← h, hqe]
+          | some m =>
+              simp only [Option.map_some, Option.getD_some] at hqe
+              exact absurd (by rw [mis_some, ← hqe, h]; exact List.mem_cons_self)
+                (hr q.1 (List.mem_cons_of_mem _ hq1))
+        · cases c with
+          | none =>
+              simp only [Option.map_none, Option.getD_none] at hqe
+              rw [hqe] at h
+              exact absurd (by rw [mis_none]; exact h) (hr v List.mem_cons_self)
+          | some m =>
+              simp only [Option.map_some, Option.getD_some] at hqe
+              rw [hqe] at h
+              rw [mis_some] at hnd
+              exact absurd h (List.nodup_cons.1 hnd).1
+      simp only [constrainRegisters, List.zip_cons_cons, List.mem_cons] at hp hq
+      rcases hp with rfl | hp <;> rcases hq with rfl | hq
+      · rfl
+      · exact (head q hq he.symm).symm
+      · exact head p hp he
+      · exact constrain_A vs cs hr' hnd' p hp q hq he
+
+theorem constrain_B (vs : List Nat) (cs : List (Option mreg)) (hr : ∀ v ∈ vs, v ∉ mis cs) :
+    ∀ p ∈ vs.zip (constrainRegisters vs cs), p.1 ≠ p.2 →
+      ∀ q ∈ vs.zip (constrainRegisters vs cs), p.2 ≠ q.1 := by
+  intro p hp hne q hq he
+  rcases constrain_class vs cs p hp with h | h
+  · exact hne h.symm
+  · exact hr q.1 (List.of_mem_zip hq).1 (he ▸ h)
+
+/-- The same with a fresh temporary `t` in place of the first operand. -/
+theorem constrainT_AB (vs : List Nat) (cs : List (Option mreg)) (t : Nat)
+    (hr : ∀ v ∈ vs, v ∉ mis cs) (hnd : (mis cs).Nodup) (ht : ∀ v ∈ vs, v ≠ t)
+    (hmt : t ∉ mis cs) :
+    (∀ p ∈ vs.zip (t :: (constrainRegisters vs cs).tail),
+      ∀ q ∈ vs.zip (t :: (constrainRegisters vs cs).tail), p.2 = q.2 → p.1 = q.1) ∧
+    (∀ p ∈ vs.zip (t :: (constrainRegisters vs cs).tail), p.1 ≠ p.2 →
+      ∀ q ∈ vs.zip (t :: (constrainRegisters vs cs).tail), p.2 ≠ q.1) := by
+  cases vs with
+  | nil => simp
+  | cons v vs =>
+      rw [constrain_tail]
+      simp only [List.tail_cons, List.zip_cons_cons]
+      have hsub := mis_tail_sub cs
+      have hr' : ∀ x ∈ vs, x ∉ mis cs.tail := fun x hx hm =>
+        hr x (List.mem_cons_of_mem _ hx) (hsub.subset hm)
+      have hnd' : (mis cs.tail).Nodup := hnd.sublist hsub
+      have hmt' : t ∉ mis cs.tail := fun hm => hmt (hsub.subset hm)
+      have hA := constrain_A vs cs.tail hr' hnd'
+      have hB := constrain_B vs cs.tail hr'
+      have head : ∀ q ∈ vs.zip (constrainRegisters vs cs.tail), q.2 ≠ t := by
+        intro q hq hqt
+        rcases constrain_class vs cs.tail q hq with h | h
+        · exact ht q.1 (List.mem_cons_of_mem _ (List.of_mem_zip hq).1) (h ▸ hqt)
+        · exact hmt' (hqt ▸ h)
+      refine ⟨fun p hp q hq he => ?_, fun p hp hne q hq he => ?_⟩
+      · simp only [List.mem_cons] at hp hq
+        rcases hp with rfl | hp <;> rcases hq with rfl | hq
+        · rfl
+        · exact absurd he.symm (head q hq)
+        · exact absurd he (head p hp)
+        · exact hA p hp q hq he
+      · simp only [List.mem_cons] at hp hq
+        rcases hp with rfl | hp
+        · rcases hq with rfl | hq
+          · exact ht _ List.mem_cons_self he.symm
+          · exact ht q.1 (List.mem_cons_of_mem _ (List.of_mem_zip hq).1) he.symm
+        · rcases constrain_class vs cs.tail p hp with h | h
+          · exact hne h.symm
+          · rcases hq with rfl | hq
+            · exact hr v List.mem_cons_self (hsub.subset (by simpa [he] using h))
+            · exact hr' q.1 (List.of_mem_zip hq).1 (he ▸ h)
+
+theorem operationConstraints_nodup (op : X86.Op.operation) :
+    (mis (operationConstraints op).1).Nodup := by
+  have key : (operationConstraints op).1 = [some .AX, none] ∨
+      (operationConstraints op).1 = [some .AX, some .CX] ∨
+      (operationConstraints op).1 = [none, some .CX] ∨
+      (operationConstraints op).1 = [some .AX] ∨ (operationConstraints op).1 = [] := by
+    cases op <;> simp [operationConstraints]
+  rcases key with h | h | h | h | h <;> rw [h] <;> decide
+
+theorem builtinConstraints_nodup (ef : Common.AST.external_function) :
+    (mis (builtinConstraints ef).1).Nodup := by
+  cases ef <;> simp only [builtinConstraints]
+  all_goals (repeat' split) <;> decide
+
+end Constraints
+
 /-! ## The blocks `makeBlock` builds -/
 
 section MakeBlock
