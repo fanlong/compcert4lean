@@ -3,6 +3,7 @@ import CompCert4Lean.Allocator.ErrorsOnly
 import CompCert4Lean.Prototype.Services
 import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.BudgetObligations
+import CompCert4Lean.Allocator.BudgetAssembly
 import CompCert4Lean.Allocator.EntryShapes
 import CompCert4Lean.Allocator.SlotBuild
 import CompCert4Lean.Allocator.AsmgenProgram
@@ -28,7 +29,8 @@ named `Prop` structures whose field docstrings name the track expected to discha
 
 * `ColorabilityObligation`: `findColoring` raises none of `colorMessages`;
 * `EmissionObligation`: `emitLTL` raises none of `ltlMessages` in the final round;
-* `BudgetObligations.BudgetObligation`: the per-shape emission obligations from which
+* `BudgetAssembly.OpenBudget`: what remains of the per-shape emission obligations
+  (`BudgetObligations.BudgetObligation`, assembled by `BudgetAssembly.budget_of_open`), from which
   `BudgetObligations.budget_of_obligations` builds the checker's `AllocationBudget`;
 * the entry premises E1, E4, E7 (`EntryPremises`, `EntryLayout`), from which (with
   `SlotSeparation.trace_slotBlocks`) `EntryShapes.entry_obligation` proves the entry condition (`BudgetObligations.EntryCondition`).
@@ -107,8 +109,11 @@ structure Obligations (cfg : CompilerConfig) (context : AllocationContext) (f : 
     IsOriginal cfg f env original dead → ColorabilityObligation cfg context original
   emit : ∀ env original dead, RTLtyping.type_function cfg f = .OK env →
     IsOriginal cfg f env original dead → EmissionObligation cfg context original
+  /-- The premises `BudgetAssembly.budget_of_open` still needs for `BudgetObligation`: the key
+  traces (`ShapeKeys`, the key part of `CallKeys`), the parallel-move facts I-c and I-d, and the
+  `BSmove` field. -/
   budget : ∀ env, RTLtyping.type_function cfg f = .OK env →
-    BudgetObligations.BudgetObligation cfg context f env
+    BudgetAssembly.OpenBudget cfg context f env
   /-- E1: the final round's XTL entry block is the emitted entry moves and a branch to the
   RTL entry (`EntryPremises.EntryBlockFacts`, entry track). -/
   entryBlock : EntryPremises.EntryBlockFacts cfg context f
@@ -247,7 +252,8 @@ theorem regalloc_complete (cfg : CompilerConfig) (context : AllocationContext) (
     EntryShapes.entry_obligation hwin (RTLtyping.type_function_correct cfg f env htype)
       O.entryBlock O.entryLiveRoots (O.entryLayout env htype)
       fun _ ht => SlotSeparation.trace_slotBlocks ht
-  obtain ⟨B⟩ := BudgetObligations.budget_of_obligations (O.budget env htype) hentry htype hreg
+  obtain ⟨B⟩ := BudgetObligations.budget_of_obligations
+    (BudgetAssembly.budget_of_open hwin htype (O.budget env htype)) hentry htype hreg
   exact ⟨env, tf, htype, hreg, AllocationComplete.check_function_of_budget B⟩
 
 /-- `Allocation.transf_function` with the allocator as oracle succeeds. -/
