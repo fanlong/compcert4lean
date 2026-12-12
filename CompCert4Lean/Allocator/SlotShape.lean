@@ -1102,7 +1102,12 @@ theorem em_spill_builtin (sp : IndexSet) (age : Nat) (e : external_function)
   cases e
   case EF_annot | EF_debug =>
     dsimp only
-    exact em_mono (em_emit _) fun _ d h => by subst h; exact stepOK_asis (by simp)
+    refine em_bind (em_saveBuiltin sp res) fun p d2 h2 => ?_
+    obtain ⟨rfl, hres, haft⟩ := h2
+    refine em_bind (em_emit _) fun _ d3 h3 => ?_; subst h3
+    refine em_mono (em_forM_emit _) fun _ d4 h4 => ?_; subst d4
+    have fin := core args [] p.1 p.2 ⟨by simp, fun r hr => .inl hr⟩ hres haft
+    intro rs rs'; exact stepOK_of_eq (by simp) (fin rs rs')
   all_goals
     dsimp only
     refine em_bind (em_reloadBuiltins sp args) fun args' d1 h1 => ?_
