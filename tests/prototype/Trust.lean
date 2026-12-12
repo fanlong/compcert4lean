@@ -67,6 +67,8 @@ import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.RangeOrigins
 import CompCert4Lean.Allocator.EntryMoves
 import CompCert4Lean.Allocator.ParMoves
+import CompCert4Lean.Allocator.EntryObligation
+import CompCert4Lean.Allocator.EntryConflicts
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -344,3 +346,8 @@ import CompCert4Lean.Allocator.ParMoves
 #print axioms CompCert4Lean.Allocator.EntryMoves.parameters_avoid_entry
 #print axioms CompCert4Lean.Allocator.ParMoves.subst_loc_ok
 #print axioms CompCert4Lean.Allocator.ParMoves.track_ok
+#print axioms CompCert4Lean.Allocator.EntryObligation.annotation_get
+#print axioms CompCert4Lean.Allocator.EntryObligation.compat_entry_of
+#print axioms CompCert4Lean.Allocator.EntryObligation.can_undef_of
+#print axioms CompCert4Lean.Allocator.EntryConflicts.trace_extra
+#print axioms CompCert4Lean.Allocator.EntryObligation.holdsAtBlocks_finish

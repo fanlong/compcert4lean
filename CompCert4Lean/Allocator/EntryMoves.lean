@@ -54,12 +54,17 @@ def TracksAs (env : RTLtyping.regenv) (srcs dsts : List loc) (it ft : mreg) (slo
         q'.ekind = q.ekind ∧ q'.eloc = parPre srcs dsts q.eloc
 
 /-- **The shared emitted-move lemma (statement).** Destinations of a parallel move are pairwise
-disjoint (`Loc.diff`), and when a source is an incoming slot (whose `Lgetstack` destroys `AX`,
-`destroyed_by_getstack`) no source or destination is `AX`, sources are registers or incoming
-slots and destinations are registers or local slots. A single move is the one-element case. -/
+disjoint (`Loc.diff`); no source or destination is `FP0` (destroyed by a float `Lsetstack`, so
+it cannot hold a pending value), nor is the float temporary; no source or destination is a
+local slot at or above `slot` (where the save slots go); and when a source is an incoming
+slot (whose `Lgetstack` destroys `AX`, `destroyed_by_getstack`) no source or destination is
+`AX`, sources are registers or incoming slots and destinations are registers or local slots.
+A single move is the one-element case. -/
 def ParmoveTrack : Prop :=
-  (∀ env srcs dsts it ft slot code slot',
+  (∀ env srcs dsts it ft (slot : Nat) code slot',
     dsts.Pairwise Loc.diff →
+    (∀ l ∈ srcs ++ dsts, Loc.diff l (.R FP0)) ∧ ft ≠ FP0 →
+    (∀ l ∈ srcs ++ dsts, ∀ ofs ty, (slot : Int) ≤ intOfZ ofs → Loc.diff l (.S .Local ofs ty)) →
     ((∃ ofs ty, loc.S .Incoming ofs ty ∈ srcs) →
       (∀ s ∈ srcs, Loc.diff s (.R AX) ∧ ((∃ m, s = .R m) ∨ ∃ ofs ty, s = .S .Incoming ofs ty)) ∧
       (∀ d ∈ dsts, Loc.diff d (.R AX) ∧ ((∃ m, d = .R m) ∨ ∃ ofs ty, d = .S .Local ofs ty))) →
