@@ -48,7 +48,9 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     DebugvarWF.lean and DebugvarTermination.lean (the fuel-free iteration of
     Debugvar's analysis and its termination proof);
   - Cfrontend/CminorgenPremises.lean (Selection premises established by
-    Cminorgen);
+    Cminorgen), Cfrontend/ClightOk.lean (a Clight checker under which
+    Cshmgen succeeds) and Cfrontend/SimplLocalsOk.lean (its preservation by
+    SimplLocals);
   - Driver/CompilerTyping.lean, which composes those proofs along the RTL
     pipeline.
   The short round loops replaying the allocator's spill rounds in Demand.lean

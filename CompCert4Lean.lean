@@ -97,6 +97,8 @@ import CompCert4Lean.Backend.Inliningtyping
 import CompCert4Lean.Backend.CminorSeltyping
 import CompCert4Lean.Backend.Selectiontyping
 import CompCert4Lean.Cfrontend.CminorgenPremises
+import CompCert4Lean.Cfrontend.ClightOk
+import CompCert4Lean.Cfrontend.SimplLocalsOk
 import CompCert4Lean.Prototype.SwitchBound
 import CompCert4Lean.Backend.RTLgentyping
 import CompCert4Lean.Backend.RTLSupportedOps
