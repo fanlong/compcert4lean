@@ -139,7 +139,7 @@ def checkAsmgenReady (name : String) (target : LTL.function) : Except String Uni
   | .Error errors => throw (name ++ ": asmgen: " ++ Prototype.errorText errors)
 
 def validate (name : String) (source : RTL.function) (context : AllocationContext := {})
-    : Except String (LTL.function × AllocationStats) := do
+    (asmgen : Bool := true) : Except String (LTL.function × AllocationStats) := do
   let (target, stats) ← (allocate Prototype.cfg context source).mapError (name ++ ": " ++ ·)
   let types ← match RTLtyping.type_function Prototype.cfg source with
     | .OK types => pure types
@@ -163,7 +163,7 @@ def validate (name : String) (source : RTL.function) (context : AllocationContex
           require (stat.maxMergedUnspillable ≤ 1)
             s!"{name}: unspillable range merged with another node in round {round.round}"
   | .Error errors => throw (name ++ ": validator: " ++ Prototype.errorText errors)
-  checkAsmgenReady name target
+  if asmgen then checkAsmgenReady name target
   return (target, stats)
 
 def pressureBody (count : Nat) (float : Bool) : List (RTL.node → RTL.instruction) :=
@@ -930,7 +930,34 @@ def testMixedSlots : Except String Unit := do
       if count == 24 then
         require (stackOperations target > 0) s!"type-mixed coalescing {count} did not spill"
 
+/-- `count` volatile stores whose `BR` results (well-typed, never produced by the pipeline) are
+live across a call. Upstream marks these results unspillable; with all callee-saved registers
+reserved, or more such results than callee-saved registers, that made allocation fail. -/
+def vstoreAcrossCall (count : Nat) : RTL.function :=
+  let stores : List (Nat × RTL.instruction) := (List.range count).map fun index =>
+    (index + 1, .Ibuiltin (.EF_vstore .Mint32) [.BA (positiveOf 1), .BA (positiveOf 2)]
+      (.BR (positiveOf (index + 3))) (positiveOf (index + 2)))
+  let call : Nat × RTL.instruction :=
+    (count + 1, .Icall (sign [] .Xvoid) (.inr (positiveOf 77)) [] (positiveOf 50)
+      (positiveOf (count + 2)))
+  let sums : List (Nat × RTL.instruction) := (List.range count).map fun index =>
+    (count + 2 + index, .Iop .Osub [positiveOf 2, positiveOf (index + 3)] (positiveOf 2)
+      (positiveOf (count + 3 + index)))
+  let code := stores ++ [call] ++ sums ++ [(2 * count + 2, .Ireturn (some (positiveOf 2)))]
+  { fn_sig := sign [.Xlong, .Xint] .Xint, fn_params := [positiveOf 1, positiveOf 2]
+    fn_stacksize := number 0, fn_entrypoint := positiveOf 1
+    fn_code := code.foldl (fun code (node, instruction) => PTree.set (positiveOf node) instruction code)
+      (PTree.empty RTL.instruction) }
+
+/-- Asmgen expands `EF_vstore` only with a `BR_none` result, so these are not Asmgen-ready; the
+allocator and its validator must still accept them. -/
+def testVstoreResults : Except String Unit := do
+  let _ ← validate "vstore result across a call, 6 reserved" (vstoreAcrossCall 1)
+    { reserved := integerRemaining } (asmgen := false)
+  let _ ← validate "7 vstore results across a call" (vstoreAcrossCall 7) (asmgen := false)
+
 def tests : Except String (List (String × AllocationStats)) := do
+  testVstoreResults
   testParallelSaveType
   testMixedSlots
   testAnnotationResults
