@@ -33,7 +33,7 @@ def exprOK : expr → Bool
   | .Econdition c a b => condexprOK c && exprOK a && exprOK b
   | .Elet a b => exprOK a && exprOK b
   | .Eletvar _ => true
-  | .Ebuiltin _ args => exprlistOK args
+  | .Ebuiltin _ _ => false
   | .Eexternal _ _ args => exprlistOK args
 def exprlistOK : exprlist → Bool
   | .Enil => true
@@ -488,7 +488,8 @@ macro_rules | `(tactic| sel_apply) => `(tactic| first
     (h_args : exprlistOK args = true) (h_e1 : exprOK e1 = true) (h_e2 : exprOK e2 = true) :
     exprOK (CompCert4Lean.X86.SelectOp.select ty cond args e1 e2) = true := by
   unfold CompCert4Lean.X86.SelectOp.select
-  cases ty <;> simp_all [CompCert4Lean.X86.SelectOp.select_supported] <;> split <;> simp_all
+  cases ty <;> simp_all [CompCert4Lean.X86.SelectOp.select_supported] <;> split <;>
+    simp_all [CompCert4Lean.Backend.RTLSupportedOps.select_swap_negate]
 
 @[local simp] theorem SplitLong_lowlong_ok (e : CminorSel.expr) (h_e : exprOK e = true) :
     exprOK (CompCert4Lean.Backend.SplitLong.lowlong e) = true := by
@@ -857,7 +858,8 @@ theorem addressing_ok (chunk : memory_chunk) (e : CminorSel.expr) (h : exprOK e 
   unfold CompCert4Lean.X86.SelectOp.addressing CompCert4Lean.X86.SelectOp.addressing_match
   selok
 
-/-- Builtin arguments whose expressions are all supported. -/
+/-- Builtin arguments whose expressions are all supported. (`exprOK` also
+excludes `Ebuiltin`: only `SplitLong`, unused on x86-64, builds one.) -/
 def baOK : builtin_arg CminorSel.expr → Bool
   | .BA e => exprOK e
   | .BA_splitlong a b | .BA_addptr a b => baOK a && baOK b
@@ -1210,7 +1212,11 @@ theorem sel_stmt_ok (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : Select
       split
       · simp [sel_expr_ok cfg fn hs.1, sel_exprlist_ok cfg args hs.2]
       · simp [sel_exprlist_ok cfg args hs.2]
-      · exact sel_builtin_ok cfg _ _ _ hs.2
+      · split
+        · exact sel_builtin_ok cfg _ _ _ hs.2
+        · split
+          · simp [sel_exprlist_ok cfg args hs.2]
+          · simp [sel_expr_ok cfg fn hs.1, sel_exprlist_ok cfg args hs.2]
   | .Stailcall sg fn args, _, _, hs, h => by
       simp only [cminorStmtOK, Bool.and_eq_true] at hs
       simp only [sel_stmt, CompCert4Lean.Common.Errors.res.OK.injEq] at h; subst h

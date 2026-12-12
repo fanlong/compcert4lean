@@ -109,7 +109,7 @@ theorem moveSideFacts_of {cfg : CompilerConfig} {context : AllocationContext} {f
   have hconf := TraceConflicts.trace_conflicts ht i b hb pre x post hsplit
   have hL := fun z hz => avoids_mono (hlive t ht i pre x post hat z hz) hslot
   have hM := fun v hv => (hment t ht i pre x post hat v hv)
-  have hextra := EntryConflicts.trace_extra ht (SlotSeparation.trace_slotEdgesSeparated ht) i b hb
+  have hextra := EntryConflicts.trace_extra ht i b hb
     pre x post hsplit
   have htx : ∀ ss ds it ft, x = .parmove ss ds it ft →
       it ∉ liveAfter t i post ∧ ft ∉ liveAfter t i post := fun ss ds it ft h => by

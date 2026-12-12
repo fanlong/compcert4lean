@@ -4,6 +4,7 @@ import CompCert4Lean.Allocator.XTLEdgeProof
 import CompCert4Lean.Allocator.MoveSideProof
 import CompCert4Lean.Allocator.IncomingProof
 import CompCert4Lean.Allocator.DstsNodupProof
+import CompCert4Lean.Allocator.TempsDeadProof
 import CompCert4Lean.Allocator.MoveBlockProof
 
 /-!
@@ -14,7 +15,7 @@ import CompCert4Lean.Allocator.MoveBlockProof
 * `EmissionObligations.pairs`, `XTLEdge.xtl_edge` and `EmissionObligations.split_long`;
 * `MoveBlock.move_ok` for `BSmove` and the thirteen `ShapeProof` `_field` theorems, with
   `MoveStepFacts` from `MoveStep`, and
-  `MoveSideFacts` from `MoveSideProof` (`DstsNodup` for I-d) except I-c;
+  `MoveSideFacts` from `MoveSideProof` (`TempsDead` for I-c, `DstsNodup` for I-d);
 * the open premises collected in `OpenBudget`.
 -/
 
@@ -32,16 +33,14 @@ structure OpenBudget (cfg : CompilerConfig) (context : AllocationContext) (f : R
   keys : ShapeKeys.ShapeKeys cfg context f env
   /-- The key part of call, tail-call and builtin blocks. -/
   callKeys : CallPremises.CallKeys cfg context f env
-  /-- Parallel-move temporaries are dead after the move (`MoveSideFacts`, I-c). -/
-  tempsDead : MoveSideProof.TempsDeadFacts cfg context f
   /-- The renaming key trace of RTL `Omove` blocks (`MoveBlock.move_ok`). -/
   moveKeys : MoveBlock.MoveKeys cfg context f env
 
 theorem moveSideFacts {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
-    (htemps : MoveSideProof.TempsDeadFacts cfg context f) : ShapeKeys.MoveSideFacts cfg context f :=
+    : ShapeKeys.MoveSideFacts cfg context f :=
   MoveSideProof.moveSideFacts_of MoveSideProof.liveAvoidFacts'
     (MoveSideProof.mentionAvoidFacts IncomingProof.incomingFacts MoveSideProof.unfixedColourFacts
-      MoveSideProof.fixedKindsFacts) htemps DstsNodup.dstsNodupFacts MoveSideProof.moveRegFacts
+      MoveSideProof.fixedKindsFacts) TempsDead.tempsDeadFacts DstsNodup.dstsNodupFacts MoveSideProof.moveRegFacts
 
 /-- **`BudgetObligation` from the open premises.** -/
 theorem budget_of_open {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
@@ -49,7 +48,7 @@ theorem budget_of_open {cfg : CompilerConfig} {context : AllocationContext} {f :
     (htype : RTLtyping.type_function cfg f = .OK env) (O : OpenBudget cfg context f env) :
     BudgetObligation cfg context f env := by
   have hwt := RTLtyping.type_function_correct cfg f env htype
-  have P := ShapeProof.Premises.of (moveSideFacts O.tempsDead) O.keys
+  have P := ShapeProof.Premises.of moveSideFacts O.keys
   exact
     { pairs := EmissionObligations.pairs cfg context f
       xtl_edge := XTLEdge.xtl_edge
