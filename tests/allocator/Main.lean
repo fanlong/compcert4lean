@@ -157,6 +157,8 @@ def validate (name : String) (source : RTL.function) (context : AllocationContex
         for stat in round.classes do
           require stat.selectBound s!"{name}: select bound fails in round {round.round}"
           require stat.freshUnspillable s!"{name}: spill temporary not unspillable in round {round.round}"
+          require (stat.maxMergedUnspillable ≤ 1)
+            s!"{name}: unspillable range merged with another node in round {round.round}"
   | .Error errors => throw (name ++ ": validator: " ++ Prototype.errorText errors)
   checkAsmgenReady name target
   return (target, stats)

@@ -182,6 +182,13 @@ range has its representative's unspillable flag. So unspillable ranges contain
 only reload/spill/parmove temporaries, are confined to one EBB, and are cleared
 at calls.
 
+Round 4 tightens the guard: two non-precolored nodes merge only if both are
+spillable. The step-7 review found that `EF_annot_val [BA a] (BR b)` with `a`
+and `b` both spilled records a preference between two unspillable temporaries,
+which Briggs could merge. Corpus moves, spills and reloads are unchanged
+(63,512 moves over 7,849 functions), and so is `compare.py`. `validate` now
+requires every unspillable range to be a single node.
+
 Corpus (7,889 functions): mixed ranges 8 → 0 per round; largest unspillable
 range 7 → 1 members; validator accepts everything. Cost: moves +0.7%
 (63,057 → 63,512); spills, reloads and stack words unchanged. Worst case:
