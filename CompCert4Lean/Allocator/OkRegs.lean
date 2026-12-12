@@ -273,4 +273,224 @@ theorem builtinConstraints_ok (ef : external_function) :
         · split <;> simp [okRegs, D1Call.paramRegs]
   · simp
 
+
+/-! ## `makeBlock` -/
+
+theorem machineV_mono {a b : Array Variable} (he : Extends a b) (h : MachineV a) : MachineV b :=
+  fun m => ⟨Nat.lt_of_lt_of_le (h m).1 he.1, by unfold fixedAt; rw [he.2 _ (h m).1]; exact (h m).2⟩
+
+/-- The precondition of a block build: the variables extend the range table's, and machine
+registers are fixed to themselves. -/
+def Pre (R : Array Variable) (V : Array Variable) : Prop := Extends R V ∧ MachineV V
+
+theorem pre_mono (R : Array Variable) : Mono (Pre R) := fun _ _ h he =>
+  ⟨h.1.trans he, machineV_mono he h.2⟩
+
+theorem okL_cons {V : Array Variable} {x : Nat} {xs : List Nat} (hx : OkV V x) (hxs : OkL V xs) :
+    OkL V (x :: xs) := fun y hy => by
+  rcases List.mem_cons.1 hy with rfl | hy
+  · exact hx
+  · exact hxs y hy
+
+theorem okL_append {V : Array Variable} {xs ys : List Nat} (hx : OkL V xs) (hy : OkL V ys) :
+    OkL V (xs ++ ys) := fun z hz => by
+  rcases List.mem_append.1 hz with hz | hz
+  · exact hx z hz
+  · exact hy z hz
+
+theorem okL_constrain {V : Array Variable} (hm : MachineV V) {vs : List Nat}
+    {cs : List (Option mreg)} (hv : OkL V vs) (hc : ∀ r, some r ∈ cs → r ∈ okRegs) :
+    OkL V (constrainRegisters vs cs) := fun x hx => by
+  rcases constrainRegisters_mem hx with hx | ⟨r, hr, rfl⟩
+  · exact hv x hx
+  · exact okV_machine hm (hc r hr)
+
+theorem ht_makeBlock_ok (cfg : Config.CompilerConfig) (sg : signature) (types : RTLtyping.regenv)
+    (ranges : RangeState) (info : RangeInfo) (ins : RTL.instruction)
+    (huse : ∀ r, info.before.contains (regKey r) = true →
+      OkV ranges.variables (rangeRoot ranges.parents ((info.before[regKey r]?).getD 0)))
+    (hdef : ∀ r, info.definitions.contains (regKey r) = true →
+      OkV ranges.variables (rangeRoot ranges.parents ((info.definitions[regKey r]?).getD 0)))
+    (hsimple : ∀ ef args res s, ins = .Ibuiltin ef args res s → KeyFinish.SimpleRes res) :
+    HT (Pre ranges.variables) (fun code V => OkC V code)
+      (makeBlock cfg sg types ranges info ins) := by
+  have hM := pre_mono ranges.variables
+  unfold makeBlock
+  split
+  all_goals
+    dsimp only
+    split
+    rotate_left
+    · exact ht_bind (Q1 := fun _ _ => False) (ht_throw _) fun _ => ht_false
+  all_goals
+    rename_i hguard
+    simp only [Bool.and_eq_true, List.all_eq_true] at hguard
+    have hu : ∀ V, Pre ranges.variables V → ∀ r ∈ RTL.instr_uses _, OkV V _ :=
+      fun V hV r hr => okV_mono hV.1 (huse r (hguard.1 r hr))
+    have hd : ∀ V, Pre ranges.variables V → ∀ r ∈ (RTL.instr_defs _).toList, OkV V _ :=
+      fun V hV r hr => okV_mono hV.1 (hdef r (hguard.2 r hr))
+    simp only [RTL.instr_uses, RTL.instr_defs, Option.toList_some, List.mem_singleton,
+      forall_eq] at hu hd
+  case h_1.isTrue => exact ht_pure fun V _ => okC_branch V _
+  case h_2.isTrue =>
+    refine ht_bind (ht_mono (ht_moves_ok (Inv := Pre ranges.variables) _ _)
+      (fun V h => ⟨h, ?_, ?_⟩) fun _ _ h => h) fun c => ht_pure fun V h =>
+        okC_append h.2.2.2 (okC_branch V _)
+    · exact okL_cons (hu V h) fun _ h => by cases h
+    · exact okL_cons (hd V h) fun _ h => by cases h
+  case h_4.isTrue =>
+    exact ht_pure fun V h => okC_append (okC_single (okL_cons (hd V h) fun x hx => by
+      obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hx; exact hu V h r hr)) (okC_branch V _)
+  case h_5.isTrue =>
+    exact ht_pure fun V h => okC_append (okC_single (okL_cons (hu V h _ List.mem_cons_self)
+      fun x hx => by
+        obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hx; exact hu V h r (List.mem_cons_of_mem _ hr)))
+      (okC_branch V _)
+  case h_9.isTrue =>
+    exact ht_pure fun V h => okC_single fun x hx => by
+      obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hx; exact hu V h r hr
+  case h_10.isTrue =>
+    exact ht_pure fun V h => okC_single (okL_cons (hu V h) fun _ h => by cases h)
+  case h_11.isTrue =>
+    exact ht_pure fun V h => okC_single fun x hx => by cases hx
+  case h_12.isTrue =>
+    obtain ⟨m, hm, hm'⟩ := resultLocation_ok sg
+    rw [hm', pure_bind]
+    refine ht_bind (ht_mono (ht_parallel_ok hM _ _) (fun V h => ⟨h, okL_cons (hu V h) (fun _ h => by
+      cases h), okL_cons (okV_machine h.2 hm) (fun _ h => by cases h)⟩) fun _ _ h => h) fun c =>
+        ht_pure fun V h => okC_append h.2 (okC_single (okL_cons (okV_machine h.1.2 hm)
+          fun _ h => by cases h))
+  case h_7.isTrue =>
+    rename_i sg' callee args
+    refine ht_bind (ht_fixedPairs_ok hM cfg sg') fun locs => ?_
+    refine ht_bind (ht_mono (ht_parallel_ok (Inv := fun V => Pre ranges.variables V ∧ OkL V locs)
+      (fun V V' h he => ⟨hM V V' h.1 he, okL_mono he h.2⟩) _ _)
+      (fun V h => ⟨⟨h.1, h.2.1⟩, fun x hx => ?_, h.2.1⟩) fun _ _ h => h) fun c =>
+        ht_pure fun V h => okC_append h.2 (okC_single (okL_append ?_ h.1.2))
+    · obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hx
+      cases callee <;> simp only at hu
+      · exact hu V h.1 r (List.mem_cons_of_mem _ hr)
+      · exact hu V h.1 r hr
+    · cases callee <;> simp only at hu
+      · exact okL_cons (hu V h.1.1 _ List.mem_cons_self) fun _ h => by cases h
+      · exact fun _ h => by cases h
+  case h_6.isTrue =>
+    rename_i sg' callee args dst succ
+    obtain ⟨m, hm, hm'⟩ := resultLocation_ok sg'
+    refine ht_bind (ht_fixedPairs_ok hM cfg sg') fun locs => ?_
+    rw [hm', pure_bind]
+    have hargs : ∀ V, Pre ranges.variables V →
+        OkL V (args.map fun r => rangeRoot ranges.parents ((info.before[regKey r]?).getD 0)) := by
+      intro V h x hx
+      obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hx
+      cases callee <;> simp only at hu
+      · exact hu V h r (List.mem_cons_of_mem _ hr)
+      · exact hu V h r hr
+    refine ht_bind (ht_mono (ht_parallel_ok (Inv := fun V => Pre ranges.variables V ∧ OkL V locs)
+      (fun V V' h he => ⟨hM V V' h.1 he, okL_mono he h.2⟩) _ _)
+      (fun V h => ⟨⟨h.1, h.2.1⟩, hargs V h.1, h.2.1⟩) fun _ _ h => h) fun c1 => ?_
+    refine ht_bind (ht_mono (ht_parallel_ok
+      (Inv := fun V => (Pre ranges.variables V ∧ OkL V locs) ∧ OkC V c1)
+      (fun V V' h he => ⟨⟨hM V V' h.1.1 he, okL_mono he h.1.2⟩, okC_mono he h.2⟩) _ _)
+      (fun V h => ⟨h, okL_cons (okV_machine h.1.1.2 hm) (fun _ h => by cases h),
+        okL_cons (hd V h.1.1) (fun _ h => by cases h)⟩) fun _ _ h => h) fun c2 =>
+      ht_pure fun V h => ?_
+    obtain ⟨⟨⟨hP, hl⟩, h1⟩, h2⟩ := h
+    simp only [List.append_assoc]
+    refine okC_append h1 (okC_append (okC_single ?_) (okC_append h2 (okC_branch V _)))
+    refine okL_append (okL_append ?_ hl) (okL_cons (okV_machine hP.2 hm) fun _ h => by cases h)
+    cases callee <;> simp only [targetUses] at hu ⊢
+    · exact okL_cons (hu V hP _ List.mem_cons_self) fun _ h => by cases h
+    · exact fun _ h => by cases h
+  case h_8.isTrue =>
+    rename_i e args res succ
+    have hsr := hsimple e args res succ rfl
+    have hA : ∀ V, Pre ranges.variables V → OkL V (params_of_builtin_args (args.map (map_builtin_arg
+        fun r => rangeRoot ranges.parents ((info.before[regKey r]?).getD 0)))) := by
+      intro V h x hx
+      rw [params_of_map_builtin_args] at hx
+      obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hx
+      exact hu V h r hr
+    have hR : ∀ V, Pre ranges.variables V → OkL V (params_of_builtin_res (map_builtin_res
+        (fun r => rangeRoot ranges.parents ((info.definitions[regKey r]?).getD 0)) res)) := by
+      intro V h
+      cases res with
+      | BR r => exact okL_cons (by simpa using hd V h) fun _ h => by cases h
+      | BR_none => exact fun _ h => by cases h
+      | BR_splitlong => exact hsr.elim
+    have hbc := builtinConstraints_ok e
+    generalize builtinConstraints e = bc at hbc
+    obtain ⟨ac, rc⟩ := bc
+    dsimp only
+    generalize args.map (map_builtin_arg
+        fun r => rangeRoot ranges.parents ((info.before[regKey r]?).getD 0)) = A at hA
+    generalize map_builtin_res
+        (fun r => rangeRoot ranges.parents ((info.definitions[regKey r]?).getD 0)) res = B at hR
+    have hCA : ∀ V, Pre ranges.variables V → OkL V (params_of_builtin_args (constrainBuiltinArgs A ac).1) :=
+      fun V h x hx => by
+        rcases constrainBuiltinArgs_mem A ac x hx with hx | ⟨r, hr, rfl⟩
+        · exact hA V h x hx
+        · exact okV_machine h.2 (hbc.1 r hr)
+    have hCB : ∀ V, Pre ranges.variables V → OkL V (params_of_builtin_res (constrainBuiltinResult B rc).1) :=
+      fun V h x hx => by
+        rcases constrainBuiltinResult_mem B rc x hx with hx | ⟨r, hr, rfl⟩
+        · exact hR V h x hx
+        · exact okV_machine h.2 (hbc.2 r hr)
+    refine ht_bind (ht_mono (ht_moves_ok (Inv := Pre ranges.variables) _ _)
+      (fun V h => ⟨h, hA V h, hCA V h⟩) fun _ _ h => h) fun c1 => ?_
+    refine ht_bind (ht_mono (ht_moves_ok (Inv := fun V => Pre ranges.variables V ∧ OkC V c1) _ _)
+      (fun V h => ⟨⟨h.1, h.2.2.2⟩, hCB V h.1, hR V h.1⟩) fun _ _ h => h) fun c2 =>
+        ht_pure fun V h => ?_
+    simp only [List.append_assoc]
+    refine okC_append h.1.2 (okC_append (okC_single ?_) (okC_append h.2.2.2 (okC_branch V _)))
+    simp only [instrVars]
+    exact okL_append (hCA V h.1.1) (hCB V h.1.1)
+  case h_3.isTrue =>
+    rename_i op args dst succ _
+    have hoc := operationConstraints_ok op
+    generalize operationConstraints op = oc at hoc
+    obtain ⟨ac, rc⟩ := oc
+    dsimp only
+    have hS : ∀ V, Pre ranges.variables V →
+        OkL V (args.map fun r => rangeRoot ranges.parents ((info.before[regKey r]?).getD 0)) := by
+      intro V h x hx
+      obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hx
+      exact hu V h r hr
+    have hD : ∀ V, Pre ranges.variables V →
+        OkV V (rangeRoot ranges.parents ((info.definitions[regKey dst]?).getD 0)) := hd
+    have K : ∀ (aa : List Nat) (ar : Nat) (P : Array Variable → Prop),
+        (∀ V, P V → Pre ranges.variables V ∧ OkL V aa ∧ OkV V ar) → Mono P →
+        HT P (fun code V => OkC V code) (do
+          let a ← (liftM (moveList (args.map fun r =>
+            rangeRoot ranges.parents ((info.before[regKey r]?).getD 0)) aa) : BuildM _)
+          let b ← (liftM (moveList [ar]
+            [rangeRoot ranges.parents ((info.definitions[regKey dst]?).getD 0)]) : BuildM _)
+          pure (a ++ [XInstruction.op op aa ar] ++ b ++ [XInstruction.branch succ])) := by
+      intro aa ar P hP _
+      refine ht_bind (ht_mono (ht_moves_ok (Inv := P) _ _)
+        (fun V h => ⟨h, hS V (hP V h).1, (hP V h).2.1⟩) fun _ _ h => h) fun c1 => ?_
+      refine ht_bind (ht_mono (ht_moves_ok (Inv := fun V => P V ∧ OkC V c1) _ _)
+        (fun V h => ⟨⟨h.1, h.2.2.2⟩, okL_cons (hP V h.1).2.2 (fun _ h => by cases h),
+          okL_cons (hD V (hP V h.1).1) (fun _ h => by cases h)⟩) fun _ _ h => h) fun c2 =>
+          ht_pure fun V h => ?_
+      simp only [List.append_assoc]
+      refine okC_append h.1.2 (okC_append (okC_single ?_) (okC_append h.2.2.2 (okC_branch V _)))
+      exact okL_cons (hP V h.1.1).2.2 (hP V h.1.1).2.1
+    have hCA : ∀ V, Pre ranges.variables V → OkL V (constrainRegisters
+        (args.map fun r => rangeRoot ranges.parents ((info.before[regKey r]?).getD 0)) ac) :=
+      fun V h => okL_constrain h.2 (hS V h) hoc.1
+    have hCR : ∀ V, Pre ranges.variables V → OkV V ((rc.map machineIndex).getD
+        (rangeRoot ranges.parents ((info.definitions[regKey dst]?).getD 0))) := by
+      intro V h
+      cases rc with
+      | none => exact hD V h
+      | some r => exact okV_machine h.2 (hoc.2 r rfl)
+    split
+    · refine ht_bind (ht_fresh_ok hM _) fun t => ?_
+      rw [pure_bind]
+      refine K _ t _ (fun V h => ⟨h.1, okL_cons h.2 fun x hx =>
+        hCA V h.1 x (List.mem_of_mem_tail hx), h.2⟩) fun V V' h he => ⟨hM V V' h.1 he, okV_mono he h.2⟩
+    · rw [pure_bind]
+      exact K _ _ _ (fun V h => ⟨h, hCA V h, hCR V h⟩) hM
+
 end CompCert4Lean.Allocator.OkRegs
