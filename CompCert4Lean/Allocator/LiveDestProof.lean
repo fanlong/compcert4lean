@@ -1508,4 +1508,95 @@ theorem il_bsave (sp : IndexSet) (D g : XFunction) (N : Nat) (ef : external_func
       · exact absurd (hv ▸ hv') hn
   · exact .inl (lb_builtin_use g hef hw)
 
+theorem bgen_core {sp : IndexSet} {D g : XFunction} {N : Nat} {ef : external_function}
+    (hef : ∀ k t ty, ef ≠ .EF_debug k t ty) {args : List (builtin_arg Nat)} {res : builtin_res Nat}
+    (hargs : ∀ v ∈ params_of_builtin_args args, v < N)
+    {s s0 s1 s2 s' : SpillState} {args' : List (builtin_arg Nat)}
+    {p : builtin_res Nat × List XInstruction} (hI : Inv sp s) (hN : N ≤ s.variables.size)
+    (hI0 : Inv sp s0) (hv0 : s0.variables = s.variables) (hc0 : s0.code = s.code)
+    (he0 : s0.equations = s.equations ∨ s0.equations = [])
+    (h1 : RLR sp g N (params_of_builtin_args args) s0 (params_of_builtin_args args') s1)
+    (h2 : SBR sp res s1 p s2) (hv5 : s'.variables = s2.variables)
+    (hc5 : s'.code = (s2.code.push (.builtin ef args' p.1)) ++ p.2.toArray)
+    (he5 : s'.equations = s2.equations ∨ s'.equations = []) :
+    ILc sp D g N (.builtin ef args res) s s' := by
+  intro _ _
+  obtain ⟨hI1, hs1, R, hc1, hf1, he1, ho1, hu1⟩ := h1 hI0 hargs (by rw [hv0]; exact hN)
+  obtain ⟨hI2, hc2, hs2, he2, hr2, ha2⟩ := h2 hI1
+  have hI' : Inv sp s' := by
+    rcases he5 with h | h
+    · intro e he; rw [hv5]; exact hI2 e (h ▸ he)
+    · intro e he; rw [h] at he; cases he
+  have hsz0 : s0.variables.size = s.variables.size := by rw [hv0]
+  have hsz5 : s'.variables.size = s2.variables.size := by rw [hv5]
+  refine ⟨hI', by omega, R ++ (.builtin ef args' p.1 :: p.2),
+    by rw [hc5]; simp [hc2, hc1, hc0], opShape_none (noOp_append (fresh_noOp hf1) fun z hz => ?_),
+    fun L A hA hG w hw => ?_⟩
+  · rcases List.mem_cons.1 hz with rfl | hz
+    · exact id
+    · exact spills_noOp ha2 z hz
+  have hres' : ∀ x, x < s1.variables.size → x ∉ params_of_builtin_res res →
+      x ∉ params_of_builtin_res p.1 := fun x hx hn hp => by
+    rcases hr2 x hp with h | h
+    · exact hn h
+    · omega
+  have back : Good sp s0.equations (LB g R (LB g (.builtin ef args' p.1 :: p.2) L)) w →
+      Good sp s.equations (LB g R (LB g (.builtin ef args' p.1 :: p.2) L)) w := fun h => by
+    rcases he0 with he0 | he0
+    · rwa [he0] at h
+    · rw [he0] at h; exact .inl (good_nil h)
+  rw [lb_append]
+  rcases mem_lb_builtin hw with ⟨hw, hn⟩ | ⟨hw, -⟩
+  · have hwN := hA w hw
+    refine back (rl_back hI0 hf1 he1 (by omega) ?_)
+    rcases he5 with he5 | he5
+    · refine good_keep (.builtin ef args' p.1 :: p.2) (fun y hy => ?_) (fun e he hv ht => ?_)
+        (he5 ▸ hG w hw)
+      · rcases List.mem_cons.1 hy with rfl | hy
+        · simpa [SpillLiveness.LKill] using hres' w (by omega) hn
+        · obtain ⟨t, v, rfl, hv⟩ := ha2 y hy
+          simp only [SpillLiveness.LKill]; rintro rfl; exact hn hv
+      · rcases he2 e he with ⟨hm, hnv, hnt⟩ | hv'
+        · refine ⟨e, hm, hv, rfl, fun y hy => ?_⟩
+          rcases List.mem_cons.1 hy with rfl | hy
+          · simpa [SpillLiveness.LKill] using hres' _ (hI1 e hm).1 hnt
+          · obtain ⟨t, v, rfl, hv⟩ := ha2 y hy
+            simp only [SpillLiveness.LKill]; rintro rfl; exact hnt hv
+        · exact absurd (hv ▸ hv') hn
+    · have hwL := good_nil (he5 ▸ hG w hw)
+      exact .inl (lb_builtin_keep g (lb_spills g ha2 hwL hn) (hres' w (by omega) hn))
+  · exact back (hu1 _ (fun a' ha' => lb_builtin_use g hef ha') w hw)
+
+/-- Other builtins: the arguments are reloaded, around clears for inline assembly and memcpy. -/
+theorem il_bgen (sp : IndexSet) (D g : XFunction) (N : Nat) (ef : external_function)
+    (hef : ∀ k t ty, ef ≠ .EF_debug k t ty) (args : List (builtin_arg Nat)) (res : builtin_res Nat)
+    (hargs : ∀ v ∈ params_of_builtin_args args, v < N) :
+    Run (do
+        if clearsAroundBuiltin ef then
+          modify fun state : SpillState => { state with equations := [] }
+        let arguments ← args.mapM (reloadBuiltin sp)
+        let p ← saveBuiltin sp res
+        emitSpill (.builtin ef arguments p.1)
+        p.2.forM emitSpill
+        if clearsAroundBuiltin ef then
+          modify fun state : SpillState => { state with equations := [] })
+      (fun s _ s' => ILc sp D g N (.builtin ef args res) s s') := by
+  dsimp only
+  cases hcl : clearsAroundBuiltin ef
+  · simp only [Bool.false_eq_true, ↓reduceIte]
+    refine (Run.bind (rl_builtins sp g N args) fun args' => Run.bind (sb sp res) fun p =>
+      Run.bind (run_emitSpill _) fun _ => Run.bind (run_forM_emit p.2) fun _ => Run.pure _).mono
+      fun s _ s' ⟨args', s1, h1, p, s2, h2, _, s3, h3, _, s4, h4, _, h5⟩ => ?_
+    subst h3 h4 h5
+    intro hI hN
+    exact bgen_core hef hargs hI hN hI rfl rfl (.inl rfl) h1 h2 rfl rfl (.inl rfl) hI hN
+  · simp only [↓reduceIte]
+    refine (Run.bind (Run.modify _) fun _ => Run.bind (rl_builtins sp g N args) fun args' =>
+      Run.bind (sb sp res) fun p => Run.bind (run_emitSpill _) fun _ =>
+      Run.bind (run_forM_emit p.2) fun _ => Run.modify _).mono
+      fun s _ s' ⟨_, s0, h0, args', s1, h1, p, s2, h2, _, s3, h3, _, s4, h4, h5⟩ => ?_
+    subst h0 h3 h4 h5
+    intro hI hN
+    exact bgen_core hef hargs hI hN (inv_nil sp s) rfl rfl (.inr rfl) h1 h2 rfl rfl (.inr rfl) hI hN
+
 end CompCert4Lean.Allocator.LiveDestProof
