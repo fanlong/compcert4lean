@@ -196,7 +196,6 @@ def canCoalesce (context : AllocationContext) (function : XFunction)
     -- Never merge an unspillable range with a spillable one: unspillable ranges must stay
     -- confined to spill/reload temporaries so their register demand stays pointwise bounded.
     leftCost.unspillable == rightCost.unspillable &&
-      (variableInfo function left).type == (variableInfo function right).type &&
       (briggs context function state left right ||
         (!leftCost.unspillable &&
           ((rightCost.accesses <= 3 && george context function state left right) ||
@@ -449,7 +448,6 @@ def canCoalesceCount (context : AllocationContext) (function : XFunction)
     let leftCost := state.graph.costs[left]?.getD {}
     let rightCost := state.graph.costs[right]?.getD {}
     leftCost.unspillable == rightCost.unspillable &&
-      (variableInfo function left).type == (variableInfo function right).type &&
       (briggsCount context function state left right ||
         (!leftCost.unspillable &&
           ((rightCost.accesses <= 3 && CompilerOptimization.GeorgeSingleLookup.georgeOnce context function state left right) ||
