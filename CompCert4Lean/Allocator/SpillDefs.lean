@@ -444,6 +444,7 @@ theorem spillInstruction_wb (spilled : IndexSet) (maxAge : Nat) (J : XInstructio
       cases ef
       all_goals dsimp only
       case EF_annot | EF_debug =>
+          try refine Provenance.Hoare.bind (forM_kill_wb [] _) fun _ => ?_
           refine Provenance.Hoare.bind (saveBuiltin_wb spilled res [] hres) fun r => ?_
           obtain ⟨r1, after⟩ := r
           exact save_tail0 _ _ after fun x hx _ => .inl (by simpa [xtlDefs] using hx)

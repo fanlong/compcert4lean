@@ -79,6 +79,7 @@ import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
 import CompCert4Lean.Allocator.SpillDefs
 import CompCert4Lean.Allocator.CrossingCount
+import CompCert4Lean.Allocator.MemberOrigin
 import CompCert4Lean.Allocator.SpillProvenance
 import CompCert4Lean.Allocator.SpillLoop
 import CompCert4Lean.Allocator.Errors
@@ -97,6 +98,7 @@ import CompCert4Lean.Allocator.ShapeWebs
 import CompCert4Lean.Allocator.ShapeWebsProof
 import CompCert4Lean.Allocator.ElimOperandsProof
 import CompCert4Lean.Allocator.KeyFinishLive
+import CompCert4Lean.Allocator.KilledDeadProof
 import CompCert4Lean.Allocator.ShapeProof
 import CompCert4Lean.Allocator.CallPremises
 import CompCert4Lean.Allocator.CallSitesProof
@@ -112,6 +114,14 @@ import CompCert4Lean.Allocator.CoreFactsProof
 import CompCert4Lean.Allocator.MoveRootsProof
 import CompCert4Lean.Allocator.KeyAssembly
 import CompCert4Lean.Allocator.CallKeysProof
+import CompCert4Lean.Allocator.KeyTypesProof
+import CompCert4Lean.Allocator.KeyTypesFacts
+import CompCert4Lean.Allocator.KeyTypesStart
+import CompCert4Lean.Allocator.KeyTypesShapes
+import CompCert4Lean.Allocator.KeyTypesMoves
+import CompCert4Lean.Allocator.KeyTypesEnd
+import CompCert4Lean.Allocator.KeyTypesMovesProof
+import CompCert4Lean.Allocator.CallShapesProof
 import CompCert4Lean.Allocator.EntryPremises
 import CompCert4Lean.Allocator.SpillLiveness
 import CompCert4Lean.Allocator.ColourTypes

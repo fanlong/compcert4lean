@@ -1619,6 +1619,7 @@ theorem retS_spillInstruction (spilled : IndexSet) (maxAge : Nat) (x : XInstruct
         | exact ann _
         | exact gen
         | exact RetS.seq retS_clear gen
+        | exact RetS.seq (retS_forM_kill _) (ann _)
   | branch _ => exact retS_emitSpill hx
   | cond c args _ _ =>
       exact RetS.bind (retS_reloads spilled hx) fun rs hrs => retS_emitSpill hrs

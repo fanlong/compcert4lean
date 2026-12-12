@@ -1111,6 +1111,8 @@ theorem em_spill_builtin (sp : IndexSet) (age : Nat) (e : external_function)
   cases e
   case EF_annot | EF_debug =>
     dsimp only
+    -- Debug arguments' equations are killed first; that emits nothing.
+    try (refine em_bind (em_forM_kill _) fun _ d1 h1 => ?_; subst h1; simp only [List.nil_append])
     -- Emitted as is, or (when their results must be registers) with the results saved.
     first
       | exact em_mono (em_emit _) fun _ d h => by subst h; exact stepOK_asis (by simp)
