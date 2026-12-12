@@ -788,7 +788,7 @@ theorem insertSpills_varsG {original : XFunction} {spilled : IndexSet} {round : 
     ∀ k b, g.blocks[k]? = some b → k ≠ original.entry → ∀ y ∈ b.instructions, VarsG G y := by
   let N := original.variables.size
   let S : SpillState → Prop := fun s => N ≤ s.variables.size
-  let I : List Equation → BudgetAnnotation.Holds → Prop := fun E _ => ∀ e ∈ E, G e.temporary
+  let I : List Equation → BudgetAnnotation.Holds → Array Variable → Prop := fun E _ _ => ∀ e ∈ E, G e.temporary
   have hblock : ∀ k b, original.blocks[k]? = some b → ∀ (s0 s1 : SpillState), S s0 →
       s0.code = #[] → (∀ e ∈ s0.equations, G e.temporary) →
       (b.instructions.forM (spillInstruction spilled (roundAge round))).run s0 = .ok ((), s1) →
@@ -807,8 +807,8 @@ theorem insertSpills_varsG {original : XFunction} {spilled : IndexSet} {round : 
       exact ⟨this.1.1, this.1.2.1, fun _ => this.1.2.2⟩
   obtain ⟨_, -, hruns⟩ := insertSpills_runs (step := fun H _ => H) (close := fun _ H => H) (I := I)
     (S := S) (R := fun _ _ => True) round hpred
-    (fun H => by simp [I]) (fun s E hs => hs) (fun _ => trivial) (fun _ _ _ _ _ => trivial)
-    (fun _ _ => trivial)
+    (fun H _ => by simp [I]) (fun s E hs => hs) (fun _ => trivial) (fun _ _ _ _ _ => trivial)
+    (fun _ _ => trivial) (fun _ _ _ _ _ h => h)
     (fun index block hb s0 s1 H hS0 hc0 hI0 hrun => by
       obtain ⟨h1, h2, -⟩ := hblock index block hb s0 s1 hS0 hc0 hI0 hrun
       exact ⟨h1, trivial, h2⟩)
