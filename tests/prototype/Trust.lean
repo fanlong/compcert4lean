@@ -1,5 +1,6 @@
 import CompCert4Lean.Allocator.SpillTraversal
 import CompCert4Lean.Allocator.ShapeWebsProof
+import CompCert4Lean.Allocator.ElimOperandsProof
 import CompCert4Lean.Allocator.SpillReuse
 import CompCert4Lean.Allocator.SpillReuseTrace
 import CompCert4Lean.Allocator.LiveLeast
@@ -403,5 +404,6 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.EntryLiveRoots.entryLiveRootsFacts
 #print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs
 #print axioms CompCert4Lean.Allocator.ShapeWebsProof.defWebs
+#print axioms CompCert4Lean.Allocator.ElimOperandsProof.elimOperands
 #print axioms CompCert4Lean.Allocator.SpillReuse.insertSpills_reuse
 #print axioms CompCert4Lean.Allocator.SpillReuseTrace.trace_reuse

@@ -10,7 +10,16 @@ set_option autoImplicit false
 /-!
 # Operand chains before spilling (proof of `OperandChains.ElimOperands`)
 
-Work in progress.
+`elimOperands` proves `OperandChains.ElimOperands` with no premises:
+- `rangeOrigins` labels the root of every range-map entry with its key (`rangeOrigins_labelled`,
+  `origin_key`), which gives the origin conjunct;
+- `makeBlock` builds every covered or call-like block as moves (constraint moves, or one
+  parallel move into distinct fixed locations) into the operands of a core instruction, then
+  moves and a branch (`makeBlock_core`); the constraint registers are distinct and range roots
+  are neither machine variables, fresh temporaries nor fixed locations (`owner`);
+- dead-code elimination keeps the chains of the core instruction's operands (`elim_moves`,
+  `elim_PS`), and drops the core instruction only together with its operand pairs
+  (`coreShape_goal`).
 
 ## Range-map roots are labelled with their key
 -/
@@ -1203,7 +1212,7 @@ theorem makeBlock_core {cfg : Config.CompilerConfig} {sg : Common.AST.signature}
     | ok c1 =>
     cases e2 with
     | error e => simp [StateT.run, bind, StateT.bind, liftM, monadLift, MonadLift.monadLift,
-        StateT.lift, Except.bind, pure, Except.pure, StateT.pure] at h
+        StateT.lift, Except.bind, pure, Except.pure] at h
     | ok c2 =>
     simp only [StateT.run, bind, StateT.bind, liftM, monadLift, MonadLift.monadLift,
         StateT.lift, Except.bind, pure, Except.pure, StateT.pure, Except.ok.injEq,
@@ -1243,5 +1252,116 @@ theorem makeBlock_core {cfg : Config.CompilerConfig} {sg : Common.AST.signature}
         (constrain_B _ _ hrm) _ (mem_zip_map (useV R info) _ _ p hp)
 
 end MakeBlock
+
+
+/-! ## The theorem -/
+
+section Main
+
+open ShapeKeys OperandChains ShapeMatching XTLFixed EntryBlockProof EntryLiveRoots LivenessSound
+open CompCert4Lean.Backend.Registers ShapeWebsProof
+
+theorem operandPairs_debug {ins : Backend.RTL.instruction} (h : DebugIns ins) (x : XInstruction) :
+    operandPairs ins x = [] := by
+  cases ins
+  all_goals (try exact absurd h id)
+  rename_i ef _ _ _
+  cases ef
+  all_goals first | rfl | exact absurd h id
+
+theorem operandPairs_uses {ins : Backend.RTL.instruction} {x : XInstruction} {p : reg × Nat}
+    (h : p ∈ operandPairs ins x) : p.1 ∈ Backend.RTL.instr_uses ins := by
+  unfold operandPairs at h
+  split at h
+  · rename_i sg ros args d s sg' tgt xargs res
+    rcases List.mem_append.1 h with h | h
+    · have := (List.of_mem_zip h).1
+      cases ros <;> simp [Backend.RTL.instr_uses, this]
+    · cases ros <;> cases tgt <;> simp [targetPairs] at h
+      subst h; simp [Backend.RTL.instr_uses]
+  · rename_i sg ros args sg' tgt xargs
+    rcases List.mem_append.1 h with h | h
+    · have := (List.of_mem_zip h).1
+      cases ros <;> simp [Backend.RTL.instr_uses, this]
+    · cases ros <;> cases tgt <;> simp [targetPairs] at h
+      subst h; simp [Backend.RTL.instr_uses]
+  · cases h
+  · exact (List.of_mem_zip h).1
+  · unfold ShapeWebs.argPairs at h
+    split at h
+    all_goals first
+      | (simp only [List.not_mem_nil] at h)
+      | (simp only [Backend.RTL.instr_uses]; exact (List.of_mem_zip h).1)
+      | (simp only [List.mem_singleton] at h; subst h; simp [Backend.RTL.instr_uses])
+
+/-- **`OperandChains.ElimOperands`.** -/
+theorem elimOperands (cfg : Config.CompilerConfig) (context : AllocationContext)
+    (f : Backend.RTL.function) : ElimOperands cfg context f := by
+  intro t origin ht hor i b hb hi ins hget hcov pre x post hcode hx hne
+  by_cases hdbg : DebugIns ins
+  · exact absurd (operandPairs_debug hdbg x) hne
+  obtain ⟨types, I, htypes, hsplit, hX, hL0, -⟩ := trace_parts ht
+  obtain ⟨R, P, I', hs', hsize, hblk⟩ := buildXTL_blocks hX
+  rw [hsplit] at hs'
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hs'
+  obtain ⟨rfl, -, rfl⟩ := hs'
+  obtain ⟨R0, P0, I0, entry, locs, code0, hs0, -, -, hentry, -⟩ := buildXTL_entry hX
+  rw [hsplit] at hs0
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hs0
+  obtain ⟨rfl, -, rfl⟩ := hs0
+  obtain ⟨owner, ho, -⟩ := RangeOrigins.splitLiveRanges_owned hsplit
+  have hDb := eliminateDeadCode_blocks t.initial t.initialLiveness i
+  rw [hDb] at hb
+  obtain ⟨bX, hbX, rfl⟩ : ∃ bX, t.initial.blocks[i]? = some bX ∧
+      b = eliminatedBlock t.initial t.initialLiveness i bX := by
+    cases hX' : t.initial.blocks[i]? with
+    | none => rw [hX'] at hb; cases hb
+    | some bX => rw [hX'] at hb; cases hb; exact ⟨bX, rfl, rfl⟩
+  have hk : i < I.size := by
+    have := (Array.getElem?_eq_some_iff.1 hbX).1
+    rw [hsize] at this
+    rw [hentry] at hi
+    omega
+  obtain ⟨bX', tk, code, tk', hbX', hsrcX, hinsX, -, hBI, hpre1, hmk, -⟩ := hblk i hk
+  rw [hbX] at hbX'; cases hbX'
+  have hins : ins = I[i].2 := by
+    obtain ⟨_, hI, -⟩ := splitLiveRanges_unfold hsplit
+    have hmem : I[i] ∈ Lib.Maps.PTree.elements f.fn_code := by
+      have h2 : I.toList = Lib.Maps.PTree.elements f.fn_code := by rw [hI]
+      rw [← h2]
+      exact Array.getElem_mem_toList hk
+    have := Lib.Maps.PTree.elements_complete_proof _ _ _ hmem
+    simp only [List.get_eq_getElem, Array.getElem_toList] at this
+    simp only [eliminatedBlock] at hget
+    rw [hsrcX] at hget
+    rw [hget] at this
+    exact (Option.some.inj this)
+  subst hins
+  have hshape := makeBlock_core ho (ho.entries i) hBI hpre1 hmk hcov hdbg
+  have hgoal := coreShape_goal hshape t.initial (t.initialLiveness.after[i]?.getD {})
+  have hbins : (eliminatedBlock t.initial t.initialLiveness i bX).instructions =
+      eliminateBlock t.initial code (t.initialLiveness.after[i]?.getD {}) := by
+    simp only [eliminatedBlock]; rw [hinsX]
+  rw [hbins] at hcode
+  obtain ⟨hpre, hch⟩ := hgoal pre x post hcode hx hne
+  refine ⟨hpre, fun p hp => ⟨hch p hp, ?_⟩⟩
+  -- the origin conjunct
+  have hc := makeBlock_uses hmk p.1 (operandPairs_uses hp)
+  obtain ⟨index, hidx⟩ : ∃ index, (entryOf t.ranges i).before[regKey p.1]? = some index :=
+    Option.isSome_iff_exists.1 (by rw [← Std.TreeMap.contains_eq_isSome_getElem?]; exact hc)
+  cases he : t.ranges.entries[i]? with
+  | none =>
+      simp [entryOf, he] at hidx
+  | some e =>
+      have hidx' : e.before[regKey p.1]? = some index := by
+        simpa [entryOf, he] using hidx
+      have hm : e.before ∈ t.parameters :: List.flatMap (fun entry : RangeInfo =>
+          [entry.before, entry.after, entry.uses, entry.definitions]) t.ranges.entries.toList := by
+        refine List.mem_cons_of_mem _ (List.mem_flatMap.2 ⟨e, ?_, by simp⟩)
+        exact Array.mem_toList_iff.2 (Array.mem_of_getElem? he)
+      have := origin_key ht hor hm hidx'
+      simpa [useRoot, he, hidx'] using this
+
+end Main
 
 end CompCert4Lean.Allocator.ElimOperandsProof
