@@ -562,7 +562,8 @@ earlier passes' success or typing; (iii) needs a premise.
 | Premise | Status |
 | --- | --- |
 | no `Stailcall` | proved: Csharpminor has none, `CminorgenPremises.transl_program_noTailcall` |
-| helpers not address-taken; `helper_unique`; `vars` | to reduce to decidable Csyntax predicates (§7.5) |
+| `helper_unique` | from the Csyntax predicate `FrontendHelpers.HelperUnique p` (`selectionPremises_of_source`): each runtime-helper declaration is the one its name maps to. A genuine source hypothesis (a program may redeclare a helper's identifier); checker `helperUniqueB`, run by the frontend corpus test (113/113) |
+| helpers not address-taken; `vars` | reduced to the Csyntax predicate `NoHelperRefs p` (`selectionPremises_of_source`) |
 | builtin calls use the builtin's signature | premise, decision pending (guard vs premise). Under `CWellTyped p`, a mismatch needs a cast of a builtin's address or extra variadic arguments |
 | `SwitchOk` | proved for the prototype oracle: `Prototype.selectionFor_switchOk` (the jumptable guard is `span < 2^30 - 1`, so `4 * length ≤ Int.max_unsigned`) |
 
