@@ -58,6 +58,11 @@ import CompCert4Lean.Allocator.ColorabilityProof
 import CompCert4Lean.Backend.RTLgenSupportedOps
 import CompCert4Lean.Backend.RTLSupportedOpsPreserve
 import CompCert4Lean.Backend.InliningSupportedOps
+import CompCert4Lean.Backend.RTLtypingNoAny32
+import CompCert4Lean.Backend.RTLSigsNAPasses
+import CompCert4Lean.Backend.RTLgenSigsNA
+import CompCert4Lean.Backend.SelectionSigsNA
+import CompCert4Lean.Cfrontend.CminorSigsNA
 import CompCert4Lean.Allocator.BridgeShapes
 import CompCert4Lean.Allocator.AsmgenBuiltins
 import CompCert4Lean.Allocator.BridgeLinear
@@ -308,6 +313,17 @@ import CompCert4Lean.Allocator.EmissionObligations
 #print axioms CompCert4Lean.Backend.RTLSupportedOps.renumber_transf_program_ok
 #print axioms CompCert4Lean.Backend.RTLSupportedOps.unusedglob_transf_program_ok
 #print axioms CompCert4Lean.Backend.InliningSupportedOps.inlining_transf_program_ok
+#print axioms CompCert4Lean.Backend.RTLtypingNoAny32.type_function_noAny32
+#print axioms CompCert4Lean.Backend.RTLtypingNoAny32.tailcall_transf_program_na
+#print axioms CompCert4Lean.Backend.RTLtypingNoAny32.renumber_transf_program_na
+#print axioms CompCert4Lean.Backend.RTLtypingNoAny32.unusedglob_transf_program_na
+#print axioms CompCert4Lean.Backend.RTLtypingNoAny32.constprop_transf_program_na
+#print axioms CompCert4Lean.Backend.RTLtypingNoAny32.cse_transf_program_na
+#print axioms CompCert4Lean.Backend.RTLtypingNoAny32.deadcode_transf_program_na
+#print axioms CompCert4Lean.Backend.RTLtypingNoAny32.inlining_transf_program_na
+#print axioms CompCert4Lean.Backend.RTLgenSigsNA.transl_program_na
+#print axioms CompCert4Lean.Backend.SelectionSigsNA.sel_program_na
+#print axioms CompCert4Lean.Cfrontend.CminorSigsNA.cminor_na
 #print axioms CompCert4Lean.Allocator.BridgeCompat.builtinCompatible_eraseOfs
 #print axioms CompCert4Lean.Allocator.AsmgenBuiltins.transf_function_builtins
 #print axioms CompCert4Lean.Allocator.BridgeLinear.asmFunctionCompatible_of_linear

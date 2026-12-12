@@ -23,7 +23,7 @@ namespace CompCert4Lean.Backend.SelectionSupportedOps
 
 open CompCert4Lean.Backend CompCert4Lean.Backend.CminorSel CompCert4Lean.X86.Op
 open CompCert4Lean.Common.AST
-open CompCert4Lean.Backend.RTLSupportedOps (opOK chunkOK)
+open CompCert4Lean.Backend.RTLSupportedOps (opOK chunkOK sigNA xtypeNA)
 
 mutual
 def exprOK : expr → Bool
@@ -34,7 +34,7 @@ def exprOK : expr → Bool
   | .Elet a b => exprOK a && exprOK b
   | .Eletvar _ => true
   | .Ebuiltin _ _ => false
-  | .Eexternal _ _ args => exprlistOK args
+  | .Eexternal _ sg args => sigNA sg && exprlistOK args
 def exprlistOK : exprlist → Bool
   | .Enil => true
   | .Econs a rest => exprOK a && exprlistOK rest
@@ -47,6 +47,8 @@ end
 attribute [local simp] exprOK exprlistOK condexprOK
   CompCert4Lean.Backend.RTLSupportedOps.opOK.eq_def
   CompCert4Lean.Backend.RTLSupportedOps.chunkOK.eq_def
+  CompCert4Lean.Backend.RTLSupportedOps.sigNA
+  CompCert4Lean.Backend.RTLSupportedOps.xtypeNA.eq_def
 
 /-- Apply whichever constructor lemma matches the goal's head. -/
 syntax "sel_apply" : tactic
