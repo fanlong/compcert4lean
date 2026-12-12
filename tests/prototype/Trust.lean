@@ -334,6 +334,7 @@ import CompCert4Lean.Allocator.SpillPreserve
 #print axioms CompCert4Lean.Allocator.ShapeProof.tailcall_field
 #print axioms CompCert4Lean.Allocator.ShapeProof.builtin_field
 #print axioms CompCert4Lean.Allocator.CallSitesProof.callSites
+#print axioms CompCert4Lean.Allocator.TailTargetsProof.tailTargets
 #print axioms CompCert4Lean.Allocator.RangeOrigins.splitLiveRanges_owned
 #print axioms CompCert4Lean.Allocator.RangeOrigins.rangeOrigins_ok
 #print axioms CompCert4Lean.Allocator.RangeOrigins.trace_annotation_ok

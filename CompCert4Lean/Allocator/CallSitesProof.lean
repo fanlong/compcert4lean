@@ -66,7 +66,7 @@ theorem callV_of_blockOK {cfg : CompilerConfig} {V : Array Variable} {code : Lis
       simp only [List.not_mem_nil, List.mem_singleton] at hx <;> subst hx <;> trivial
   · cases x <;> simp only [CallI] at hc <;> simp only [CallV]
     · obtain ⟨rfl, -, h1, h2⟩ := hc; exact ⟨h1, h2⟩
-    · obtain ⟨rfl, -, h1⟩ := hc; exact h1
+    · obtain ⟨rfl, -, h1, -⟩ := hc; exact h1
   · exact callV_of_not_callLike (hp x hx).1
 
 theorem blocksQ_of {Q : Nat → XInstruction → Prop} {blocks : Array XBlock} (h : BlocksQ Q blocks)
