@@ -2,6 +2,8 @@ import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.BuiltinEmission
 import CompCert4Lean.Allocator.BuiltinShapesSimplExpr
 import CompCert4Lean.Allocator.BuiltinShapesPipeline
+import CompCert4Lean.Allocator.SupportedOpsPipeline
+import CompCert4Lean.Allocator.FunctionChecks
 
 /-!
 # The Asmgen obligation of the allocator (plan §5.11)
@@ -105,7 +107,10 @@ for `enumerate`, `frame` and `code`; not yet merged here). -/
 structure FunctionPremises (cfg : CompilerConfig) (service : Linearize.EnumerationService)
     (tf : LTL.function) : Prop where
   /-- Every emitted instruction is ready for Asmgen (checker `AsmgenReady`). Open: the
-  allocator's register choices from `RTLSupported` of the source (`allocate_asmgenReady`). -/
+  allocator's register choices (`allocate_asmgenReady`, from `RTLSupported` of the source).
+  `RTLSupported` itself holds for every function reaching allocation
+  (`SupportedOpsPipeline.rtlSupported_clight`, discharged in
+  `rtlSupported_of_csyntax`). -/
   ready : AsmgenReady cfg tf = true
   /-- The enumeration service orders the tunnelled CFG (checker: run it). -/
   enumerate : Succeeds (Linearize.enumerate service (Tunneling.tunnel_function tf))
@@ -114,6 +119,16 @@ structure FunctionPremises (cfg : CompilerConfig) (service : Linearize.Enumerati
   /-- The code fits (`CodeFits`, checked on the Mach function Stacking produces). -/
   code : ∀ lf' mf, ReachesStacking cfg service tf lf' →
     Stacking.transf_function cfg lf' = .OK mf → CodeFits mf
+
+/-- `FunctionPremises` from its executable checks: `AsmgenReady`, the enumeration oracle
+(`enumerateB`), and the frame and code size limits (`frameB`, `codeB`). -/
+theorem functionPremises_of_checks {cfg : CompilerConfig}
+    {service : Linearize.EnumerationService} {tf : LTL.function}
+    (hready : AsmgenReady cfg tf = true) (henum : AsmgenReady.enumerateB service tf = true)
+    (hframe : AsmgenReady.frameB cfg service tf = true)
+    (hcode : AsmgenReady.codeB cfg service tf = true) : FunctionPremises cfg service tf :=
+  ⟨hready, AsmgenReady.enumerateB_sound henum, AsmgenReady.frameB_sound hframe,
+    AsmgenReady.codeB_sound hcode⟩
 
 theorem functionHyps_of {cfg : CompilerConfig} {service : Linearize.EnumerationService}
     {tf : LTL.function} (h : FunctionPremises cfg service tf) : FunctionHyps cfg service tf :=
@@ -198,6 +213,22 @@ theorem pipeline_complete_csyntax (cfg : CompilerConfig) (selOracle : Selection.
   refine ⟨asm, ?_, hcompat⟩
   simp only [transf_c_program, transf_clight_program, transf_cminor_program, apply_partial,
     apply_total, time, print, h0, h1, h2, h3, h4, h5, hrun]
+
+/-- `RTLSupported` (including `NoCondOrSel`) of every function reaching allocation on the
+`pipeline_complete_csyntax` path, with no premise: the hypothesis `allocate_asmgenReady`
+consumes. -/
+theorem rtlSupported_of_csyntax (cfg : CompilerConfig) (selOracle : Selection.SelectionOracle)
+    (inlineCfg : Inlining.InliningConfig) (p1 : Cfrontend.Clight.program)
+    (p2 : Cfrontend.Csharpminor.program) (p3 : Cminor.program) (p4 : CminorSel.program)
+    (src q : RTL.program)
+    (h2 : Cfrontend.Cshmgen.transl_program p1 = .OK p2)
+    (h3 : Cfrontend.Cminorgen.transl_program p2 = .OK p3)
+    (h4 : Selection.sel_program cfg selOracle p3 = .OK p4)
+    (h5 : RTLgen.transl_program p4 = .OK src)
+    (hq : rtlPrefix cfg inlineCfg src = .OK q) :
+    ∀ f, InternalIn q f → AsmgenReady.RTLSupported f = true :=
+  SupportedOpsPipeline.rtlSupported_clight cfg selOracle inlineCfg p1 p2 p3 p4 src q
+    h2 h3 h4 h5 hq
 
 end Csyntax
 

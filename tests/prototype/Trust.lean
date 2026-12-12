@@ -21,6 +21,9 @@ import CompCert4Lean.Allocator.LivenessRounds
 import CompCert4Lean.Prototype.Main
 import CompCert4Lean.Allocator.AsmgenPipeline
 import CompCert4Lean.Allocator.AsmgenSupport
+import CompCert4Lean.Allocator.CSECondOrSel
+import CompCert4Lean.Allocator.FunctionChecks
+import CompCert4Lean.Allocator.SupportedOpsPipeline
 import CompCert4Lean.Allocator.AsmgenProgram
 import CompCert4Lean.Allocator.AsmgenDebugvar
 import CompCert4Lean.Backend.Allocproof
@@ -111,11 +114,7 @@ import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.EmitReady
-import CompCert4Lean.Allocator.ShapeObligations
 import CompCert4Lean.Allocator.EmissionObligations
-import CompCert4Lean.Allocator.LTLReady
-import CompCert4Lean.Allocator.ClassRespect
-import CompCert4Lean.Allocator.EmitEdges
 import CompCert4Lean.Allocator.MoveStep
 import CompCert4Lean.Allocator.MoveSideProof
 import CompCert4Lean.Allocator.SpillPreserve
@@ -484,20 +483,12 @@ import CompCert4Lean.Allocator.DstsNodupProof
 #print axioms CompCert4Lean.Allocator.SlotSeparation.trace_slotBlocks
 #print axioms CompCert4Lean.Allocator.EntryShapes.Ctx.case_parmove
 #print axioms CompCert4Lean.Allocator.EntryShapes.Ctx.case_spill
-#print axioms CompCert4Lean.Allocator.SpillShape.insertSpills_spec_shape
-#print axioms CompCert4Lean.Allocator.LTLReady.neededSpills_ready
-#print axioms CompCert4Lean.Allocator.LTLReady.emitLTL_ready
-#print axioms CompCert4Lean.Allocator.LTLReady.allocate_errors_ready
-#print axioms CompCert4Lean.Allocator.LTLReady.findColoring_classRespecting
-#print axioms CompCert4Lean.Allocator.LTLReady.buildInterference_emitEdges
 #print axioms CompCert4Lean.Allocator.SpillLiveness.trace_live_original
 #print axioms CompCert4Lean.Allocator.EntryBlockProof.entryBlockFacts
 #print axioms CompCert4Lean.Allocator.ColourTypes.findColoring_slotType
 #print axioms CompCert4Lean.Allocator.ColourTypes.findColoring_nonneg
 #print axioms CompCert4Lean.Allocator.FixedKinds.trace_noLocal
 #print axioms CompCert4Lean.Allocator.EntryLayoutProof.entryLayoutFacts
-#print axioms CompCert4Lean.Allocator.ParMoves.subst_loc_ok
-#print axioms CompCert4Lean.Allocator.ParMoves.track_ok
 #print axioms CompCert4Lean.Allocator.ParMoves.parallelMoves_ok
 #print axioms CompCert4Lean.Allocator.ParMoves.parmoveTrack
 #print axioms CompCert4Lean.Allocator.EmissionObligations.pairs
@@ -531,3 +522,11 @@ import CompCert4Lean.Allocator.DstsNodupProof
 #print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs
 #print axioms CompCert4Lean.Allocator.SpillReuse.insertSpills_reuse
 #print axioms CompCert4Lean.Allocator.SpillReuseTrace.trace_reuse
+#print axioms CompCert4Lean.Allocator.AsmgenReady.cse_transf_function_noCondOrSel
+#print axioms CompCert4Lean.Allocator.SupportedOpsPipeline.rtlPrefix_supported
+#print axioms CompCert4Lean.Allocator.SupportedOpsPipeline.rtlSupported_clight
+#print axioms CompCert4Lean.Allocator.AsmgenComplete.rtlSupported_of_csyntax
+#print axioms CompCert4Lean.Allocator.AsmgenReady.enumerateB_sound
+#print axioms CompCert4Lean.Allocator.AsmgenReady.frameB_sound
+#print axioms CompCert4Lean.Allocator.AsmgenReady.codeB_sound
+#print axioms CompCert4Lean.Allocator.AsmgenComplete.functionPremises_of_checks

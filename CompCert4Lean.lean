@@ -22,6 +22,9 @@ import CompCert4Lean.Allocator.AsmgenUnfold
 import CompCert4Lean.Allocator.AsmgenReady
 import CompCert4Lean.Allocator.AsmgenPipeline
 import CompCert4Lean.Allocator.AsmgenSupport
+import CompCert4Lean.Allocator.CSECondOrSel
+import CompCert4Lean.Allocator.FunctionChecks
+import CompCert4Lean.Allocator.SupportedOpsPipeline
 import CompCert4Lean.Allocator.AsmgenProgram
 import CompCert4Lean.Allocator.AsmgenDebugvar
 import CompCert4Lean.Allocator.BridgeCompat

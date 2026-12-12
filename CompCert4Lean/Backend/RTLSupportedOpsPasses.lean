@@ -100,6 +100,16 @@ theorem const_for_result_ok (cfg : Cfg) (ctx : _) (a : _) (op : operation)
     | (simp only [Option.some.injEq] at h; subst h; unfold Olea_ptr; split <;> rfl)
     | cases h
 
+theorem cond_strength_reduction_select_swap (c : condition) (args : List _) (vl : List _) :
+    CompCert4Lean.X86.SelectOp.select_swap (cond_strength_reduction c args vl).1 =
+      CompCert4Lean.X86.SelectOp.select_swap c := by
+  unfold cond_strength_reduction cond_strength_reduction_match
+  split <;> rfl
+
+theorem opOK_Osel_cond_strength_reduction (c : condition) (ty : typ) (args : List _)
+    (vl : List _) : opOK (.Osel (cond_strength_reduction c args vl).1 ty) = opOK (.Osel c ty) := by
+  simp only [opOK, cond_strength_reduction_select_swap]
+
 theorem op_strength_reduction_ok
     [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
     [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
@@ -111,7 +121,7 @@ theorem op_strength_reduction_ok
     | exact hop
     | (simp only [make_cmp_base, make_cmp_imm_eq, make_cmp_imm_ne, make_cmp, make_select, make_addimm, make_shlimm, make_shrimm, make_shruimm, make_mulimm, make_andimm, make_orimm, make_xorimm, make_divimm, make_divuimm, make_moduimm, make_addlimm, make_shllimm, make_shrlimm, make_shrluimm, make_mullimm, make_andlimm, make_orlimm, make_xorlimm, make_divlimm, make_divluimm, make_modluimm, make_mulfimm, make_mulfsimm, make_cast8signed, make_cast8unsigned, make_cast16signed, make_cast16unsigned]
        repeat' (first | (dsimp only) | split)
-       all_goals first | rfl | exact hop)
+       all_goals first | rfl | exact hop | (rw [opOK_Osel_cond_strength_reduction]; exact hop))
 
 /-! ## CSE -/
 
@@ -121,7 +131,7 @@ theorem combine_op_ok (get : _) (op op' : operation) (args args' : List _)
   unfold CompCert4Lean.X86.CombineOp.combine_op at h
   repeat' split at h
   all_goals first
-    | (simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, -⟩ := h; first | rfl | exact hop | (split <;> rfl))
+    | (simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, -⟩ := h; first | rfl | exact hop | (split <;> rfl) | (simp_all [opOK, select_swap_negate]))
     | cases h
 
 theorem reduce_rec_ok {A : Type} (P : A → Prop)
