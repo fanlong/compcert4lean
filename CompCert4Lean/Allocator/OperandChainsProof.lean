@@ -826,6 +826,10 @@ end
 section
 variable {N V0 : Nat} {E0 : List Equation} {O : List XInstruction}
 
+theorem Inv.clear {X : Nat → Prop} {s : SpillState} (h : Inv N V0 E0 X O s) :
+    Inv N V0 E0 X O { s with equations := [] } :=
+  ⟨h.size, h.vars, fun e he => (by cases he), h.defs⟩
+
 theorem finish {X : Nat → Prop} {s s2 s' : SpillState} {xC y : XInstruction}
     {S : List XInstruction} (hI : Inv N V0 E0 X O s2) (hE : Ext s s2)
     (hP : PairRel (TP N V0 E0 O s2) xC y)
@@ -1030,17 +1034,21 @@ theorem core_step {sp : IndexSet} {age : Nat} (hNV : N ≤ V0) {s s' : SpillStat
         cases tgt with
         | inl v =>
             dsimp only at h
+            obtain ⟨_, s0', h0', h⟩ := run_bind h
+            have := run_modify h0'; subst this
             obtain ⟨tgt', s2, h2, h⟩ := run_bind h
             obtain ⟨u, h2', rfl⟩ := run_map h2
-            obtain ⟨i2, -, tp2, e2⟩ := reload_inv hNV hI1 (hvars v (by simp [instrVars, targetUses]))
-              id h2'
-            exact ⟨Sum.inl u, s2, i2, e2, tp2, h⟩
+            obtain ⟨i2, -, tp2, e2⟩ := reload_inv hNV hI1.clear
+              (hvars v (by simp [instrVars, targetUses])) id h2'
+            exact ⟨Sum.inl u, s2, i2, (Ext.of_code rfl).trans e2, tp2, h⟩
         | inr id' =>
             dsimp only at h
+            obtain ⟨_, s0', h0', h⟩ := run_bind h
+            have := run_modify h0'; subst this
             obtain ⟨tgt', s2, h2, h⟩ := run_bind h
             obtain ⟨h2a, h2b⟩ := run_pure h2
             rw [h2a, h2b] at h
-            exact ⟨Sum.inr id', _, hI1, Ext.refl _, rfl, h⟩
+            exact ⟨Sum.inr id', _, hI1.clear, Ext.of_code rfl, rfl, h⟩
       obtain ⟨tgt', s2, i2, e2, t2, h⟩ := hT
       obtain ⟨_, s3, h3, h⟩ := run_bind h
       have := run_emit h3; subst this
@@ -1057,17 +1065,21 @@ theorem core_step {sp : IndexSet} {age : Nat} (hNV : N ≤ V0) {s s' : SpillStat
         cases tgt with
         | inl v =>
             dsimp only at h
+            obtain ⟨_, s0', h0', h⟩ := run_bind h
+            have := run_modify h0'; subst this
             obtain ⟨tgt', s2, h2, h⟩ := run_bind h
             obtain ⟨u, h2', rfl⟩ := run_map h2
-            obtain ⟨i2, -, tp2, e2⟩ := reload_inv hNV hI1 (hvars v (by simp [instrVars, targetUses]))
-              id h2'
-            exact ⟨Sum.inl u, s2, i2, e2, tp2, h⟩
+            obtain ⟨i2, -, tp2, e2⟩ := reload_inv hNV hI1.clear
+              (hvars v (by simp [instrVars, targetUses])) id h2'
+            exact ⟨Sum.inl u, s2, i2, (Ext.of_code rfl).trans e2, tp2, h⟩
         | inr id' =>
             dsimp only at h
+            obtain ⟨_, s0', h0', h⟩ := run_bind h
+            have := run_modify h0'; subst this
             obtain ⟨tgt', s2, h2, h⟩ := run_bind h
             obtain ⟨h2a, h2b⟩ := run_pure h2
             rw [h2a, h2b] at h
-            exact ⟨Sum.inr id', _, hI1, Ext.refl _, rfl, h⟩
+            exact ⟨Sum.inr id', _, hI1.clear, Ext.of_code rfl, rfl, h⟩
       obtain ⟨tgt', s2, i2, e2, t2, h⟩ := hT
       obtain ⟨_, s3, h3, h⟩ := run_bind h
       have := run_emit h3; subst this
@@ -1113,22 +1125,43 @@ theorem core_step {sp : IndexSet} {age : Nat} (hNV : N ≤ V0) {s s' : SpillStat
            obtain ⟨hc2, -, hm2⟩ := run_saveBuiltin r h2
            exact finish (xC := .builtin _ args r') hI1 hc1 (pairRel_builtin hpw1)
              (by rw [emit_tail h, hc2]) hm2)
-        | (obtain ⟨us, s2, h2, h⟩ := run_bind h
-           obtain ⟨i2, -, pw2, e2⟩ := reloadBuiltins_inv hNV args hI1
+        | (have hI1' := hI1
+           have hc1' : Ext s1 s1 := Ext.refl _
+           obtain ⟨us, s2, h2, h⟩ := run_bind h
+           obtain ⟨i2, -, pw2, e2⟩ := reloadBuiltins_inv hNV args hI1'
              (fun v hv => ⟨hargs v hv, id⟩) h2
            obtain ⟨⟨r', after⟩, s3, h3, h⟩ := run_bind h
            obtain ⟨hc3, -, hm3⟩ := run_saveBuiltin r h3
            first
-             | exact finish (xC := .builtin _ us r') i2 (hc1.trans e2) (pairRel_builtin pw2)
-                 (by rw [emit_tail (by simpa using h), hc3]) hm3
+             | exact finish (xC := .builtin _ us r') i2 (hc1.trans (hc1'.trans e2))
+                 (pairRel_builtin pw2) (by rw [emit_tail (by simpa using h), hc3]) hm3
              | (obtain ⟨_, s4, h4, h⟩ := run_bind h
                 obtain ⟨_, s5, h5, h⟩ := run_bind h
                 have := run_modify h; subst this
                 have := run_emit h4; subst this
                 obtain ⟨hc5, -⟩ := run_forM_emit after h5
-                exact finish (xC := .builtin _ us r') i2 (hc1.trans e2) (pairRel_builtin pw2)
-                  (by rw [show ({ s5 with equations := [] } : SpillState).code = s5.code from rfl,
-                    hc5]; simp [hc3]) hm3))
+                exact finish (xC := .builtin _ us r') i2 (hc1.trans (hc1'.trans e2))
+                  (pairRel_builtin pw2) (by show s5.code.toList = _; rw [hc5]; simp [hc3]) hm3))
+        | (obtain ⟨_, s1', h1', h⟩ := run_bind h
+           have hs := run_modify h1'
+           subst hs
+           have hI1' := hI1.clear
+           have hc1' : Ext s1 { s1 with equations := [] } := Ext.of_code rfl
+           obtain ⟨us, s2, h2, h⟩ := run_bind h
+           obtain ⟨i2, -, pw2, e2⟩ := reloadBuiltins_inv hNV args hI1'
+             (fun v hv => ⟨hargs v hv, id⟩) h2
+           obtain ⟨⟨r', after⟩, s3, h3, h⟩ := run_bind h
+           obtain ⟨hc3, -, hm3⟩ := run_saveBuiltin r h3
+           first
+             | exact finish (xC := .builtin _ us r') i2 (hc1.trans (hc1'.trans e2))
+                 (pairRel_builtin pw2) (by rw [emit_tail (by simpa using h), hc3]) hm3
+             | (obtain ⟨_, s4, h4, h⟩ := run_bind h
+                obtain ⟨_, s5, h5, h⟩ := run_bind h
+                have := run_modify h; subst this
+                have := run_emit h4; subst this
+                obtain ⟨hc5, -⟩ := run_forM_emit after h5
+                exact finish (xC := .builtin _ us r') i2 (hc1.trans (hc1'.trans e2))
+                  (pairRel_builtin pw2) (by show s5.code.toList = _; rw [hc5]; simp [hc3]) hm3))
   | move _ _ => simp [xtok] at hy
   | reload _ _ => simp [xtok] at hy
   | spill _ _ => simp [xtok] at hy
