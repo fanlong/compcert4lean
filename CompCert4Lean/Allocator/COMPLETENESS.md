@@ -36,6 +36,7 @@ Status values: **open**, **hypothesis** (becomes a theorem premise),
 | `Allocator.lean` | inline assembly needs K registers but only M are available (`asmFits`) | premise `asmFits ctx f` | hypothesis |
 | `Allocator.lean:120` | invalid reserved-register allocation context | premise `reservedAdmissible ctx` (§2.2) | hypothesis |
 | `Allocator.lean:123` | register allocator received ill-typed RTL | premise `wt_function`; `type_function_complete` (§3.1, proved) makes this unreachable under it; pipeline discharge (§3.2) open | proved unreachable (under `wt_function`) |
+| `AllocationTransfer.remove_equations_builtin_res` (validator) | `check_function` rejects every RTL builtin with a `BR_splitlong` result (as upstream `Allocation.v`); RTL typing accepts it | premise `KeyFinish.SimpleBuiltins f` (every `Ibuiltin` result is `BR _` or `BR_none`); discharged in the pipeline corollary from `BuiltinShapes` (selection never emits `BR_splitlong`); regression `tests/allocator` `splitlongResult` | hypothesis |
 | `BridgeCompat.builtinCompatible` (Asm bridge) | builtin rejected by the bridge: `BA_addptr` base register not integer-class | premise `BuiltinReadiness.BasesReady f env` (checker `basesReadyB`, report field `builtinBasesOK`); corpus 7849/7849; principal typing is proved (`BuiltinBasesPrincipal.basesReady_of_typing`: `BasesReady` for any well-typing of `f` gives it for the inferred `env`), so what remains is an environment-free invariant: some well-typing gives `BA_addptr` bases an integer class, carried from Selection through the RTL passes (RTL typing leaves `BA_addptr` subarguments unconstrained, as upstream) | hypothesis |
 
 ## (i) Termination / fuel
@@ -632,6 +633,15 @@ builtins-aarch64.c, builtins-powerpc.c, extasm.c and funct1.c.
 | `AsmgenObligation.bridge` | `pipeline_complete` | `asmProgramCompatible` (`bridgeCompatible`) | 7,849/7,849 | proved from `CsyntaxReadyProgram`, `VariadicNoinline` and `basesReadyB` (`AsmgenComplete.bridge_of_ready`); those are premises of `pipeline_complete_csyntax`: `csyntaxReady`, `variadicNoinline`, `builtinBasesOK` each 7,849/7,849 |
 | `AsmgenObligation.functionHyps` | `pipeline_complete` | `FunctionPremises`: `AsmgenReady` (`asmgenReady`), enumeration (`enumerateOK`), `FrameFits` (`frameFits`), `CodeFits` (`codeFits`); `AsmgenComplete.functionPremises_of_checks` | 7,849/7,849 each | hypothesis (`AsmgenReady` open, see below; enumeration is the Linearize oracle, `FrameFits` and `CodeFits` resource limits) |
 | `SelectionPremises`, frontend success | `pipeline_complete_csyntax` | §7 predicates (`cminorReady`, `cminorOK`) | 7,849/7,849 | partly discharged (§7). `Prototype.FrontendSuccess.frontend_succeeds_source`: SimplExpr through Selection succeed from the source checks alone. Success of SimplLocals, Cshmgen, Cminorgen and Selection (prototype oracle) is proved from SimplExpr success and the source checks `programOk`, `programTy`, `FreshIdents`, `StackFits`, `HelpersDeclared` (`Prototype.FrontendSuccess.frontend_succeeds`; Selection's failure sites are `get_helpers`, `type_function` and `validate_switch` only, `sel_program_succeeds`). Composed with RTLgen and `SelectionPremises`: `Prototype.FrontendInputs.frontend_inputs` derives `h0`–`h5` and `hsel` from `programOk`, `programTy`, `FreshIdents`, `StackFits`, `HelpersDeclared`, `NoHelperRefs`, `HelperUnique` and the pending Cminor premise `CmReadyOut` (RTLgen's `FunReady` before Selection, corpus-checked); `pipeline_complete_source` is the end-to-end corollary, adding the source check `CsyntaxReadyProgram` |
+
+### Counterexamples kept as hypotheses
+
+- **Split-long builtin result.** An RTL `Ibuiltin` with a `BR_splitlong` result is
+  well typed (`type_builtin_res` only checks the result type is `Tint`) and the
+  allocator accepts it, but the validator's `remove_equations_builtin_res`
+  rejects every RTL `BR_splitlong` result, as upstream does. No allocation can
+  pass `check_function`, so `regalloc_complete` assumes `SimpleBuiltins f`
+  (allocator test `splitlongResult`).
 
 ### Counterexamples found and fixed
 

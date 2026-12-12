@@ -1,5 +1,6 @@
 import CompCert4Lean.Allocator.KeyTraceProof
 import CompCert4Lean.Allocator.MoveBlockProof
+import CompCert4Lean.Allocator.CallKeysProof
 import CompCert4Lean.Prototype.Services
 import CompCert4Lean.Prototype.Main
 
@@ -20,6 +21,21 @@ def leaves : builtin_arg α → List α
   | .BA x => [x]
   | .BA_splitlong a b | .BA_addptr a b => leaves a ++ leaves b
   | _ => []
+
+def argMatchB (K : Nat → List Nat) (L : IndexSet) : builtin_arg reg → builtin_arg Nat → Bool
+  | .BA r, .BA v => L.contains v && (K v).contains (regKey r)
+  | .BA_splitlong a b, .BA_splitlong c d | .BA_addptr a b, .BA_addptr c d =>
+      argMatchB K L a c && argMatchB K L b d
+  | a, x => KeyFinish.eraseArg a == KeyFinish.eraseArg x && (leaves a).isEmpty
+
+/-- The greedy `DebugMatch`: keep when the operand matches, skip when it does not fit. -/
+def debugMatchB (env : RTLtyping.regenv) (K : Nat → List Nat) (L : IndexSet) :
+    List (builtin_arg reg) → List (builtin_arg Nat) → Bool
+  | _, [] => true
+  | a :: args, x :: xs =>
+      (argMatchB K L a x && debugMatchB env K L args xs) ||
+        (!CallPremises.shapeFits env a x && debugMatchB env K L args (x :: xs))
+  | [], _ :: _ => false
 
 def checkFn (cfg : Config.CompilerConfig) (ctx : AllocationContext) (f : RTL.function) :
     List String := Id.run do
@@ -91,6 +107,37 @@ def checkFn (cfg : Config.CompilerConfig) (ctx : AllocationContext) (f : RTL.fun
           | .ret _ | .tailcall .. =>
               unless (L (p+1)).toList.isEmpty do out := out ++ [s!"PREM-TERMINAL {tag} pos {p}"]
           | _ => pure ()
+        for p in [:n] do
+          let ms : List mreg × Option Nat := match xs[p]! with
+            | .op op _ d => (destroyed_by_op op, some d)
+            | .load chunk addr _ d => (destroyed_by_load chunk addr, some d)
+            | .store chunk addr _ _ => (destroyed_by_store chunk addr, none)
+            | .cond c _ _ _ => (destroyed_by_cond c, none)
+            | .jumptable _ _ => (destroyed_by_jumptable, none)
+            | _ => ([], none)
+          for m in ms.1 do
+            if (L (p+1)).contains (machineIndex m) && some (machineIndex m) != ms.2 then
+              out := out ++ [s!"PREM-KILLDEAD {tag} pos {p} m={machineIndex m} K={K (p+1) (machineIndex m)}"]
+        for p in [:n] do
+          let lenOk : Bool := match xs[p]!, ins with
+            | .op _ xa _, .Iop _ a _ _ | .load _ _ xa _, .Iload _ _ a _ _ | .cond _ xa _ _, .Icond _ a _ _ =>
+                xa.length == a.length
+            | .store _ _ xa _, .Istore _ _ a _ _ => xa.length == a.length
+            | .call _ _ xa _, .Icall _ _ a _ _ | .tailcall _ _ xa, .Itailcall _ _ a => xa.length == a.length
+            | _, _ => true
+          unless lenOk do out := out ++ [s!"PREM-LEN {tag} pos {p}"]
+          match xs[p]! with
+          | .op _ _ d | .load _ _ _ d =>
+              unless (L (p+1)).contains d do out := out ++ [s!"PREM-DESTLIVE {tag} pos {p}"]
+          | .ret rs =>
+              match ins with
+              | .Ireturn (some _) =>
+                  let ok : Bool := match rs, X86.Conventions1.loc_result f.fn_sig with
+                    | [r], .One m => t.coloring.locations[r]? == some (.R m)
+                    | _, _ => false
+                  unless ok do out := out ++ [s!"PREM-RET {tag} pos {p}"]
+              | _ => pure ()
+          | _ => pure ()
         -- the invariant: live non-result keys of the annotation are in K
         for p in [:n+1] do
           for z in (L p).toList do
@@ -145,6 +192,11 @@ def checkFn (cfg : Config.CompilerConfig) (ctx : AllocationContext) (f : RTL.fun
               (K (p+1) (machineIndex m)).isEmpty
           let others := fun (d : Nat) (res : Nat) => L'.all fun z => z == d ||
             (K (p+1) z).all fun k => k != res && (K p z).contains k
+          let tgtShapeB := fun (ros : Sum reg Common.AST.ident) (tgt : Sum Nat Common.AST.ident) =>
+            match ros, tgt with
+            | .inl _, .inl _ => true
+            | .inr a, .inr b => a == b
+            | _, _ => false
           let tgtk := fun (ros : Sum reg Common.AST.ident) (tgt : Sum Nat Common.AST.ident) =>
             match ros, tgt with
             | .inl r, .inl v => Lp.contains v && (K p v).contains (regKey r)
@@ -182,6 +234,18 @@ def checkFn (cfg : Config.CompilerConfig) (ctx : AllocationContext) (f : RTL.fun
                   | _ => argk ((args.flatMap leaves).map regKey) (xargs.flatMap leaves)
                 s!"{if resk then "" else "res "}{if killed (destroyed_by_builtin ef) rv then "" else "killed "}{if argsk then "" else "args"}"
             | _, _ => "shape"
+          let shapeOk : Bool := match ins, x with
+            | .Icall _ ros args _ _, .call _ tgt locs results =>
+                results.length == 1 && locs.length == args.length && tgtShapeB ros tgt
+            | .Itailcall _ ros args, .tailcall _ tgt locs => locs.length == args.length && tgtShapeB ros tgt
+            | .Ibuiltin ef' args res _, .builtin ef xargs xres =>
+                ef == ef' && (match res, xres with
+                  | .BR _, .BR _ | .BR_none, .BR_none => true
+                  | _, _ => false) &&
+                (KeyFinish.isDebug ef' || args.map KeyFinish.eraseArg == xargs.map KeyFinish.eraseArg) &&
+                (!KeyFinish.isDebug ef' || debugMatchB env (K p) Lp args xargs)
+            | _, _ => true
+          unless shapeOk do out := out ++ [s!"CALLSHAPE/DEBUG {tag} pos {p}"]
           unless (ok.replace " " "").isEmpty do
             out := out ++ [s!"STEP {tag} pos {p}: {ok}"]
       return out
