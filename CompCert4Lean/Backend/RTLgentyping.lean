@@ -1591,4 +1591,132 @@ theorem stmt_ok {tret : xtype} (htret : tret = rsig.sig_res) :
 
 end StmtOK
 
+/-! ## Functions -/
+
+section Fun
+
+variable {cfg : Cfg} {venv : ident → typ} {H : ident → signature → Prop}
+
+theorem reserve_labels_inv :
+    ∀ (st : CminorSel.stmt) {lm lm' : labelmap} {s s' : RTLgen.state} {inc : state_incr s s'},
+      reserve_labels st lm s = .OK lm' s' inc →
+      s'.st_code = s.st_code ∧ s'.st_nextreg = s.st_nextreg ∧
+        ∀ lbl m, PTree.get lbl lm' = some m → PTree.get lbl lm = some m ∨ lbl ∈ stmt_labels st
+  | .Sseq a b, lm, lm', s, s', inc, h => by
+      simp only [reserve_labels] at h
+      obtain ⟨lm1, s1, _, _, h1, h2⟩ := bind_inv h
+      obtain ⟨c1, r1, l1⟩ := reserve_labels_inv b h1
+      obtain ⟨c2, r2, l2⟩ := reserve_labels_inv a h2
+      refine ⟨c2.trans c1, r2.trans r1, fun lbl m hm => ?_⟩
+      rcases l2 lbl m hm with hm | hm
+      · rcases l1 lbl m hm with hm | hm
+        · exact Or.inl hm
+        · exact Or.inr (List.mem_append_right _ hm)
+      · exact Or.inr (List.mem_append_left _ hm)
+  | .Sifthenelse c a b, lm, lm', s, s', inc, h => by
+      simp only [reserve_labels] at h
+      obtain ⟨lm1, s1, _, _, h1, h2⟩ := bind_inv h
+      obtain ⟨c1, r1, l1⟩ := reserve_labels_inv b h1
+      obtain ⟨c2, r2, l2⟩ := reserve_labels_inv a h2
+      refine ⟨c2.trans c1, r2.trans r1, fun lbl m hm => ?_⟩
+      rcases l2 lbl m hm with hm | hm
+      · rcases l1 lbl m hm with hm | hm
+        · exact Or.inl hm
+        · exact Or.inr (List.mem_append_right _ hm)
+      · exact Or.inr (List.mem_append_left _ hm)
+  | .Sloop a, lm, lm', s, s', inc, h => by
+      simp only [reserve_labels] at h
+      exact reserve_labels_inv a h
+  | .Sblock a, lm, lm', s, s', inc, h => by
+      simp only [reserve_labels] at h
+      exact reserve_labels_inv a h
+  | .Slabel l a, lm, lm', s, s', inc, h => by
+      simp only [reserve_labels] at h
+      obtain ⟨lm1, s1, _, _, h1, h2⟩ := bind_inv h
+      obtain ⟨c1, r1, l1⟩ := reserve_labels_inv a h1
+      simp only [alloc_label] at h2
+      obtain ⟨n, s2, _, _, h3, h4⟩ := bind_inv h2
+      obtain ⟨rfl, rfl⟩ := ret_inv h4
+      obtain ⟨c3, r3⟩ := reserve_instr_inv h3
+      refine ⟨c3.trans c1, r3.trans r1, fun lbl m hm => ?_⟩
+      rw [PTree.gsspec_proof lbl l n lm1] at hm
+      cases hp : peq lbl l with
+      | left he => exact Or.inr (by rw [he]; exact List.mem_cons_self ..)
+      | right _ =>
+          rw [hp] at hm
+          rcases l1 lbl m hm with hm | hm
+          · exact Or.inl hm
+          · exact Or.inr (List.mem_cons_of_mem _ hm)
+  | .Sskip, lm, lm', s, s', inc, h
+  | .Sassign _ _, lm, lm', s, s', inc, h
+  | .Sstore _ _ _ _, lm, lm', s, s', inc, h
+  | .Scall _ _ _ _, lm, lm', s, s', inc, h
+  | .Stailcall _ _ _, lm, lm', s, s', inc, h
+  | .Sbuiltin _ _ _, lm, lm', s, s', inc, h
+  | .Sexit _, lm, lm', s, s', inc, h
+  | .Sswitch _, lm, lm', s, s', inc, h
+  | .Sreturn _, lm, lm', s, s', inc, h
+  | .Sgoto _, lm, lm', s, s', inc, h => by
+      simp only [reserve_labels] at h
+      obtain ⟨rfl, rfl⟩ := ret_inv h
+      exact ⟨rfl, rfl, fun _ _ hm => Or.inl hm⟩
+
+/-- What allocating registers for a list of variables gives. -/
+theorem add_vars_ok :
+    ∀ (l : List ident) {map map' : mapping} {rl : List reg} {s s' : RTLgen.state}
+      {inc : state_incr s s'} {env : regenv},
+      add_vars map l s = .OK (rl, map') s' inc → MapOK venv env [] map s.st_nextreg →
+      map.map_letvars = [] →
+      ∃ env' : regenv, (∀ x, Plt x s.st_nextreg → env' x = env x) ∧
+        MapOK venv env' [] map' s'.st_nextreg ∧ map'.map_letvars = [] ∧
+        rl.map env' = l.map venv ∧ (∀ r, r ∈ rl → Ple s.st_nextreg r ∧ Plt r s'.st_nextreg) ∧
+        list_norepet rl ∧ s'.st_code = s.st_code ∧ Ple s.st_nextreg s'.st_nextreg
+  | [], map, map', rl, s, s', inc, env, h, hm, hl => by
+      simp only [add_vars] at h
+      obtain ⟨he, rfl⟩ := ret_inv h
+      cases he
+      exact ⟨env, fun _ _ => rfl, hm, hl, rfl, (fun _ h => by cases h), list_norepet.nil _, rfl,
+        Nat.le_refl _⟩
+  | n1 :: nl, map, map', rl, s, s', inc, env, h, hm, hl => by
+      simp only [add_vars] at h
+      obtain ⟨⟨rl1, map1⟩, s1, i1, _, h1, h⟩ := bind_inv h
+      obtain ⟨env1, hag1, hm1, hl1, hmap1, hrl1, hnr1, hc1, hple1⟩ := add_vars_ok nl h1 hm hl
+      simp only at h
+      obtain ⟨⟨r1, map2⟩, s2, i2, _, h2, h3⟩ := bind_inv h
+      simp only at h3
+      obtain ⟨he, rfl⟩ := ret_inv h3
+      cases he
+      simp only [add_var] at h2
+      obtain ⟨r, s', i3, _, h4, h5⟩ := bind_inv h2
+      obtain ⟨he2, rfl⟩ := ret_inv h5
+      cases he2
+      obtain ⟨rfl, hc3, hr3⟩ := new_reg_inv h4
+      have hlt : Plt s1.st_nextreg s'.st_nextreg := by rw [hr3]; exact plt_succ _
+      refine ⟨tset env1 s1.st_nextreg (venv n1), fun x hx =>
+          (tset_below (plt_ple hx hple1)).trans (hag1 x hx), ⟨fun id r hr => ?_, fun k r hr => ?_⟩,
+        hl1, ?_, fun r hr => ?_, ?_, hc3.trans hc1, ple_trans hple1 (Nat.le_of_lt hlt)⟩
+      · simp only at hr
+        have hgs := PTree.gsspec_proof (A := reg) (show positive from id) (show positive from n1)
+          s1.st_nextreg map1.map_vars
+        rw [hgs] at hr
+        cases hp : peq id n1 with
+        | left he => rw [hp] at hr; cases hr; subst he; exact ⟨tset_same _ _ _, hlt⟩
+        | right _ =>
+            rw [hp] at hr
+            obtain ⟨e1, e2⟩ := hm1.vars id r hr
+            exact ⟨(tset_below e2).trans e1, plt_ple e2 (Nat.le_of_lt hlt)⟩
+      · simp only [hl1] at hr; cases hr
+      · show tset env1 s1.st_nextreg (venv n1) s1.st_nextreg :: rl1.map _ = venv n1 :: nl.map venv
+        rw [← hmap1]
+        rw [List.map_congr_left (fun x hx => tset_below (hrl1 x hx).2)]
+        exact congrArg (· :: _) (tset_same _ _ _)
+      · rcases List.mem_cons.mp hr with rfl | hr
+        · exact ⟨hple1, hlt⟩
+        · obtain ⟨a, b⟩ := hrl1 r hr
+          exact ⟨a, plt_ple b (Nat.le_of_lt hlt)⟩
+      · refine .cons _ (fun hm' => ?_) hnr1
+        exact Nat.lt_irrefl _ (hrl1 _ hm').2
+
+end Fun
+
 end CompCert4Lean.Backend.RTLgentyping
