@@ -39,7 +39,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     CallPremises.lean, CallSitesProof.lean, TailTargetsProof.lean, EmissionObligations.lean,
     MoveStep.lean, SpillLiveness.lean, EntryBlockProof.lean, ColourTypes.lean, FixedKinds.lean,
     EntryLayoutProof.lean, SplitStable.lean, EntryLiveRoots.lean, MoveSideProof.lean,
-    SpillPreserve.lean, IncomingProof.lean, XTLEdgeProof.lean, DstsNodupProof.lean,
+    SpillPreserve.lean, IncomingProof.lean, XTLEdgeProof.lean, DstsNodupProof.lean, TempsDeadProof.lean,
     BudgetAssembly.lean, BridgeLTL.lean, BridgeAllocation.lean, BuiltinReadiness.lean,
     BuiltinShapesPasses.lean, BuiltinShapesInlining.lean, BuiltinShapesRTLgen.lean,
     BuiltinShapesSelection.lean, BuiltinShapesPipeline.lean, BuiltinBasesPrincipal.lean,
@@ -49,7 +49,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     FixedTypes.lean, AsmgenRounds.lean, AsmgenNoAny32.lean, AsmgenFinalCF.lean,
     BuiltinEmission.lean, KeyTraceProof.lean, SpillShape.lean, LTLReady.lean, ClassRespect.lean,
     EmitEdges.lean, EmitReady.lean, CSECondOrSel.lean, SupportedOpsPipeline.lean,
-    FunctionChecks.lean, ShapeWebsProof.lean,
+    FunctionChecks.lean, ShapeWebsProof.lean, MoveBlockProof.lean, OperandChains.lean,
     the allocator README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
     step; the solver it iterates keeps the INRIA terms), AllocationBounds.lean

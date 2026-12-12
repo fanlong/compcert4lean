@@ -118,8 +118,8 @@ structure Obligations (cfg : CompilerConfig) (context : AllocationContext) (f : 
   emit : ∀ env original dead, RTLtyping.type_function cfg f = .OK env →
     IsOriginal cfg f env original dead → EmissionObligation cfg context original
   /-- The premises `BudgetAssembly.budget_of_open` still needs for `BudgetObligation`: the key
-  traces (`ShapeKeys`, the key part of `CallKeys`), the parallel-move fact I-c, and the `BSmove`
-  field. Owners per field: `keys`, `callKeys`, `move` alloc-shapes; `tempsDead` alloc-entry. -/
+  traces (`ShapeKeys`, the key part of `CallKeys`) and the `BSmove` field. Owner of every field:
+  alloc-shapes. -/
   budget : ∀ env, RTLtyping.type_function cfg f = .OK env →
     BudgetAssembly.OpenBudget cfg context f env
 
