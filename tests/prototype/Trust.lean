@@ -35,6 +35,7 @@ import CompCert4Lean.Cfrontend.SimplLocalsTy
 import CompCert4Lean.Prototype.SwitchBound
 import CompCert4Lean.Cfrontend.FrontendFresh
 import CompCert4Lean.Cfrontend.FrontendForms
+import CompCert4Lean.Cfrontend.FrontendHelpers
 import CompCert4Lean.Driver.CompilerTyping
 import CompCert4Lean.Backend.RTLtypingDeadcode
 import CompCert4Lean.Backend.RTLtypingConstprop
@@ -169,6 +170,11 @@ import CompCert4Lean.Allocator.EmissionObligations
 #print axioms CompCert4Lean.Cfrontend.FrontendForms.extSigsB_sound
 #print axioms CompCert4Lean.Cfrontend.FrontendForms.cminorgen_succeeds
 #print axioms CompCert4Lean.Cfrontend.FrontendForms.stackFitsB_sound
+#print axioms CompCert4Lean.Cfrontend.FrontendHelpers.selectionPremises_of_source
+#print axioms CompCert4Lean.Cfrontend.FrontendHelpers.get_helpers_succeeds
+#print axioms CompCert4Lean.Cfrontend.FrontendHelpers.noHelperRefsB_sound
+#print axioms CompCert4Lean.Cfrontend.FrontendHelpers.helperUniqueB_sound
+#print axioms CompCert4Lean.Cfrontend.FrontendHelpers.helpersDeclaredB_sound
 #print axioms CompCert4Lean.Driver.CompilerTyping.transf_rtl_program_prefix
 #print axioms CompCert4Lean.Backend.RTLtyping.deadcode_transf_function_wt
 #print axioms CompCert4Lean.Backend.RTLtyping.deadcode_transf_program_wt
