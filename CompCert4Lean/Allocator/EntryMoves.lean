@@ -55,13 +55,13 @@ def TracksAs (env : RTLtyping.regenv) (srcs dsts : List loc) (it ft : mreg) (slo
 
 /-- **The shared emitted-move lemma (statement).** Destinations of a parallel move are pairwise
 disjoint (`Loc.diff`), and when a source is an incoming slot (whose `Lgetstack` destroys `AX`,
-`destroyed_by_getstack`) no source, destination or integer temporary is `AX`. A single move is
-the one-element case. -/
+`destroyed_by_getstack`) no source or destination is `AX`. A single move is the one-element
+case. -/
 def ParmoveTrack : Prop :=
   (∀ env srcs dsts it ft slot code slot',
     dsts.Pairwise Loc.diff →
     ((∃ ofs ty, loc.S .Incoming ofs ty ∈ srcs) →
-      (∀ s ∈ srcs, Loc.diff s (.R AX)) ∧ (∀ d ∈ dsts, Loc.diff d (.R AX)) ∧ it ≠ AX) →
+      (∀ s ∈ srcs, Loc.diff s (.R AX)) ∧ ∀ d ∈ dsts, Loc.diff d (.R AX)) →
     resolveParallelMoves srcs dsts it ft slot = .ok (code, slot') →
     TracksAs env srcs dsts it ft slot code) ∧
   (∀ env s d code, emitMove s d = .ok code → ∀ it ft slot, TracksAs env [s] [d] it ft slot code)
