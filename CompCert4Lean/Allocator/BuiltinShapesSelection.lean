@@ -28,12 +28,32 @@ open CompCert4Lean.Allocator.BuiltinShapesRTLgen
 
 /-! ## The frontend premise -/
 
-/-- (P1–P4) A Cminor builtin `ef` with `n` operands and result `optid` is ready
-once its operands are registers: the operand count, result form, variadic use
-and signature are those the bridge accepts. -/
-def FrontReady (v : Bool) (ef : external_function) (n : Nat) (optid : Option ident) : Bool :=
+/-- (P1–P4) A Cminor builtin `ef` with `n` operands and result `optid` that
+Selection keeps is ready once its operands are registers: the operand count,
+result form, variadic use and signature are those the bridge accepts. -/
+def DefaultReady (v : Bool) (ef : external_function) (n : Nat) (optid : Option ident) : Bool :=
   ShapeReady v ef (List.replicate n (.BA ())) (resShape (ef_sig ef).sig_res (sel_builtin_res optid)) &&
     SigReady ef
+
+/-- Arities at which `sel_known_builtin` turns a known builtin into an expression. -/
+def knownArity : CompCert4Lean.Common.Builtins.builtin_function → Nat → Bool
+  | .BI_platform .BI_fmax, n | .BI_platform .BI_fmin, n => n == 2
+  | .BI_standard (.BI_select _), n => n == 3
+  | .BI_standard .BI_fabs, n | .BI_standard .BI_fabsf, n => n == 1
+  | _, _ => false
+
+/-- Selection replaces the builtin by an assignment or a no-op. -/
+def lowered (ef : external_function) (n : Nat) (optid : Option ident) : Bool :=
+  match ef with
+  | .EF_builtin name sg =>
+      match CompCert4Lean.Common.Builtins.lookup_builtin_function name sg with
+      | some bf => optid.isNone || knownArity bf n
+      | none => false
+  | _ => false
+
+/-- (P1–P4) The frontend premise on one Cminor builtin. -/
+def FrontReady (v : Bool) (ef : external_function) (n : Nat) (optid : Option ident) : Bool :=
+  lowered ef n optid || DefaultReady v ef n optid
 
 /-- Every builtin of a Cminor statement is `FrontReady`. -/
 def cmReady (v : Bool) (dm : CompCert4Lean.Lib.Maps.PTree.t Selection.globdef) :
@@ -145,27 +165,43 @@ theorem sel_builtin_args_shape (cfg : CompCert4Lean.Config.CompilerConfig) :
 
 theorem sel_builtin_default_ready (cfg : CompCert4Lean.Config.CompilerConfig) (v : Bool) (optid)
     (ef) (args : List Cminor.expr) (h : args.all cminorExprOK = true)
-    (hr : FrontReady v ef args.length optid = true) :
+    (hr : DefaultReady v ef args.length optid = true) :
     selStmtReady v (sel_builtin_default cfg optid ef args) = true := by
   simp only [sel_builtin_default, selStmtReady, selReady, Bool.and_eq_true]
-  simp only [FrontReady, Bool.and_eq_true] at hr
+  simp only [DefaultReady, Bool.and_eq_true] at hr
   obtain ⟨hs, hl⟩ := sel_builtin_args_shape cfg args (CompCert4Lean.X86.Machregs.builtin_constraints ef) h
   refine ⟨shape_of_front v ef _ _ (by rw [hl]; exact hr.1) hs, hr.2⟩
 
-theorem sel_builtin_ready (cfg : CompCert4Lean.Config.CompilerConfig) (v : Bool) (optid) (ef)
-    (args : List Cminor.expr) (h : args.all cminorExprOK = true)
+theorem known_none (cfg : CompCert4Lean.Config.CompilerConfig) (bf) (args : List Cminor.expr)
+    (h : sel_known_builtin bf (sel_exprlist cfg args) = none) : knownArity bf args.length = false := by
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, l⟩⟩⟩⟩ <;>
+    rcases bf with (_ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _) | (_ | _) <;>
+    simp_all [sel_known_builtin, sel_exprlist, X86.SelectOp.platform_builtin, knownArity]
+
+theorem sel_builtin_ready (cfg : CompCert4Lean.Config.CompilerConfig) (v : Bool) (optid)
+    (ef) (args : List Cminor.expr) (h : args.all cminorExprOK = true)
     (hr : FrontReady v ef args.length optid = true) :
     selStmtReady v (sel_builtin cfg optid ef args) = true := by
   unfold sel_builtin
+  unfold FrontReady lowered at hr
   split
-  · split
-    · split
+  · rename_i name sg
+    split
+    · rename_i bf hbf
+      simp only [hbf] at hr
+      split
       · split
         · rfl
-        · exact sel_builtin_default_ready cfg v _ _ _ h hr
+        · rename_i hk
+          simp only [Option.isNone_some, known_none cfg bf args hk, Bool.or_false,
+            Bool.false_or] at hr
+          exact sel_builtin_default_ready cfg v _ _ _ h hr
       · rfl
-    · exact sel_builtin_default_ready cfg v _ _ _ h hr
-  · exact sel_builtin_default_ready cfg v _ _ _ h hr
+    · rename_i hbf
+      simp only [hbf, Bool.false_or] at hr
+      exact sel_builtin_default_ready cfg v _ _ _ h hr
+  · simp only [Bool.false_or] at hr
+    exact sel_builtin_default_ready cfg v _ _ _ h hr
 
 theorem if_conversion_ready (cfg : CompCert4Lean.Config.CompilerConfig) (v : Bool) (oracle) (ki)
     (env) (cond : Cminor.expr) (ifso ifnot : Cminor.stmt) (kont) (s)

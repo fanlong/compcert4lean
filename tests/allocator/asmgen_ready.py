@@ -63,10 +63,12 @@ def main():
 def summarize(results):
     counts = {"functions": 0, "rtl_supported": 0, "ready": 0, "downstream_ok": 0, "bridge_compatible": 0,
               "ltl_builtins_ok": 0, "rtl_builtins_ready": 0,
-              "builtin_shapes_ready": 0, "builtin_bases_ok": 0}
+              "builtin_shapes_ready": 0, "builtin_bases_ok": 0,
+              "cminor_ready": 0, "cminor_ok": 0, "variadic_noinline": 0, "front_unmatched": 0}
     unready, rejected, disagreements, missing, unsupported, obligation, bridge_rejected = [], [], [], [], [], [], []
     builtins_rejected, builtins_disagree, rtl_unready = [], [], []
     shapes_unready, bases_bad = [], []
+    front_bad = []
     for result in results:
         if "functions" not in result:
             missing.append((result["source"], result["level"], result.get("frontend") or result.get("report")))
@@ -101,6 +103,15 @@ def summarize(results):
                 counts["builtin_bases_ok"] += 1
             else:
                 bases_bad.append(where)
+            if function.get("cminorReady") is None:
+                counts["front_unmatched"] += 1
+            else:
+                for key, field in (("cminor_ready", "cminorReady"), ("cminor_ok", "cminorOK"),
+                                   ("variadic_noinline", "variadicNoinline")):
+                    if function[field]:
+                        counts[key] += 1
+                    else:
+                        front_bad.append(where + (field,))
             if function.get("rtlBuiltinsReady"):
                 counts["rtl_builtins_ready"] += 1
             else:
@@ -119,7 +130,8 @@ def summarize(results):
                       "ltl_builtins_rejected": builtins_rejected[:50],
                       "ltl_builtins_ok_but_bridge_rejected": builtins_disagree,
                       "rtl_builtins_unready": rtl_unready[:50],
-                      "builtin_shapes_unready": shapes_unready[:50], "builtin_bases_bad": bases_bad[:50], "not_measured": len(missing),
+                      "builtin_shapes_unready": shapes_unready[:50], "builtin_bases_bad": bases_bad[:50],
+                      "front_premises_failed": front_bad[:50], "not_measured": len(missing),
                       "not_measured_examples": missing[:10]}, indent=1, default=str))
 
 
