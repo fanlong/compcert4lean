@@ -1,0 +1,260 @@
+import CompCert4Lean.Prototype.Services
+import CompCert4Lean.Prototype.Main
+import CompCert4Lean.Allocator.ShapeWebs
+import CompCert4Lean.Allocator.SlotSeparation
+
+
+/-! Corpus driver for `Probe.lean`'s `checkKeys`: append
+`#eval runCorpus ["path/to/csyntax.json", ...]` and run with `lake env lean`. -/
+
+open CompCert4Lean CompCert4Lean.Allocator Common.AST Backend Backend.Registers Backend.Locations
+open Foundation.Numbers.Rocq.Coq Lib.Maps X86.Machregs BudgetAnnotation
+instance : Inhabited XInstruction := ⟨.ret []⟩
+instance : Inhabited XBlock := ⟨{source := PArith.BinPos.Pos.of_nat 1, instructions := []}⟩
+
+def positiveOf (value : Nat) : positive := PArith.BinPos.Pos.of_nat value
+def number (value : Nat) := ZArith.BinInt.Z.of_nat value
+def sign (arguments : List xtype := []) (result : xtype := .Xint) : signature :=
+  { sig_args := arguments, sig_res := result, sig_cc := cc_default }
+def linear (signature : signature) (parameters : List Nat)
+    (instructions : List (RTL.node → RTL.instruction)) : RTL.function :=
+  { fn_sig := signature, fn_params := parameters.map positiveOf, fn_stacksize := number 512
+    fn_entrypoint := positiveOf 1
+    fn_code := instructions.zipIdx.foldl (fun code (instruction, index) =>
+      PTree.set (positiveOf (index + 1)) (instruction (positiveOf (index + 2))) code)
+      (PTree.empty RTL.instruction) }
+def operation (op : X86.Op.operation) (arguments : List Nat) (destination : Nat) : RTL.node → RTL.instruction :=
+  .Iop op (arguments.map positiveOf) (positiveOf destination)
+def integer (value destination : Nat) := operation (.Ointconst (Lib.Integers.Int.repr (number value))) [] destination
+def copy (source destination : Nat) := operation .Omove [source] destination
+def ret (source : Nat) : RTL.node → RTL.instruction := fun _ => .Ireturn (some (positiveOf source))
+def store (src : Nat) : RTL.node → RTL.instruction :=
+  .Istore .Mint32 (.Ainstack (Lib.Integers.Ptrofs.repr (number 0))) [] (positiveOf src)
+
+def showI : XInstruction → String
+  | .move s d => s!"move {s} {d}" | .reload s d => s!"reload {s} {d}" | .spill s d => s!"spill {s} {d}"
+  | .parmove ss ds _ _ => s!"parmove {ss} {ds}" | .op _ a d => s!"op {a} {d}" | .load _ _ a d => s!"load {a} {d}"
+  | .store _ _ a s => s!"store {a} {s}" | .branch _ => "branch" | .cond _ a _ _ => s!"cond {a}"
+  | .ret a => s!"ret {a}" | _ => "other"
+
+def check (f : RTL.function) : String := Id.run do
+  match allocateTrace Prototype.cfg {} f with
+  | .error e => return s!"alloc error {e}"
+  | .ok t =>
+    match rangeOrigins t with
+    | .error e => return s!"origin error {e}"
+    | .ok origin =>
+      let st := (holdsAtBlocks t origin).1
+      let mut out := ""
+      for i in [:t.function.blocks.size] do
+        let b := t.function.blocks[i]!
+        let xs := b.instructions
+        for p in [:xs.length] do
+          let pre := xs.take p
+          let x := xs[p]!
+          let post := xs.drop (p+1)
+          let live := post.foldr (liveBefore t.function) (t.liveness.after[i]?.getD {})
+          let h := pre.foldl (holdsStep origin) (st[i]?.getD {})
+          for d in SlotSeparation.instrDefs x do
+            let od := origin[d]?.getD []
+            if od.isEmpty then continue
+            for z in live.toList do
+              if (SlotSeparation.instrDefs x).contains z then continue
+              for k in holdsOf origin h z do
+                if od.contains k then
+                  out := out ++ s!"VIOLATION block {i} (rtl {regKey b.source}) pos {p} x={showI x} d={d} z={z} key={k}\n  block: {xs.map showI}\n"
+      return if out.isEmpty then "ok" else out
+
+/-- pressure values 10..10+n-1, then s=1 (reg 1); d = s (reg 2); s = const; store d; uses. -/
+def prog (n reps : Nat) (gap : Bool) : RTL.function :=
+  let ps := (List.range n).map (· + 10)
+  let defs := ps.map fun p => integer p p
+  let core := [integer 7 1, copy 1 2, integer 8 1] ++ (if gap then [integer 9 3] else []) ++ [store 2]
+  let uses := (List.range reps).flatMap fun _ => ps.map fun p => operation .Osub [1, p] 1
+  linear (sign [] .Xint) [] (defs ++ core ++ uses ++ [ret 1])
+
+
+def dump (f : RTL.function) (nodes : List Nat) : String := Id.run do
+  match allocateTrace Prototype.cfg {} f with
+  | .error e => return e
+  | .ok t =>
+    let origin := (rangeOrigins t).toOption.getD #[]
+    let st := (holdsAtBlocks t origin).1
+    let mut out := ""
+    for i in [:t.function.blocks.size] do
+      let b := t.function.blocks[i]!
+      if nodes.contains (regKey b.source) then
+        let fin := b.instructions.foldl (holdsStep origin) (st[i]?.getD {})
+        out := out ++ s!"block {i} rtl {regKey b.source} preds {b.predecessors} succs {b.successors}: {b.instructions.map showI}\n  live-in {(t.liveness.before[i]?.getD {}).toList} live-out {(t.liveness.after[i]?.getD {}).toList}\n  holds-in {(st[i]?.getD {}).toList} holds-out {fin.toList}\n"
+    out := out ++ s!"origin 50: {origin[50]?}, origin of 145: {origin[145]?}\n"
+    return out
+
+
+/-! ## Candidate key traces -/
+
+def rtlDefs (ins : RTL.instruction) : List Nat := (RTL.instr_defs ins).toList.map regKey
+def rtlUses (ins : RTL.instruction) : List Nat := (RTL.instr_uses ins).map regKey
+
+/-- RTL live-in sets by node key (simple fixpoint). -/
+def rtlLiveIn (f : RTL.function) : Std.TreeMap Nat (List Nat) := Id.run do
+  let elems := PTree.elements f.fn_code
+  let mut live : Std.TreeMap Nat (List Nat) := {}
+  for _ in [:elems.length + 5] do
+    for (n, ins) in elems.reverse do
+      let out := (RTL.successors_instr ins).flatMap fun s => live.getD (regKey s) []
+      let inn := (rtlUses ins ++ out.filter (fun k => !(rtlDefs ins).contains k)).eraseDups
+      live := live.insert (regKey n) inn
+  return live
+
+def isDef : XInstruction → Bool | .op .. | .load .. => true | _ => false
+
+/-- Candidate A': key maps by value flow on every variable (roots included), from the
+annotation's start holds; the def of `res` puts exactly `res` on its destination and removes it
+from every other variable. `restrict`: drop start keys that are RTL-dead at the node. -/
+def candidate (origin : Array (List Nat)) (start : Holds) (ins : RTL.instruction)
+    (xs : List XInstruction) (restrict : Option (List Nat)) (modify : Bool := true)
+    (live0 : List Nat := []) : List (Std.TreeMap Nat (List Nat)) := Id.run do
+  let res := match ins with
+    | .Iop _ _ r _ | .Iload _ _ _ r _ => some (regKey r) | _ => none
+  -- explicit map on the variables of interest: everything mentioned in the block plus live-in
+  let vars := (live0 ++ xs.flatMap (fun x => SlotSeparation.instrDefs x ++ instructionUses x)).eraseDups
+  let mut k : Std.TreeMap Nat (List Nat) := {}
+  for v in vars ++ start.keys do
+    let ks := holdsOf origin start v
+    let ks := match restrict with | none => ks | some live => ks.filter live.contains
+    k := k.insert v ks
+  let get := fun (k : Std.TreeMap Nat (List Nat)) v => k.getD v (holdsOf origin start v)
+  let mut out := [k]
+  for x in xs do
+    let k0 := k
+    match x with
+    | .move s d | .reload s d => k := k.insert d (get k0 s)
+    | .spill t v => k := k.insert v (get k0 t)
+    | .parmove ss ds _ _ => for (s, d) in ss.zip ds do k := k.insert d (get k0 s)
+    | .op _ _ d | .load _ _ _ d =>
+        match res, modify with
+        | some r, true =>
+            k := k.map fun _ ks => ks.filter (· != r)
+            k := k.insert d [r]
+        | _, _ => k := k.insert d []
+    | _ => pure ()
+    out := out ++ [k]
+  return out
+
+def flowSrc : XInstruction → Nat → Nat
+  | .move s d, z | .reload s d, z | .spill s d, z => if z = d then s else z
+  | .parmove ss ds _ _, z => match ds.findIdx? (· == z) with
+      | some j => ss[j]?.getD z | none => z
+  | _, z => z
+
+def subsetL (a b : List Nat) : Bool := a.all b.contains
+
+def checkKeys (f : RTL.function) (restrict : Bool) (modify : Bool := true)
+    (cfg : Config.CompilerConfig := Prototype.cfg) (ctx : AllocationContext := {}) : String := Id.run do
+  match allocateTrace cfg ctx f with
+  | .error e => return s!"alloc error {e}"
+  | .ok t =>
+    match rangeOrigins t with
+    | .error e => return s!"origin error {e}"
+    | .ok origin =>
+      let (st, fi) := holdsAtBlocks t origin
+      let rlive := rtlLiveIn f
+      let mut out := ""
+      for i in [:t.function.blocks.size] do
+        if i == t.function.entry then continue
+        let b := t.function.blocks[i]!
+        let some ins := PTree.get b.source f.fn_code | continue
+        let covered := match ins with
+          | .Inop _ | .Iload .. | .Istore .. | .Icond .. | .Ijumptable .. | .Ireturn _ => true
+          | .Iop op args _ _ => (X86.Op.is_move_operation op args).isNone
+          | _ => false
+        if !covered then continue
+        let xs := b.instructions
+        let Ks := candidate origin (st[i]?.getD {}) ins xs
+          (if restrict then some (rlive.getD (regKey b.source) []) else none) modify
+          (ShapeKeys.liveAt t i xs 0).toList
+        let K := fun p z => (Ks[p]?.getD {}).getD z (holdsOf origin (st[i]?.getD {}) z)
+        let L := fun p => ShapeKeys.liveAt t i xs p
+        let tag := s!"block {i} rtl {regKey b.source} {xs.map showI}"
+        let n := xs.length
+        for z in (t.liveness.after[i]?.getD {}).toList do
+          unless subsetL (holdsOf origin (fi[i]?.getD {}) z) (K n z) do
+            out := out ++ s!"FINISH {tag} z={z} fin={holdsOf origin (fi[i]?.getD {}) z} K={K n z}\n"
+        for z in (L 0).toList do
+          unless subsetL (K 0 z) (holdsOf origin (st[i]?.getD {}) z) do
+            out := out ++ s!"START {tag} z={z}\n"
+        if let some r := ShapeKeys.deadResult ins xs then
+          out := out ++ s!"(deadResult at {tag})\n"
+          for z in (t.liveness.after[i]?.getD {}).toList do
+            if (K n z).contains (regKey r) then
+              out := out ++ s!"DEAD {tag} z={z} K={K n z}\n"
+        for p in [:n] do
+          let x := xs[p]!
+          let L' := (L (p+1)).toList
+          let Lp := L p
+          let pass := L'.all fun z => subsetL (K (p+1) z) (K p z)
+          let argk := fun (args : List Nat) (xargs : List Nat) =>
+            args.length == xargs.length && (args.zip xargs).all fun (a, xa) => Lp.contains xa && (K p xa).contains a
+          let killed := fun (ms : List mreg) (d : Option Nat) =>
+            ms.all fun m => !(L'.contains (machineIndex m)) || some (machineIndex m) == d || (K (p+1) (machineIndex m)).isEmpty
+          let defk := fun (args : List Nat) (res : Nat) (xargs : List Nat) (d : Nat) (ms : List mreg) =>
+            ((K (p+1) d).all (· == res), L'.all fun z => z == d || (K (p+1) z).all fun k => k != res && (K p z).contains k,
+              argk args xargs, killed ms (some d))
+          let ok : String := match x, ins with
+            | .move .., _ | .reload .., _ | .spill .., _ | .parmove .., _ =>
+                if L'.all fun z => subsetL (K (p+1) z) (K p (flowSrc x z)) then "" else "keyflow"
+            | .op op xargs d, .Iop _ args res _ =>
+                let (a, b', c, e) := defk (args.map regKey) (regKey res) xargs d (destroyed_by_op op)
+                s!"{if a then "" else "dest "}{if b' then "" else "others "}{if c then "" else "args "}{if e then "" else "killed"}"
+            | .load chunk addr xargs d, .Iload _ _ args res _ =>
+                let (a, b', c, e) := defk (args.map regKey) (regKey res) xargs d (destroyed_by_load chunk addr)
+                s!"{if a then "" else "dest "}{if b' then "" else "others "}{if c then "" else "args "}{if e then "" else "killed"}"
+            | .store chunk addr xargs xsrc, .Istore _ _ args src _ =>
+                if pass && argk ((src :: args).map regKey) (xsrc :: xargs) && killed (destroyed_by_store chunk addr) none then "" else "store"
+            | .cond c xargs _ _, .Icond _ args _ _ =>
+                if pass && argk (args.map regKey) xargs && killed (destroyed_by_cond c) none then "" else "cond"
+            | .jumptable xa _, .Ijumptable a _ =>
+                if pass && argk [regKey a] [xa] && killed destroyed_by_jumptable none then "" else "jumptable"
+            | .branch _, _ => if pass then "" else "branch-pass"
+            | .ret _, .Ireturn none => ""
+            | .ret [r], .Ireturn (some a) => if (K p r).contains (regKey a) then "" else "ret"
+            | _, _ => "shape"
+          unless (ok.replace " " "").isEmpty do
+            out := out ++ s!"STEP {tag} pos {p} {showI x}: {ok}\n"
+      return if out.isEmpty then "ok" else out
+
+
+open Lean in
+def corpusFile (path : String) : IO (Nat × Nat × List String) := do
+  let text ← IO.FS.readFile path
+  let r : Except String (Nat × Nat × List String) := do
+    let input ← Json.parse text
+    let (source, fresh) ← CompCert4Lean.Prototype.decodeSource input
+    let cfg ← CompCert4Lean.Prototype.decodeConfiguration input
+    let inl ← CompCert4Lean.Prototype.decodeInlining input
+    let ctx ← CompCert4Lean.Prototype.decodeAllocationContext input
+    let rtl ← CompCert4Lean.Prototype.reportRTL cfg inl source fresh
+    let mut fns := 0
+    let mut bad := 0
+    let mut msgs := []
+    for (_, d) in rtl.prog_defs do
+      if let .Gfun (.Internal fn) := d then
+        fns := fns + 1
+        let out := checkKeys fn false true cfg ctx
+        let fails := (out.splitOn "\n").filter fun l => l.startsWith "FINISH" || l.startsWith "START" || l.startsWith "STEP" || l.startsWith "DEAD"
+        if !fails.isEmpty || out.startsWith "origin" then
+          bad := bad + 1
+          msgs := msgs ++ [s!"{path}: {fails.take 2} {if out.startsWith "origin" then out else ""}"]
+    return (fns, bad, msgs)
+  match r with
+  | .ok v => return v
+  | .error e => return (0, 0, [s!"{path}: skipped ({e.take 80})"])
+
+def runCorpus (files : List String) : IO Unit := do
+  let mut fns := 0
+  let mut bad := 0
+  for f in files do
+    let (a, b, ms) ← corpusFile f
+    fns := fns + a; bad := bad + b
+    for m in ms do IO.println m
+  IO.println s!"corpus: {files.length} files, {fns} functions, {bad} failing"
