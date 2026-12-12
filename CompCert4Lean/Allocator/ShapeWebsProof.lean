@@ -722,6 +722,77 @@ theorem spill_block (spilled : IndexSet) (maxAge : Nat) (hN : ∀ z, N ≤ z →
 end Block
 
 
+/-! ## Dead-code elimination of a covered operation or load block -/
+
+section DCE
+
+/-- The step of `eliminateDeadCode`'s fold over a block. -/
+def dceStep (fn : XFunction) (ins : XInstruction) (acc : IndexSet × List XInstruction) :
+    IndexSet × List XInstruction :=
+  (liveBefore fn ins acc.1, eliminateInstruction fn ins acc.1 ++ acc.2)
+
+variable {NR : Nat → Prop}
+
+theorem dce_moves (fn : XFunction) : ∀ (A : List XInstruction),
+    (∀ y ∈ A, ∃ a d, y = .move a d ∧ NR d) → ∀ acc : IndexSet × List XInstruction,
+      ∃ A', (A.foldr (dceStep fn) acc).2 = A' ++ acc.2 ∧ ∀ y ∈ A', ∃ a d, y = .move a d ∧ NR d
+  | [], _, acc => ⟨[], by simp, by simp⟩
+  | y :: A, hA, acc => by
+      obtain ⟨A', h1, h2⟩ := dce_moves fn A (fun y hy => hA y (List.mem_cons_of_mem _ hy)) acc
+      obtain ⟨a, d, rfl, hd⟩ := hA _ (List.mem_cons_self ..)
+      simp only [List.foldr_cons, dceStep, eliminateInstruction]
+      split
+      · exact ⟨.move a d :: A', by rw [h1]; simp, fun y hy => by
+          rcases List.mem_cons.1 hy with rfl | hy
+          · exact ⟨a, d, rfl, hd⟩
+          · exact h2 y hy⟩
+      · exact ⟨A', by rw [h1]; simp, h2⟩
+
+theorem dce_def (fn : XFunction) {x : XInstruction} {a : Nat} (hx : ShapeKeys.isDefInstr x = true)
+    (hd : SlotSeparation.instrDefs x = [a]) (acc : IndexSet × List XInstruction) :
+    dceStep fn x acc = (liveBefore fn x acc.1,
+      (if acc.1.contains a then [x] else []) ++ acc.2) := by
+  cases x <;> simp [ShapeKeys.isDefInstr, SlotSeparation.instrDefs] at hx hd <;> subst hd <;> rfl
+
+theorem dce_tail (fn : XFunction) {v : Nat} {x0 : XInstruction} {a0 : Nat} {n : Backend.RTL.node}
+    (hx : ShapeKeys.isDefInstr x0 = true) (hd : SlotSeparation.instrDefs x0 = [a0])
+    (hT : (a0 = v ∧ True) ∨ NR a0) (L : IndexSet) :
+    let T0 := if a0 = v then [x0, .branch n] else [x0, .move a0 v, .branch n]
+    TForm (NR := NR) v (T0.foldr (dceStep fn) (L, [])).2 ∧
+      (L.contains v = true → ∃ y ∈ (T0.foldr (dceStep fn) (L, [])).2,
+        v ∈ SlotSeparation.instrDefs y) := by
+  intro T0
+  by_cases hav : a0 = v
+  · subst hav
+    simp only [T0, ite_true, List.foldr_cons, List.foldr_nil]
+    rw [dce_def fn hx hd]
+    simp only [dceStep, eliminateInstruction, liveBefore]
+    by_cases hc : L.contains a0 = true
+    · simp only [hc, ite_true]
+      exact ⟨⟨n, .inr ⟨x0, a0, hx, hd, .inl ⟨by simp, .inl rfl⟩⟩⟩,
+        fun _ => ⟨x0, by simp, by simp [hd]⟩⟩
+    · simp only [hc, Bool.false_eq_true, ite_false]
+      exact ⟨⟨n, .inl (by simp)⟩, fun h => absurd h (by simpa using hc)⟩
+  · have ha0 : NR a0 := hT.resolve_left fun h => hav h.1
+    simp only [T0, hav, ite_false, List.foldr_cons, List.foldr_nil]
+    rw [dce_def fn hx hd]
+    simp only [dceStep, eliminateInstruction, liveBefore]
+    by_cases hkeep : (L.contains v || fixedStack fn a0) = true
+    · simp only [hkeep, ite_true, Std.TreeSet.contains_insert, Std.compare_self]
+      refine ⟨⟨n, .inr ⟨x0, a0, hx, hd, .inr ⟨by simp, ha0⟩⟩⟩,
+        fun _ => ⟨.move a0 v, by simp, by simp [SlotSeparation.instrDefs]⟩⟩
+    · have hv : L.contains v = false := by
+        simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hkeep; exact hkeep.1
+      simp only [hkeep, Bool.false_eq_true, ite_false]
+      refine ⟨?_, fun h => absurd h (by simp [hv])⟩
+      by_cases hc : L.contains a0 = true
+      · simp only [hc, ite_true]
+        exact ⟨n, .inr ⟨x0, a0, hx, hd, .inl ⟨by simp, .inr ha0⟩⟩⟩
+      · simp only [hc, Bool.false_eq_true, ite_false]
+        exact ⟨n, .inl (by simp)⟩
+
+end DCE
+
 /-! ## Holds through one block
 
 `origin` labels each range root with (at most) one RTL key. A variable is a non-root when its
@@ -1058,6 +1129,21 @@ theorem nonRoot_end {t : Trace} (hs : Single origin) {b : XBlock} {ins : Backend
       simp only [SlotSeparation.instrDefs, List.mem_singleton] at hw'
       subst hw'
       exact hsp p t' w' q hxp hwk) hpm H z hz hkl
+
+
+theorem defShape_of {NR : Nat → Prop} (hNR : ∀ z, NR z → NonRoot origin z) {v k : Nat}
+    {o : List XInstruction} (h : DefShapeV (NR := NR) v o) : DefShape (origin := origin) k o := by
+  have nr : ∀ z, NR z → origin[z]? ≠ some [k] := fun z hz e => by cases hNR z hz _ e
+  rcases h with h | ⟨pre, x, post, ho, hx, hpre, ⟨y0, hy0, hv0⟩, hall, hsp⟩
+  · exact .inl fun y hy w hw => nr w (h y hy w hw)
+  refine .inr ⟨pre, x, post, ho, hx, fun hnone y hy w hw => ?_, fun p t w q hxp hw => ?_⟩
+  · rcases hpre y hy w hw with h | rfl
+    · exact nr w h
+    · exact hnone y0 hy0 w hv0
+  · have hmem : XInstruction.spill t w ∈ x :: post := by rw [hxp]; simp
+    rcases hall _ hmem w (by simp [SlotSeparation.instrDefs]) with h | rfl
+    · exact absurd hw (nr w h)
+    · exact hsp p t q hxp
 
 end Holds
 
