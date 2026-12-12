@@ -38,7 +38,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     CallSitesProof.lean, TailTargetsProof.lean, EmissionObligations.lean, MoveStep.lean,
     SpillLiveness.lean, EntryBlockProof.lean, ColourTypes.lean, FixedKinds.lean,
     EntryLayoutProof.lean, SplitStable.lean, EntryLiveRoots.lean,
-    MoveSideProof.lean, SpillPreserve.lean, IncomingProof.lean, XTLEdgeProof.lean,
+    MoveSideProof.lean, SpillPreserve.lean, IncomingProof.lean, XTLEdgeProof.lean, DstsNodupProof.lean,
     BudgetAssembly.lean,
     the allocator README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
