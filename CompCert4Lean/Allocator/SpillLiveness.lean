@@ -776,4 +776,139 @@ theorem spillInstruction_track (spilled : IndexSet) (maxAge : Nat) (ins : XInstr
             | exact SOutcome.pure fun _ h => h ▸ hfinal
             | exact SOutcome.mono clear_track (fun _ h => h ▸ hfinal) (fun _ h => h) fun _ _ h => h
 
+
+/-! ## A whole block -/
+
+/-- `N` is `L` with each instruction replaced by code that reads and kills like it. -/
+inductive Segs (V : Nat) : List XInstruction → List XInstruction → Prop
+  | nil : Segs V [] []
+  | cons {i : XInstruction} {seg rest N : List XInstruction} :
+      GK V (LKill i) (LUse i) seg → Segs V rest N → Segs V (i :: rest) (seg ++ N)
+
+theorem Segs.refl (V : Nat) : ∀ L : List XInstruction, Segs V L L
+  | [] => .nil
+  | i :: L => by
+      have := Segs.cons (GK.single V i) (Segs.refl V L)
+      simpa using this
+
+theorem Segs.append_left {V : Nat} : ∀ {L1 L2 N : List XInstruction}, Segs V (L1 ++ L2) N →
+    ∃ N1 N2, N = N1 ++ N2 ∧ Segs V L1 N1 ∧ Segs V L2 N2
+  | [], _, N, h => ⟨[], N, rfl, .nil, h⟩
+  | i :: L1, L2, _, .cons (seg := seg) (N := N) hg h => by
+      obtain ⟨N1, N2, rfl, h1, h2⟩ := Segs.append_left h
+      exact ⟨seg ++ N1, N2, by simp, .cons hg h1, h2⟩
+
+theorem forM_spill_track (spilled : IndexSet) (maxAge : Nat) :
+    ∀ (L C : List XInstruction),
+      SOutcome spillErrors (fun s => Inv V NoAllow s ∧ s.code.toList = C)
+        (fun _ s => Inv V NoAllow s ∧ ∃ N, s.code.toList = C ++ N ∧ Segs V L N)
+        (L.forM (spillInstruction spilled maxAge))
+  | [], C => fun s hs => ⟨hs.1, [], by simp [hs.2], .nil⟩
+  | i :: L, C => by
+      simp only [List.forM]
+      refine SOutcome.bind (SOutcome.mono (spillInstruction_track (V := V) (C := C) spilled maxAge i)
+        (fun s hs => ⟨hs.1, [], by simp [hs.2], GK.nil V⟩) (fun _ h => h) fun _ _ h => h) fun _ => ?_
+      refine SOutcome.of_forall fun s ⟨hi, seg, hs, hg⟩ => ?_
+      refine SOutcome.mono (forM_spill_track spilled maxAge L (C ++ seg)) (fun _ h => h ▸ ⟨hi, hs⟩)
+        (fun _ h => h) fun _ _ ⟨hi', N, hN, hseg⟩ => ⟨hi', seg ++ N, by simp [hN], .cons hg hseg⟩
+
+/-! ## Dead-code elimination -/
+
+/-- When an instruction counts as live in `liveBefore`. -/
+def LiveCond (f : XFunction) (A : IndexSet) : XInstruction → Prop
+  | .move s d | .reload s d | .spill s d => (A.contains d || fixedStack f s) = true
+  | .op _ _ d | .load _ _ _ d => A.contains d = true
+  | _ => True
+
+theorem liveCond_of_elim (f : XFunction) (i : XInstruction) (A : IndexSet) (ins : XInstruction)
+    (hns : isSpillCode i = false) (h : ins ∈ eliminateInstruction f i A) : LiveCond f A ins := by
+  cases i with
+  | reload | spill => simp [isSpillCode] at hns
+  | move s d =>
+      simp only [eliminateInstruction] at h
+      split at h
+      · simp only [List.mem_singleton] at h; subst h; assumption
+      · simp at h
+  | op o args d | load c ad args d =>
+      simp only [eliminateInstruction] at h
+      split at h
+      · simp only [List.mem_singleton] at h; subst h; assumption
+      · simp at h
+  | parmove srcs dsts t1 t2 =>
+      simp only [eliminateInstruction] at h
+      split at h
+      · simp at h
+      · rename_i s d hP
+        simp only [List.mem_singleton] at h; subst h
+        have : (s, d) ∈ (srcs.zip dsts).filter fun p => A.contains p.2 || fixedStack f p.1 := by
+          rw [hP]; simp
+        exact (List.mem_filter.1 this).2
+      · simp only [List.mem_singleton] at h; subst h; trivial
+  | builtin ef args res =>
+      cases ef <;> simp only [eliminateInstruction, List.mem_singleton] at h <;> subst h <;> trivial
+  | _ => simp only [eliminateInstruction, List.mem_singleton] at h; subst h; trivial
+
+theorem live_exact (f : XFunction) (A : IndexSet) (ins : XInstruction) (hc : LiveCond f A ins)
+    (x : Nat) (h : (x ∈ A ∧ ¬ LKill ins x) ∨ LUse ins x) : x ∈ liveBefore f ins A := by
+  cases ins with
+  | move s d | reload s d | spill s d =>
+      simp only [liveBefore, LiveCond] at hc ⊢
+      simp only [hc, ↓reduceIte]
+      simp only [mem_insert', mem_erase', LKill, LUse, instructionUses, List.mem_singleton] at h ⊢
+      grind
+  | op _ args d | load _ _ args d =>
+      simp only [liveBefore, LiveCond] at hc ⊢
+      simp only [hc, ↓reduceIte]
+      simp only [mem_addUses, mem_erase', LKill, LUse, instructionUses] at h ⊢
+      grind
+  | builtin e args res =>
+      cases e <;>
+        simp only [liveBefore, mem_addUses, mem_setRemove, LKill, LUse, instructionUses] at h ⊢ <;>
+        grind
+  | _ =>
+      simp only [liveBefore, mem_addUses, mem_setRemove, mem_insert', mem_setOfList, LKill, LUse,
+        instructionUses, List.mem_cons, List.mem_singleton] at h ⊢ <;>
+      grind
+
+theorem elim_cases (f : XFunction) (i : XInstruction) (A : IndexSet) :
+    eliminateInstruction f i A = [] ∨ ∃ ins, eliminateInstruction f i A = [ins] := by
+  cases i
+  case builtin ef args res => cases ef <;> simp [eliminateInstruction]
+  all_goals (simp only [eliminateInstruction]; try split) <;> simp
+
+/-- **Block simulation.** Code that rewrites the dead-code-eliminated block instruction by
+instruction keeps original variables live only where the original block had them live. -/
+theorem block_lo (f0 g : XFunction) (V : Nat) :
+    ∀ (b0 : List XInstruction) (A : IndexSet) (N : List XInstruction) (X : IndexSet),
+      (∀ i ∈ b0, ParmoveWF i ∧ isSpillCode i = false) → Segs V (eliminateBlock f0 b0 A) N →
+      (∀ x ∈ X, x < V → x ∈ A) →
+      ∀ x ∈ N.foldr (liveBefore g) X, x < V → x ∈ b0.foldr (liveBefore f0) A
+  | [], A, N, X, _, hs, hS => by
+      cases hs; exact hS
+  | i :: rest, A, N, X, hwf, hs, hS => by
+      have hcode : eliminateBlock f0 (i :: rest) A =
+          eliminateInstruction f0 i (rest.foldr (liveBefore f0) A) ++ eliminateBlock f0 rest A := by
+        simp only [eliminateBlock, List.foldr_cons, eliminateBlock_fst]
+      rw [hcode] at hs
+      obtain ⟨N1, N2, rfl, h1, h2⟩ := Segs.append_left hs
+      have ih := block_lo f0 g V rest A N2 X (fun j hj => hwf j (by simp [hj])) h2 hS
+      intro x hx hV
+      rw [List.foldr_append] at hx
+      have hsub := eliminate_sub f0 i (rest.foldr (liveBefore f0) A) (hwf i (by simp)).1
+      rcases elim_cases f0 i (rest.foldr (liveBefore f0) A) with he | ⟨ins, he⟩
+      · rw [he] at h1 hsub
+        cases h1
+        exact hsub x (ih x hx hV)
+      · rw [he] at h1 hsub
+        cases h1 with
+        | cons hg hn =>
+          cases hn
+          rw [List.append_nil] at hx
+          have hc := liveCond_of_elim f0 i _ ins (hwf i (by simp)).2 (by rw [he]; simp)
+          refine hsub x ?_
+          simp only [List.foldr_cons, List.foldr_nil]
+          rcases hg g _ x hx hV with ⟨hx, hk⟩ | hu
+          · exact live_exact f0 _ ins hc x (.inl ⟨ih x hx hV, hk⟩)
+          · exact live_exact f0 _ ins hc x (.inr hu)
+
 end CompCert4Lean.Allocator.SpillLiveness
