@@ -19,6 +19,9 @@ outright:
   so valid C can exceed it and Stacking must reject the function. It is a
   resource-limit hypothesis, checked on the Linear function the pipeline hands
   to Stacking (`frameB`).
+* `code`: Asmgen's code must have at most `Ptrofs.max_unsigned` instructions.
+  Nothing in the pipeline bounds a function's length, so this is also a
+  resource-limit hypothesis (`codeB`), unreachable in practice.
 
 Each check is a `Bool` that the allocation report runs on every allocated
 function (`tests/allocator/asmgen_ready.py`), with a soundness theorem.
@@ -93,5 +96,47 @@ theorem frameB_sound {cfg : Cfg} {service : CompCert4Lean.Backend.Linearize.Enum
   unfold frameB at h
   rw [stackingInput_of_reaches hr] at h
   exact frameFitsB_sound h
+
+/-- Asmgen's code size test, as `Asmgen.transf_function` runs it. -/
+def codeFitsB (mf : CompCert4Lean.Backend.Mach.function) : Bool :=
+  match CompCert4Lean.X86.Asmgen.transl_function mf with
+  | .OK tf =>
+      match CompCert4Lean.Lib.Coqlib.zlt CompCert4Lean.Lib.Integers.Ptrofs.max_unsigned
+          (CompCert4Lean.Lib.Coqlib.list_length_z tf.fn_code) with
+      | .left _ => false
+      | .right _ => true
+  | .Error _ => true
+
+theorem codeFitsB_sound {mf : CompCert4Lean.Backend.Mach.function} (h : codeFitsB mf = true) :
+    CodeFits mf := by
+  intro tf htf
+  unfold codeFitsB at h
+  rw [htf] at h
+  dsimp only at h
+  split at h
+  · cases h
+  · rename_i hge _
+    exact fun hlt => Int.not_le.mpr hlt hge
+
+/-- `FunctionPremises.code`, checked on the Mach function Stacking produces. -/
+def codeB (cfg : Cfg) (service : CompCert4Lean.Backend.Linearize.EnumerationService)
+    (tf : LTLFunction) : Bool :=
+  match stackingInput cfg service tf with
+  | some lf' =>
+      match CompCert4Lean.Backend.Stacking.transf_function cfg lf' with
+      | .OK mf => codeFitsB mf
+      | .Error _ => true
+  | none => true
+
+theorem codeB_sound {cfg : Cfg} {service : CompCert4Lean.Backend.Linearize.EnumerationService}
+    {tf : LTLFunction} (h : codeB cfg service tf = true) :
+    ∀ lf' mf, ReachesStacking cfg service tf lf' →
+      CompCert4Lean.Backend.Stacking.transf_function cfg lf' = .OK mf → CodeFits mf := by
+  intro lf' mf hr hs
+  unfold codeB at h
+  rw [stackingInput_of_reaches hr] at h
+  dsimp only at h
+  rw [hs] at h
+  exact codeFitsB_sound h
 
 end CompCert4Lean.Allocator.AsmgenReady

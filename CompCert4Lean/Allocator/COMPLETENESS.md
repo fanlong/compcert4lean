@@ -497,7 +497,7 @@ allocator premises:
 | `BridgeAccepts` (OCaml `check_builtin`, restated as `asmProgramCompatible`) | §5.11 | open |
 | Linearize enumeration success (`FunctionPremises.enumerate`) | §5.11 | oracle hypothesis: the proposal comes from an untrusted service (`Prototype.enumerateBlocks`; upstream `Linearizeaux.enumerate_aux`) that `Linearize.enumerate` validates; checker `enumerateB` (`enumerateB_sound`, `FunctionChecks`), report field `enumerateOK`, 7,849/7,849 |
 | `FrameFits` (`FunctionPremises.frame`) | §5.11 | resource-limit hypothesis: Stacking's frame (`fe_size`) must not exceed `Ptrofs.max_unsigned`; Cminorgen bounds only the locals' block by that limit (`StackFits`), and spill slots, outgoing arguments and callee saves come on top, so valid C can exceed it; checker `frameB` (`frameB_sound`, `FunctionChecks`), report field `frameFits`, 7,849/7,849, largest frame 2,144 bytes |
-| `CodeFits` | §5.11 | hypothesis (resource limit) |
+| `CodeFits` (`FunctionPremises.code`) | §5.11 | resource-limit hypothesis: Asmgen's code must have at most `Ptrofs.max_unsigned` instructions, which nothing in the pipeline bounds (unreachable in practice); checker `codeB` (`codeB_sound`, `FunctionChecks`), report field `codeFits`, 7,849/7,849, longest function 3,267 instructions |
 
 Findings:
 - Inlining inlined direct calls through mismatched function types, producing
@@ -615,7 +615,7 @@ builtins-aarch64.c, builtins-powerpc.c, extasm.c and funct1.c.
 | `RuntimeCallsAgree src` | `pipeline_complete` | — | — | discharged with the previous row |
 | `rtlPrefix cfg inlineCfg src = .OK q` | `pipeline_complete` | the passes | all units | hypothesis (pass success) |
 | `AsmgenObligation.bridge` | `pipeline_complete` | `asmProgramCompatible` (`bridgeCompatible`) | 7,849/7,849 | proved from `CsyntaxReadyProgram`, `VariadicNoinline` and `basesReadyB` (`AsmgenComplete.bridge_of_ready`); those are premises of `pipeline_complete_csyntax`: `csyntaxReady`, `variadicNoinline`, `builtinBasesOK` each 7,849/7,849 |
-| `AsmgenObligation.functionHyps` | `pipeline_complete` | `FunctionPremises`: `AsmgenReady` (`asmgenReady`), enumeration, `FrameFits`, `CodeFits` (`downstream`) | 7,849/7,849 each | hypothesis (`AsmgenReady` open, see below; the rest resource limits and the Linearize oracle) |
+| `AsmgenObligation.functionHyps` | `pipeline_complete` | `FunctionPremises`: `AsmgenReady` (`asmgenReady`), enumeration (`enumerateOK`), `FrameFits` (`frameFits`), `CodeFits` (`codeFits`); `AsmgenComplete.functionPremises_of_checks` | 7,849/7,849 each | hypothesis (`AsmgenReady` open, see below; enumeration is the Linearize oracle, `FrameFits` and `CodeFits` resource limits) |
 | `SelectionPremises`, frontend success | `pipeline_complete_csyntax` | §7 predicates (`cminorReady`, `cminorOK`) | 7,849/7,849 | partly discharged (§7) |
 
 ### Counterexamples found and fixed

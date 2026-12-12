@@ -427,3 +427,5 @@ import CompCert4Lean.Allocator.EmissionObligations
 #print axioms CompCert4Lean.Allocator.AsmgenComplete.rtlSupported_of_csyntax
 #print axioms CompCert4Lean.Allocator.AsmgenReady.enumerateB_sound
 #print axioms CompCert4Lean.Allocator.AsmgenReady.frameB_sound
+#print axioms CompCert4Lean.Allocator.AsmgenReady.codeB_sound
+#print axioms CompCert4Lean.Allocator.AsmgenComplete.functionPremises_of_checks

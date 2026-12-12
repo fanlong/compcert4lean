@@ -3,6 +3,7 @@ import CompCert4Lean.Allocator.BuiltinEmission
 import CompCert4Lean.Allocator.BuiltinShapesSimplExpr
 import CompCert4Lean.Allocator.BuiltinShapesPipeline
 import CompCert4Lean.Allocator.SupportedOpsPipeline
+import CompCert4Lean.Allocator.FunctionChecks
 
 /-!
 # The Asmgen obligation of the allocator (plan §5.11)
@@ -117,6 +118,16 @@ structure FunctionPremises (cfg : CompilerConfig) (service : Linearize.Enumerati
   /-- The code fits (`CodeFits`, checked on the Mach function Stacking produces). -/
   code : ∀ lf' mf, ReachesStacking cfg service tf lf' →
     Stacking.transf_function cfg lf' = .OK mf → CodeFits mf
+
+/-- `FunctionPremises` from its executable checks: `AsmgenReady`, the enumeration oracle
+(`enumerateB`), and the frame and code size limits (`frameB`, `codeB`). -/
+theorem functionPremises_of_checks {cfg : CompilerConfig}
+    {service : Linearize.EnumerationService} {tf : LTL.function}
+    (hready : AsmgenReady cfg tf = true) (henum : AsmgenReady.enumerateB service tf = true)
+    (hframe : AsmgenReady.frameB cfg service tf = true)
+    (hcode : AsmgenReady.codeB cfg service tf = true) : FunctionPremises cfg service tf :=
+  ⟨hready, AsmgenReady.enumerateB_sound henum, AsmgenReady.frameB_sound hframe,
+    AsmgenReady.codeB_sound hcode⟩
 
 theorem functionHyps_of {cfg : CompilerConfig} {service : Linearize.EnumerationService}
     {tf : LTL.function} (h : FunctionPremises cfg service tf) : FunctionHyps cfg service tf :=

@@ -1,8 +1,8 @@
 """Diagnostic: check that allocated LTL satisfies AsmgenReady and that the
 downstream passes (Tunneling, Linearize, CleanupLabels, Stacking, Asmgen)
 accept it, over C sources. It also counts the `FunctionPremises` checks of
-`Allocator/FunctionChecks.lean` (`enumerateOK`, `frameFits`, with the largest
-`frameSize`). Agreement between the two is also reported.
+`Allocator/FunctionChecks.lean` (`enumerateOK`, `frameFits`, `codeFits`, with the
+largest `frameSize` and `codeSize`). Agreement between the two is also reported.
 
 usage: python3 tests/allocator/asmgen_ready.py [--compcert-root DIR] [--jobs N] [-O 0|2 ...] SOURCES_OR_DIRS...
 """
@@ -66,7 +66,8 @@ def summarize(results):
     counts = {"functions": 0, "rtl_supported": 0, "ready": 0, "downstream_ok": 0, "bridge_compatible": 0,
               "ltl_builtins_ok": 0, "rtl_builtins_ready": 0,
               "builtin_shapes_ready": 0, "builtin_bases_ok": 0,
-              "enumerate_ok": 0, "frame_fits": 0, "frame_size_max": 0,
+              "enumerate_ok": 0, "frame_fits": 0, "frame_size_max": 0, "code_fits": 0,
+              "code_size_max": 0,
               "cminor_ready": 0, "cminor_ok": 0, "variadic_noinline": 0, "csyntax_ready": 0,
               "front_unmatched": 0}
     unready, rejected, disagreements, missing, unsupported, obligation, bridge_rejected = [], [], [], [], [], [], []
@@ -93,7 +94,10 @@ def summarize(results):
             counts["downstream_ok"] += ok
             if function.get("frameSize") is not None:
                 counts["frame_size_max"] = max(counts["frame_size_max"], function["frameSize"])
-            for key, field in (("enumerate_ok", "enumerateOK"), ("frame_fits", "frameFits")):
+            if function.get("codeSize") is not None:
+                counts["code_size_max"] = max(counts["code_size_max"], function["codeSize"])
+            for key, field in (("enumerate_ok", "enumerateOK"), ("frame_fits", "frameFits"),
+                               ("code_fits", "codeFits")):
                 if function.get(field):
                     counts[key] += 1
                 else:
