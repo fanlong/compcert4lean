@@ -56,6 +56,47 @@ def Foot (cfg : Config.CompilerConfig) (f : XFunction) : XInstruction → IndexS
   | .jumptable _ _, A, x, y => ∃ m ∈ destroyed_by_jumptable, x = machineIndex m ∧ y ∈ A
   | _, _, _, _ => False
 
+/-- `Foot` grows with the live set. -/
+theorem foot_mono (cfg : Config.CompilerConfig) (f : XFunction) (ins : XInstruction)
+    {A B : IndexSet} (hAB : LivenessSound.Sub A B) {x y : Nat} (h : Foot cfg f ins A x y) :
+    Foot cfg f ins B x y := by
+  have e : ∀ k z, z ∈ A.erase k → z ∈ B.erase k := fun k z hz =>
+    LivenessSound.mem_erase'.2 ⟨(LivenessSound.mem_erase'.1 hz).1, hAB z (LivenessSound.mem_erase'.1 hz).2⟩
+  have r : ∀ l z, z ∈ setRemove l A → z ∈ setRemove l B := fun l z hz => by
+    rw [LivenessSound.mem_setRemove] at hz ⊢; exact ⟨hAB z hz.1, hz.2⟩
+  have u : ∀ l z, z ∈ addUses l A → z ∈ addUses l B := fun l z hz => by
+    rw [LivenessSound.mem_addUses] at hz ⊢; exact hz.imp_left (hAB z)
+  cases ins <;> simp only [Foot] at h ⊢
+  case move | reload | spill => exact h.imp (fun h => ⟨h.1, e _ _ h.2⟩) fun h => ⟨h.1, h.2.1, hAB _ h.2.2⟩
+  case parmove srcs ds it ft =>
+    rcases h with h | h | h | h
+    · exact .inl ⟨h.1, r _ _ h.2⟩
+    · exact .inr (.inl h)
+    · exact .inr (.inr (.inl h))
+    · refine .inr (.inr (.inr ⟨h.1, h.2.1, ?_⟩))
+      rw [LivenessSound.mem_addUses] at h ⊢
+      exact h.2.2.imp_left (r _ _)
+  case op =>
+    rcases h with h | ⟨h1, s, rest, h2, h3, h4⟩ | ⟨m, hm, h1, h2⟩
+    · exact .inl ⟨h.1, hAB _ h.2⟩
+    · refine .inr (.inl ⟨h1, s, rest, h2, h3, ?_⟩)
+      have := LivenessSound.mem_erase'.1 h4
+      exact LivenessSound.mem_erase'.2 ⟨this.1, u _ _ this.2⟩
+    · exact .inr (.inr ⟨m, hm, h1, e _ _ h2⟩)
+  case load =>
+    exact h.imp (fun h => ⟨h.1, hAB _ h.2⟩) fun ⟨m, hm, h1, h2⟩ => ⟨m, hm, h1, e _ _ h2⟩
+  case store | cond | jumptable =>
+    obtain ⟨m, hm, h1, h2⟩ := h; exact ⟨m, hm, h1, hAB _ h2⟩
+  case call =>
+    exact h.imp (fun ⟨m, hm, h1, h2⟩ => ⟨m, hm, h1, r _ _ h2⟩) id
+  case tailcall => exact h
+  case builtin =>
+    rcases h with h | h | ⟨m, hm, h1, h2⟩ | h
+    · exact .inl ⟨h.1, r _ _ h.2⟩
+    · exact .inr (.inl h)
+    · exact .inr (.inr (.inl ⟨m, hm, h1, r _ _ h2⟩))
+    · exact .inr (.inr (.inr h))
+
 section
 variable {R : Nat → Nat → Prop} (hsym : ∀ x y, R x y → R y x)
 include hsym
