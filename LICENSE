@@ -20,12 +20,12 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   terms. The following are independently written and MIT:
   - in Allocator/: IndexSetCache.lean, Measures.lean, Demand.lean,
     ColorabilityProof.lean, ColoringInvariants.lean, ProvenanceProof.lean,
-    SpillProvenance.lean, BudgetAnnotation.lean, LivenessSound.lean,
-    AsmgenReady.lean, AsmgenUnfold.lean, AsmgenPipeline.lean,
-    AsmgenSupport.lean, AsmgenProgram.lean, AsmgenDebugvar.lean,
-    BridgeCompat.lean, BridgeShapes.lean, AsmgenBuiltins.lean,
-    BridgeLinear.lean, the allocator README, COMPLETENESS.md and
-    COMPLETENESS-PLAN.md;
+    SpillProvenance.lean, SpillLoop.lean, BudgetAnnotation.lean,
+    LivenessSound.lean, AsmgenReady.lean, AsmgenUnfold.lean,
+    AsmgenPipeline.lean, AsmgenSupport.lean, AsmgenProgram.lean,
+    AsmgenDebugvar.lean, BridgeCompat.lean, BridgeShapes.lean,
+    AsmgenBuiltins.lean, BridgeLinear.lean, the allocator README,
+    COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
     step; the solver it iterates keeps the INRIA terms), AllocationBounds.lean
     (the finite equation universe and potential that make the allocation

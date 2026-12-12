@@ -13,16 +13,16 @@ Status values: **open**, **hypothesis** (becomes a theorem premise),
 
 | Site | Message | Plan | Status |
 | --- | --- | --- | --- |
-| `Allocator.lean:49` | allocator requires the System V x86-64 profile | premise `¬ win64 cfg` | hypothesis |
+| `Allocator.lean:119` | allocator requires the System V x86-64 profile | premise `¬ win64 cfg` | hypothesis |
 | `Allocator.lean` | inline assembly needs K registers but only M are available (`asmFits`) | premise `asmFits ctx f` | hypothesis |
-| `Allocator.lean:50` | invalid reserved-register allocation context | premise `reservedAdmissible ctx` (§2.2) | hypothesis |
-| `Allocator.lean:53` | register allocator received ill-typed RTL | premise `wt_function`; `type_function_complete` (§3.1, proved) makes this unreachable under it; pipeline discharge (§3.2) open | proved unreachable (under `wt_function`) |
+| `Allocator.lean:120` | invalid reserved-register allocation context | premise `reservedAdmissible ctx` (§2.2) | hypothesis |
+| `Allocator.lean:123` | register allocator received ill-typed RTL | premise `wt_function`; `type_function_complete` (§3.1, proved) makes this unreachable under it; pipeline discharge (§3.2) open | proved unreachable (under `wt_function`) |
 
 ## (i) Termination / fuel
 
 | Site | Message | Plan | Status |
 | --- | --- | --- | --- |
-| `Allocator.lean:33` | did not converge within 40 rounds | WF on `original.variables.size - spilled.size`, invariant `needed \ spilled ≠ ∅` (§4.6) | open |
+| `Allocator.lean:56` | spill round made no progress (`noProgressError`; replaces "did not converge within 40 rounds") | WF on `original.variables.size - spilled.size`; `SpillLoop.allocationRounds_retry`: on retry some request is unspilled and all requests are original variables, under `SpillReady` (§4.5) (§4.6) | proved unreachable (under `SpillReady`) |
 | `Coloring.lean:266`, `:588` | coalescing exhausted its worklist bound | WF recursion, measure (active nodes, work+active moves, work moves, frozen) (§4.1) | removed |
 | `SplitRanges.lean:81` | live-range splitting exhausted its worklist bound | WF recursion over use-key count (§4.2) | removed |
 | `SplitRanges.lean:30` | *(silent)* union-find `search` returns current node on fuel-out | search is total (structural); returning a root needs a forest invariant — moved to §5.4 | open |
@@ -63,7 +63,7 @@ bounds-carrying arrays (§4.5).
 | Site | Message | Status |
 | --- | --- | --- |
 | `Coloring.lean:351` | unspillable temporary has no available machine register | open — select phase proved (`assignColors_no_unspillable_error` under `selectBound`); worklist phase ⇒ `selectBound` open (§2.1) |
-| `Allocator.lean:44` | spill temporary could not be allocated | open (§2.3) |
+| `Allocator.lean:51` | spill temporary could not be allocated | open (§2.3) |
 | `Spilling.lean:15` | machine register required for an allocated operand | open (§2.1/§2.3) |
 
 ## (iv) Semantic emission invariants

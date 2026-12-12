@@ -27,6 +27,7 @@ import CompCert4Lean.Allocator.AsmgenBuiltins
 import CompCert4Lean.Allocator.BridgeLinear
 import CompCert4Lean.Allocator.ProvenanceProof
 import CompCert4Lean.Allocator.SpillProvenance
+import CompCert4Lean.Allocator.SpillLoop
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -157,3 +158,7 @@ import CompCert4Lean.Allocator.SpillProvenance
 #print axioms CompCert4Lean.Allocator.Provenance.insertSpills_spec
 #print axioms CompCert4Lean.Allocator.Provenance.round_registers
 #print axioms CompCert4Lean.Allocator.Provenance.round_spills
+#print axioms CompCert4Lean.Allocator.SpillLoop.insertSpills_clean
+#print axioms CompCert4Lean.Allocator.SpillLoop.neededSpills_progress
+#print axioms CompCert4Lean.Allocator.SpillLoop.allocationRounds_retry
+#print axioms CompCert4Lean.Allocator.allocationRounds

@@ -870,7 +870,7 @@ theorem round_registers (cfg : Config.CompilerConfig) (context : AllocationConte
 register required", and a round that requests spills always continues to the next round: the
 "spill temporary could not be allocated" check never fires. -/
 theorem round_spills (cfg : Config.CompilerConfig) (context : AllocationContext)
-    (original : XFunction) (dead fuel round : Nat) (spilled : IndexSet) (function : XFunction)
+    (original : XFunction) (dead round : Nat) (spilled : IndexSet) (function : XFunction)
     (reused : Nat) (liveness : Liveness) (coloring : Coloring) (hready : SpillReady original)
     (h1 : (if round == 0 then pure (original, 0) else insertSpills original spilled round) =
       (.ok (function, reused) : Except String (XFunction × Nat)))
@@ -878,12 +878,15 @@ theorem round_spills (cfg : Config.CompilerConfig) (context : AllocationContext)
     (h3 : findColoring cfg context function liveness = .ok coloring) :
     (∀ e, neededSpills function coloring = .error e → e ≠ machineRegisterError) ∧
       ∀ needed, neededSpills function coloring = .ok needed → needed.isEmpty = false →
-        allocationRounds cfg context original dead (fuel + 1) round spilled =
-          allocationRounds cfg context original dead fuel (round + 1) (setUnion spilled needed) := by
+        allocationRounds cfg context original dead round spilled =
+          if spilled.size < (setUnion spilled needed).size ∧
+              (setUnion spilled needed).size ≤ original.variables.size then
+            allocationRounds cfg context original dead (round + 1) (setUnion spilled needed)
+          else .error noProgressError := by
   obtain ⟨hfresh, htemps⟩ := round_registers cfg context original spilled round function reused
     liveness coloring hready h1 h3
   exact ⟨fun e he => neededSpills_error function coloring e htemps he,
-    fun needed hn hne => allocationRounds_spill_step cfg context original dead fuel round spilled
+    fun needed hn hne => allocationRounds_spill_step cfg context original dead round spilled
       function reused liveness coloring needed h1 h2 h3 hn hne hfresh⟩
 
 end CompCert4Lean.Allocator.Provenance

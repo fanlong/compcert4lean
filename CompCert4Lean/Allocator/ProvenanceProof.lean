@@ -10,8 +10,8 @@ import CompCert4Lean.Allocator.ColoringInvariants
   if some register temporary (reload destination, spill source, parallel-move temporary) was not
   given a machine register.
 * `allocationRounds_spill_step`: once every fresh spill temporary is in a register, a round that
-  requests spills proceeds to the next round, so "spill temporary could not be allocated" is
-  unreachable.
+  requests spills passes the "spill temporary could not be allocated" check and reaches the
+  progress test before the next round.
 * `findColoring_registerTemp` (provenance, plan §2.1 step (a)): after a successful
   `findColoring`, every in-range register temporary that is not stack-fixed is in a machine
   register. `buildInterference_unsp` shows the graph marks register temporaries unspillable.
@@ -259,10 +259,11 @@ theorem neededSpills_no_fresh (function : XFunction) (coloring : Coloring) (need
   obtain ⟨r, hr⟩ := hfresh v _ (by simpa using hge) hloc
   cases hr
 
-/-- A round that requests spills always proceeds to the next round: the "spill temporary could not
-be allocated" check never fires once fresh variables are in registers. -/
+/-- A round that requests spills always reaches the progress test before the next round: the
+"spill temporary could not be allocated" check never fires once fresh variables are in
+registers. -/
 theorem allocationRounds_spill_step (configuration : Config.CompilerConfig)
-    (context : AllocationContext) (original : XFunction) (dead fuel round : Nat)
+    (context : AllocationContext) (original : XFunction) (dead round : Nat)
     (spilled : IndexSet) (function : XFunction) (reused : Nat) (liveness : Liveness)
     (coloring : Coloring) (needed : IndexSet)
     (h1 : (if round == 0 then pure (original, 0) else insertSpills original spilled round) =
@@ -271,9 +272,11 @@ theorem allocationRounds_spill_step (configuration : Config.CompilerConfig)
     (h3 : findColoring configuration context function liveness = .ok coloring)
     (h4 : neededSpills function coloring = .ok needed) (hne : needed.isEmpty = false)
     (hfresh : FreshInRegisters original.variables.size coloring) :
-    allocationRounds configuration context original dead (fuel + 1) round spilled =
-      allocationRounds configuration context original dead fuel (round + 1)
-        (setUnion spilled needed) := by
+    allocationRounds configuration context original dead round spilled =
+      if spilled.size < (setUnion spilled needed).size ∧
+          (setUnion spilled needed).size ≤ original.variables.size then
+        allocationRounds configuration context original dead (round + 1) (setUnion spilled needed)
+      else .error noProgressError := by
   have hany := neededSpills_no_fresh function coloring needed _ h4 hfresh
   conv => lhs; unfold allocationRounds
   by_cases hr : (round == 0) = true
@@ -281,8 +284,10 @@ theorem allocationRounds_spill_step (configuration : Config.CompilerConfig)
     simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
     obtain ⟨rfl, rfl⟩ := h1
     simp [bind, Except.bind, pure, Except.pure, h2, h3, h4, hne, hany]
+    rfl
   · simp only [hr, ite_false, Bool.false_eq_true] at h1 ⊢
     simp [bind, Except.bind, h1, h2, h3, h4, hne, hany]
+    rfl
 
 /-! ## Register temporaries are unspillable in the interference graph -/
 

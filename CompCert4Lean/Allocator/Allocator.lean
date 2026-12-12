@@ -27,22 +27,35 @@ def allocationStatistics (function : XFunction) (target : LTL.function) (colorin
       | _ => pure ()
   return { stats with machineRegisters := machine.size, stackSlots := slots.size }
 
+/-- The error `allocationRounds` raises if a round's spill requests are all spilled already or
+lie outside the original variables. Under `SpillReady` it is unreachable
+(`SpillLoop.allocationRounds_retry`). -/
+def noProgressError : String := "spill round made no progress"
+
+/-- Allocation rounds. Round 0 colors `original`; each later round rebuilds the spill code from
+`original` for the accumulated `spilled` set. The loop stops when no spill is needed. Every retry
+adds an original variable to `spilled`, which only holds original variables, so the recursion is
+on `original.variables.size - spilled.size`. -/
 def allocationRounds (configuration : Config.CompilerConfig) (context : AllocationContext)
-    (original : XFunction) (dead : Nat) : Nat → Nat → IndexSet →
-      Except String (LTL.function × AllocationStats)
-  | 0, _, _ => .error "register allocation did not converge within 40 rounds"
-  | fuel + 1, round, spilled => do
-      let (function, reused) ← if round == 0 then pure (original, 0) else insertSpills original spilled round
-      let liveness ← analyzeLiveness function
-      let coloring ← findColoring configuration context function liveness
-      let needed ← neededSpills function coloring
-      if needed.isEmpty then
-        let (result, removed, words) ← emitLTL function coloring
-        return (result, allocationStatistics function result coloring (round + 1) reused removed words dead)
-      else
-        if needed.toList.any (fun index => index >= original.variables.size) then
-          throw "spill temporary could not be allocated"
-        allocationRounds configuration context original dead fuel (round + 1) (setUnion spilled needed)
+    (original : XFunction) (dead : Nat) (round : Nat) (spilled : IndexSet) :
+    Except String (LTL.function × AllocationStats) := do
+  let (function, reused) ← if round == 0 then pure (original, 0) else insertSpills original spilled round
+  let liveness ← analyzeLiveness function
+  let coloring ← findColoring configuration context function liveness
+  let needed ← neededSpills function coloring
+  if needed.isEmpty then
+    let (result, removed, words) ← emitLTL function coloring
+    return (result, allocationStatistics function result coloring (round + 1) reused removed words dead)
+  else
+    if needed.toList.any (fun index => index >= original.variables.size) then
+      throw "spill temporary could not be allocated"
+    if h : spilled.size < (setUnion spilled needed).size ∧
+        (setUnion spilled needed).size ≤ original.variables.size then
+      allocationRounds configuration context original dead (round + 1) (setUnion spilled needed)
+    else
+      throw noProgressError
+termination_by original.variables.size - spilled.size
+decreasing_by omega
 
 /-- Distinct registers of one class among `registers`. -/
 private def classDemand (types : RTLtyping.regenv) (classId : Nat)
@@ -114,7 +127,7 @@ def allocate (configuration : Config.CompilerConfig) (context : AllocationContex
   let initial ← buildXTL configuration source types
   let liveness ← analyzeLiveness initial
   let (original, dead) := eliminateDeadCode initial liveness
-  allocationRounds configuration context original dead 40 0 {}
+  allocationRounds configuration context original dead 0 {}
 
 def regalloc (configuration : Config.CompilerConfig) (context : AllocationContext)
     : Allocation.RegallocOracle := fun source =>

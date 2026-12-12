@@ -45,21 +45,26 @@ structure Trace where
   target : LTL.function
 
 /-- `allocationRounds`, keeping the final round's internals. -/
-def roundsTrace (cfg : CompilerConfig) (context : AllocationContext) (original : XFunction) :
-    Nat → Nat → IndexSet → Except String (XFunction × Liveness × Coloring × LTL.function)
-  | 0, _, _ => .error "register allocation did not converge within 40 rounds"
-  | fuel + 1, round, spilled => do
-      let (function, _) ← if round == 0 then pure (original, 0) else insertSpills original spilled round
-      let liveness ← analyzeLiveness function
-      let coloring ← findColoring cfg context function liveness
-      let needed ← neededSpills function coloring
-      if needed.isEmpty then
-        let (result, _, _) ← emitLTL function coloring
-        return (function, liveness, coloring, result)
-      else
-        if needed.toList.any (fun index => index >= original.variables.size) then
-          throw "spill temporary could not be allocated"
-        roundsTrace cfg context original fuel (round + 1) (setUnion spilled needed)
+def roundsTrace (cfg : CompilerConfig) (context : AllocationContext) (original : XFunction)
+    (round : Nat) (spilled : IndexSet) :
+    Except String (XFunction × Liveness × Coloring × LTL.function) := do
+  let (function, _) ← if round == 0 then pure (original, 0) else insertSpills original spilled round
+  let liveness ← analyzeLiveness function
+  let coloring ← findColoring cfg context function liveness
+  let needed ← neededSpills function coloring
+  if needed.isEmpty then
+    let (result, _, _) ← emitLTL function coloring
+    return (function, liveness, coloring, result)
+  else
+    if needed.toList.any (fun index => index >= original.variables.size) then
+      throw "spill temporary could not be allocated"
+    if h : spilled.size < (setUnion spilled needed).size ∧
+        (setUnion spilled needed).size ≤ original.variables.size then
+      roundsTrace cfg context original (round + 1) (setUnion spilled needed)
+    else
+      throw noProgressError
+termination_by original.variables.size - spilled.size
+decreasing_by omega
 
 /-- `allocate`, keeping the range map and the final round's internals. -/
 def allocateTrace (cfg : CompilerConfig) (context : AllocationContext) (source : RTL.function) :
@@ -72,7 +77,7 @@ def allocateTrace (cfg : CompilerConfig) (context : AllocationContext) (source :
   let liveness ← analyzeLiveness initial
   let initialLiveness := liveness
   let (original, _) := eliminateDeadCode initial liveness
-  let (function, liveness, coloring, target) ← roundsTrace cfg context original 40 0 {}
+  let (function, liveness, coloring, target) ← roundsTrace cfg context original 0 {}
   return { initial, initialLiveness, ranges, parameters, function, liveness, coloring, target }
 
 /-- The RTL register key of each live-range root (`SplitRanges`). -/
