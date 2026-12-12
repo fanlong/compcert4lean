@@ -82,6 +82,9 @@ import CompCert4Lean.Allocator.FixedTypes
 import CompCert4Lean.Allocator.AsmgenRounds
 import CompCert4Lean.Allocator.AsmgenNoAny32
 import CompCert4Lean.Allocator.AsmgenFinalCF
+import CompCert4Lean.Allocator.RangeVarTypes
+import CompCert4Lean.Allocator.AsmgenVarTypes
+import CompCert4Lean.Allocator.AsmgenFinal
 import CompCert4Lean.Cfrontend.CminorgenSupportedOps
 import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 import CompCert4Lean.Allocator.RegallocComplete
@@ -438,4 +441,5 @@ import CompCert4Lean.Allocator.SpillPreserve
 #print axioms CompCert4Lean.Allocator.AsmgenSpill.insertSpills_cx
 #print axioms CompCert4Lean.Allocator.AsmgenRounds.allocate_final_cx
 #print axioms CompCert4Lean.Allocator.AsmgenFinalCF.findColoring_cf
+#print axioms CompCert4Lean.Allocator.AsmgenFinal.allocate_final
 #print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs

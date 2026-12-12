@@ -9,7 +9,7 @@ import CompCert4Lean.Allocator.ConventionsFacts
 
 `findColoring_cf`: the colouring `findColoring` returns satisfies the colouring facts `CF` that
 `AsmgenColours.xl_of_xc` needs, given that no variable is fixed to a `Local` slot, slot-fixed
-variables have their slot's type, no variable has type `Tany32`, and fixed slots are good.
+variables have their slot's type, no unfixed variable has type `Tany32`, and fixed slots are good.
 -/
 
 namespace CompCert4Lean.Allocator.AsmgenFinalCF
@@ -83,7 +83,7 @@ theorem slot_valid_aligned (cfg : Config.CompilerConfig) (f : Linear.function) {
 theorem findColoring_cf {cfg : Config.CompilerConfig} {ctx : AllocationContext} {X : XFunction}
     {L : Liveness} {col : Coloring} (sig : signature) (h : findColoring cfg ctx X L = .ok col)
     (hnl : ∀ i o ty, (variableInfo X i).fixed ≠ some (.S .Local o ty))
-    (h32 : ∀ x, (variableInfo X x).type ≠ .Tany32)
+    (h32 : ∀ x, (variableInfo X x).fixed = none → (variableInfo X x).type ≠ .Tany32)
     (hfs : ∀ x sl o ty, (variableInfo X x).fixed = some (.S sl o ty) → GoodLoc cfg sig (.S sl o ty)) :
     CF cfg sig X col := by
   have hfix := BuiltinFacts.findColoring_fixed cfg ctx X L col h
@@ -116,7 +116,7 @@ theorem findColoring_cf {cfg : Config.CompilerConfig} {ctx : AllocationContext} 
                 (ColourSlots.findColoring_aligned cfg ctx X L col h hnl v o ty hc)
             rcases ColourTypes.findColoring_slotType cfg ctx X L col h v _ o ty hc with ⟨j, hj⟩ | rfl | rfl
             · exact absurd hj (hnl j o ty)
-            · exact ⟨⟨h32 v, hsv⟩, .inl hv.symm⟩
+            · exact ⟨⟨h32 v hf, hsv⟩, .inl hv.symm⟩
             · exact ⟨⟨by decide, hsv⟩, .inr trivial⟩
   · cases hf : (variableInfo X v).fixed with
     | none =>
