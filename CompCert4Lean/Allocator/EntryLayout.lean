@@ -9,12 +9,12 @@ coloring that the entry obligation (`EntryObligation`) needs besides `EntryBlock
 `EntryLiveRootsFacts` (E4):
 
 * the XTL entry block has no predecessors (so `holdsAtBlocks` starts it empty);
-* range keys are RTL register keys (positive); no range root is fixed; the entry parallel
-  move's temporaries are unfixed and not range roots, and its destinations are distinct;
+* range keys are RTL register keys (positive); no range root is fixed; the entry moves'
+  destinations are distinct;
 * a live range of RTL register `r` has `r`'s type;
 * an unfixed variable is colored to a register other than `FP0` or to a local slot of its own
   type at a nonnegative offset;
-* a reload temporary in the entry block is colored to a register;
+* a reload temporary in the entry block is an unfixed variable colored to a register;
 * every parameter has a live range (`splitRanges`' `parameters` map).
 -/
 
@@ -31,10 +31,6 @@ structure EntryLayout (cfg : Config.CompilerConfig) (f : RTL.function) (env : RT
   entry_preds : ∀ b : XBlock, t.function.blocks[t.function.entry]? = some b → b.predecessors = []
   range_unfixed : ∀ (x k : Nat), RangeOf t x k → fixedAt t.function.variables x = none
   range_key : ∀ (x k : Nat), RangeOf t x k → 0 < k
-  temps_fresh : ∀ eb : EntryBlock cfg f t,
-    t.ranges.parents.size ≤ eb.integerTemp ∧ t.ranges.parents.size ≤ eb.floatTemp ∧
-      fixedAt t.function.variables eb.integerTemp = none ∧
-      fixedAt t.function.variables eb.floatTemp = none
   pairs_nodup : ∀ eb : EntryBlock cfg f t, (eb.pairs.map Prod.snd).Nodup
   range_type : ∀ (x k : Nat), RangeOf t x k →
     x < t.ranges.parents.size ∧ x < t.function.variables.size ∧
@@ -44,7 +40,8 @@ structure EntryLayout (cfg : Config.CompilerConfig) (f : RTL.function) (env : RT
       ∃ ofs, 0 ≤ intOfZ ofs ∧ locOf t.coloring x = .S .Local ofs (variableInfo t.function x).type
   reload_reg : ∀ (b : XBlock) (s tmp : Nat) (rest : List XInstruction),
     t.function.blocks[t.function.entry]? = some b → b.instructions = .reload s tmp :: rest →
-    ∃ m, locOf t.coloring tmp = .R m
+    (∃ m, locOf t.coloring tmp = .R m) ∧ fixedAt t.function.variables tmp = none ∧
+      tmp < t.function.variables.size
   params_mapped : ∀ r ∈ f.fn_params, ∃ i, t.parameters[regKey r]? = some i
 
 def EntryLayoutFacts (cfg : Config.CompilerConfig) (context : AllocationContext)
