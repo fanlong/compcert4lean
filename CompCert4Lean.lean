@@ -69,7 +69,6 @@ import CompCert4Lean.Allocator.EntryPremises
 import CompCert4Lean.Allocator.SpillLiveness
 import CompCert4Lean.Allocator.ColourTypes
 import CompCert4Lean.Allocator.EntryBlockProof
-import CompCert4Lean.Allocator.ColourTypes
 import CompCert4Lean.Allocator.FixedKinds
 import CompCert4Lean.Allocator.EntryLayoutProof
 import CompCert4Lean.Allocator.EntryConflicts

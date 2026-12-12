@@ -99,8 +99,8 @@ theorem emissionObligation (cfg : Config.CompilerConfig) (context : AllocationCo
   rw [herr] at hout
   simp [Outcome] at hout
 
-/-- `RegallocComplete.Obligations` from its colouring, budget and entry fields: the emission field
-is `emissionObligation`. -/
+/-- `RegallocComplete.Obligations` from its colouring, budget and entry live-roots fields: the
+emission field is `emissionObligation`. -/
 theorem obligations_of (cfg : Config.CompilerConfig) (context : AllocationContext)
     (f : RTL.function)
     (color : ∀ env original dead, RTLtyping.type_function cfg f = .OK env →
@@ -108,13 +108,9 @@ theorem obligations_of (cfg : Config.CompilerConfig) (context : AllocationContex
       RegallocComplete.ColorabilityObligation cfg context original)
     (budget : ∀ env, RTLtyping.type_function cfg f = .OK env →
       BudgetObligations.BudgetObligation cfg context f env)
-    (entryBlock : EntryPremises.EntryBlockFacts cfg context f)
-    (entryLiveRoots : EntryPremises.EntryLiveRootsFacts cfg context f)
-    (entryLayout : ∀ env, RTLtyping.type_function cfg f = .OK env →
-      EntryLayout.EntryLayoutFacts cfg context f env) :
+    (entryLiveRoots : EntryPremises.EntryLiveRootsFacts cfg context f) :
     RegallocComplete.Obligations cfg context f :=
   ⟨color, fun env original dead htype horig =>
-    emissionObligation cfg context f env original dead htype horig, budget, entryBlock,
-    entryLiveRoots, entryLayout⟩
+    emissionObligation cfg context f env original dead htype horig, budget, entryLiveRoots⟩
 
 end CompCert4Lean.Allocator.EmitReady
