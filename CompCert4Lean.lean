@@ -74,6 +74,8 @@ import CompCert4Lean.Backend.AllocationComplete
 import CompCert4Lean.Backend.AllocationMonotone
 import CompCert4Lean.Allocator.LivenessSound
 import CompCert4Lean.Allocator.BudgetAnnotation
+import CompCert4Lean.Allocator.ShapeMatching
+import CompCert4Lean.Allocator.EmissionLocations
 import CompCert4Lean.Allocator.LivenessRounds
 import CompCert4Lean.Allocator.InterferenceSound
 import CompCert4Lean.Allocator.ColoringSound
