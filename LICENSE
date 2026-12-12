@@ -59,7 +59,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     StartCurrentProof.lean, StartChainsProof.lean, KeyStep.lean, KeyAssembly.lean,
     CoreFactsProof.lean, MoveChainProof.lean, MoveReuseProof.lean, MoveRootsProof.lean,
     CallKeysProof.lean, KeyFinishLive.lean, MoveKeysProof.lean, KilledDeadProof.lean,
-    CallShapesProof.lean, LiveDestProof.lean, DebugLiveProof.lean,
+    CallShapesProof.lean, LiveDestProof.lean, DebugLiveProof.lean, DebugKeysProof.lean,
     KeyTypesProof.lean, KeyTypesFacts.lean, KeyTypesStart.lean, KeyTypesShapes.lean,
     KeyTypesMoves.lean, KeyTypesMovesProof.lean, KeyTypesEnd.lean,
     the allocator README, COMPLETENESS.md and COMPLETENESS-PLAN.md;

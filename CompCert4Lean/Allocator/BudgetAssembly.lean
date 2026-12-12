@@ -19,6 +19,7 @@ import CompCert4Lean.Allocator.CallShapesProof
 import CompCert4Lean.Allocator.KeyTypesShapes
 import CompCert4Lean.Allocator.KeyTypesEnd
 import CompCert4Lean.Allocator.LiveDestProof
+import CompCert4Lean.Allocator.DebugKeysProof
 
 /-!
 # `BudgetObligation` from the proved fields and the remaining premises
@@ -50,9 +51,6 @@ structure OpenBudget (cfg : CompilerConfig) (context : AllocationContext) (f : R
   (`KeyTypesStart.SlotFlowAll`, the open part of `KeyFinish.KeysFit`; `keysFit` proves the rest).
   Owner: af511b (alloc-webs). -/
   slotFlow : KeyFinish.SimpleBuiltins f → KeyTypesStart.SlotFlowAll cfg context f env
-  /-- Debug-annotation operands keep their keys (`KeyFinish.DebugKeys`). Owner: alloc-shapes
-  (aad2534). -/
-  debugKeys : KeyFinish.DebugKeys cfg context f env
 
 /-- **`KeysFit`** from `KeyTypesShapes.terminalAll`, `KeyTypesEnd.endTypedAll` and the open
 `OpenBudget.slotFlow` (`KeyTypesStart.keysFit`). -/
@@ -85,7 +83,7 @@ theorem callKeys {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.f
     (KeyFinishProof.defChains cfg context f) (KeyFinishLive.clobberDead cfg context f)
     (KeyFinishLive.terminal cfg context f)
     (ShapeWebsProof.defWebs cfg context f) (OperandChainsProof.writtenOperands' cfg context f)
-    (StartChainsProof.startChains cfg context f) (CallShapesProof.callShapes cfg context f) O.debugKeys (keysFit hsimple O)
+    (StartChainsProof.startChains cfg context f) (CallShapesProof.callShapes cfg context f) (DebugKeysProof.debugKeys cfg context f env) (keysFit hsimple O)
 
 theorem moveSideFacts {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
     : ShapeKeys.MoveSideFacts cfg context f :=
