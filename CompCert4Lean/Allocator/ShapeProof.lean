@@ -1293,6 +1293,68 @@ theorem op_core_step {t : Trace} (env : regenv) {K K' : Nat → List Nat} {L' L 
     obtain ⟨rfl, -⟩ := hem
     exact ⟨[], args'', dst, [], rfl, extractsAs_nil, hlen, plain⟩
 
+theorem pair_op {ins : RTL.instruction} {b : List LTL.instruction} {op : X86.Op.operation}
+    {args : List reg} {res : reg} {mv1 : moves} {args' : List mreg} {res' : mreg} {mv2 : moves}
+    {s : RTL.node} (h : pair_instr_block ins b = some (.BSop op args res mv1 args' res' mv2 s)) :
+    ins = .Iop op args res s := by
+  cases ins <;> simp only [pair_instr_block, pair_Iop_block] at h <;> (repeat' split at h) <;>
+    simp_all
+
+theorem not_move_of_pair {b : List LTL.instruction} {op : X86.Op.operation} {args : List reg}
+    {res : reg} {s : RTL.node} {sh : block_shape}
+    (h : pair_instr_block (.Iop op args res s) b = some sh) (hsh : ∀ a mv, sh ≠ .BSmove a res mv s) :
+    X86.Op.is_move_operation op args = none := by
+  cases hm : X86.Op.is_move_operation op args with
+  | none => rfl
+  | some a =>
+      exfalso
+      unfold X86.Op.is_move_operation at hm
+      split at hm
+      · simp only [pair_instr_block, classify_operation] at h
+        split at h
+        · simp only [Option.some.injEq] at h
+          exact hsh _ _ h.symm
+        · cases h
+      · cases hm
+
+theorem pair_Iop_eq {op : X86.Op.operation} {args : List reg} {res : reg} {s : RTL.node}
+    (hm : X86.Op.is_move_operation op args = none) (b : List LTL.instruction) :
+    pair_instr_block (.Iop op args res s) b = pair_Iop_block op args res s b := by
+  simp only [pair_instr_block]
+  unfold classify_operation
+  split
+  · simp [X86.Op.is_move_operation] at hm
+  all_goals simp [ShapeMatching.splitlong_false]
+
+theorem is_move_none_length {op : X86.Op.operation} {A B : Type} {l1 : List A} {l2 : List B}
+    (h : X86.Op.is_move_operation op l1 = none) (hl : l1.length = l2.length) :
+    X86.Op.is_move_operation op l2 = none := by
+  unfold X86.Op.is_move_operation at h ⊢
+  split at h
+  · cases h
+  · rename_i hne
+    split
+    · rename_i a
+      cases l1 with
+      | nil => simp at hl
+      | cons x xs =>
+          cases xs with
+          | nil => exact (hne x rfl rfl).elim
+          | cons _ _ => simp at hl
+    · rfl
+
+theorem xtok_op {x : XInstruction} {op : X86.Op.operation} {k : Nat}
+    (h : ShapeMatching.xtok x = .op op k) : ∃ xs d, x = .op op xs d ∧ xs.length = k := by
+  cases x <;> simp_all [ShapeMatching.xtok]
+
+theorem extract_moves_lop (accu : List move) {op : X86.Op.operation} {a : List mreg} {d : mreg}
+    {rest : List LTL.instruction} (h : X86.Op.is_move_operation op a = none) :
+    extract_moves accu (.Lop op a d :: rest) = (accu.reverse, .Lop op a d :: rest) := by
+  simp only [extract_moves, h]; rfl
+
+theorem eq_operation_self (op : X86.Op.operation) : ∃ h, X86.Op.eq_operation op op = .left h :=
+  ShapeMatching.sumbool_refl _ rfl
+
 end Shapes
 
 end CompCert4Lean.Allocator.ShapeProof
