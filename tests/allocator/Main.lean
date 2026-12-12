@@ -393,6 +393,27 @@ def selfMoves : RTL.function :=
 def testSelfMoves : Except String Unit := do
   let _ ← validate "self-moves under pressure in a loop" selfMoves
 
+/-- A well-typed RTL builtin with a `BR_splitlong` result (selection never emits one). The
+allocator accepts it, but the validator rejects every RTL `BR_splitlong` result
+(`remove_equations_builtin_res`, as upstream), so `regalloc_complete` assumes `SimpleBuiltins`. -/
+def splitlongResult : RTL.function :=
+  { fn_sig := sign [.Xlong] .Xint, fn_params := [positiveOf 1], fn_stacksize := number 0
+    fn_entrypoint := positiveOf 1
+    fn_code := PTree.set (positiveOf 2) (.Ireturn (some (positiveOf 2)))
+      (PTree.set (positiveOf 1) (.Ibuiltin (.EF_vload .Mint32) [.BA (positiveOf 1)]
+          (.BR_splitlong (.BR (positiveOf 2)) (.BR (positiveOf 3))) (positiveOf 2))
+        (PTree.empty RTL.instruction)) }
+
+def testSplitlongResult : Except String Unit := do
+  let name := "builtin with a BR_splitlong result"
+  let types ← match RTLtyping.type_function Prototype.cfg splitlongResult with
+    | .OK types => pure types
+    | .Error errors => throw (name ++ ": typing: " ++ Prototype.errorText errors)
+  let (target, _) ← (allocate Prototype.cfg {} splitlongResult).mapError (name ++ ": " ++ ·)
+  match Allocation.check_function Prototype.cfg splitlongResult target types with
+  | .OK () => throw s!"{name}: the validator now accepts it; revisit SimpleBuiltins"
+  | .Error _ => pure ()
+
 def testAsmBranches : Except String Unit := do
   let _ ← validate "inline asm in both arms of a branch" asmBranches
 
@@ -1267,6 +1288,7 @@ def tests : Except String (List (String × AllocationStats)) := do
   testInlineAsmFits
   testAsmBranches
   testSelfMoves
+  testSplitlongResult
   testClobberModel
   testReloadReuse
   testMoveActivation
