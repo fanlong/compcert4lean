@@ -94,6 +94,7 @@ import CompCert4Lean.Allocator.BudgetAssembly
 import CompCert4Lean.Allocator.KeyTraceProof
 import CompCert4Lean.Allocator.KeyFinish
 import CompCert4Lean.Allocator.KeyFinishPremises
+import CompCert4Lean.Allocator.KeyFinishField
 import CompCert4Lean.Allocator.EntryPremises
 import CompCert4Lean.Allocator.SpillLiveness
 import CompCert4Lean.Allocator.ColourTypes
@@ -114,6 +115,9 @@ import CompCert4Lean.Allocator.SpillPreserve
 import CompCert4Lean.Allocator.IncomingProof
 import CompCert4Lean.Allocator.XTLEdgeProof
 import CompCert4Lean.Allocator.TempsDeadProof
+import CompCert4Lean.Allocator.StartArgsProof
+import CompCert4Lean.Allocator.FilteredReuse
+import CompCert4Lean.Allocator.StartCurrent
 import CompCert4Lean.Allocator.DstsNodupProof
 import CompCert4Lean.Allocator.MoveBlockProof
 import CompCert4Lean.Allocator.OperandChains

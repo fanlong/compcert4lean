@@ -363,6 +363,57 @@ def asmBranches : RTL.function :=
     fn_code := code.foldl (fun code (node, instruction) => PTree.set (positiveOf node) instruction code)
       (PTree.empty RTL.instruction) }
 
+/-- RTL self-moves `x := x` in a loop, under pressure: splitting gives each definition its use's
+range, so `makeBlock` drops the move, and reload temporaries of spilled `x` reach the next block
+through it. The annotation must not treat the self-move as a lost definition. -/
+def selfMoves : RTL.function :=
+  let count := 20
+  let header := count + 1
+  let constants : List (Nat × RTL.instruction) := (List.range count).map fun index =>
+    (index + 1, .Iop (.Ointconst (Lib.Integers.Int.repr (number (index + 1)))) []
+      (positiveOf (index + 1)) (positiveOf (index + 2)))
+  let body : List (Nat × RTL.instruction) := (List.range count).flatMap fun index =>
+    let base := header + 3 * index
+    let x := positiveOf (index + 1)
+    [(base + 1, .Iop .Osub [positiveOf 50, x] (positiveOf 50) (positiveOf (base + 2))),
+     (base + 2, .Iop .Omove [x] x (positiveOf (base + 3))),
+     (base + 3, .Iop .Omul [positiveOf 50, x] (positiveOf 50) (positiveOf (base + 4)))]
+  let exit := header + 3 * count + 1
+  let code : List (Nat × RTL.instruction) :=
+    [(200, .Iop (.Ointconst (Lib.Integers.Int.repr (number 7))) [] (positiveOf 50) (positiveOf 1))] ++
+    constants ++ [(header, .Inop (positiveOf (header + 1)))] ++ body ++
+    [(exit, .Icond (.Ccompimm .Cne Int.zero) [positiveOf 50] (positiveOf header)
+        (positiveOf (exit + 1))),
+     (exit + 1, .Ireturn (some (positiveOf 50)))]
+  { fn_sig := sign [] .Xint, fn_params := [], fn_stacksize := number 0
+    fn_entrypoint := positiveOf 200
+    fn_code := code.foldl (fun code (node, instruction) => PTree.set (positiveOf node) instruction code)
+      (PTree.empty RTL.instruction) }
+
+def testSelfMoves : Except String Unit := do
+  let _ ← validate "self-moves under pressure in a loop" selfMoves
+
+/-- A well-typed RTL builtin with a `BR_splitlong` result (selection never emits one). The
+allocator accepts it, but the validator rejects every RTL `BR_splitlong` result
+(`remove_equations_builtin_res`, as upstream), so `regalloc_complete` assumes `SimpleBuiltins`. -/
+def splitlongResult : RTL.function :=
+  { fn_sig := sign [.Xlong] .Xint, fn_params := [positiveOf 1], fn_stacksize := number 0
+    fn_entrypoint := positiveOf 1
+    fn_code := PTree.set (positiveOf 2) (.Ireturn (some (positiveOf 2)))
+      (PTree.set (positiveOf 1) (.Ibuiltin (.EF_vload .Mint32) [.BA (positiveOf 1)]
+          (.BR_splitlong (.BR (positiveOf 2)) (.BR (positiveOf 3))) (positiveOf 2))
+        (PTree.empty RTL.instruction)) }
+
+def testSplitlongResult : Except String Unit := do
+  let name := "builtin with a BR_splitlong result"
+  let types ← match RTLtyping.type_function Prototype.cfg splitlongResult with
+    | .OK types => pure types
+    | .Error errors => throw (name ++ ": typing: " ++ Prototype.errorText errors)
+  let (target, _) ← (allocate Prototype.cfg {} splitlongResult).mapError (name ++ ": " ++ ·)
+  match Allocation.check_function Prototype.cfg splitlongResult target types with
+  | .OK () => throw s!"{name}: the validator now accepts it; revisit SimpleBuiltins"
+  | .Error _ => pure ()
+
 def testAsmBranches : Except String Unit := do
   let _ ← validate "inline asm in both arms of a branch" asmBranches
 
@@ -1248,6 +1299,8 @@ def tests : Except String (List (String × AllocationStats)) := do
   testBuiltins
   testInlineAsmFits
   testAsmBranches
+  testSelfMoves
+  testSplitlongResult
   testClobberModel
   testReloadReuse
   testMoveActivation

@@ -32,13 +32,32 @@ def coreDest : XInstruction → Option Nat
   | .op _ _ d | .load _ _ _ d | .call _ _ _ [d] | .builtin _ _ (.BR d) => some d
   | _ => none
 
+/-- A builtin result the allocator's key trace handles: a register or nothing. A split-long
+result has no RTL definition (`instr_defs`) and its halves have no key. -/
+def SimpleRes : builtin_res reg → Prop
+  | .BR _ | .BR_none => True
+  | .BR_splitlong .. => False
+
+/-- **Source premise.** Every builtin of `f` has a register result or none. The validator
+(`remove_equations_builtin_res`, as upstream) rejects every RTL `BR_splitlong` result, so no
+allocation of a function with one passes `check_function`; selection never emits one. -/
+def SimpleBuiltins (f : RTL.function) : Prop :=
+  ∀ pc ef args res s, PTree.get pc f.fn_code = some (.Ibuiltin ef args res s) → SimpleRes res
+
+theorem SimpleBuiltins.at {f : RTL.function} (h : SimpleBuiltins f) {pc : RTL.node}
+    {ins : RTL.instruction} (hget : PTree.get pc f.fn_code = some ins) :
+    ∀ ef args res s, ins = .Ibuiltin ef args res s → SimpleRes res := by
+  rintro ef args res s rfl
+  exact h pc ef args res s hget
+
 /-- The blocks the statements are about: non-entry blocks of the final round whose RTL
-instruction is covered or call-like. -/
+instruction is covered or call-like, with a simple result if it is a builtin. -/
 def AtBlock (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
     (P : Trace → Array (List Nat) → Nat → XBlock → RTL.instruction → Prop) : Prop :=
   ∀ t origin, allocateTrace cfg context f = .ok t → rangeOrigins t = .ok origin →
     ∀ (i : Nat) (b : XBlock), t.function.blocks[i]? = some b → i ≠ t.function.entry →
     ∀ ins, PTree.get b.source f.fn_code = some ins → (Covered ins ∨ CallPremises.CallLike ins) →
+      (∀ ef args res s, ins = .Ibuiltin ef args res s → SimpleRes res) →
       P t origin i b ins
 
 /-- **Allocator statement.** Every range root a block defines originates from its RTL result. -/
