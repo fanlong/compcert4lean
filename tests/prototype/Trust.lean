@@ -148,4 +148,6 @@ import CompCert4Lean.Allocator.ProvenanceProof
 #print axioms CompCert4Lean.Allocator.Provenance.allocationRounds_spill_step
 #print axioms CompCert4Lean.Allocator.Provenance.buildInterference_unsp
 #print axioms CompCert4Lean.Allocator.Provenance.colorWorklists_inv
+#print axioms CompCert4Lean.Allocator.ColoringInvariants.Forest.root
+#print axioms CompCert4Lean.Allocator.ColoringInvariants.colorWorklists_preserves
 #print axioms CompCert4Lean.Allocator.Provenance.findColoring_registerTemp

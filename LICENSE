@@ -19,12 +19,12 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   ports the completeness part of upstream RTLtyping.v and keeps the INRIA
   terms. The following are independently written and MIT:
   - in Allocator/: IndexSetCache.lean, Measures.lean, Demand.lean,
-    ColorabilityProof.lean, ProvenanceProof.lean, BudgetAnnotation.lean,
-    LivenessSound.lean, AsmgenReady.lean, AsmgenUnfold.lean,
-    AsmgenPipeline.lean, AsmgenSupport.lean, AsmgenProgram.lean,
-    AsmgenDebugvar.lean, BridgeCompat.lean, BridgeShapes.lean,
-    AsmgenBuiltins.lean, BridgeLinear.lean, the allocator README,
-    COMPLETENESS.md and COMPLETENESS-PLAN.md;
+    ColorabilityProof.lean, ColoringInvariants.lean, ProvenanceProof.lean,
+    BudgetAnnotation.lean, LivenessSound.lean, AsmgenReady.lean,
+    AsmgenUnfold.lean, AsmgenPipeline.lean, AsmgenSupport.lean,
+    AsmgenProgram.lean, AsmgenDebugvar.lean, BridgeCompat.lean,
+    BridgeShapes.lean, AsmgenBuiltins.lean, BridgeLinear.lean, the allocator
+    README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
     step; the solver it iterates keeps the INRIA terms), AllocationBounds.lean
     (the finite equation universe and potential that make the allocation
