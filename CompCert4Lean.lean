@@ -35,6 +35,7 @@ import CompCert4Lean.Allocator.BuiltinShapesPasses
 import CompCert4Lean.Allocator.BuiltinShapesInlining
 import CompCert4Lean.Allocator.BuiltinShapesRTLgen
 import CompCert4Lean.Allocator.BuiltinShapesSelection
+import CompCert4Lean.Allocator.BuiltinShapesPipeline
 import CompCert4Lean.Cfrontend.CminorgenSupportedOps
 import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 import CompCert4Lean.Allocator.ColorabilityProof
