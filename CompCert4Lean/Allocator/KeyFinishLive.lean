@@ -965,4 +965,106 @@ theorem final_core {V : Nat} {f0 : XFunction} {A : IndexSet} {b : XBlock} {c1 R'
 
 end Final
 
+/-! ## `ClobberDead` -/
+
+section Clobber
+
+open SpillLiveness SpillShape ShapeWebsProof XTLFixed EntryBlockProof EntryLiveRoots LivenessSound
+open KeyTraceProof
+
+/-- `z` is not fixed in the final round. -/
+def Free (t : Trace) (z : Nat) : Prop := fixedAt t.function.variables z = none
+
+theorem trace_ext {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
+    {t : Trace} (ht : allocateTrace cfg context f = .ok t) :
+    Ext t.initial.variables t.function.variables := by
+  rcases (TraceConflicts.trace_final ht).1 with he | ⟨sp, rd, n, hs⟩
+  · rw [he, eliminateDeadCode_variables]; exact Ext.refl _
+  · have := insertSpills_ext hs
+    rw [eliminateDeadCode_variables] at this
+    exact this
+
+theorem free_of_fresh {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
+    {t : Trace} (ht : allocateTrace cfg context f = .ok t) {z : Nat}
+    (hz : t.initial.variables.size ≤ z) : Free t z := by
+  unfold Free fixedAt
+  cases hv : t.function.variables[z]? with
+  | none => rfl
+  | some v => exact (trace_ext ht).2.2 z v hz hv
+
+theorem free_of_owned {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
+    {t : Trace} (ht : allocateTrace cfg context f = .ok t) {owner : Nat → Option Nat}
+    (hown : RangeOrigins.Owned owner t.ranges) (hP : Prefix t.ranges.variables t.initial.variables)
+    {z : Nat} (hz : owner z ≠ none) : Free t z := by
+  obtain ⟨k, hk⟩ := Option.ne_none_iff_exists'.mp hz
+  have hlt : z < t.ranges.variables.size := by
+    rw [hown.sizes]
+    rcases Nat.lt_or_ge z t.ranges.parents.size with h | h
+    · exact h
+    · exact (hz (hown.fresh z h)).elim
+  obtain ⟨v, hv⟩ : ∃ v, t.ranges.variables[z]? = some v :=
+    ⟨_, Array.getElem?_eq_getElem hlt⟩
+  have hfix := hown.unfixed z k v hk hv
+  have h1 : t.initial.variables[z]? = some v := (hP.2 z hlt).trans hv
+  have h2 : t.function.variables[z]? = some v :=
+    ((trace_ext ht).2.1 z (Nat.lt_of_lt_of_le hlt hP.1)).trans h1
+  unfold Free fixedAt
+  rw [h2]
+  exact hfix
+
+theorem clob_free {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
+    {t : Trace} (ht : allocateTrace cfg context f = .ok t) {z : Nat} (hz : Free t z) :
+    callClobbered cfg t z = false ∧ ∀ ef, builtinClobbered ef z = false := by
+  have hm : ∀ m : X86.Machregs.mreg, (machineIndex m == z) = false := by
+    intro m
+    rw [beq_eq_false_iff_ne]
+    rintro rfl
+    have := ((trace_fixedV ht).2 m).2
+    unfold Free at hz
+    rw [hz] at this
+    cases this
+  refine ⟨?_, fun ef => ?_⟩
+  · unfold callClobbered
+    rw [Bool.or_eq_false_iff]
+    refine ⟨by simp [hm], ?_⟩
+    unfold outgoingVar
+    split
+    · rename_i o ty hc
+      have := BuiltinFacts.findColoring_local cfg context t.function t.liveness t.coloring
+        (TraceConflicts.trace_final ht).2.2.1 z _ _ _ hc (fun sl d ty' he => by
+          have := fixedAt_of_variableInfo he
+          unfold Free at hz
+          rw [hz] at this
+          cases this)
+      cases this
+    · rfl
+  · unfold builtinClobbered
+    simp [hm]
+
+/-- After the core of a block, an original variable live in the final rewriting of the block's
+tail `R'` is live after the built block or read by `R'`. -/
+theorem tail_live {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
+    {t : Trace} (ht : allocateTrace cfg context f = .ok t) {i : Nat} {U : Nat → Prop}
+    {c2 : List XInstruction} {s : RTL.node} (hmv : MovesFrom U c2) {N2 : List XInstruction}
+    (hseg : Segs t.initial.variables.size
+      (eliminateBlock t.initial (c2 ++ [.branch s]) (t.initialLiveness.after[i]?.getD {})) N2)
+    {z : Nat} (hV : z < t.initial.variables.size)
+    (hz : z ∈ N2.foldr (liveBefore t.function) (t.liveness.after[i]?.getD {})) :
+    z ∈ t.initialLiveness.after[i]?.getD {} ∨ U z := by
+  have hwf : ∀ y ∈ c2 ++ [.branch s], ParmoveWF y ∧ isSpillCode y = false := by
+    intro y hy
+    rcases List.mem_append.mp hy with hy | hy
+    · obtain ⟨a, b, rfl, -⟩ := hmv y hy; exact ⟨trivial, rfl⟩
+    · simp at hy; subst hy; exact ⟨trivial, rfl⟩
+  have h := block_lo t.initial t.function _ _ _ N2 _ hwf hseg
+    (fun x hx hxV => (trace_live_original ht i x hxV).2 hx) z hz hV
+  rcases live_through t.initial _ _ z h with ⟨h, -⟩ | ⟨c, hc, hu⟩
+  · exact .inl h
+  · rcases List.mem_append.mp hc with hc | hc
+    · obtain ⟨a, b, rfl, ha⟩ := hmv c hc
+      rw [luse_move hu]; exact .inr ha
+    · simp at hc; subst hc; simp [LUse, instructionUses] at hu
+
+end Clobber
+
 end CompCert4Lean.Allocator.KeyFinishLive
