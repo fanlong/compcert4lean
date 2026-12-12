@@ -89,7 +89,9 @@ partial def clStmts (ce : Ctypes.composite_env) (te : Common.AST.ident → Commo
       (if ClightTy.stmtTy ce te tyret (.Sifthenelse e .Sskip .Sskip) then [] else
         ["if " ++ ((clBad ce te e).getD "cond")]) ++
         clStmts ce te tyret a ++ clStmts ce te tyret b
-  | .Sswitch e ls => (if ClightTy.exprTy ce te e then [] else ["switch"]) ++ cases ls
+  | .Sswitch e ls => (if ClightTy.exprTy ce te e then [] else ["switch"]) ++
+      (if ClightTy.lblKeys (ClightTy.modOf (ClightTy.swLong (Clight.typeof e))) ls then [] else
+        ["switch labels"]) ++ cases ls
   | .Slabel _ s => clStmts ce te tyret s
   | s => if ClightTy.stmtTy ce te tyret s then [] else
       [match s with

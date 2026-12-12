@@ -251,3 +251,4 @@ import CompCert4Lean.Allocator.ErrorsOnly
 #print axioms CompCert4Lean.Cfrontend.CsyntaxTy.cminor_type_function
 #print axioms CompCert4Lean.Cfrontend.CsyntaxTy.transl_program_tempsFresh
 #print axioms CompCert4Lean.Prototype.SwitchValid.selectionFor_validates
+#print axioms CompCert4Lean.Cfrontend.CsyntaxTy.cminor_switch_keys

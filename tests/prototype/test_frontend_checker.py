@@ -4,7 +4,8 @@ Every program in small-tests c/ and regression/ that the upstream frontend
 accepts must pass the checker, so the hypothesis of `FrontendOk.cshmgen_ok`
 holds on real C. They must also pass the CompCert C typing check
 `CsyntaxTy.programTy` and `FrontendFresh.FreshIdents`, the hypotheses of
-`CsyntaxTy.cminor_type_function`, and SimplExpr's temporaries must be fresh. The SimplLocals output of each accepted program must also pass
+`CsyntaxTy.cminor_type_function` and `CsyntaxTy.cminor_switch_keys` (which
+includes switch labels in `[0, modulus)`), and SimplExpr's temporaries must be fresh. The SimplLocals output of each accepted program must also pass
 the Clight typing check `ClightTy.programTy`, the hypothesis of
 `ClightTy.cminor_type_function`. Only the frontend runs, not the Lean pipeline.
 """

@@ -19,6 +19,9 @@ conditionals and calls are only checked where their value is used.
 disjoint from the parameters and variables); `transl_program_tempsFresh`
 establishes that under `FrontendFresh.FreshIdents`. `cminor_type_function`
 composes the chain to Cminor `type_function` from those source checks.
+The check also asks that switch case labels lie in `[0, 2^32)` (or `[0, 2^64)`
+for a `long` scrutinee); the passes copy labels, so `cminor_switch_keys`
+concludes the same of every Cminor switch table.
 -/
 
 namespace CompCert4Lean.Cfrontend.CsyntaxTy
@@ -117,6 +120,12 @@ mutual
     | .Econs r rl => rTy true r && rlTy rl
 end
 
+/-- Every case label of a CompCert C switch body lies in `[0, m)`
+(`ClightTy.lblKeys`). -/
+def lsKeys (m : Z) : Csyntax.labeled_statements → Bool
+  | .LSnil => true
+  | .LScons c _ ls => keyOk m c && lsKeys m ls
+
 mutual
   def sTy (tyret : type) : Csyntax.statement → Bool
     | .Sdo e => rTy ce vty false e
@@ -130,7 +139,8 @@ mutual
     | .Sreturn (some e) =>
         rTy ce vty true e && castTy (ctypeof e) tyret &&
           tEq (T tyret) (proj_xtype (rettype_of_type tyret))
-    | .Sswitch e ls => rTy ce vty true e && lsTy tyret ls
+    | .Sswitch e ls =>
+        rTy ce vty true e && lsTy tyret ls && lsKeys (modOf (swLong (ctypeof e))) ls
     | .Slabel _ s => sTy tyret s
     | .Sskip | .Sbreak | .Scontinue | .Sgoto _ | .Sreturn none => true
 
@@ -1213,6 +1223,21 @@ theorem if_ty {e : cexpr} {s1 s2 g g' s hb}
 theorem good_skip : Good ce te vty tty .Sskip := fun _ => ⟨rfl, rfl⟩
 theorem good_break : Good ce te vty tty .Sbreak := fun _ => ⟨rfl, rfl⟩
 
+/-- SimplExpr copies case labels. -/
+theorem lblstmt_keys {m : Z} :
+    ∀ (ls : Csyntax.labeled_statements) {g g' tls hb},
+      transl_lblstmt ce ls g = .Res tls g' hb → lsKeys m ls = true → lblKeys m tls = true
+  | .LSnil, _, _, _, _, h, _ => by obtain ⟨hv, rfl⟩ := ret_inv h; cases hv; rfl
+  | .LScons c s ls, _, _, _, _, h, hk => by
+      simp only [lsKeys, Bool.and_eq_true] at hk
+      simp only [transl_lblstmt] at h
+      obtain ⟨t1, g1, _, _, h1, h⟩ := bind_inv h
+      obtain ⟨t2, g2, _, _, h2, h⟩ := bind_inv h
+      obtain ⟨hv, rfl⟩ := pure_inv h
+      cases hv
+      simp only [lblKeys, Bool.and_eq_true]
+      exact ⟨hk.1, lblstmt_keys ls h2 hk.2⟩
+
 /-- What translating a statement produces. -/
 def SPost (ce : composite_env) (te : ident → typ) (vty : ident → type → Bool)
     (tty : ident → Bool) (tyret : type) (s : Clight.statement) : Prop :=
@@ -1362,12 +1387,15 @@ theorem stmt_ty {tyret} (s : Csyntax.statement) {g g' ts hb}
       obtain ⟨tls, g2, _, _, h2, h⟩ := bind_inv h
       obtain ⟨hv, rfl⟩ := pure_inv h
       cases hv
-      have ie := expression_ty (te := te) (tty := tty) h1 he Hy.1
-      have il := lblstmt_ty ls h2 hls Hy.2
+      have ie := expression_ty (te := te) (tty := tty) h1 he Hy.1.1
+      have il := lblstmt_ty ls h2 hls Hy.1.2
+      have ik := lblstmt_keys ls h2 Hy.2
+      obtain ⟨-, -, hta⟩ := expression_ok h1 he
       refine ⟨ie.1.trans il.1, fun hag => ?_⟩
       obtain ⟨pe, ra⟩ := ie.2 (hag.mono il.1)
       have pl := il.2 hag
-      simp [SPost, stmtTy, stmtVars, (pe tyret).1, (pe tyret).2, ra.1, ra.2, pl.1, pl.2]
+      simp [SPost, stmtTy, stmtVars, (pe tyret).1, (pe tyret).2, ra.1, ra.2, pl.1, pl.2, hta,
+        ik]
   | Slabel lbl s1 =>
       simp only [sOk] at H
       simp only [sTy] at Hy
@@ -1569,6 +1597,20 @@ theorem cminor_type_function {ctx cfg} {p : Csyntax.program} {p1 p2 : Clight.pro
     ∀ i g, (i, Gfun (Common.AST.Internal g)) ∈ r.prog_defs →
       ∃ env, Backend.Cminortyping.type_function g = .OK env :=
   SimplLocalsTy.cminor_type_function
+    (transl_program_ty hok hty e0 (transl_program_tempsFresh hok hty hfi e0)) e1 e2 e3
+
+/-- Under the same source checks, every switch of the Cminor program has its case
+keys in `[0, modulus)`: `programTy` checks the labels against the scrutinee's
+type, and the four passes copy them. -/
+theorem cminor_switch_keys {ctx cfg} {p : Csyntax.program} {p1 p2 : Clight.program}
+    {q : Csharpminor.program} {r : Backend.Cminor.program}
+    (hok : programOk p = true) (hty : programTy p = true)
+    (hfi : FrontendFresh.FreshIdents ctx p)
+    (e0 : SimplExpr.transl_program ctx p = .OK p1)
+    (e1 : SimplLocals.transf_program cfg p1 = .OK p2)
+    (e2 : Cshmgen.transl_program p2 = .OK q) (e3 : Cminorgen.transl_program q = .OK r) :
+    ∀ i g, (i, Gfun (Common.AST.Internal g)) ∈ r.prog_defs → SwKeys g.fn_body :=
+  SimplLocalsTy.cminor_keys
     (transl_program_ty hok hty e0 (transl_program_tempsFresh hok hty hfi e0)) e1 e2 e3
 
 end Sound
