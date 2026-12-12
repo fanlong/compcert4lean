@@ -3,4 +3,5 @@ SPDX-FileCopyrightText: INRIA (Institut National de Recherche en Informatique et
 
 Includes a Lean adaptation (2026) by the CompCert4Lean contributors of:
 https://github.com/AbsInt/CompCert/blob/7b1f02b09954b9b916eb2a91d283c9b5355bf172/x86/CombineOp.v
+https://github.com/AbsInt/CompCert/commit/a3606608c9faa017f5f0174c3f01506984d25a90
 License texts: see the top-level LICENSE and LICENSES/.

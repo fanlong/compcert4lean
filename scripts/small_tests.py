@@ -15,7 +15,7 @@ import tempfile
 import time
 
 from compile_c import parse_args as compiler_options
-from prototype import BUILD, REPO, SWITCH, CompileError, reference_flags
+from prototype import BUILD, COMPCERT_ROOT, REPO, SWITCH, CompileError, reference_flags
 from prototype import compile_source, execute, prepare, tool_environment
 
 CORPUS = REPO / "tests/small-tests"
@@ -302,7 +302,7 @@ def parse_args(argv=None):
     parser.add_argument("--link-timeout", type=float, default=300)
     parser.add_argument("--run-timeout", type=float, default=300)
     parser.add_argument("--seed", type=int, default=20260922)
-    parser.add_argument("--compcert-root", type=Path, default=REPO.parent / "CompCert")
+    parser.add_argument("--compcert-root", type=Path, default=COMPCERT_ROOT)
     parser.add_argument("--artifacts", type=Path)
     options = parser.parse_args(argv)
     if not 1 <= options.jobs <= 32 or min(options.compile_timeout, options.link_timeout, options.run_timeout) <= 0:

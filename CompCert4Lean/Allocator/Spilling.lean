@@ -1,4 +1,5 @@
 import CompCert4Lean.Allocator.Coloring
+import CompCert4Lean.Allocator.Measures
 
 namespace CompCert4Lean.Allocator
 
@@ -17,7 +18,7 @@ def allocatedRegister (coloring : Coloring) (index : Nat) : Except String X86.Ma
 def requiresRegister : XInstruction → List Nat
   | .op _ arguments result | .load _ _ arguments result | .store _ _ arguments result => result :: arguments
   | .call _ target _ _ | .tailcall _ target _ => targetUses target
-  | .builtin (.EF_annot ..) _ _ | .builtin (.EF_debug ..) _ _ => []
+  | .builtin (.EF_annot ..) _ result | .builtin (.EF_debug ..) _ result => params_of_builtin_res result
   | .builtin _ arguments result => params_of_builtin_args arguments ++ params_of_builtin_res result
   | .cond _ arguments _ _ => arguments
   | .jumptable argument _ => [argument]
@@ -78,10 +79,19 @@ def spillTemporary (value : Nat) : SpillM Nat := do
   set { state with variables := state.variables.push { type := info.type } }
   return index
 
+/-- The register class a variable needs: its fixed register's, or its type's. -/
+def reuseClass (variables : Array Variable) (index : Nat) : Nat :=
+  let info := variables[index]?.getD { type := .Tint }
+  match info.fixed with
+  | some (.R register) => machineClass register
+  | _ => registerClass info.type
+
 def reloadValue (spilled : IndexSet) (value : Nat) : SpillM Nat := do
   if !spilled.contains value then return value
   let state ← get
-  if let some equation := state.equations.find? (fun equation => equation.value == value) then
+  -- Reuse only a temporary of the value's register class.
+  if let some equation := state.equations.find? (fun equation => equation.value == value &&
+      reuseClass state.variables equation.temporary == reuseClass state.variables value) then
     modify fun state => { state with reloadsReused := state.reloadsReused + 1 }
     return equation.temporary
   let temporary ← spillTemporary value
@@ -120,11 +130,28 @@ def trimEquations : Nat → Nat → List Equation → List Equation
         { equation with age := equation.age + 1 } :: trimEquations count maxAge rest
       else []
 
+/-- A machine register other than `AX`, `CX` and `DX`. -/
+def fixedOutside (index : Nat) : Bool :=
+  X86.Machregs.all_mregs.any fun register => machineIndex register == index &&
+    !(regEqual register .AX || regEqual register .CX || regEqual register .DX)
+
+/-- Builtins around which no reload equation survives. -/
+def clearsAroundBuiltin : external_function → Bool
+  | .EF_inline_asm .. | .EF_memcpy .. => true
+  | _ => false
+
 def spillInstruction (spilled : IndexSet) (maxAge : Nat) (instruction : XInstruction) : SpillM Unit := do
   modify fun state => { state with equations := trimEquations 3 maxAge state.equations }
   match instruction with
   | .move source destination =>
-      if spilled.contains source && spilled.contains destination then
+      -- No reload temporary stays live across a move into a machine register other than AX, CX
+      -- and DX (memcpy's and the long builtins' operands): only AX, CX and DX meet a reload
+      -- temporary live across instructions.
+      if fixedOutside destination && !spilled.contains destination then
+        modify fun state => { state with equations := [] }
+        emitSpill instruction
+        modify fun state => { state with equations := [] }
+      else if spilled.contains source && spilled.contains destination then
         let temporary ← reloadValue spilled source
         emitSpill (.spill temporary destination)
         killValue destination
@@ -184,23 +211,46 @@ def spillInstruction (spilled : IndexSet) (maxAge : Nat) (instruction : XInstruc
       let source ← reloadValue spilled source
       emitSpill (.store chunk address arguments source)
   | .call sign target arguments results =>
+      -- The target is reloaded afresh: equations are cleared before it, as they are after the
+      -- call. A reused reload temporary would be live across the argument parallel move and
+      -- conflict with every argument register; reuse through branch arms could then build an
+      -- unspillable clique beyond the register file (the `jumpArms` regression).
+      modify fun state => { state with equations := [] }
       let target ← match target with
         | .inl value => Sum.inl <$> reloadValue spilled value
         | .inr symbol => pure (Sum.inr symbol)
       emitSpill (.call sign target arguments results)
       modify fun state => { state with equations := [] }
   | .tailcall sign target arguments =>
+      -- The target is reloaded afresh: equations are cleared before it, as they are after the
+      -- call. A reused reload temporary would be live across the argument parallel move and
+      -- conflict with every argument register; reuse through branch arms could then build an
+      -- unspillable clique beyond the register file (the `jumpArms` regression).
+      modify fun state => { state with equations := [] }
       let target ← match target with
         | .inl value => Sum.inl <$> reloadValue spilled value
         | .inr symbol => pure (Sum.inr symbol)
       emitSpill (.tailcall sign target arguments)
       modify fun state => { state with equations := [] }
-  | .builtin (.EF_annot ..) _ _ | .builtin (.EF_debug ..) _ _ => emitSpill instruction
+  | .builtin external@(.EF_annot ..) arguments result
+  | .builtin external@(.EF_debug ..) arguments result =>
+      -- Annotation and debug arguments may stay on the stack; LTL builtin results are registers.
+      let (result, after) ← saveBuiltin spilled result
+      emitSpill (.builtin external arguments result)
+      after.forM emitSpill
   | .builtin external arguments result =>
+      -- Inline assembly reloads its operands afresh: a reload reused from before it could reach
+      -- several statements whose clobbers together cover the whole class. Likewise memcpy, whose
+      -- scratch registers include SI, DI and X7.
+      if clearsAroundBuiltin external then
+        modify fun state => { state with equations := [] }
       let arguments ← arguments.mapM (reloadBuiltin spilled)
       let (result, after) ← saveBuiltin spilled result
       emitSpill (.builtin external arguments result)
       after.forM emitSpill
+      -- No reload temporary stays live across inline assembly; `builtinDemand` relies on this.
+      if clearsAroundBuiltin external then
+        modify fun state => { state with equations := [] }
   | .cond condition arguments ifTrue ifFalse =>
       let arguments ← arguments.mapM (reloadValue spilled)
       emitSpill (.cond condition arguments ifTrue ifFalse)
@@ -212,23 +262,33 @@ def spillInstruction (spilled : IndexSet) (maxAge : Nat) (instruction : XInstruc
       modify fun state => { state with equations := [] }
   | .branch _ => emitSpill instruction
 
-def spillTraversal (original : XFunction) (spilled : IndexSet) (maxAge : Nat) :
-    Nat → List (Nat × List Equation) → IndexSet → Array XBlock → SpillState →
-      Except String (Array XBlock × SpillState × IndexSet)
-  | 0, _, _, _, _ => .error "extended-basic-block spill traversal exhausted its bound"
-  | _ + 1, [], visited, blocks, state => .ok (blocks, state, visited)
-  | fuel + 1, (index, equations) :: pending, visited, blocks, state => do
-      if visited.contains index then spillTraversal original spilled maxAge fuel pending visited blocks state
+def spillTraversal (original : XFunction) (spilled : IndexSet) (maxAge : Nat)
+    (pending : List (Nat × List Equation)) (visited : IndexSet) (blocks : Array XBlock)
+    (state : SpillState) : Except String (Array XBlock × SpillState × IndexSet) :=
+  match pending with
+  | [] => .ok (blocks, state, visited)
+  | (index, equations) :: pending =>
+      if hvisited : visited.contains index then
+        spillTraversal original spilled maxAge pending visited blocks state
       else
-        let some block := original.blocks[index]? | throw "invalid block in spill traversal"
-        let state := { state with equations, code := #[] }
-        let (_, state) ← (block.instructions.forM (spillInstruction spilled maxAge)).run state
-        let blocks := blocks.set! index { block with instructions := state.code.toList }
-        let next := block.successors.filterMap fun successor =>
-          match original.blocks[successor]? with
-          | some next => if next.predecessors.length == 1 then some (successor, state.equations) else none
-          | none => none
-        spillTraversal original spilled maxAge fuel (next ++ pending) (visited.insert index) blocks state
+        match hblock : original.blocks[index]? with
+        | none => throw "invalid block in spill traversal"
+        | some block => do
+            let state := { state with equations, code := #[] }
+            let (_, state) ← (block.instructions.forM (spillInstruction spilled maxAge)).run state
+            let blocks := blocks.set! index { block with instructions := state.code.toList }
+            let next := block.successors.filterMap fun successor =>
+              match original.blocks[successor]? with
+              | some next => if next.predecessors.length == 1 then some (successor, state.equations) else none
+              | none => none
+            spillTraversal original spilled maxAge (next ++ pending) (visited.insert index) blocks state
+termination_by (Measures.unvisited visited original.blocks.size, pending.length)
+decreasing_by
+  · exact Prod.Lex.right _ (by simp)
+  · apply Prod.Lex.left
+    apply Measures.unvisited_insert_lt
+    · exact (Array.getElem?_eq_some_iff.mp hblock).1
+    · exact Bool.eq_false_iff.mpr hvisited
 
 def insertSpills (original : XFunction) (spilled : IndexSet) (round : Nat)
     : Except String (XFunction × Nat) := do
@@ -236,8 +296,7 @@ def insertSpills (original : XFunction) (spilled : IndexSet) (round : Nat)
   let roots := original.entry :: (List.range original.blocks.size).filter fun index =>
     (original.blocks[index]?.map (fun block => block.predecessors.length != 1)).getD false
   let pending := (roots ++ List.range original.blocks.size).map fun index => (index, [])
-  let fuel := pending.length + original.blocks.foldl (fun count block => count + block.successors.length) 0 + 1
-  let (blocks, state, _) ← spillTraversal original spilled maxAge fuel pending {} original.blocks
+  let (blocks, state, _) ← spillTraversal original spilled maxAge pending {} original.blocks
     { variables := original.variables }
   return ({ original with blocks, variables := state.variables }, state.reloadsReused)
 

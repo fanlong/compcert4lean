@@ -568,6 +568,8 @@ theorem transf_instr_charact : transf_instr_charactStatement := by
               CompCert4Lean.Backend.Conventions.tailcall_is_possible cfg sig = true ∧
               sig.sig_res = f.fn_sig.sig_res := by
           rcases (CompCert4Lean.Foundation.Logic.Rocq.Coq.Bool.Bool.andb_true_iff _ _).mp hb
+            with ⟨habc, _⟩
+          rcases (CompCert4Lean.Foundation.Logic.Rocq.Coq.Bool.Bool.andb_true_iff _ _).mp habc
             with ⟨hab, hc⟩
           rcases (CompCert4Lean.Foundation.Logic.Rocq.Coq.Bool.Bool.andb_true_iff _ _).mp hab
             with ⟨ha, hb⟩
