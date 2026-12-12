@@ -738,6 +738,13 @@ below breaks it into invariants of the worklist steps. General invariants go in
 
 /-! ## Step 8 (reported as step 7): proof sketch, not yet formalized
 
+Revised after an independent review, which found two allocator gaps. Both are now fixed:
+* Inline assembly now reloads its operands afresh (`Spilling.lean`). A reload placed before a
+  branch used to reach the asm in both single-predecessor arms. The two clobber sets together
+  could then cover the class (`testAsmBranches`).
+* Two non-precolored nodes now merge only if both are spillable (`canCoalesce`). Before, Briggs
+  could merge two unspillable temporaries joined by an `EF_annot_val` preference.
+
 Fix a class `c ∈ {0,1}` with `K := (selectPool ctx c).length`. Write `deg` for `uncachedDegree`:
 active class-`c` neighbours plus `R`-fixed class-`c` neighbours, reserved registers included.
 
@@ -747,49 +754,55 @@ the active set (step 4). `cheaperSpill` returns spillable nodes first, so every 
 unspillable. Provenance (`findColoring_registerTemp`) gives class ≠ 2. With an exact cache
 (step 3), the class-`c` active set `S` is nonempty and `deg u ≥ K` for every `u ∈ S`.
 
-**Ranges.** Program points are instruction positions in the forest `T` whose edges are
-in-block successors plus the `spillTraversal` edges into single-predecessor successors.
-Equations flow only along those edges (`insertSpills`). For a spill temporary `w` with first
-definition `d w`, let `R w` be the union of the `T`-paths from `d w` to the uses of `w`. Then:
-* `R w` is a subtree of `T` with top `d w`.
-* Every point where `w` is live-out or defined lies in `R w`. Any CFG path to a use enters the
-  subtree of `d w` through its root and passes `d w`.
-* Parmove temporaries have `R w = {that parmove}`.
+**Unspillable nodes are never merge survivors.** `coalesceMove` makes the precolored endpoint
+`left` when there is one. Otherwise `canCoalesce` needs both endpoints spillable. So an
+unspillable active node is a single original node `u`. Its adjacency changes only when a
+neighbour `right` is replaced by its new root `left`, and `deg u` never rises.
 
-Ranges are therefore subtrees, not block-local intervals: equations cross into
-single-predecessor successors. The interference graph on `S` is a subtree-intersection
-(chordal) graph.
+**Ranges.** Program points are instruction positions in the forest `T`. Its edges are in-block
+order plus the edges by which `spillTraversal` first visits a block and hands it the equations
+of its predecessor. For a temporary `w` with first definition `d w`, the range `R w` is the
+union of the `T`-paths from `d w` to the uses of `w`.
+* Freshness of `spillTemporary` and the way equations propagate show that every use of `w`
+  descends from `d w` in `T` (F2). Hence `R w` is a subtree with top `d w`.
+* Parmove temporaries have `R w = {that parmove}`.
 
 **Demand premise.** Let `L u := #{w unspillable of class c | d u ∈ R w}` (this counts `u`) and
 `P u := #{r of class c | Adj G₀ u r}`, where `G₀` is the uncoalesced graph. The premise is
 `D u := L u + P u ≤ K` for every unspillable `u`. It is not pointwise: `P u` ranges over all
 of `R u`. It must count reserved registers, because `countsNeighbor` does. `reservedAdmissible`
-(§2.2) must bound `max D`. Discharging it is a spiller-shape lemma: at most 3 equations of age
-≤ `maxAge`, instruction arity, `asmFits`, and equations cleared at call, ret and asm.
+(§2.2) must bound `max D`. Discharging it is a spiller-shape lemma:
+* at most 3 equations of age ≤ `maxAge`;
+* instruction arity;
+* `asmFits`, which now suffices because asm operands are reloaded afresh;
+* equations cleared at call and ret, and around asm.
 
 **Contradiction.** Pick `u* ∈ S` with `d u*` deepest in `T`.
-1. Let `w ∈ S` be adjacent to `u*`. Then `R w ∩ R u* ≠ ∅` (F1). The top `d w` is no deeper,
-   and subtrees meet only below the deeper top, so `d u* ∈ R w`. Hence
+1. Let `w ∈ S` be adjacent to `u*`. Both are single original nodes, so `Adj G₀ u* w`, and by
+   F1 some instruction lies in both footprints, hence in `R w ∩ R u*`. The top `d w` is no
+   deeper, and subtrees meet only below the deeper top, so `d u* ∈ R w`. Hence
    `#(active neighbours) ≤ L u* − 1`.
-2. Precoloured neighbours never grow for a node of degree `≥ K`. Merging `x` into a register
-   `r` passes `george`, so a counted neighbour of `x` already touches `r` or has `degree < K`.
-   Degrees never rise (step 3), so such a node never returns to `≥ K`. A merge of two
-   non-precoloured nodes keeps the precoloured set of every third node. So `P(u*)` at `s` is at
-   most `P u*`, given F3.
+2. Precolored neighbours never grow while `deg ≥ K`. A merge of two non-precolored nodes gives
+   `u*` a non-precolored root. A merge of `x` into a register `r` passes `george`, so `u*`
+   (counted, not precolored) already touched `r`, or had `degree < K` then. In the second case
+   it stays below `K`, because its degree never rises. So the precolored neighbours of `u*` at
+   `s` are at most `P u*`.
 3. So `deg u* ≤ D u* − 1 < K`, contradicting `deg u* ≥ K`.
 
 **Facts needed.**
-* F1, the converse of `interference_sound` (§5.2, not on `alloc-validator-spec`): `Adj G₀ x y`
-  holds only if, at some instruction, one of `x`, `y` is defined or destroyed while the other is
-  live-out, or both are live-out. `InterferenceSound.Good` gives symmetry and `present`, which
-  step 3 needs.
-* F2: liveness is the least fixpoint, so it is contained in def-to-use paths (§4.4 solver).
-* F3: no move has two unspillable endpoints. The only temporary moves are `move first temp`
-  with `first` original, and only parmove temporaries are originally unspillable. The bridge's
-  builtin check forces `BR_none` on vstore/memcpy. Otherwise Briggs could merge two ranges and
-  break `R`. `canCoalesce` permits a merge into a precoloured node; point 2 covers it.
+* F1, a footprint lemma for `instructionInterference`: every edge added at an instruction
+  joins two of its uses, definitions, live-out values, scratch temporaries or destroyed
+  registers. It is not "both live" (the review's point). Parmove scratch meets dying sources,
+  and a two-address result meets dying operands. `InterferenceSound.Good` gives symmetry and
+  presence, which step 3 needs.
+* F2: uses descend from the first definition, by freshness and equation propagation. Also,
+  every iterate of the liveness solver stays inside the def-to-use paths, so live-out
+  footprints lie in `R`.
+* F3 (now enforced): no merge involves a non-precolored unspillable survivor, as above.
+  `validate` checks that every unspillable range is a single node.
 * F4: `nodeClass` stability (step 1, `nodeClass_findColoring_state`).
-* F5: an exact degree cache needs every graph index `< adjacency.size`.
+* F5: an exact degree cache, for active nodes, needs symmetric adjacency between active nodes and
+  active nodes within array bounds.
 -/
 
 end CompCert4Lean.Allocator.Colorability
