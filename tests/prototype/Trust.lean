@@ -1,4 +1,6 @@
 import CompCert4Lean.Allocator.SpillTraversal
+import CompCert4Lean.Allocator.ElimOperandsProof
+import CompCert4Lean.Allocator.KeyFinishLive
 import CompCert4Lean.Allocator.SpillReuse
 import CompCert4Lean.Allocator.SpillReuseTrace
 import CompCert4Lean.Allocator.ShapeWebsProof
@@ -596,3 +598,5 @@ import CompCert4Lean.Allocator.KeyTypesStart
 #print axioms CompCert4Lean.Allocator.BudgetAssembly.moveSideFacts
 #print axioms CompCert4Lean.Allocator.StartArgs.startArgs_of
 #print axioms CompCert4Lean.Allocator.ShapeWebsProof.defWebs
+#print axioms CompCert4Lean.Allocator.ElimOperandsProof.elimOperands
+#print axioms CompCert4Lean.Allocator.KeyFinishLive.terminal

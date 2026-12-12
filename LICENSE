@@ -53,6 +53,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     KeyTypesProof.lean, KeyTypesFacts.lean, KeyTypesStart.lean,
     SpillShape.lean, LTLReady.lean, ClassRespect.lean,
     EmitEdges.lean, EmitReady.lean, CSECondOrSel.lean, SupportedOpsPipeline.lean,
+    ElimOperandsProof.lean, KeyFinishLive.lean,
     FunctionChecks.lean, ShapeWebsProof.lean, MoveBlockProof.lean, OperandChains.lean,
     the allocator README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
