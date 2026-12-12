@@ -1268,26 +1268,32 @@ theorem reg_eq_or_diff (m : mreg) (d : loc) : d = .R m ∨ Loc.diff (.R m) d := 
             · exact .inr fun e => h e.symm
   | S => exact .inr trivial
 
+/-- Tracking the single move `d := s` through a `MoveSafe` set. -/
+theorem track_one {env : RTLtyping.regenv} {s d : loc} (E : eqs) (hE : EntryMoves.MoveSafe env s d E) :
+    ∃ M, track_moves env [.MV s d] E = some M ∧
+      ∀ q', EqSet.In q' M.eqs1 → ∃ q, EqSet.In q E.eqs1 ∧ q'.ereg = q.ereg ∧
+        q'.ekind = q.ekind ∧ q'.eloc = if q.eloc = d then s else q.eloc := by
+  have hst : ∀ q, EqSet.In q E.eqs1 → Traj [.MV s d] (sel_type q.ekind (env q.ereg)) q.eloc := by
+    intro q hq
+    refine (traj_one _ _ _ _).mpr ⟨?_, fun m _ => ?_⟩
+    · rcases hE q hq with ⟨heq, ht, _⟩ | ⟨hd, _⟩
+      · refine .inl ⟨heq, fun sl o ty he => ?_⟩
+        rw [he] at ht; exact ht
+      · exact .inr (Loc.diff_sym _ _ hd)
+    · rcases hE q hq with ⟨heq, _⟩ | ⟨_, hm⟩
+      · rw [heq]; exact reg_eq_or_diff m d
+      · exact .inr (Loc.diff_sym _ _ (hm m ‹_›))
+  obtain ⟨M, hM, hM'⟩ := track_ok env _ E (mv_one s d) hst
+  refine ⟨M, hM, fun q' hq' => ?_⟩
+  obtain ⟨q, hq, hk, hr, hl⟩ := hM' q' hq'
+  exact ⟨q, hq, hr, hk, by rw [hl]; rfl⟩
+
 theorem emitMove_tracks {env : RTLtyping.regenv} {s d : loc} {code : List LTL.instruction}
     (h : emitMove s d = .ok code) : EntryMoves.MoveTracks env s d code := by
   rcases emitMove_spec h with ⟨rfl, rfl⟩ | hext
   · refine ⟨[], fun _ _ => rfl, fun E _ => ⟨E, rfl, fun q' hq' => ⟨q', hq', rfl, rfl, ?_⟩⟩⟩
     split <;> simp_all
-  · refine ⟨_, hext, fun E hE => ?_⟩
-    have hst : ∀ q, EqSet.In q E.eqs1 → Traj [.MV s d] (sel_type q.ekind (env q.ereg)) q.eloc := by
-      intro q hq
-      refine (traj_one _ _ _ _).mpr ⟨?_, fun m _ => ?_⟩
-      · rcases hE q hq with ⟨heq, ht, _⟩ | ⟨hd, _⟩
-        · refine .inl ⟨heq, fun sl o ty he => ?_⟩
-          rw [he] at ht; exact ht
-        · exact .inr (Loc.diff_sym _ _ hd)
-      · rcases hE q hq with ⟨heq, _⟩ | ⟨_, hm⟩
-        · rw [heq]; exact reg_eq_or_diff m d
-        · exact .inr (Loc.diff_sym _ _ (hm m ‹_›))
-    obtain ⟨M, hM, hM'⟩ := track_ok env _ E (mv_one s d) hst
-    refine ⟨M, hM, fun q' hq' => ?_⟩
-    obtain ⟨q, hq, hk, hr, hl⟩ := hM' q' hq'
-    exact ⟨q, hq, hr, hk, by rw [hl]; rfl⟩
+  · exact ⟨_, hext, fun E hE => track_one E hE⟩
 
 /-- **The shared emitted-move lemma** (`EntryMoves.ParmoveTrack`). -/
 theorem parmoveTrack : EntryMoves.ParmoveTrack :=
