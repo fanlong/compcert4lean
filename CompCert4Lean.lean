@@ -90,9 +90,14 @@ import CompCert4Lean.Allocator.SpillExpansion
 import CompCert4Lean.Allocator.SpillDefs
 import CompCert4Lean.Allocator.CrossingCount
 import CompCert4Lean.Allocator.DegenerateGlue
+import CompCert4Lean.Allocator.LiveReadersProof
+import CompCert4Lean.Allocator.LiveReadersBuild
+import CompCert4Lean.Allocator.MemberClass
+import CompCert4Lean.Allocator.DegenerateBuild
 import CompCert4Lean.Allocator.MemberOrigin
 import CompCert4Lean.Allocator.SpillChains
 import CompCert4Lean.Allocator.SpillStep
+import CompCert4Lean.Allocator.CrossingRegisters
 import CompCert4Lean.Allocator.SpillProvenance
 import CompCert4Lean.Allocator.SpillLoop
 import CompCert4Lean.Allocator.Errors
