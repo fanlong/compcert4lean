@@ -1208,6 +1208,16 @@ theorem builtin_annot {ext : external_function} {args : List (builtin_arg Nat)}
   · simp only [liveBefore, mem_setRemove] at hv
     exact .inl hv
 
+/-- A prefix that only drops equations keeps `StepR`. -/
+theorem stepR_shrink {J : XInstruction} {s sk s1 : SpillState} (hc : sk.code = s.code)
+    (hv : sk.variables = s.variables) (he : ∀ e ∈ sk.equations, e ∈ s.equations)
+    (h : StepR F spilled V0 J sk () s1) : StepR F spilled V0 J s () s1 := by
+  intro hE hV hJ ht
+  obtain ⟨hE1, hsz, seg, hseg, hw⟩ := h (fun e h => hv ▸ hE e (he e h)) (hv ▸ hV) hJ ht
+  refine ⟨hE1, hv ▸ hsz, seg, by rw [hseg, hc], fun X A hX => ?_⟩
+  obtain ⟨h1, h2⟩ := hw X A hX
+  exact ⟨fun v hv' hl => (h1 v hv' hl).mono (fun _ h => h) fun e' he' _ => ⟨e', he e' he', rfl, rfl⟩, h2⟩
+
 theorem run_if_jp {c : Bool} {m : SpillM Unit} {jp : Unit → SpillM Unit}
     {R : SpillState → Unit → SpillState → Prop} (h1 : c = true → Run (m >>= jp) R)
     (h2 : c = false → Run (jp ()) R) : Run (if c = true then m >>= jp else jp ()) R := by
@@ -1424,7 +1434,11 @@ theorem step (maxAge : Nat) (J : XInstruction) :
   | builtin ext args res =>
       cases ext with
       | EF_annot k t ty => exact builtin_annot (.inl ⟨k, t, ty, rfl⟩)
-      | EF_debug k t ty => exact builtin_annot (.inr ⟨k, t, ty, rfl⟩)
+      | EF_debug k t ty =>
+          refine (Run.bind (run_killAll _) (R' := fun _ => StepR F spilled V0 _)
+            fun _ => builtin_annot (.inr ⟨k, t, ty, rfl⟩)).mono ?_
+          rintro s _ s1 ⟨_, sk, ⟨hc, hv, he⟩, h⟩
+          exact stepR_shrink hc hv (fun e h => (he e h).1) h
       | _ => exact builtin_gen (by simp)
 
 end Step
