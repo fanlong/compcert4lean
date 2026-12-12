@@ -19,6 +19,7 @@ import CompCert4Lean.Backend.Inliningtyping
 import CompCert4Lean.Backend.RTLgentyping
 import CompCert4Lean.Backend.Selectiontyping
 import CompCert4Lean.Cfrontend.CminorgenPremises
+import CompCert4Lean.Cfrontend.FrontendFresh
 import CompCert4Lean.Driver.CompilerTyping
 import CompCert4Lean.Backend.RTLtypingDeadcode
 import CompCert4Lean.Backend.RTLtypingConstprop
@@ -112,6 +113,8 @@ import CompCert4Lean.Allocator.ErrorsOnly
 #print axioms CompCert4Lean.Backend.Selectiontyping.selection_rtlgen_wt
 #print axioms CompCert4Lean.Driver.CompilerTyping.cminorPrefix_wt
 #print axioms CompCert4Lean.Cfrontend.CminorgenPremises.transl_program_noTailcall
+#print axioms CompCert4Lean.Cfrontend.FrontendFresh.simplLocals_succeeds
+#print axioms CompCert4Lean.Cfrontend.FrontendFresh.freshIdentsB_sound
 #print axioms CompCert4Lean.Driver.CompilerTyping.transf_rtl_program_prefix
 #print axioms CompCert4Lean.Backend.RTLtyping.deadcode_transf_function_wt
 #print axioms CompCert4Lean.Backend.RTLtyping.deadcode_transf_program_wt
