@@ -15,9 +15,18 @@ the validator's `reg_unconstrained` check on a dead operation needs.
 The key trace `ShapeKeys` asks for is value flow on every variable (roots included): start from
 the annotation's holds, copy keys along moves, reloads, spills and parallel moves, and at the
 block's `op`/`load` remove `res` from every variable and give the destination `[res]`. Under it
-`DefKeys` holds by construction; `KeyTrace.finish` and `KeyTrace.dead` use `DefWebs`. (An earlier
-form, about the holds just before the definition, was false: a both-spilled move's temporary can
-hold a stale key of the redefined register until a later spill.)
+`DefKeys` holds by construction; `KeyTrace.finish` and `KeyTrace.dead` use `DefWebs`. At calls and
+builtins the trace also empties the clobbered machine registers and outgoing slots other than the
+result, and at the block end it applies the annotation's own filter (`holdsClose`: lost RTL
+definitions leave every non-root), which only matters in dead-definition blocks.
+
+`DefWebs` is about the annotation's end holds, which include that filter
+(`AnnotationEdges.holdsAtBlocks_close`). For roots it is the range lemma. A temporary holding `res`
+at the end got it from a spill of a root of `res`, which the block's `op` or a reload defines at
+or after `x`. When the definition is lost, the filter removes `res`. (Earlier forms were false: a
+form about the holds just before the definition, because a both-spilled move's temporary can hold a
+stale key of the redefined register until a later spill; and this form over the unfiltered holds,
+because nothing removed the key of a definition dead-code elimination had removed.)
 -/
 
 namespace CompCert4Lean.Allocator.ShapeWebs
