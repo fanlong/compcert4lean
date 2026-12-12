@@ -1,6 +1,7 @@
 import CompCert4Lean.Allocator.EntryPremises
 import CompCert4Lean.Allocator.LivenessRounds
 import CompCert4Lean.Allocator.TraceConflicts
+import CompCert4Lean.Allocator.LTLWF
 
 /-!
 # The entry block of a successful allocation (E1)
@@ -475,5 +476,285 @@ theorem eliminateBlock_branch (f : XFunction) (P : List XInstruction) (node : RT
   have : (liveBefore f (.branch node) A, eliminateInstruction f (.branch node) A ++ []) = (A, [.branch node]) := by
     simp [liveBefore, eliminateInstruction]
   rw [this, elim_foldr_code]
+
+/-! ## Emission keeps the slot counter growing -/
+
+theorem parallelMoves_slot {allowed : List String} (integerTemp floatTemp : X86.Machregs.mreg)
+    (hleft : ∀ (register : X86.Machregs.mreg) destination,
+      Outcome allowed (fun _ => True) (emitMove (.R register) destination))
+    (hright : ∀ source (register : X86.Machregs.mreg),
+      Outcome allowed (fun _ => True) (emitMove source (.R register)))
+    (hcopy : ∀ source destination,
+      Outcome allowed (fun _ => True) (emitParallelCopy source destination integerTemp floatTemp))
+    (moves : List (loc × loc)) (nextSlot : Nat)
+    (code : List LTL.instruction) (hsafe : MovesSafe integerTemp floatTemp moves) :
+    Outcome allowed (fun r => nextSlot ≤ r.2)
+      (parallelMoves integerTemp floatTemp moves nextSlot code hsafe) := by
+  induction moves, nextSlot, code, hsafe using parallelMoves.induct integerTemp floatTemp
+  case case1 moves nextSlot code hsafe h =>
+    rw [parallelMoves, dite_eq_left h]; exact Nat.le_refl _
+  case case2 moves nextSlot code hsafe h0 index hready hindex source destination erased herased
+      temporary stackToStack hsave fresh type saved message hm =>
+    rw [parallelMoves, dite_eq_right h0]
+    split
+    · rename_i index' hready'
+      obtain rfl : index' = index := by rw [hready] at hready'; exact (Option.some.inj hready').symm
+      dsimp only
+      rw [dite_eq_left (by exact hsave)]
+      split
+      · (rename_i h; exact (hleft _ _).of_error h)
+      · rename_i h; cases h.symm.trans hm
+    · rename_i h; rw [hready] at h; cases h
+  case case3 moves nextSlot code hsafe h0 index hready hindex source destination erased herased
+      temporary stackToStack hsave fresh type saved preceding hpre message hc =>
+    rw [parallelMoves, dite_eq_right h0]
+    split
+    · rename_i index' hready'
+      obtain rfl : index' = index := by rw [hready] at hready'; exact (Option.some.inj hready').symm
+      dsimp only
+      rw [dite_eq_left (by exact hsave)]
+      split
+      · rename_i h; cases h.symm.trans hpre
+      · split
+        · (rename_i h; exact (hcopy _ _).of_error h)
+        · rename_i h; cases h.symm.trans hc
+    · rename_i h; rw [hready] at h; cases h
+  case case4 moves nextSlot code hsafe h0 index hready hindex source destination erased herased
+      temporary stackToStack hsave fresh type saved preceding hpre pending copy hc ih =>
+    rw [parallelMoves, dite_eq_right h0]
+    split
+    · rename_i index' hready'
+      obtain rfl : index' = index := by rw [hready] at hready'; exact (Option.some.inj hready').symm
+      dsimp only
+      rw [dite_eq_left (by exact hsave)]
+      split
+      · rename_i h; cases h.symm.trans hpre
+      · rename_i preceding' h
+        cases h.symm.trans hpre
+        split
+        · rename_i h; cases h.symm.trans hc
+        · rename_i copy' h
+          cases h.symm.trans hc
+          exact ih.mono (fun _ h => h) fun _ h => Nat.le_trans (by have := (freshSlot_ge erased nextSlot).1; omega) h
+    · rename_i h; rw [hready] at h; cases h
+  case case5 moves nextSlot code hsafe h0 index hready hindex source destination erased herased
+      temporary stackToStack hsave message hc =>
+    rw [parallelMoves, dite_eq_right h0]
+    split
+    · rename_i index' hready'
+      obtain rfl : index' = index := by rw [hready] at hready'; exact (Option.some.inj hready').symm
+      dsimp only
+      rw [dite_eq_right (by exact hsave)]
+      split
+      · (rename_i h; exact (hcopy _ _).of_error h)
+      · rename_i h; cases h.symm.trans hc
+    · rename_i h; rw [hready] at h; cases h
+  case case6 moves nextSlot code hsafe h0 index hready hindex source destination erased herased
+      temporary stackToStack hsave copy hc ih =>
+    rw [parallelMoves, dite_eq_right h0]
+    split
+    · rename_i index' hready'
+      obtain rfl : index' = index := by rw [hready] at hready'; exact (Option.some.inj hready').symm
+      dsimp only
+      rw [dite_eq_right (by exact hsave)]
+      split
+      · rename_i h; cases h.symm.trans hc
+      · rename_i copy' h
+        cases h.symm.trans hc
+        exact ih
+    · rename_i h; rw [hready] at h; cases h
+  case case7 moves nextSlot code hsafe h0 hready source sd hpick temporary hused fresh type saved
+      message hm =>
+    rw [parallelMoves, dite_eq_right h0]
+    split
+    · rename_i h; rw [hready] at h; cases h
+    · split
+      · rename_i h; rw [hpick] at h; cases h
+      · rename_i s' d' hpick'
+        rw [hpick] at hpick'; cases hpick'
+        dsimp only
+        rw [dite_eq_left (by exact hused)]
+        split
+        · (rename_i h; exact (hleft _ _).of_error h)
+        · rename_i h; cases h.symm.trans hm
+  case case8 moves nextSlot code hsafe h0 hready source sd hpick temporary hused fresh type saved
+      spill hs message hc =>
+    rw [parallelMoves, dite_eq_right h0]
+    split
+    · rename_i h; rw [hready] at h; cases h
+    · split
+      · rename_i h; rw [hpick] at h; cases h
+      · rename_i s' d' hpick'
+        rw [hpick] at hpick'; cases hpick'
+        dsimp only
+        rw [dite_eq_left (by exact hused)]
+        split
+        · rename_i h; cases h.symm.trans hs
+        · split
+          · (rename_i h; exact (hright _ _).of_error h)
+          · rename_i h; cases h.symm.trans hc
+  case case9 moves nextSlot code hsafe h0 hready source sd hpick temporary hused fresh type saved
+      spill hs saving copy hc ih =>
+    rw [parallelMoves, dite_eq_right h0]
+    split
+    · rename_i h; rw [hready] at h; cases h
+    · split
+      · rename_i h; rw [hpick] at h; cases h
+      · rename_i s' d' hpick'
+        rw [hpick] at hpick'; cases hpick'
+        dsimp only
+        rw [dite_eq_left (by exact hused)]
+        split
+        · rename_i h; cases h.symm.trans hs
+        · rename_i spill' h
+          cases h.symm.trans hs
+          split
+          · rename_i h; cases h.symm.trans hc
+          · rename_i copy' h
+            cases h.symm.trans hc
+            exact ih.mono (fun _ h => h) fun _ h => Nat.le_trans (by have := (freshSlot_ge moves nextSlot).1; omega) h
+  case case10 moves nextSlot code hsafe h0 hready source sd hpick temporary hused message hc =>
+    rw [parallelMoves, dite_eq_right h0]
+    split
+    · rename_i h; rw [hready] at h; cases h
+    · split
+      · rename_i h; rw [hpick] at h; cases h
+      · rename_i s' d' hpick'
+        rw [hpick] at hpick'; cases hpick'
+        dsimp only
+        rw [dite_eq_right (by exact hused)]
+        split
+        · (rename_i h; exact (hright _ _).of_error h)
+        · rename_i h; cases h.symm.trans hc
+  case case11 moves nextSlot code hsafe h0 hready source sd hpick temporary hused copy hc ih =>
+    rw [parallelMoves, dite_eq_right h0]
+    split
+    · rename_i h; rw [hready] at h; cases h
+    · split
+      · rename_i h; rw [hpick] at h; cases h
+      · rename_i s' d' hpick'
+        rw [hpick] at hpick'; cases hpick'
+        dsimp only
+        rw [dite_eq_right (by exact hused)]
+        split
+        · rename_i h; cases h.symm.trans hc
+        · rename_i copy' h
+          cases h.symm.trans hc
+          exact ih
+
+/-- A postcondition of every successful result. -/
+def OkP {α : Type} (Q : α → Prop) (x : Except String α) : Prop := ∀ a, x = .ok a → Q a
+
+theorem okP_bind {α β : Type} {Q : β → Prop} {x : Except String α} {f : α → Except String β}
+    (hf : ∀ a, OkP Q (f a)) : OkP Q (x >>= f) := by
+  intro b h
+  cases x with
+  | error e => cases h
+  | ok a => exact hf a b h
+
+theorem okP_pure {α : Type} {Q : α → Prop} {a : α} (h : Q a) : OkP Q (pure a) := by
+  intro b hb; cases hb; exact h
+
+theorem okP_throw {α : Type} {Q : α → Prop} {e : String} : OkP Q (throw e : Except String α) := by
+  intro b hb; cases hb
+
+theorem okP_of_outcome {α : Type} {allowed : List String} {Q : α → Prop} {x : Except String α}
+    (h : Outcome allowed Q x) : OkP Q x := fun _ hx => h.of_ok hx
+
+theorem resolveParallelMoves_slot (sources destinations : List loc) (it ft : X86.Machregs.mreg)
+    (nextSlot : Nat) : OkP (fun r => nextSlot ≤ r.2)
+      (resolveParallelMoves sources destinations it ft nextSlot) := by
+  have PM : ∀ moves hsafe, OkP (fun r => nextSlot ≤ r.2) (parallelMoves it ft moves nextSlot [] hsafe) :=
+    fun moves hsafe => okP_of_outcome (parallelMoves_slot (allowed := [stackMoveMessage]) _ _
+      (fun _ _ => emitMove_outcome _ _) (fun _ _ => emitMove_outcome _ _)
+      (fun _ _ => emitParallelCopy_outcome _ _ _ _) moves nextSlot [] hsafe)
+  unfold resolveParallelMoves
+  dsimp only
+  repeat (first | exact okP_throw | exact PM _ _ | (refine okP_bind fun _ => ?_) | split)
+
+theorem emitInstruction_slot (c : Coloring) (src : XInstruction) (slot : Nat) :
+    OkP (fun r => slot ≤ r.2) (emitInstruction c src slot) := by
+  unfold emitInstruction
+  cases src <;> dsimp only <;>
+    repeat (first | exact okP_throw | exact resolveParallelMoves_slot _ _ _ _ _ |
+      exact okP_pure (Nat.le_refl _) | (refine okP_bind fun _ => ?_) | split)
+
+theorem emitsAll_slot {c : Coloring} {instrs : List XInstruction} {slot slot' : Nat}
+    {code : List LTL.instruction} (h : EmitsAll c instrs slot code slot') : slot ≤ slot' := by
+  induction h with
+  | nil => exact Nat.le_refl _
+  | cons ins rest slot middle slot' first others he _ ih =>
+      exact Nat.le_trans (emitInstruction_slot c ins slot _ he) ih
+
+theorem emitsAll_append {c : Coloring} :
+    ∀ {P Q : List XInstruction} {slot slot' : Nat} {code : List LTL.instruction},
+      EmitsAll c (P ++ Q) slot code slot' →
+      ∃ middle codeP codeQ, EmitsAll c P slot codeP middle ∧ EmitsAll c Q middle codeQ slot' ∧
+        code = codeP ++ codeQ
+  | [], Q, slot, slot', code, h => ⟨slot, [], code, .nil slot, h, rfl⟩
+  | i :: P, Q, slot, slot', code, h => by
+      cases h with
+      | cons _ _ _ middle _ first others he hrest =>
+          obtain ⟨m, cP, cQ, h1, h2, rfl⟩ := emitsAll_append hrest
+          exact ⟨m, first ++ cP, cQ, .cons _ _ _ _ _ _ _ he h1, h2, by simp⟩
+
+/-- The instruction loop of one block of `emitLTL`. -/
+theorem inner_loop (c : Coloring)
+    (body : XInstruction → Nat × Nat × List LTL.instruction →
+      Except String (ForInStep (Nat × Nat × List LTL.instruction)))
+    (hbody : ∀ src st step, body src st = .ok step → ∃ code slot' rem,
+      emitInstruction c src st.1 = .ok (code, slot') ∧ step = .yield (slot', rem, st.2.2 ++ code)) :
+    ∀ (instrs : List XInstruction) (st r : Nat × Nat × List LTL.instruction),
+      forIn instrs st body = .ok r → ∃ codeAll, r.2.2 = st.2.2 ++ codeAll ∧ EmitsAll c instrs st.1 codeAll r.1
+  | [], st, r, h => by
+      simp only [List.forIn_nil, pure, Except.pure, Except.ok.injEq] at h
+      subst h; exact ⟨[], by simp, .nil _⟩
+  | i :: rest, st, r, h => by
+      rw [List.forIn_cons] at h
+      obtain ⟨step, hs, h⟩ := ex_bind_eq_ok h
+      obtain ⟨code, slot', rem, he, rfl⟩ := hbody i st step hs
+      obtain ⟨codeAll, h1, h2⟩ := inner_loop c body hbody rest _ r h
+      exact ⟨code ++ codeAll, by simp [h1], .cons _ _ _ _ _ _ _ he h2⟩
+
+/-- The block loop of `emitLTL`: the slot counter grows, and the last block's code is emitted from
+a counter at least the starting one. -/
+theorem outer_loop (c : Coloring)
+    (inner : XInstruction → Nat × Nat × List LTL.instruction →
+      Except String (ForInStep (Nat × Nat × List LTL.instruction)))
+    (hinner : ∀ src st step, inner src st = .ok step → ∃ code slot' rem,
+      emitInstruction c src st.1 = .ok (code, slot') ∧ step = .yield (slot', rem, st.2.2 ++ code))
+    (body : XBlock → Lib.Maps.PTree.t (List LTL.instruction) × Nat × Nat →
+      Except String (ForInStep (Lib.Maps.PTree.t (List LTL.instruction) × Nat × Nat)))
+    (hbody : ∀ block st step, body block st = .ok step → ∃ r,
+      forIn block.instructions (st.2.1, st.2.2, []) inner = .ok r ∧
+        step = .yield (Lib.Maps.PTree.set block.source r.2.2 st.1, r.1, r.2.1)) :
+    ∀ (blocks : List XBlock) (st r : Lib.Maps.PTree.t (List LTL.instruction) × Nat × Nat),
+      forIn blocks st body = .ok r → st.2.1 ≤ r.2.1 ∧
+        ∀ L B, blocks = L ++ [B] → ∃ slot codeB slot' code0, st.2.1 ≤ slot ∧
+          EmitsAll c B.instructions slot codeB slot' ∧ r.1 = Lib.Maps.PTree.set B.source codeB code0
+  | [], st, r, h => by
+      simp only [List.forIn_nil, pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      exact ⟨Nat.le_refl _, fun L B hL => by cases L <;> simp at hL⟩
+  | b :: rest, st, r, h => by
+      rw [List.forIn_cons] at h
+      obtain ⟨step, hs, h⟩ := ex_bind_eq_ok h
+      obtain ⟨ri, hri, rfl⟩ := hbody b st step hs
+      obtain ⟨codeAll, -, hemit⟩ := inner_loop c inner hinner _ _ _ hri
+      have hmono := emitsAll_slot hemit
+      obtain ⟨hle, hlast⟩ := outer_loop c inner hinner body hbody rest _ r h
+      refine ⟨Nat.le_trans hmono hle, fun L B hL => ?_⟩
+      cases L with
+      | nil =>
+          simp only [List.nil_append, List.cons.injEq] at hL
+          obtain ⟨rfl, rfl⟩ := hL
+          simp only [List.forIn_nil, pure, Except.pure, Except.ok.injEq] at h
+          subst h
+          obtain ⟨codeAll, h1, h2⟩ := inner_loop c inner hinner _ _ _ hri
+          exact ⟨_, codeAll, _, st.1, Nat.le_refl _, h2, by rw [h1]; rfl⟩
+      | cons l L =>
+          simp only [List.cons_append, List.cons.injEq] at hL
+          obtain ⟨slot, codeB, slot', code0, h1, h2, h3⟩ := hlast L B hL.2
+          exact ⟨slot, codeB, slot', code0, Nat.le_trans hmono h1, h2, h3⟩
 
 end CompCert4Lean.Allocator.EntryBlockProof
