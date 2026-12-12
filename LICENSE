@@ -22,7 +22,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     ColorabilityProof.lean, ColoringInvariants.lean, ProvenanceProof.lean,
     SelectBoundProof.lean, ColorCoverProof.lean, Degenerate.lean, SpillPickProof.lean,
     InterferenceFootprint.lean, UnspillableOrigin.lean,
-    BoundaryRegisters.lean, DegenerateOfPeeling.lean,
+    BoundaryRegisters.lean, DegenerateOfPeeling.lean, LocalCompetitors.lean,
     SpillProvenance.lean, SpillLoop.lean, RegallocComplete.lean,
     BudgetObligations.lean, RangeOrigins.lean, EntryMoves.lean,
     EntryPremises.lean, EntryObligation.lean, EntryConflicts.lean,
