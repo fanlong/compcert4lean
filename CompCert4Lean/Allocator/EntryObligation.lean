@@ -570,4 +570,52 @@ theorem entry_eq_class {cfg : Config.CompilerConfig} {context : AllocationContex
     · simp only [List.mem_singleton] at hko; subst hko; exact .inl hk
   · exact .inr (hK x key h)
 
+/-- The entry obligation from tracked moves whose renaming sends every parameter equation to the
+parameter's location. -/
+theorem entry_finish {cfg : Config.CompilerConfig} {f : RTL.function} {tf : LTL.function}
+    {env : RTLtyping.regenv} {code : List LTL.instruction} {srcs dsts : List loc} {it ft : mreg}
+    {slot : Nat}
+    (htarget : Lib.Maps.PTree.get tf.fn_entrypoint tf.fn_code = some (code ++ [.Lbranch f.fn_entrypoint]))
+    (hT : TracksAs env srcs dsts it ft slot code) (hlen : srcs.length = dsts.length)
+    (hsrcs : ∀ s ∈ srcs, ∀ m ∈ destroyed_at_function_entry, Loc.diff (.R m) s)
+    {E : eqs} (hE : ParSafe env srcs dsts it ft slot E)
+    (hlenp : f.fn_params.length = (Conventions.loc_parameters cfg f.fn_sig).length)
+    (hc : ∀ q, EqSet.In q E.eqs1 → q.ekind = .Full ∧ ∀ k (hk : k < f.fn_params.length),
+      q.ereg = f.fn_params[k] → ∃ l, (Conventions.loc_parameters cfg f.fn_sig)[k]? = some (.One l) ∧
+        parPre srcs dsts q.eloc = l)
+    (hone : ∀ k (hk : k < (Conventions.loc_parameters cfg f.fn_sig).length), ∃ l,
+      (Conventions.loc_parameters cfg f.fn_sig)[k] = .One l) :
+    ∀ mv, pair_entrypoints f tf = some mv → ∃ M, track_moves env mv E = some M ∧
+      (compat_entry f.fn_params (Conventions.loc_parameters cfg f.fn_sig) M &&
+        can_undef destroyed_at_function_entry M) = true := by
+  intro mv hmv
+  obtain ⟨mv', M, hex, hM, hren, hcan⟩ := track_entry hT hlen hsrcs hE
+  have hmv' : mv = mv' := by
+    unfold pair_entrypoints at hmv
+    rw [htarget] at hmv
+    simp only at hmv
+    have h1 := hex [] [.Lbranch f.fn_entrypoint]
+    simp only [extract_moves_ext] at h1
+    erw [h1] at hmv
+    simp only [check_succ] at hmv
+    cases h : Lib.Coqlib.peq f.fn_entrypoint f.fn_entrypoint with
+    | right hn => exact absurd rfl hn
+    | left _ =>
+        simp only [h] at hmv
+        simp at hmv
+        have hrr : ∀ l : List move, (l.reverse ++ []).reverse = l := fun l => by simp
+        exact (Option.some.inj hmv.2).symm.trans (hrr mv')
+  subst hmv'
+  refine ⟨M, hM, ?_⟩
+  rw [Bool.and_eq_true]
+  refine ⟨compat_entry_of _ _ hlenp fun k hr hl => ?_, hcan⟩
+  obtain ⟨l, hl'⟩ := hone k hl
+  refine ⟨l, hl', fun q' hq' hreg => ?_⟩
+  obtain ⟨q, hq, hrq, hk, hloc⟩ := hren q' hq'
+  obtain ⟨hfull, hpar⟩ := hc q hq
+  obtain ⟨l2, hl2, hpl⟩ := hpar k hr (hrq ▸ hreg)
+  rw [List.getElem?_eq_getElem hl, hl'] at hl2
+  cases hl2
+  exact ⟨hk.trans hfull, hloc.trans hpl⟩
+
 end CompCert4Lean.Allocator.EntryObligation
