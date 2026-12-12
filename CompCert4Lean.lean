@@ -44,6 +44,7 @@ import CompCert4Lean.Allocator.BuiltinShapesSimpl
 import CompCert4Lean.Allocator.BuiltinShapesSimplExpr
 import CompCert4Lean.Allocator.AsmgenComplete
 import CompCert4Lean.Allocator.AsmgenEmission
+import CompCert4Lean.Allocator.AsmgenColours
 import CompCert4Lean.Cfrontend.CminorgenSupportedOps
 import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 import CompCert4Lean.Allocator.ColorabilityProof
