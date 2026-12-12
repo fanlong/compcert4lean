@@ -53,13 +53,30 @@ def TracksAs (env : RTLtyping.regenv) (srcs dsts : List loc) (it ft : mreg) (slo
       ∀ q', EqSet.In q' M.eqs1 → ∃ q, EqSet.In q E.eqs1 ∧ q'.ereg = q.ereg ∧
         q'.ekind = q.ekind ∧ q'.eloc = parPre srcs dsts q.eloc
 
+/-- An equation set a single move `d := s` can be tracked through: each equation sits exactly at
+`d`, with a type `d` and `s` can hold, or avoids `d` and every register the move destroys. -/
+def MoveSafe (env : RTLtyping.regenv) (s d : loc) (E : eqs) : Prop :=
+  ∀ q, EqSet.In q E.eqs1 →
+    (q.eloc = d ∧ subtype (sel_type q.ekind (env q.ereg)) (Loc.type d) = true ∧
+        subtype (sel_type q.ekind (env q.ereg)) (Loc.type s) = true) ∨
+      (Loc.diff q.eloc d ∧ ∀ m ∈ destroyed_by_move s d, Loc.diff q.eloc (.R m))
+
+/-- The moves `track_moves` sees for the code `emitMove s d` emits (at most one instruction), and
+their effect: equations at `d` move to `s`, the others stay. -/
+def MoveTracks (env : RTLtyping.regenv) (s d : loc) (code : List LTL.instruction) : Prop :=
+  ∃ mv : List move, (∀ (accu : List move) (rest : List LTL.instruction),
+      extract_moves_ext accu (code ++ rest) = extract_moves_ext (mv.reverse ++ accu) rest) ∧
+    ∀ E, MoveSafe env s d E → ∃ M, track_moves env mv E = some M ∧
+      ∀ q', EqSet.In q' M.eqs1 → ∃ q, EqSet.In q E.eqs1 ∧ q'.ereg = q.ereg ∧
+        q'.ekind = q.ekind ∧ q'.eloc = if q.eloc = d then s else q.eloc
+
 /-- **The shared emitted-move lemma (statement).** Destinations of a parallel move are pairwise
 disjoint (`Loc.diff`); no source or destination is `FP0` (destroyed by a float `Lsetstack`, so
 it cannot hold a pending value), nor is the float temporary; no source or destination is a
 local slot at or above `slot` (where the save slots go); and when a source is an incoming
 slot (whose `Lgetstack` destroys `AX`, `destroyed_by_getstack`) no source or destination is
 `AX`, sources are registers or incoming slots and destinations are registers or local slots.
-A single move is the one-element case. -/
+A single move (`emitMove`, at most one instruction) has its own precise form, `MoveTracks`. -/
 def ParmoveTrack : Prop :=
   (∀ env srcs dsts it ft (slot : Nat) code slot',
     dsts.Pairwise Loc.diff →
@@ -70,7 +87,7 @@ def ParmoveTrack : Prop :=
       (∀ d ∈ dsts, Loc.diff d (.R AX) ∧ ((∃ m, d = .R m) ∨ ∃ ofs ty, d = .S .Local ofs ty))) →
     resolveParallelMoves srcs dsts it ft slot = .ok (code, slot') →
     TracksAs env srcs dsts it ft slot code) ∧
-  (∀ env s d code, emitMove s d = .ok code → ∀ it ft slot, TracksAs env [s] [d] it ft slot code)
+  (∀ env s d code, emitMove s d = .ok code → MoveTracks env s d code)
 
 /-! ## Parameter locations -/
 

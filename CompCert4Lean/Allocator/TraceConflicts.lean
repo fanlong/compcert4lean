@@ -22,8 +22,9 @@ XTL round, before emission. In the language of `requiredEdges`, they are:
 Here "avoids" means `Loc.diff` of the coloring's locations (`trace_conflicts`, `trace_killed`,
 `trace_entry`). These feed `transfer_use_def`'s `reg_loc_unconstrained`/`can_undef`, the store,
 cond, jumptable and builtin `can_undef` guards, the call's `destroyed_at_call` removal and
-`EntryObligation`'s `can_undef destroyed_at_function_entry`. Their only premise is
-`SlotEdgesSeparated`; every variable they mention is in range because the final function is
+`EntryObligation`'s `can_undef destroyed_at_function_entry`. Here they take `SlotEdgesSeparated`
+as a premise (`trace_coloring_of`, ...); `SlotBuild` proves it and restates them without it. Every
+variable they mention is in range because the final function is
 well formed (`trace_wf`, from `buildXTL_spec`, `eliminateDeadCode_wf` and `insertSpills_spec`) and
 its live sets only hold variables that instructions use (`analyzeLiveness_bound`). `trace_final`
 also records which round produced the trace, for the emission track.
@@ -44,30 +45,16 @@ theorem roundsTrace_final {cfg : Config.CompilerConfig} {context : AllocationCon
       analyzeLiveness g = .ok L ∧ findColoring cfg context g L = .ok c ∧
       ∃ a b, emitLTL g c = .ok (tg, a, b)
   | round, spilled, g, L, c, tg, h => by
-      rw [roundsTrace] at h
+      unfold roundsTrace at h
       dsimp only at h
       split at h
-      · obtain ⟨⟨g', n⟩, hg, h⟩ := ex_bind_eq_ok h
-        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hg
-        obtain ⟨rfl, _⟩ := hg
-        have hg' : original = original ∨ ∃ sp rd n, insertSpills original sp rd = .ok (original, n) :=
-          .inl rfl
-        obtain ⟨L', hL', h⟩ := ex_bind_eq_ok h
-        obtain ⟨c', hc', h⟩ := ex_bind_eq_ok h
-        obtain ⟨needed, _, h⟩ := ex_bind_eq_ok h
-        split at h
-        · obtain ⟨⟨x, a, b⟩, hx, h⟩ := ex_bind_eq_ok h
-          simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-          exact ⟨hg', hL', hc', a, b, hx⟩
-        · split at h
-          · obtain ⟨_, h, _⟩ := ex_bind_eq_ok h; cases h
-          · split at h
-            · exact roundsTrace_final _ _ g L c tg h
-            · cases h
-      · obtain ⟨⟨g', n⟩, hg, h⟩ := ex_bind_eq_ok h
-        have hg' : g' = original ∨ ∃ sp rd n, insertSpills original sp rd = .ok (g', n) :=
-          .inr ⟨_, _, _, hg⟩
+      all_goals
+        obtain ⟨⟨g', n⟩, hg, h⟩ := ex_bind_eq_ok h
+        have hg' : g' = original ∨ ∃ sp rd n, insertSpills original sp rd = .ok (g', n) := by
+          first
+          | (simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hg
+             exact .inl hg.1.symm)
+          | exact .inr ⟨_, _, _, hg⟩
         obtain ⟨L', hL', h⟩ := ex_bind_eq_ok h
         obtain ⟨c', hc', h⟩ := ex_bind_eq_ok h
         obtain ⟨needed, _, h⟩ := ex_bind_eq_ok h
@@ -107,7 +94,7 @@ theorem trace_final {cfg : Config.CompilerConfig} {context : AllocationContext}
 /-- The final coloring is proper, keeps machine registers in place and colors every fixed variable
 (including slot-fixed ones) to its location, given that interfering
 stack-fixed variables have disjoint slots. -/
-theorem trace_coloring {cfg : Config.CompilerConfig} {context : AllocationContext}
+theorem trace_coloring_of {cfg : Config.CompilerConfig} {context : AllocationContext}
     {source : Backend.RTL.function} {t : Trace} (h : allocateTrace cfg context source = .ok t)
     (hslot : SlotEdgesSeparated (buildInterference cfg t.function t.liveness) t.function) :
     t.coloring.locations.size = t.function.variables.size ∧
@@ -284,14 +271,14 @@ theorem trace_entry_bnd {cfg : Config.CompilerConfig} {context : AllocationConte
 /-! ## Conflicts -/
 
 /-- At every instruction of the final round, each required conflict holds in the coloring. -/
-theorem trace_conflicts {cfg : Config.CompilerConfig} {context : AllocationContext}
+theorem trace_conflicts_of {cfg : Config.CompilerConfig} {context : AllocationContext}
     {source : Backend.RTL.function} {t : Trace} (h : allocateTrace cfg context source = .ok t)
     (hslot : SlotEdgesSeparated (buildInterference cfg t.function t.liveness) t.function)
     (i : Nat) (b : XBlock) (hb : t.function.blocks[i]? = some b) (pre : List XInstruction)
     (ins : XInstruction) (post : List XInstruction) (hsplit : b.instructions = pre ++ ins :: post) :
     ∀ p ∈ requiredEdges cfg ins (post.foldr (liveBefore t.function) (t.liveness.after[i]?.getD {})),
       ∀ y ∈ p.2, p.1 ≠ y → Loc.diff (locOf t.coloring p.1) (locOf t.coloring y) := by
-  obtain ⟨hsz, hp, _, _⟩ := trace_coloring h hslot
+  obtain ⟨hsz, hp, _, _⟩ := trace_coloring_of h hslot
   obtain ⟨hins, hA⟩ := trace_live_bnd h i b hb pre ins post hsplit
   intro p hp' y hy hne
   have h1 : p.1 < t.function.variables.size := by
@@ -303,7 +290,7 @@ theorem trace_conflicts {cfg : Config.CompilerConfig} {context : AllocationConte
     post hsplit p hp' y hy hne (hsz ▸ h1) (hsz ▸ h2)
 
 /-- The kill case: nothing live across an instruction sits in a register it destroys. -/
-theorem trace_killed {cfg : Config.CompilerConfig} {context : AllocationContext}
+theorem trace_killed_of {cfg : Config.CompilerConfig} {context : AllocationContext}
     {source : Backend.RTL.function} {t : Trace} (h : allocateTrace cfg context source = .ok t)
     (hslot : SlotEdgesSeparated (buildInterference cfg t.function t.liveness) t.function)
     (i : Nat) (b : XBlock) (hb : t.function.blocks[i]? = some b) (pre : List XInstruction)
@@ -313,7 +300,7 @@ theorem trace_killed {cfg : Config.CompilerConfig} {context : AllocationContext}
       requiredEdges cfg ins (post.foldr (liveBefore t.function) (t.liveness.after[i]?.getD {})))
     (x : Nat) (hx : x ∈ S) (hne : machineIndex m ≠ x) :
     Loc.diff (.R m) (locOf t.coloring x) := by
-  obtain ⟨hsz, hp, hfix, _⟩ := trace_coloring h hslot
+  obtain ⟨hsz, hp, hfix, _⟩ := trace_coloring_of h hslot
   have hx' : x < t.function.variables.size :=
     (trace_live_bnd h i b hb pre ins post hsplit).2 x (requiredEdges_snd cfg ins _ _ hm x hx)
   have hm' : machineIndex m < t.coloring.locations.size := hsz ▸ ((trace_fixedV h).2 m).1
@@ -321,13 +308,13 @@ theorem trace_killed {cfg : Config.CompilerConfig} {context : AllocationContext}
     ins post hsplit m S hm x hx hne hm' (hsz ▸ hx')
 
 /-- Entry-live variables avoid the registers destroyed at function entry. -/
-theorem trace_entry {cfg : Config.CompilerConfig} {context : AllocationContext}
+theorem trace_entry_of {cfg : Config.CompilerConfig} {context : AllocationContext}
     {source : Backend.RTL.function} {t : Trace} (h : allocateTrace cfg context source = .ok t)
     (hslot : SlotEdgesSeparated (buildInterference cfg t.function t.liveness) t.function)
     (m : mreg) (hm : m ∈ destroyed_at_function_entry) (x : Nat)
     (hx : x ∈ t.liveness.before[t.function.entry]?.getD {}) (hne : machineIndex m ≠ x) :
     Loc.diff (.R m) (locOf t.coloring x) := by
-  obtain ⟨hsz, hp, hfix, _⟩ := trace_coloring h hslot
+  obtain ⟨hsz, hp, hfix, _⟩ := trace_coloring_of h hslot
   have hx' : x < t.function.variables.size := trace_entry_bnd h x hx
   have hm' : machineIndex m < t.coloring.locations.size := hsz ▸ ((trace_fixedV h).2 m).1
   exact entry_disjoint cfg _ _ _ hp hfix (hsz.trans (buildInterference_good ..).2.symm) m hm x hx

@@ -301,7 +301,8 @@ def parallelMoves (integerTemp floatTemp : mreg) (moves : List (loc × loc)) (ne
             | _, _ => false
           if hsave : stackToStack && erased.any (fun (source, _) => locEqual source (.R temporary)) then
             let fresh := freshSlot erased nextSlot
-            let type := if machineClass temporary == 0 then typ.Tany64 else typ.Tfloat
+            -- `Tany64` holds a value of either class (a `Tsingle` one included).
+            let type := typ.Tany64
             let saved := loc.S .Local (ZArith.BinInt.Z.of_nat fresh) type
             match hpreceding : emitMove (.R temporary) saved with
             | .error message => .error message
@@ -323,7 +324,7 @@ def parallelMoves (integerTemp floatTemp : mreg) (moves : List (loc × loc)) (ne
               let temporary := if locationClass source == 0 then integerTemp else floatTemp
               if hused : moves.any (fun (source, _) => locEqual source (.R temporary)) then
                 let fresh := freshSlot moves nextSlot
-                let type := if machineClass temporary == 0 then typ.Tany64 else typ.Tfloat
+                let type := typ.Tany64
                 let saved := loc.S .Local (ZArith.BinInt.Z.of_nat fresh) type
                 match emitMove (.R temporary) saved with
                 | .error message => .error message
