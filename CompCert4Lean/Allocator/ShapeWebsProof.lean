@@ -797,6 +797,32 @@ theorem dce_tail (fn : XFunction) {v : Nat} {x0 : XInstruction} {a0 : Nat} {n : 
       · simp only [hc, Bool.false_eq_true, ite_false]
         exact ⟨n, .inl (by simp)⟩
 
+
+theorem foldr_dceStep (fn : XFunction) : ∀ (is : List XInstruction) (acc : IndexSet × List XInstruction),
+    is.foldr (fun instruction (after, code) =>
+      (liveBefore fn instruction after, eliminateInstruction fn instruction after ++ code)) acc =
+    is.foldr (dceStep fn) acc
+  | [], _ => rfl
+  | i :: is, acc => by
+      simp only [List.foldr_cons]
+      rw [foldr_dceStep fn is acc]
+      rfl
+
+theorem dce_block (fn : XFunction) {v : Nat} {A0 : List XInstruction} {x0 : XInstruction} {a0 : Nat}
+    {n : Backend.RTL.node} (hA : ∀ y ∈ A0, ∃ a d, y = .move a d ∧ NR d)
+    (hx : ShapeKeys.isDefInstr x0 = true) (hd : SlotSeparation.instrDefs x0 = [a0])
+    (hT : a0 = v ∨ NR a0) (L : IndexSet) :
+    ∃ A' T', LivenessSound.eliminateBlock fn (A0 ++ (if a0 = v then [x0, .branch n]
+        else [x0, .move a0 v, .branch n])) L = A' ++ T' ∧
+      (∀ y ∈ A', ∃ a d, y = .move a d ∧ NR d) ∧ TForm (NR := NR) v T' ∧
+      (L.contains v = true → ∃ y ∈ T', v ∈ SlotSeparation.instrDefs y) := by
+  unfold LivenessSound.eliminateBlock
+  rw [foldr_dceStep, List.foldr_append]
+  obtain ⟨A', h1, h2⟩ := dce_moves fn A0 hA (List.foldr (dceStep fn) (L, [])
+    (if a0 = v then [x0, .branch n] else [x0, .move a0 v, .branch n]))
+  have := dce_tail (NR := NR) fn (n := n) hx hd (hT.imp (fun h => ⟨h, trivial⟩) id) L
+  exact ⟨A', _, h1, h2, this.1, this.2⟩
+
 end DCE
 
 /-! ## Range-origin labels (the invariant of `RangeOrigins.rangeOrigins_ok`) -/
@@ -1013,6 +1039,43 @@ theorem makeBlock_shape {cfg : Config.CompilerConfig} {sg : Common.AST.signature
     all_goals (rename_i heq; cases heq)
 
 end MakeBlock
+
+/-! ## The trace -/
+
+section TraceParts
+
+open BudgetAnnotation XTLFixed
+
+theorem trace_parts {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : Backend.RTL.function} {t : Trace} (h : allocateTrace cfg context f = .ok t) :
+    ∃ types I, splitLiveRanges f types = .ok (t.ranges, t.parameters, I) ∧
+      buildXTL cfg f types = .ok t.initial ∧ analyzeLiveness t.initial = .ok t.initialLiveness ∧
+      t.source = f := by
+  unfold allocateTrace at h
+  dsimp only at h
+  split at h
+  · rename_i types htypes
+    obtain ⟨_, hty, h⟩ := ex_bind_eq_ok h
+    simp only [pure, Except.pure, Except.ok.injEq] at hty
+    subst hty
+    obtain ⟨⟨R, P, I⟩, hs, h⟩ := ex_bind_eq_ok h
+    obtain ⟨initial, hinit, h⟩ := ex_bind_eq_ok h
+    obtain ⟨L0, hL0, h⟩ := ex_bind_eq_ok h
+    obtain ⟨r, hr, h⟩ := ex_bind_eq_ok h
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    exact ⟨_, I, hs, hinit, hL0, rfl⟩
+  · obtain ⟨_, h, _⟩ := ex_bind_eq_ok h; cases h
+
+theorem eliminateDeadCode_entry (fn : XFunction) (L : Liveness) :
+    (eliminateDeadCode fn L).1.entry = fn.entry := by
+  unfold eliminateDeadCode; rfl
+
+theorem eliminateDeadCode_variables (fn : XFunction) (L : Liveness) :
+    (eliminateDeadCode fn L).1.variables = fn.variables := by
+  unfold eliminateDeadCode; rfl
+
+end TraceParts
 
 /-! ## Holds through one block
 
