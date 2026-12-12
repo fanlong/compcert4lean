@@ -197,6 +197,13 @@ range has its representative's unspillable flag. So unspillable ranges contain
 only reload/spill/parmove temporaries, are confined to one EBB, and are cleared
 at calls.
 
+Round 4 tightens the guard: two non-precolored nodes merge only if both are
+spillable. The step-7 review found that `EF_annot_val [BA a] (BR b)` with `a`
+and `b` both spilled records a preference between two unspillable temporaries,
+which Briggs could merge. Corpus moves, spills and reloads are unchanged
+(63,512 moves over 7,849 functions), and so is `compare.py`. `validate` now
+requires every unspillable range to be a single node.
+
 Corpus (7,889 functions): mixed ranges 8 → 0 per round; largest unspillable
 range 7 → 1 members; validator accepts everything. Cost: moves +0.7%
 (63,057 → 63,512); spills, reloads and stack words unchanged. Worst case:
@@ -211,7 +218,11 @@ Checked in `allocate` right after RTL typing (it needs register types). For each
 `max(distinct arg regs, distinct result regs) + |clobbers in pool| ≤ |pool \ reserved|`.
 Sound only together with an allocator change in `Spilling.lean`: reload-reuse
 equations are cleared after inline asm, as they are after calls, so no
-unspillable temporary is live across an asm. The check is not tight when
+unspillable temporary is live across an asm. They are also cleared before it
+(round 4). Otherwise a reload before a branch reaches the asm in both
+single-predecessor arms, and the two clobber sets together can cover the class
+(`tests/allocator/demand/asm_branches.c`, fixture `testAsmBranches`; upstream
+`Regalloc.ml:771` also fails). Corpus assembly is unchanged. The check is not tight when
 distinct RTL registers get coalesced. On the corpus it rejected nothing that
 was accepted before. Tests: `testInlineAsmFits`.
 

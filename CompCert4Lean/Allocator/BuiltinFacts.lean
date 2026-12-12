@@ -1902,6 +1902,7 @@ theorem rs_spillInstruction (maxAge : Nat) (x : XInstruction)
       all_goals first
         | exact ann
         | exact gen
+        | exact RJ.seq rj_clear gen
   | branch _ => exact nb _ (by intro _ _ _ h; cases h)
   | cond c args _ _ =>
       exact RJ.bind (rj_reloads args) fun _ _ => nb _ (by intro _ _ _ h; cases h)
