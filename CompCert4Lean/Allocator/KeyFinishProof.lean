@@ -1233,4 +1233,390 @@ theorem dce_core (fn : XFunction) {v : Nat} {A0 : List XInstruction} {x0 : XInst
 
 end TailDCE
 
+/-! ### Copies after the core -/
+
+section Copies
+
+open OperandChains
+
+/-- `ys` copies only values in `G` or copied before (and branches). -/
+def CopyOK : List Nat → List XInstruction → Prop
+  | _, [] => True
+  | G, .move s d :: ys => s ∈ G ∧ CopyOK (d :: G) ys
+  | G, .reload s d :: ys => s ∈ G ∧ CopyOK (d :: G) ys
+  | G, .spill s d :: ys => s ∈ G ∧ CopyOK (d :: G) ys
+  | G, .branch _ :: ys => CopyOK G ys
+  | _, _ :: _ => False
+
+theorem chain_snoc' (C : List XInstruction) (y : XInstruction) (z : Nat) :
+    chain (C ++ [y]) z = chain C (ShapeKeys.flowSrc y z) := by
+  simp [chain, List.foldr_append]
+
+theorem copy_step {C : List XInstruction} {G : List Nat} {c s d : Nat} {y : XInstruction}
+    (hy : ∀ z, ShapeKeys.flowSrc y z = if z = d then s else z) (hs : s ∈ G)
+    (hG : ∀ w ∈ G, chain C w = c) : ∀ w ∈ d :: G, chain (C ++ [y]) w = c := by
+  intro w hw
+  rw [chain_snoc', hy]
+  split
+  · exact hG s hs
+  · rcases List.mem_cons.1 hw with rfl | hw
+    · contradiction
+    · exact hG w hw
+
+theorem copyOK_chain {c : Nat} : ∀ (ys : List XInstruction) (G : List Nat) (C : List XInstruction),
+    CopyOK G ys → (∀ w ∈ G, chain C w = c) →
+      ∀ w ∈ G ++ ys.flatMap instrDefs, chain (C ++ ys) w = c
+  | [], G, C, _, hG => by simpa using hG
+  | y :: ys, G, C, h, hG => by
+      have hrest : ∀ d, (∀ w ∈ d :: G, chain (C ++ [y]) w = c) → CopyOK (d :: G) ys →
+          instrDefs y = [d] → ∀ w ∈ G ++ (y :: ys).flatMap instrDefs, chain (C ++ y :: ys) w = c := by
+        intro d hG' h' hd w hw
+        have := copyOK_chain ys (d :: G) (C ++ [y]) h' hG' w (by
+          simp only [List.flatMap_cons, hd, List.mem_append, List.mem_cons] at hw ⊢
+          rcases hw with hw | (hw | hw) | hw
+          · exact .inl (.inr hw)
+          · exact .inl (.inl hw)
+          · simp at hw
+          · exact .inr hw)
+        simpa using this
+      cases y with
+      | move s d => exact hrest d (copy_step (fun _ => rfl) h.1 hG) h.2 rfl
+      | reload s d => exact hrest d (copy_step (fun _ => rfl) h.1 hG) h.2 rfl
+      | spill s d => exact hrest d (copy_step (fun _ => rfl) h.1 hG) h.2 rfl
+      | branch n =>
+          intro w hw
+          have := copyOK_chain ys G (C ++ [.branch n]) h (fun w hw => by
+            rw [chain_snoc']; exact hG w hw) w (by simpa [instrDefs] using hw)
+          simpa using this
+      | _ => exact h.elim
+
+theorem copyOK_mvb : ∀ (ys : List XInstruction) (G : List Nat), CopyOK G ys →
+    ∀ y ∈ ys, ShapeMatching.xtok y = .mv ∨ ∃ n, y = .branch n
+  | [], _, _ => by simp
+  | y :: ys, G, h => by
+      intro y' hy'
+      cases y with
+      | move s d =>
+          rcases List.mem_cons.1 hy' with rfl | hy'
+          · exact .inl rfl
+          · exact copyOK_mvb ys _ h.2 y' hy'
+      | reload s d =>
+          rcases List.mem_cons.1 hy' with rfl | hy'
+          · exact .inl rfl
+          · exact copyOK_mvb ys _ h.2 y' hy'
+      | spill s d =>
+          rcases List.mem_cons.1 hy' with rfl | hy'
+          · exact .inl rfl
+          · exact copyOK_mvb ys _ h.2 y' hy'
+      | branch n =>
+          rcases List.mem_cons.1 hy' with rfl | hy'
+          · exact .inr ⟨n, rfl⟩
+          · exact copyOK_mvb ys _ h y' hy'
+      | _ => exact h.elim
+
+theorem copyOK_spill : ∀ (p : List XInstruction) {ys q : List XInstruction} {G : List Nat} {t w : Nat},
+    CopyOK G ys → ys = p ++ .spill t w :: q → t ∈ G ∨ ∃ y ∈ p, t ∈ instrDefs y
+  | [], ys, q, G, t, w, h, he => by subst he; exact .inl h.1
+  | y :: p, ys, q, G, t, w, h, he => by
+      subst he
+      have step : ∀ d, CopyOK (d :: G) (p ++ .spill t w :: q) → instrDefs y = [d] →
+          t ∈ G ∨ ∃ y' ∈ y :: p, t ∈ instrDefs y' := by
+        intro d h' hd
+        rcases copyOK_spill p h' rfl with h1 | ⟨y', hy', ht⟩
+        · rcases List.mem_cons.1 h1 with rfl | h1
+          · exact .inr ⟨y, List.mem_cons_self .., by simp [hd]⟩
+          · exact .inl h1
+        · exact .inr ⟨y', List.mem_cons_of_mem _ hy', ht⟩
+      cases y with
+      | move s d => exact step d h.2 rfl
+      | reload s d => exact step d h.2 rfl
+      | spill s d => exact step d h.2 rfl
+      | branch n =>
+          rcases copyOK_spill p (ys := p ++ .spill t w :: q) h rfl with h1 | ⟨y', hy', ht⟩
+          · exact .inl h1
+          · exact .inr ⟨y', List.mem_cons_of_mem _ hy', ht⟩
+      | _ => exact h.elim
+
+variable (NR : Nat → Prop)
+
+/-- What follows the core of a block with a result: the spill of the core's destination `d'` into
+`a0`, the rewriting of the move of `a0` into the root `v`, and the branch. -/
+def PostF (v a0 d' : Nat) (post : List XInstruction) : Prop :=
+  ∃ S1 M n, post = S1 ++ M ++ [.branch n] ∧
+    ((S1 = [] ∧ d' = a0) ∨ (S1 = [.spill d' a0] ∧ (d' = a0 ∨ NR d'))) ∧
+    (M = [] ∨ M = [.move a0 v] ∨ M = [.spill a0 v] ∨ M = [.spill d' v] ∨
+      ∃ r, NR r ∧ M = [.reload a0 r, .spill r v])
+
+variable {NR}
+
+theorem postF_ok {v a0 d' : Nat} {post : List XInstruction} (h : PostF NR v a0 d' post)
+    (ha : a0 = v ∨ NR a0) :
+    CopyOK [d'] post ∧ a0 ∈ d' :: post.flatMap instrDefs ∧
+      ∀ w ∈ d' :: post.flatMap instrDefs, NR w ∨ w = v ∨ w = a0 := by
+  obtain ⟨S1, M, n, rfl, h1, h2⟩ := h
+  rcases h1 with ⟨rfl, rfl⟩ | ⟨rfl, rfl | hd⟩ <;>
+    rcases h2 with rfl | rfl | rfl | rfl | ⟨r, hr, rfl⟩ <;>
+    refine ⟨by simp [CopyOK], by simp [instrDefs], ?_⟩ <;>
+    rcases ha with rfl | ha <;> simp_all [instrDefs]
+
+end Copies
+
+/-! ### Spilling the tail -/
+
+section TailSpill
+
+open CompCert4Lean.Allocator.OperandChainsProof (run_emit run_kill run_remember run_modify run_reload
+  run_spillTemporary run_forM_emit run_map)
+open CompCert4Lean.Allocator.ShapeWebsProof (EqPost eqPost_kill eqPost_remember)
+open KeyFinish
+
+/-- The code grew by instructions defining only variables from `s`'s size on. -/
+def FreshApp (s s' : SpillState) : Prop :=
+  s.variables.size ≤ s'.variables.size ∧ ∃ o, s'.code.toList = s.code.toList ++ o ∧
+    ∀ y ∈ o, ∀ w ∈ instrDefs y, s.variables.size ≤ w
+
+theorem FreshApp.refl (s : SpillState) : FreshApp s s := ⟨Nat.le_refl _, [], by simp, by simp⟩
+
+theorem FreshApp.of {s s' : SpillState} (hc : s'.code = s.code)
+    (hv : s.variables.size ≤ s'.variables.size) : FreshApp s s' :=
+  ⟨hv, [], by simp [hc], by simp⟩
+
+theorem FreshApp.trans {s1 s2 s3 : SpillState} (h1 : FreshApp s1 s2) (h2 : FreshApp s2 s3) :
+    FreshApp s1 s3 := by
+  obtain ⟨v1, o1, c1, d1⟩ := h1
+  obtain ⟨v2, o2, c2, d2⟩ := h2
+  refine ⟨Nat.le_trans v1 v2, o1 ++ o2, by rw [c2, c1, List.append_assoc], fun y hy w hw => ?_⟩
+  rcases List.mem_append.1 hy with hy | hy
+  · exact d1 y hy w hw
+  · exact Nat.le_trans v1 (d2 y hy w hw)
+
+theorem reload_app {sp : IndexSet} {v u : Nat} {s s' : SpillState}
+    (h : (reloadValue sp v).run s = .ok (u, s')) : FreshApp s s' := by
+  rcases run_reload h with ⟨-, rfl⟩ | ⟨e, -, -, -, hc, -, hv⟩ | ⟨info, rfl, hv, hc, -⟩
+  · exact FreshApp.refl _
+  · exact FreshApp.of hc (by simp [hv])
+  · exact ⟨by simp [hv], [.reload v s.variables.size], by simp [hc],
+      fun y hy w hw => by simp at hy; subst hy; simp [instrDefs] at hw; omega⟩
+
+theorem reloads_app {sp : IndexSet} :
+    ∀ (vs : List Nat) {s s' : SpillState} {us : List Nat},
+      (vs.mapM (reloadValue sp)).run s = .ok (us, s') → FreshApp s s'
+  | [], s, s', us, h => by obtain ⟨rfl, rfl⟩ := run_pure h; exact FreshApp.refl _
+  | v :: vs, s, s', us, h => by
+      rw [List.mapM_cons] at h
+      obtain ⟨u, s1, h1, h⟩ := run_bind h
+      obtain ⟨us', s2, h2, h⟩ := run_bind h
+      obtain ⟨rfl, rfl⟩ := run_pure h
+      exact (reload_app h1).trans (reloads_app vs h2)
+
+theorem reloadBuiltin_app {sp : IndexSet} :
+    ∀ (a : builtin_arg Nat) {s s' : SpillState} {a' : builtin_arg Nat},
+      (reloadBuiltin sp a).run s = .ok (a', s') → FreshApp s s'
+  | .BA x, s, s', a', h => by
+      unfold reloadBuiltin at h
+      obtain ⟨u, s1, h1, h⟩ := run_bind h
+      obtain ⟨rfl, rfl⟩ := run_pure h
+      exact reload_app h1
+  | .BA_splitlong hi lo, s, s', a', h => by
+      unfold reloadBuiltin at h
+      obtain ⟨u, s1, h1, h⟩ := run_bind h
+      obtain ⟨w, s2, h2, h⟩ := run_bind h
+      obtain ⟨rfl, rfl⟩ := run_pure h
+      exact (reloadBuiltin_app hi h1).trans (reloadBuiltin_app lo h2)
+  | .BA_addptr hi lo, s, s', a', h => by
+      unfold reloadBuiltin at h
+      obtain ⟨u, s1, h1, h⟩ := run_bind h
+      obtain ⟨w, s2, h2, h⟩ := run_bind h
+      obtain ⟨rfl, rfl⟩ := run_pure h
+      exact (reloadBuiltin_app hi h1).trans (reloadBuiltin_app lo h2)
+  | .BA_int _, s, s', a', h | .BA_long _, s, s', a', h
+  | .BA_float _, s, s', a', h | .BA_single _, s, s', a', h
+  | .BA_loadstack _ _, s, s', a', h | .BA_addrstack _, s, s', a', h
+  | .BA_loadglobal _ _ _, s, s', a', h | .BA_addrglobal _ _, s, s', a', h => by
+      unfold reloadBuiltin at h
+      obtain ⟨rfl, rfl⟩ := run_pure h
+      exact FreshApp.refl _
+
+theorem reloadBuiltins_app {sp : IndexSet} :
+    ∀ (as : List (builtin_arg Nat)) {s s' : SpillState} {as' : List (builtin_arg Nat)},
+      (as.mapM (reloadBuiltin sp)).run s = .ok (as', s') → FreshApp s s'
+  | [], s, s', as', h => by obtain ⟨rfl, rfl⟩ := run_pure h; exact FreshApp.refl _
+  | a :: as, s, s', as', h => by
+      rw [List.mapM_cons] at h
+      obtain ⟨u, s1, h1, h⟩ := run_bind h
+      obtain ⟨us', s2, h2, h⟩ := run_bind h
+      obtain ⟨rfl, rfl⟩ := run_pure h
+      exact (reloadBuiltin_app a h1).trans (reloadBuiltins_app as h2)
+
+theorem saveBR {sp : IndexSet} {a : Nat} {s s' : SpillState} {r : builtin_res Nat × List XInstruction}
+    (h : (saveBuiltin sp (.BR a)).run s = .ok (r, s')) :
+    s'.code = s.code ∧ s.variables.size ≤ s'.variables.size ∧ ∃ d', r.1 = .BR d' ∧
+      EqPost a d' s'.equations ∧
+      ((d' = a ∧ r.2 = []) ∨ (d' = s.variables.size ∧ r.2 = [.spill d' a])) := by
+  unfold saveBuiltin at h
+  obtain ⟨p, s1, h1, h⟩ := run_bind h
+  obtain ⟨rfl, rfl⟩ := run_pure h
+  obtain ⟨hc, hv, hp⟩ := ShapeWebsProof.run_saveValue sp a s p s' h1
+  refine ⟨hc, hv, ?_⟩
+  rcases hp with ⟨rfl, he⟩ | ⟨rfl, he⟩
+  · exact ⟨a, rfl, by rw [he]; exact eqPost_kill a a _, .inl ⟨rfl, rfl⟩⟩
+  · exact ⟨s.variables.size, rfl, by rw [he]; exact eqPost_remember a _ _, .inr ⟨rfl, rfl⟩⟩
+
+/-- What spilling a core instruction into `a0` emits: fresh reloads (and, for a two-address
+operation, a move into `a0`), the rewritten core into `d'`, and the spill of `d'` into `a0`
+when they differ. Afterwards every equation of `a0` has temporary `d'`. -/
+def CoreR (a0 : Nat) (s s' : SpillState) : Prop :=
+  s.variables.size ≤ s'.variables.size ∧
+  ∃ R x' d' S1, s'.code.toList = s.code.toList ++ R ++ x' :: S1 ∧
+    (∀ y ∈ R, ∀ w ∈ instrDefs y, w = a0 ∨ s.variables.size ≤ w) ∧ coreDest x' = some d' ∧
+    ((S1 = [] ∧ d' = a0) ∨ (S1 = [.spill d' a0] ∧ (d' = a0 ∨ s.variables.size ≤ d'))) ∧
+    EqPost a0 d' s'.equations
+
+theorem coreR_fin {a0 d' : Nat} {s s2 s3 s' : SpillState} {x' : XInstruction}
+    {S1 : List XInstruction} (hA : FreshApp s s2) (hc3 : s3.code = s2.code)
+    (hv3 : s2.variables.size ≤ s3.variables.size) (hx' : coreDest x' = some d')
+    (hS : (S1 = [] ∧ d' = a0) ∨ (S1 = [.spill d' a0] ∧ d' = s2.variables.size))
+    (hcode : s'.code.toList = s3.code.toList ++ x' :: S1)
+    (hvar : s3.variables.size ≤ s'.variables.size) (hep : EqPost a0 d' s'.equations) :
+    CoreR a0 s s' := by
+  obtain ⟨v2, o, c2, d2⟩ := hA
+  refine ⟨by omega, o, x', d', S1, by rw [hcode, hc3, c2], fun y hy w hw => .inr (d2 y hy w hw),
+    hx', ?_, hep⟩
+  rcases hS with h | ⟨h1, h2⟩
+  · exact .inl h
+  · exact .inr ⟨h1, .inr (by omega)⟩
+
+theorem spill_core {sp : IndexSet} {age : Nat} {s s' : SpillState} {x0 : XInstruction} {a0 : Nat}
+    (hc : coreDest x0 = some a0) (h : (spillInstruction sp age x0).run s = .ok ((), s')) :
+    CoreR a0 s s' := by
+  have viaOp : ShapeKeys.isDefInstr x0 = true → CoreR a0 s s' := by
+    intro hx
+    obtain ⟨hv, o, ho, hdefs, d', ⟨pre, w, hw, hwd, hend⟩, hep⟩ :=
+      ShapeWebsProof.run_spill_def sp age hx (defs_of_coreDest hc) s () s' h
+    have hR : ∀ y ∈ pre, ∀ z ∈ instrDefs y, z = a0 ∨ s.variables.size ≤ z := by
+      intro y hy z hz
+      have hy' : y ∈ o := by rcases hend with ⟨-, rfl⟩ | rfl <;> simp [hy]
+      rcases hdefs y hy' z hz with h | h
+      · exact .inl (by simpa using h)
+      · exact .inr h
+    refine ⟨hv, ?_⟩
+    rcases hend with ⟨rfl, rfl⟩ | rfl
+    · exact ⟨pre, w, d', [], by rw [ho]; simp, hR, coreDest_of_def hw hwd, .inl ⟨rfl, rfl⟩, hep⟩
+    · refine ⟨pre, w, d', [.spill d' a0], by rw [ho]; simp, hR, coreDest_of_def hw hwd,
+        .inr ⟨rfl, ?_⟩, hep⟩
+      rcases hdefs w (by simp) d' (by rw [hwd]; simp) with h | h
+      · exact .inl (by simpa using h)
+      · exact .inr h
+  cases x0 with
+  | op o args d => exact viaOp rfl
+  | load c ad args d => exact viaOp rfl
+  | call sg tgt args res =>
+      obtain rfl : res = [a0] := by
+        rcases res with _ | ⟨d, _ | ⟨_, _⟩⟩ <;> simp [coreDest] at hc; rw [hc]
+      unfold spillInstruction at h
+      obtain ⟨_, s1, h1, h⟩ := run_bind h
+      have hs1 := run_modify h1
+      have hT : ∃ tgt' s2, FreshApp s s2 ∧
+          (((emitSpill (.call sg tgt' args [a0])) >>= fun _ =>
+            (modify fun state => { state with equations := [] } : SpillM Unit)).run s2 =
+            .ok ((), s')) := by
+        cases tgt with
+        | inl v =>
+            dsimp only at h
+            obtain ⟨_, s0', h0', h⟩ := run_bind h
+            have := run_modify h0'; subst this
+            obtain ⟨tgt', s2, h2, h⟩ := run_bind h
+            obtain ⟨u, h2', rfl⟩ := run_map h2
+            exact ⟨Sum.inl u, s2, (FreshApp.of (s' := { s1 with equations := [] })
+              (by subst hs1; rfl) (by subst hs1; exact Nat.le_refl _)).trans (reload_app h2'), h⟩
+        | inr id' =>
+            dsimp only at h
+            obtain ⟨_, s0', h0', h⟩ := run_bind h
+            have := run_modify h0'; subst this
+            obtain ⟨tgt', s2, h2, h⟩ := run_bind h
+            obtain ⟨h2a, h2b⟩ := run_pure h2
+            rw [h2a, h2b] at h
+            exact ⟨Sum.inr id', _, FreshApp.of (s' := { s1 with equations := [] })
+              (by subst hs1; rfl) (by subst hs1; exact Nat.le_refl _), h⟩
+      obtain ⟨tgt', s2, hA, h⟩ := hT
+      obtain ⟨_, s3, h3, h⟩ := run_bind h
+      have := run_emit h3; subst this
+      have := run_modify h; subst this
+      exact coreR_fin (s3 := s2) (S1 := []) (x' := .call sg tgt' args [a0]) hA rfl (Nat.le_refl _) rfl (.inl ⟨rfl, rfl⟩)
+        (by simp) (Nat.le_refl _) (fun e he => by simp at he)
+  | builtin e args r =>
+      obtain rfl : r = .BR a0 := by
+        rcases r with d | _ | ⟨_, _⟩ <;> simp [coreDest] at hc; rw [hc]
+      unfold spillInstruction at h
+      obtain ⟨_, s1, h1, h⟩ := run_bind h
+      have hs1 := run_modify h1
+      have hA1 : FreshApp s s1 := FreshApp.of (by subst hs1; rfl) (by subst hs1; exact Nat.le_refl _)
+      clear h1 hs1
+      have fin : ∀ {s2 s3 s5 s4 : SpillState} {us : List (builtin_arg Nat)}
+          {r' : builtin_res Nat × List XInstruction} {u u' : PUnit}, FreshApp s s2 →
+          (saveBuiltin sp (.BR a0)).run s2 = .ok (r', s3) →
+          (emitSpill (.builtin e us r'.1)).run s3 = .ok (u, s5) →
+          (r'.2.forM emitSpill).run s5 = .ok (u', s4) → CoreR a0 s s4 := by
+        intro s2 s3 s5 s4 us r' u u' hA h3 h5 h6
+        obtain ⟨hc3, hv3, d', hr1, hep, hr2⟩ := saveBR h3
+        have := run_emit h5; subst this
+        have h4eq := ShapeWebsProof.run_forM_emit r'.2 _ () s4 h6
+        subst h4eq
+        refine coreR_fin (x' := .builtin e us r'.1) (S1 := r'.2) hA hc3 hv3
+          (by rw [hr1]; rfl) ?_ (by simp) (Nat.le_refl _) hep
+        rcases hr2 with ⟨h1, h2⟩ | ⟨h1, h2⟩
+        · exact .inl ⟨h2, h1⟩
+        · exact .inr ⟨h2, h1⟩
+      have clr : ∀ {s4 : SpillState}, CoreR a0 s s4 → CoreR a0 s { s4 with equations := [] } := by
+        intro s4 hR
+        obtain ⟨hv, R, x', d', S1, hc, hRd, hx', hS, -⟩ := hR
+        exact ⟨hv, R, x', d', S1, hc, hRd, hx', hS, fun e he => by simp at he⟩
+      have tail : ∀ {s2 s3 : SpillState} {us : List (builtin_arg Nat)}
+          {r' : builtin_res Nat × List XInstruction}, FreshApp s s2 →
+          (saveBuiltin sp (.BR a0)).run s2 = .ok (r', s3) →
+          ((emitSpill (.builtin e us r'.1) >>= fun _ => r'.2.forM emitSpill).run s3 = .ok ((), s') ∨
+            (emitSpill (.builtin e us r'.1) >>= fun _ => r'.2.forM emitSpill >>= fun _ =>
+              (pure () : SpillM Unit)).run s3 = .ok ((), s') ∨
+            (emitSpill (.builtin e us r'.1) >>= fun _ => r'.2.forM emitSpill >>= fun _ =>
+              (modify fun state => { state with equations := [] } : SpillM Unit)).run s3 =
+                .ok ((), s')) → CoreR a0 s s' := by
+        intro s2 s3 us r' hA h3 h
+        rcases h with h | h | h
+        · obtain ⟨_, s4, h4, h⟩ := run_bind h
+          exact fin hA h3 h4 h
+        · obtain ⟨_, s4, h4, h⟩ := run_bind h
+          obtain ⟨_, s5, h5, h⟩ := run_bind h
+          obtain ⟨-, rfl⟩ := run_pure h
+          exact fin hA h3 h4 h5
+        · obtain ⟨_, s4, h4, h⟩ := run_bind h
+          obtain ⟨_, s5, h5, h⟩ := run_bind h
+          have := run_modify h; subst this
+          exact clr (fin hA h3 h4 h5)
+      cases e
+      all_goals dsimp only at h
+      all_goals first
+        | (obtain ⟨r', s2, h2, h⟩ := run_bind h
+           exact tail hA1 h2 (.inl h))
+        | (obtain ⟨us, s2, h2, h⟩ := run_bind h
+           have hA2 := hA1.trans (reloadBuiltins_app args h2)
+           obtain ⟨r', s3, h3, h⟩ := run_bind h
+           first
+             | exact tail hA2 h3 (.inl h)
+             | exact tail hA2 h3 (.inr (.inl h))
+             | exact tail hA2 h3 (.inr (.inr h)))
+        | (obtain ⟨_, s1', h1', h⟩ := run_bind h
+           have hs := run_modify h1'
+           subst hs
+           obtain ⟨us, s2, h2, h⟩ := run_bind h
+           have hA2 := (hA1.trans (FreshApp.of rfl (Nat.le_refl _))).trans
+             (reloadBuiltins_app (s := { s1 with equations := [] }) args h2)
+           obtain ⟨r', s3, h3, h⟩ := run_bind h
+           first
+             | exact tail hA2 h3 (.inl h)
+             | exact tail hA2 h3 (.inr (.inl h))
+             | exact tail hA2 h3 (.inr (.inr h)))
+  | _ => simp [coreDest] at hc
+
+end TailSpill
+
 end CompCert4Lean.Allocator.KeyFinishProof
