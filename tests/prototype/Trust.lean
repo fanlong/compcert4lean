@@ -139,6 +139,7 @@ import CompCert4Lean.Allocator.SelectBoundProof
 import CompCert4Lean.Allocator.IncomingProof
 import CompCert4Lean.Allocator.XTLEdgeProof
 import CompCert4Lean.Allocator.TempsDeadProof
+import CompCert4Lean.Allocator.StartArgsProof
 import CompCert4Lean.Allocator.DstsNodupProof
 import CompCert4Lean.Allocator.MoveBlockProof
 import CompCert4Lean.Allocator.OperandChainsProof
@@ -589,3 +590,4 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.AsmgenComplete.functionPremises_of_checks
 #print axioms CompCert4Lean.Allocator.ShapeWebsProof.run_spill_op
 #print axioms CompCert4Lean.Allocator.BudgetAssembly.moveSideFacts
+#print axioms CompCert4Lean.Allocator.StartArgs.startArgs_of

@@ -58,7 +58,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     BudgetAssembly.lean, FixedTypes.lean, AsmgenRounds.lean,
     AsmgenNoAny32.lean, AsmgenFinalCF.lean, KeyTraceProof.lean,
     SupportedOpsPipeline.lean, FunctionChecks.lean, ShapeWebsProof.lean,
-    MoveBlockProof.lean, OperandChains.lean, OperandChainsProof.lean, ElimOperandsProof.lean, KeyFinish.lean, KeyFinishPremises.lean, KeyFinishField.lean,
+    MoveBlockProof.lean, OperandChains.lean, OperandChainsProof.lean, ElimOperandsProof.lean, KeyFinish.lean, KeyFinishPremises.lean, KeyFinishField.lean, FilteredReuse.lean, StartArgsProof.lean, StartCurrent.lean,
     KeyFinishProof.lean,
     the allocator README,
     COMPLETENESS.md and COMPLETENESS-PLAN.md;
