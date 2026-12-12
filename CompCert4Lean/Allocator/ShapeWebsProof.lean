@@ -1,6 +1,9 @@
 import CompCert4Lean.Allocator.ShapeWebs
 import CompCert4Lean.Allocator.SpillProvenance
 import CompCert4Lean.Allocator.SpillTraversal
+import CompCert4Lean.Allocator.RangeOrigins
+import CompCert4Lean.Allocator.EntryLiveRoots
+import CompCert4Lean.Allocator.EntryObligation
 
 set_option autoImplicit false
 
@@ -792,6 +795,78 @@ theorem dce_tail (fn : XFunction) {v : Nat} {x0 : XInstruction} {a0 : Nat} {n : 
         exact ⟨n, .inl (by simp)⟩
 
 end DCE
+
+/-! ## Range-origin labels (the invariant of `RangeOrigins.rangeOrigins_ok`) -/
+
+section Labels
+open BudgetAnnotation RangeOrigins
+
+/-- Each `rangeOrigins` label is empty or the single key owning its root. -/
+theorem rangeOrigins_labels {t : Trace} {owner : Nat → Option Nat} (h : RangeOrigins.Owned owner t.ranges)
+    (hp : RangeOrigins.Good owner t.parameters) {origin : Array (List Nat)}
+    (hor : rangeOrigins t = .ok origin) :
+    ∀ r l, origin[r]? = some l → l = [] ∨ ∃ k, l = [k] ∧ owner r = some k := by
+  have hmaps : ∀ m ∈ t.parameters :: List.flatMap (fun entry : RangeInfo =>
+      [entry.before, entry.after, entry.uses, entry.definitions]) t.ranges.entries.toList,
+      Good owner m := by
+    intro m hm
+    rcases List.mem_cons.1 hm with rfl | hm
+    · exact hp
+    · obtain ⟨e, he, hm⟩ := List.mem_flatMap.1 hm
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem he
+      have hg := h.entries j
+      rw [Array.getElem?_eq_getElem (by simpa using hj)] at hg
+      simp only [Option.getD_some, Array.getElem_toList] at hg hm ⊢
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+      rcases hm with rfl | rfl | rfl | rfl
+      · exact hg.1
+      · exact hg.2.1
+      · exact hg.2.2.1
+      · exact hg.2.2.2
+  let Inv : Array (List Nat) → Prop := fun origin =>
+    ∀ r l, origin[r]? = some l → l = [] ∨ ∃ k, l = [k] ∧ owner r = some k
+  have hinit : Inv (Array.replicate t.function.variables.size []) := by
+    intro r l hl
+    rw [Array.getElem?_replicate] at hl
+    split at hl
+    · cases hl; exact .inl rfl
+    · cases hl
+  have ho : Outcome [] Inv (rangeOrigins t) := by
+    unfold rangeOrigins
+    refine Outcome.bind (Outcome.forIn Inv _ _ _ hinit fun m hm origin hinv => ?_)
+      fun o ho => Outcome.pure ho
+    refine Outcome.bind (Outcome.forIn Inv _ _ _ hinv fun p hp' origin hinv => ?_)
+      fun o ho => Outcome.pure ho
+    obtain ⟨key, index⟩ := p
+    have hown : owner (rangeRoot t.ranges.parents index) = some key :=
+      (owner_rangeRoot h index).trans (good_of_mem (hmaps m hm) hp')
+    dsimp only
+    split
+    · next hr =>
+      refine Outcome.pure fun r l hl => ?_
+      simp only [ForInStep.value, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds] at hl
+      split at hl
+      · next he =>
+        split at hl
+        · cases hl; exact .inr ⟨key, rfl, he ▸ hown⟩
+        · cases hl
+      · exact hinv r l hl
+    · next previous hr =>
+      split
+      · next hne =>
+        exfalso
+        rcases hinv _ _ hr with h1 | ⟨k, h1, h2⟩
+        · cases h1
+        · simp only [List.cons.injEq, and_true] at h1
+          subst h1
+          rw [hown] at h2
+          cases h2
+          simp at hne
+      · exact Outcome.pure hinv
+    · exact Outcome.pure hinv
+  exact Outcome.of_ok ho hor
+
+end Labels
 
 /-! ## Holds through one block
 
