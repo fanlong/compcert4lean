@@ -1,21 +1,23 @@
 import CompCert4Lean.Allocator.ShapeKeys
+import CompCert4Lean.Allocator.SlotSeparation
 
 set_option autoImplicit false
 
 /-!
-# Web disjointness at definitions (completeness plan §5.6–§5.7, item (b))
+# Web disjointness at block ends (completeness plan §5.6–§5.7, item (b))
 
-Statement only. In the final round, where a covered block defines RTL register `res` (an XTL
-`op` or `load` into `d`), no other variable live just after the definition holds the key of
-`res` in the forward holds just before it. Where the definition was eliminated as dead
-(`ShapeKeys.deadResult`), nothing live at the end of the block holds it. The holds are the
-annotation's (`holdsAtBlocks` start of the block, then `holdsStep` along it); a range root holds
-exactly its origin key, so for roots this says that two live ranges of `res` are never live
-together across a definition of `res`; for reload and spill temporaries, that no temporary of
-another range of `res` is live there.
+Statement only. In the final round, at the end of a covered block whose RTL instruction defines
+`res` (an operation or a load), a variable live there whose annotation holds include the key of
+`res` is written by the block's XTL `op`/`load` or by an instruction after it. When the definition
+was eliminated as dead (no `op`/`load` left), no live variable holds `res` at the end, which is what
+the validator's `reg_unconstrained` check on a dead operation needs.
 
-`ShapeKeys`' `DefKeys` (no other live variable holds `res` after the definition) and
-`KeyTrace.dead` are proved from it.
+The key trace `ShapeKeys` asks for is value flow on every variable (roots included): start from
+the annotation's holds, copy keys along moves, reloads, spills and parallel moves, and at the
+block's `op`/`load` remove `res` from every variable and give the destination `[res]`. Under it
+`DefKeys` holds by construction; `KeyTrace.finish` and `KeyTrace.dead` use `DefWebs`. (An earlier
+form, about the holds just before the definition, was false: a both-spilled move's temporary can
+hold a stale key of the redefined register until a later spill.)
 -/
 
 namespace CompCert4Lean.Allocator.ShapeWebs
@@ -39,17 +41,12 @@ def defVar : XInstruction → Option Nat
 def DefWebs (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) : Prop :=
   ∀ t origin, allocateTrace cfg context f = .ok t → rangeOrigins t = .ok origin →
     ∀ (i : Nat) (b : XBlock), t.function.blocks[i]? = some b → i ≠ t.function.entry →
-    ∀ ins res, PTree.get b.source f.fn_code = some ins → defResult ins = some res →
-      (∀ pre x post d, b.instructions = pre ++ x :: post → defVar x = some d →
-        ∀ z ∈ post.foldr (liveBefore t.function) (t.liveness.after[i]?.getD {}), z ≠ d →
-        ∀ k ∈ holdsOf origin
-            (pre.foldl (holdsStep origin) ((holdsAtBlocks t origin).1[i]?.getD {})) z,
-          PArith.BinPos.Pos.of_nat k ≠ res) ∧
-      (ShapeKeys.deadResult ins b.instructions = some res →
-        ∀ z ∈ t.liveness.after[i]?.getD {},
-        ∀ k ∈ holdsOf origin
-            (b.instructions.foldl (holdsStep origin) ((holdsAtBlocks t origin).1[i]?.getD {})) z,
-          PArith.BinPos.Pos.of_nat k ≠ res)
-
+    ∀ ins res, PTree.get b.source f.fn_code = some ins → ShapeKeys.Covered ins →
+      defResult ins = some res →
+    ∀ z ∈ t.liveness.after[i]?.getD {},
+    ∀ k ∈ holdsOf origin ((holdsAtBlocks t origin).2[i]?.getD {}) z,
+      PArith.BinPos.Pos.of_nat k = res →
+      ∃ pre x post, b.instructions = pre ++ x :: post ∧ defVar x ≠ none ∧
+        ∃ y ∈ x :: post, z ∈ SlotSeparation.instrDefs y
 
 end CompCert4Lean.Allocator.ShapeWebs
