@@ -1619,4 +1619,354 @@ theorem spill_core {sp : IndexSet} {age : Nat} {s s' : SpillState} {x0 : XInstru
 
 end TailSpill
 
+/-! ### The final tail -/
+
+section FinalTail
+
+open KeyFinish
+open CompCert4Lean.Allocator.OperandChainsProof (forM_run_cons forM_run_append)
+
+variable (NR : Nat → Prop)
+
+/-- A final block with a result: it defines only non-roots and does not define `v` (its core
+was dead), or it is `pre ++ x :: post` with `x` the core into `d'` and `post` as `PostF`. -/
+def FinalTail (v : Nat) (T : List XInstruction) (o : List XInstruction) : Prop :=
+  ((∀ y ∈ o, ∀ w ∈ instrDefs y, NR w) ∧ ¬ ∃ y ∈ T, v ∈ instrDefs y) ∨
+  ∃ pre x post a0 d', o = pre ++ x :: post ∧ coreDest x = some d' ∧ PostF NR v a0 d' post ∧
+    (a0 = v ∨ NR a0) ∧ (∀ y ∈ pre, ∀ w ∈ instrDefs y, NR w ∨ w = a0) ∧
+    ((∃ y ∈ T, v ∈ instrDefs y) → v ∈ d' :: post.flatMap instrDefs)
+
+variable {NR}
+
+theorem tail_final {N v : Nat} (hN : ∀ w, N ≤ w → NR w) (hv : ¬ NR v)
+    {A' T' o : List XInstruction}
+    (hA' : ∀ y ∈ A', ∀ w ∈ instrDefs y, NR w) (hT : TF0 NR v T')
+    (hrel : o = A' ++ T' ∨ ∃ (s0 s1 : SpillState) (sp : IndexSet) (age : Nat),
+      N ≤ s0.variables.size ∧ s0.code = #[] ∧
+      ((A' ++ T').forM (spillInstruction sp age)).run s0 = .ok ((), s1) ∧ o = s1.code.toList) :
+    FinalTail NR v T' o := by
+  obtain ⟨n, hT⟩ := hT
+  rcases hrel with rfl | ⟨s0, s1, sp, age, hs0, hc0, hrun, rfl⟩
+  · rcases hT with rfl | ⟨x0, a0, hc, ⟨rfl, ha⟩ | ⟨rfl, ha, hav⟩⟩
+    · refine .inl ⟨fun y hy w hw => ?_, by simp [instrDefs]⟩
+      rcases List.mem_append.1 hy with hy | hy
+      · exact hA' y hy w hw
+      · simp at hy; subst hy; simp [instrDefs] at hw
+    · refine .inr ⟨A', x0, [.branch n], a0, a0, rfl, hc,
+        ⟨[], [], n, rfl, .inl ⟨rfl, rfl⟩, .inl rfl⟩, ha, fun y hy w hw => .inl (hA' y hy w hw), ?_⟩
+      rintro ⟨y, hy, hvy⟩
+      simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hy
+      rcases hy with rfl | rfl
+      · rw [defs_of_coreDest hc] at hvy; simp at hvy; simp [hvy]
+      · simp [instrDefs] at hvy
+    · exact .inr ⟨A', x0, [.move a0 v, .branch n], a0, a0, rfl, hc,
+        ⟨[], [.move a0 v], n, rfl, .inl ⟨rfl, rfl⟩, .inr (.inl rfl)⟩, .inr ha,
+        fun y hy w hw => .inl (hA' y hy w hw), fun _ => by simp [instrDefs]⟩
+  · obtain ⟨sA, hA, hT'⟩ := forM_run_append A' hrun
+    have hdA := spillBlock_dok A' (N := N) (D := NR) ⟨hs0, fun y hy => by rw [hc0] at hy; simp at hy⟩
+      hA' hA
+    have nrA : ∀ y ∈ sA.code.toList, ∀ w ∈ instrDefs y, NR w := fun y hy w hw =>
+      (hdA.2 y hy w hw).elim id (hN w)
+    have hNA := hdA.1
+    rcases hT with rfl | ⟨x0, a0, hc, ⟨rfl, ha⟩ | ⟨rfl, ha, hav⟩⟩
+    · obtain ⟨sB, hB, hnil⟩ := forM_run_cons hT'
+      obtain ⟨-, rfl⟩ := run_pure hnil
+      obtain ⟨-, hcB⟩ := ShapeWebsProof.run_spill_branch sp age n sA () _ hB
+      refine .inl ⟨fun y hy w hw => ?_, by simp [instrDefs]⟩
+      rw [hcB] at hy
+      rcases List.mem_append.1 hy with hy | hy
+      · exact nrA y hy w hw
+      · simp at hy; subst hy; simp [instrDefs] at hw
+    all_goals
+      obtain ⟨sB, hB, hT''⟩ := forM_run_cons hT'
+      obtain ⟨hvB, R, x', d', S1, hcB, hRd, hx', hS, hep⟩ := spill_core hc hB
+      have nrPre : ∀ y ∈ sA.code.toList ++ R, ∀ w ∈ instrDefs y, NR w ∨ w = a0 := by
+        intro y hy w hw
+        rcases List.mem_append.1 hy with hy | hy
+        · exact .inl (nrA y hy w hw)
+        · rcases hRd y hy w hw with h | h
+          · exact .inr h
+          · exact .inl (hN w (by omega))
+      have hS' : (S1 = [] ∧ d' = a0) ∨ (S1 = [.spill d' a0] ∧ (d' = a0 ∨ NR d')) := by
+        rcases hS with h | ⟨h1, h2⟩
+        · exact .inl h
+        · exact .inr ⟨h1, h2.imp id fun h => hN _ (by omega)⟩
+    · obtain ⟨sC, hC, hnil⟩ := forM_run_cons hT''
+      obtain ⟨-, rfl⟩ := run_pure hnil
+      obtain ⟨-, hcC⟩ := ShapeWebsProof.run_spill_branch sp age n sB () _ hC
+      refine .inr ⟨sA.code.toList ++ R, x', S1 ++ [.branch n], a0, d', by rw [hcC, hcB]; simp, hx',
+        ⟨S1, [], n, by simp, hS', .inl rfl⟩, ha, nrPre, ?_⟩
+      rintro ⟨y, hy, hvy⟩
+      simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hy
+      rcases hy with rfl | rfl
+      · rw [defs_of_coreDest hc] at hvy; simp at hvy; subst hvy
+        rcases hS' with ⟨rfl, rfl⟩ | ⟨rfl, -⟩
+        · simp
+        · simp [instrDefs]
+      · simp [instrDefs] at hvy
+    · obtain ⟨sC, hC, hT3⟩ := forM_run_cons hT''
+      obtain ⟨sD, hD, hnil⟩ := forM_run_cons hT3
+      obtain ⟨-, rfl⟩ := run_pure hnil
+      obtain ⟨hvC, M, hcC, hM⟩ := ShapeWebsProof.run_spill_move sp age a0 v sB () sC hC
+      obtain ⟨-, hcD⟩ := ShapeWebsProof.run_spill_branch sp age n sC () _ hD
+      have hM' : M = [] ∨ M = [.move a0 v] ∨ M = [.spill a0 v] ∨ M = [.spill d' v] ∨
+          ∃ r, NR r ∧ M = [.reload a0 r, .spill r v] := by
+        rcases hM with rfl | ⟨r, rfl, rfl | ⟨e, he, h1, h2⟩⟩ | ⟨r, rfl, rfl⟩
+        · exact .inr (.inl rfl)
+        · exact .inr (.inr (.inl rfl))
+        · rw [← h2, hep e he h1]; exact .inr (.inr (.inr (.inl rfl)))
+        · exact .inr (.inr (.inr (.inr ⟨_, hN _ (by omega), rfl⟩)))
+      refine .inr ⟨sA.code.toList ++ R, x', S1 ++ M ++ [.branch n], a0, d',
+        by rw [hcD, hcC, hcB]; simp, hx', ⟨S1, M, n, rfl, hS', hM'⟩, .inr ha, nrPre, fun _ => ?_⟩
+      rcases hM' with rfl | rfl | rfl | rfl | ⟨r, -, rfl⟩
+      · rcases hM with h | ⟨r, h, -⟩ | ⟨r, h, -⟩ <;> simp at h
+      all_goals simp [instrDefs]
+
+end FinalTail
+
+/-! ## `DefChains` -/
+
+section Chains
+
+open ShapeWebsProof KeyFinish OperandChains
+
+variable {origin : Array (List Nat)}
+
+/-- With no root labelled `[k]` defined in the block, `holdsClose` leaves `k` to no non-root. -/
+theorem nonRoot_none {t : Trace} (hs : Single origin) {b : XBlock} {ins : RTL.instruction}
+    (hget : PTree.get b.source t.source.fn_code = some ins) {k : Nat}
+    (hk : k ∈ closedDefs ins)
+    (hnone : ∀ y ∈ b.instructions, ∀ w ∈ instrDefs y, origin[w]? ≠ some [k])
+    (H : Holds) {z : Nat} (hz : NonRoot origin z)
+    (h : k ∈ (blockHolds (holdsStep origin) (holdsClose t origin) b H).getD z []) : False := by
+  unfold blockHolds holdsClose at h
+  rw [hget] at h
+  obtain ⟨l, hl, hkl⟩ := mem_getD_map h
+  have hz' : (origin[z]?.getD []).isEmpty = true := by
+    cases hoz : origin[z]? with
+    | none => rfl
+    | some l' => rw [hz _ hoz]; rfl
+  rw [hz'] at hkl
+  simp only [ite_true, List.mem_filter, Bool.not_eq_true'] at hkl
+  obtain ⟨-, hlost⟩ := hkl
+  rw [Bool.eq_false_iff] at hlost
+  apply hlost
+  simp only [lostDefs, List.contains_eq_mem, decide_eq_true_eq]
+  simp only [List.mem_filter, hk, true_and, Bool.not_eq_true', decide_eq_false_iff_not,
+    List.mem_flatMap]
+  rintro ⟨w, ⟨y, hy, hw⟩, hkw⟩
+  rw [xtlDefs_eq] at hw
+  have hw' : origin[w]? = some [k] := by
+    cases how : origin[w]? with
+    | none => simp [how] at hkw
+    | some l' =>
+        rw [how] at hkw
+        rcases hs _ _ how with rfl | ⟨k', rfl⟩
+        · simp at hkw
+        · simp only [Option.getD_some, List.mem_singleton] at hkw; rw [hkw]
+  exact hnone y hy w hw hw'
+
+/-- A non-root holding `k` at the end of a block whose last definition of a root labelled `[k]`
+is at or after `x` is defined at or after `x`. -/
+theorem nonRoot_core {t : Trace} (hs : Single origin) {b : XBlock} {ins : RTL.instruction}
+    (hget : PTree.get b.source t.source.fn_code = some ins) {k : Nat}
+    (hk : k ∈ closedDefs ins) {pre post : List XInstruction} {x : XInstruction}
+    (ho : b.instructions = pre ++ x :: post)
+    (hpre : (∀ y ∈ x :: post, ∀ w ∈ instrDefs y, origin[w]? ≠ some [k]) →
+      ∀ y ∈ pre, ∀ w ∈ instrDefs y, origin[w]? ≠ some [k])
+    (hsp : ∀ p t w q, x :: post = p ++ .spill t w :: q → origin[w]? = some [k] →
+      ∃ y ∈ p, t ∈ instrDefs y)
+    (hpm : ParmovesOK b.instructions) (H : Holds) {z : Nat} (hz : NonRoot origin z)
+    (h : k ∈ (blockHolds (holdsStep origin) (holdsClose t origin) b H).getD z []) :
+    ∃ y ∈ x :: post, z ∈ instrDefs y := by
+  rcases last_split (fun y => ∃ w ∈ instrDefs y, origin[w]? = some [k]) (x :: post)
+    with hnone | ⟨p, y, q, hxp, hy, hq⟩
+  · refine (nonRoot_none hs hget hk (fun y hy w hw hw' => ?_) H hz h).elim
+    rw [ho] at hy
+    rcases List.mem_append.1 hy with hy | hy
+    · exact hpre (fun y hy w hw hw' => hnone y hy ⟨w, hw, hw'⟩) y hy w hw hw'
+    · exact hnone y hy ⟨w, hw, hw'⟩
+  have h' := h
+  unfold blockHolds holdsClose at h'
+  rw [hget] at h'
+  obtain ⟨l, hl, hkl⟩ := mem_getD_map h'
+  have hz' : (origin[z]?.getD []).isEmpty = true := by
+    cases hoz : origin[z]? with
+    | none => rfl
+    | some l' => rw [hz _ hoz]; rfl
+  rw [hz'] at hkl
+  simp only [ite_true, List.mem_filter, Bool.not_eq_true'] at hkl
+  obtain ⟨hkl, -⟩ := hkl
+  subst hl
+  rw [ho] at hkl hpm
+  exact holds_block hs hxp hy (fun y' hy' w hw hw' => hq y' hy' ⟨w, hw, hw'⟩)
+    (fun t' w hyw => by
+      subst hyw
+      obtain ⟨w', hw', hwk⟩ := hy
+      simp only [instrDefs, List.mem_singleton] at hw'
+      subst hw'
+      exact hsp p t' w' q hxp hwk) hpm H z hz hkl
+
+theorem closedDefs_res {ins : RTL.instruction} {res : reg}
+    (hk : ShapeKeys.Covered ins ∨ CallPremises.CallLike ins) (hr : KeyTraceProof.resKey ins = some res) :
+    regKey res ∈ closedDefs ins := by
+  have hsm : selfMove ins = false := by
+    cases ins <;> simp_all [selfMove, KeyTraceProof.resKey]
+    rename_i op args _ _
+    cases hk with
+    | inl h => simp [ShapeKeys.Covered] at h; simp [h]
+    | inr h => simp [CallPremises.CallLike] at h
+  simp only [closedDefs, hsm, Bool.false_eq_true, ↓reduceIte]
+  rw [← resKey_eq, hr]
+  simp
+
+/-- **`DefChains`**: a variable live after a block holding the RTL result's key received it along
+moves from the core's destination. -/
+theorem defChains (cfg : Config.CompilerConfig) (context : AllocationContext) (f : RTL.function) :
+    KeyFinish.DefChains cfg context f := by
+  intro t origin ht hor i b hb hi ins hget hcov hsimple z hzl k hk hkres
+  cases hr : KeyTraceProof.resKey ins with
+  | none => rw [hr] at hkres; cases hkres
+  | some res =>
+  rw [hr] at hkres
+  simp only [Option.map_some, Option.some.injEq] at hkres
+  subst hkres
+  obtain ⟨types, I, tk, tk', code, htypes, hsplit, hX, hL0, hik, -, hBI, hpre1, hmk, -, -, hN0,
+    hrel⟩ := final_block ht hb hi hget
+  obtain ⟨owner, ho, hg⟩ := RangeOrigins.splitLiveRanges_owned hsplit
+  have labels := rangeOrigins_labels ho hg hor (trace_keys ht)
+  have hs : Single origin := fun r l hl => (labels r l hl).imp id fun ⟨k, h, _⟩ => ⟨k, h⟩
+  have hP : Prefix tk.variables tk'.variables := by
+    have := g_makeBlock tk.variables cfg f.fn_sig types t.ranges (entryOf t.ranges i) ins
+    unfold Pres at this
+    exact (this tk ⟨hBI, Prefix.refl _⟩ code tk' hmk).2
+  let v := defV t.ranges (entryOf t.ranges i) res
+  let NR : Nat → Prop := fun w => owner w = none
+  have hresd : res ∈ (RTL.instr_defs ins).toList := by rw [← resKey_eq, hr]; simp
+  have hownv : owner v = some (regKey res) := owner_defV ho (makeBlock_defs hmk res hresd)
+  have hvNR : ¬ NR v := fun h => by simp only [NR] at h; rw [hownv] at h; cases h
+  have nr_of : ∀ w, NR w → NonRoot origin w := fun w hw l hl => by
+    rcases labels w l hl with h | ⟨k, rfl, hk, -⟩
+    · exact h
+    · simp only [NR] at hw; rw [hw] at hk; cases hk
+  have nr_lab : ∀ w, NR w → origin[w]? ≠ some [regKey res] := fun w hw e => by
+    cases nr_of w hw _ e
+  -- the block's tail
+  obtain ⟨A, x0, a0, n, hcode, hc, hA, ha⟩ := makeBlock_core hBI hmk hcov hr
+  have ha' : a0 = v ∨ NR a0 := ha.imp id (owner_none_of_Gs ho hpre1 hP)
+  obtain ⟨A', T', heq, hA', hT, hlive⟩ := dce_core (NR := NR) t.initial (n := n) (A0 := A) hc ha'
+    (t.initialLiveness.after[i]?.getD {})
+  rw [hcode, heq] at hrel
+  have hA'' : ∀ y ∈ A', ∀ w ∈ instrDefs y, NR w := by
+    intro y hy w hw
+    obtain ⟨x, hx, hwx⟩ := hA' y hy w hw
+    exact owner_none_of_Gs ho hpre1 hP (hA x hx w hwx)
+  have hfin := tail_final (N := t.ranges.parents.size) (fun w hw => ho.fresh w hw) hvNR hA'' hT hrel
+  -- the root case: a live root labelled with the result is `v`, live in the initial round
+  have hroot : ∀ z, z ∈ t.liveness.after[i]?.getD {} → origin[z]? = some [regKey res] →
+      z = v ∧ (t.initialLiveness.after[i]?.getD {}).contains z = true := by
+    intro z hz hoz
+    have hown : owner z = some (regKey res) := by
+      rcases labels z _ hoz with h | ⟨k, hk, ho', -⟩
+      · cases h
+      · simp only [List.cons.injEq, and_true] at hk; rw [hk]; exact ho'
+    have hlt : z < t.ranges.parents.size := Nat.lt_of_not_le fun hge => by
+      rw [ho.fresh z hge] at hown; cases hown
+    have hx0 := (SpillLiveness.trace_live_original ht i z (by omega)).2 hz
+    have hwt := Backend.RTLtyping.type_function_correct cfg f _ htypes
+    have hpred0 := SlotSeparation.trace_predWF ht
+    obtain ⟨hpost0, -, -⟩ := LivenessSound.trace_liveness cfg context f t ht hpred0
+    have hcl := cfgClosed_of_wt cfg f _ hwt
+    obtain ⟨j, hj, hjz⟩ := (live_roots hX hsplit hL0 hpost0 hcl ho i hik z (regKey res) hown).2 hx0
+    obtain ⟨e, -, -, hsr⟩ := splitLiveRanges_unfold hsplit
+    have hst := SplitStable.splitRanges_stable f types I (compactIndices I) e
+    rw [hsr] at hst
+    obtain ⟨d, hd⟩ : ∃ d, (entryOf t.ranges i).definitions[regKey res]? = some d :=
+      Option.isSome_iff_exists.1 (by
+        rw [← Std.TreeMap.contains_eq_isSome_getElem?]; exact makeBlock_defs hmk res hresd)
+    have := (hst.2.1 i).2.2.1 (regKey res) d j hd hj
+    refine ⟨?_, Std.TreeSet.mem_iff_contains.1 hx0⟩
+    simp only [v, defV, hd, Option.getD_some]
+    rw [this, hjz]
+  have hsrc : t.source = f := (trace_parts ht).choose_spec.choose_spec.2.2.2.2
+  have hget' : PTree.get b.source t.source.fn_code = some ins := by rw [hsrc]; exact hget
+  have hkc := closedDefs_res hcov hr
+  have hpm := trace_parmovesOK ht hb
+  have hpred : LivenessSound.PredWF t.function := LivenessSound.predWF_of_sameCFG
+    (LivenessSound.trace_liveness cfg context f t ht (SlotSeparation.trace_predWF ht)).2.2
+    (SlotSeparation.trace_predWF ht)
+  -- what the core decomposition gives
+  have conclude : ∀ (pre post : List XInstruction) (x : XInstruction) (a0 d' : Nat),
+      b.instructions = pre ++ x :: post → coreDest x = some d' → PostF NR v a0 d' post →
+      (a0 = v ∨ NR a0) → z ∈ d' :: post.flatMap instrDefs →
+      ∃ pre x post, b.instructions = pre ++ x :: post ∧ coreDest x = some (post.foldr ShapeKeys.flowSrc z) ∧
+        ∀ y ∈ post, ShapeMatching.xtok y = .mv ∨ ∃ n, y = .branch n := by
+    intro pre post x a0 d' ho hx hpf ha hz
+    obtain ⟨hok, -, -⟩ := postF_ok hpf ha
+    have hch := copyOK_chain post [d'] [] hok (fun w hw => by simp at hw; subst hw; rfl) z
+      (by simpa using hz)
+    refine ⟨pre, x, post, ho, ?_, copyOK_mvb post _ hok⟩
+    have : post.foldr ShapeKeys.flowSrc z = d' := by simpa [chain] using hch
+    rw [this]; exact hx
+  unfold holdsOf at hk
+  split at hk
+  · -- a range root
+    rename_i key rest hoz
+    have hoz' : origin[z]? = some [regKey res] := by
+      rcases hs z _ hoz with h | ⟨k', h⟩
+      · cases h
+      · rw [h] at hk; simp only [List.mem_singleton] at hk; rw [hoz, h, hk]
+    obtain ⟨hzv, hz0⟩ := hroot z hzl hoz'
+    rcases hfin with ⟨-, hnone⟩ | ⟨pre, x, post, a0', d', ho', hx, hpf, ha0, -, hvT⟩
+    · obtain ⟨y, hy, hvy⟩ := hlive (hzv ▸ hz0)
+      exact (hnone ⟨y, hy, hvy⟩).elim
+    · obtain ⟨y, hy, hvy⟩ := hlive (hzv ▸ hz0)
+      exact conclude pre post x a0' d' ho' hx hpf ha0 (hzv ▸ hvT ⟨y, hy, hvy⟩)
+  · -- a non-root
+    rename_i hnr
+    have hz' : NonRoot origin z := fun l hl => by
+      cases l with
+      | nil => rfl
+      | cons a l => exact absurd hl (hnr a l)
+    have hk' : regKey res ∈ ((holdsAtBlocks t origin).2[i]?.getD {}).getD z [] := hk
+    rcases AnnotationEdges.holdsAtBlocks_close t origin hpred i b hb with he | he | he
+    · rw [he] at hk'; simp at hk'
+    all_goals
+      rw [he] at hk'
+      rcases hfin with ⟨hall, -⟩ | ⟨pre, x, post, a0', d', ho', hx, hpf, ha0, hpre, -⟩
+      · exact (nonRoot_none hs hget' hkc (fun y hy w hw => nr_lab w (hall y hy w hw)) _ hz' hk').elim
+      · obtain ⟨hok, ha0m, hdefs⟩ := postF_ok hpf ha0
+        have hnv : ∀ y ∈ x :: post, ∀ w ∈ instrDefs y, w ∈ d' :: post.flatMap instrDefs := by
+          intro y hy w hw
+          rcases List.mem_cons.1 hy with rfl | hy
+          · rw [defs_of_coreDest hx] at hw; simp at hw; simp [hw]
+          · exact List.mem_cons_of_mem _ (List.mem_flatMap.2 ⟨y, hy, hw⟩)
+        have hpre' : (∀ y ∈ x :: post, ∀ w ∈ instrDefs y, origin[w]? ≠ some [regKey res]) →
+            ∀ y ∈ pre, ∀ w ∈ instrDefs y, origin[w]? ≠ some [regKey res] := by
+          intro hnone y hy w hw
+          rcases hpre y hy w hw with h | rfl
+          · exact nr_lab w h
+          · rcases List.mem_cons.1 ha0m with h | h
+            · exact hnone x (List.mem_cons_self ..) _ (by rw [defs_of_coreDest hx, h]; simp)
+            · obtain ⟨y', hy', hw'⟩ := List.mem_flatMap.1 h
+              exact hnone y' (List.mem_cons_of_mem _ hy') _ hw'
+        have hsp : ∀ p t' w q, x :: post = p ++ .spill t' w :: q →
+            origin[w]? = some [regKey res] → ∃ y ∈ p, t' ∈ instrDefs y := by
+          intro p t' w q hxp _
+          cases p with
+          | nil =>
+              simp only [List.nil_append, List.cons.injEq] at hxp
+              rw [hxp.1] at hx; simp [coreDest] at hx
+          | cons y p =>
+              simp only [List.cons_append, List.cons.injEq] at hxp
+              obtain ⟨rfl, hpost⟩ := hxp
+              rcases copyOK_spill p hok hpost with h | ⟨y', hy', ht'⟩
+              · simp at h; subst h
+                exact ⟨x, List.mem_cons_self .., by rw [defs_of_coreDest hx]; simp⟩
+              · exact ⟨y', List.mem_cons_of_mem _ hy', ht'⟩
+        obtain ⟨y, hy, hzy⟩ := nonRoot_core hs hget' hkc ho' hpre' hsp hpm _ hz' hk'
+        exact conclude pre post x a0' d' ho' hx hpf ha0 (hnv y hy z hzy)
+
+end Chains
+
 end CompCert4Lean.Allocator.KeyFinishProof

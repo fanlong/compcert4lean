@@ -593,3 +593,4 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.BudgetAssembly.moveSideFacts
 #print axioms CompCert4Lean.Allocator.StartArgs.startArgs_of
 #print axioms CompCert4Lean.Allocator.KeyFinishProof.rootDefs
+#print axioms CompCert4Lean.Allocator.KeyFinishProof.defChains
