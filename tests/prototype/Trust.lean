@@ -146,3 +146,6 @@ import CompCert4Lean.Allocator.ProvenanceProof
 #print axioms CompCert4Lean.Allocator.Provenance.neededSpills_stack
 #print axioms CompCert4Lean.Allocator.Provenance.neededSpills_error
 #print axioms CompCert4Lean.Allocator.Provenance.allocationRounds_spill_step
+#print axioms CompCert4Lean.Allocator.Provenance.buildInterference_unsp
+#print axioms CompCert4Lean.Allocator.Provenance.colorWorklists_inv
+#print axioms CompCert4Lean.Allocator.Provenance.findColoring_registerTemp
