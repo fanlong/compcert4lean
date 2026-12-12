@@ -7,12 +7,12 @@ This file tracks every way `allocate` can fail today, and how each is to be
 discharged.
 
 The final theorem is stated and proved in `RegallocComplete.lean`
-(`regalloc_complete`, and `pipeline_complete` for `transf_rtl_program`). Every
-site still open below is a field of one of its hypothesis structures
-(`XFunctionWF`, `SpillObligation`, `ColorabilityObligation`,
-`EmissionObligation`, `BudgetObligation`; `PrefixObligation` and
-`AsmgenObligation` for the pipeline), so that file is the machine-checked gap
-list.
+(`regalloc_complete`; `regalloc_complete_driver` at the driver's
+configurations; `pipeline_complete` for `transf_rtl_program`). What remains
+open is exactly its hypothesis structures: `ColorabilityObligation` (no
+`colorMessages`), `EmissionObligation` (no `ltlMessages` in the final round),
+`BudgetObligation` (the checker accepts) and, for the pipeline,
+`AsmgenObligation`. That file is the machine-checked gap list.
 
 Status values: **open**, **hypothesis** (becomes a theorem premise),
 **proved unreachable**, **removed** (code deleted or made total).

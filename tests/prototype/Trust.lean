@@ -213,3 +213,5 @@ import CompCert4Lean.Allocator.RegallocComplete
 #print axioms CompCert4Lean.Allocator.RegallocComplete.regalloc_complete
 #print axioms CompCert4Lean.Allocator.RegallocComplete.transf_function_complete
 #print axioms CompCert4Lean.Allocator.RegallocComplete.pipeline_complete
+#print axioms CompCert4Lean.Allocator.RegallocComplete.regalloc_complete_driver
+#print axioms CompCert4Lean.Allocator.RegallocComplete.allocate_requires_asmFits
