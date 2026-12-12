@@ -839,7 +839,9 @@ theorem forM_spill_track (spilled : IndexSet) (maxAge : Nat) (b : Bool) :
 
 /-- When an instruction counts as live in `liveBefore`. -/
 def LiveCond (f : XFunction) (A : IndexSet) : XInstruction → Prop
-  | .move s d | .reload s d | .spill s d => (A.contains d || fixedStack f s) = true
+  | .move s d | .reload s d => (A.contains d || fixedStack f s) = true
+  -- A spill always reads its source (`liveBefore`).
+  | .spill _ _ => True
   | .op _ _ d | .load _ _ _ d => A.contains d = true
   | _ => True
 
