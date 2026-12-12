@@ -23,7 +23,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     SpillProvenance.lean, SpillLoop.lean, RegallocComplete.lean,
     BudgetObligations.lean, RangeOrigins.lean, EntryMoves.lean,
     EntryPremises.lean, EntryObligation.lean, EntryConflicts.lean,
-    EntryLayout.lean, BudgetAnnotation.lean, LivenessSound.lean,
+    EntryLayout.lean, EntryBlockProof.lean, BudgetAnnotation.lean, LivenessSound.lean,
     LivenessRounds.lean, InterferenceSound.lean,
     ColoringSound.lean, ColoringProper.lean, AnnotationEdges.lean,
     XTLFixed.lean, TraceConflicts.lean, SlotSeparation.lean,
