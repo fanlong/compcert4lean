@@ -306,3 +306,4 @@ import CompCert4Lean.Allocator.EmissionObligations
 #print axioms CompCert4Lean.Allocator.ParMoves.parallelMoves_ok
 #print axioms CompCert4Lean.Allocator.ParMoves.parmoveTrack
 #print axioms CompCert4Lean.Allocator.EmissionObligations.pairs
+#print axioms CompCert4Lean.Allocator.EmissionObligations.split_long
