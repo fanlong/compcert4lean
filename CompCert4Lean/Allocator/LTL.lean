@@ -33,26 +33,16 @@ def isAny64Slot : loc → Bool
   | .S _ _ .Tany64 => true
   | _ => false
 
-/-- The temporary that breaks a cycle at `source`: `source`'s class, except that a `Tany64` slot
-takes the class of a pending destination of `source` that is not itself a `Tany64` slot (a copy
-between two `Tany64` slots works through either temporary), and the integer one otherwise.
-`parallelMoves` uses it only for sources that are not `Tany64` slots (those take `anySaveCode`). -/
-def cycleTemp (source : loc) (moves : List (loc × loc)) (integerTemp floatTemp : mreg) : mreg :=
-  if isAny64Slot source then
-    match moves.find? (fun (s, d) => locEqual s source && !isAny64Slot d) with
-    | some (_, d) => if locationClass d == 0 then integerTemp else floatTemp
-    | none => integerTemp
-  else if locationClass source == 0 then integerTemp else floatTemp
+/-- The temporary that breaks a cycle at `source`, of `source`'s class. (`parallelMoves` uses it
+only for sources that are not `Tany64` slots; those take `anySaveCode`.) -/
+def cycleTemp (source : loc) (integerTemp floatTemp : mreg) : mreg :=
+  if locationClass source == 0 then integerTemp else floatTemp
 
-theorem cycleTemp_cases (source : loc) (moves : List (loc × loc)) (integerTemp floatTemp : mreg) :
-    cycleTemp source moves integerTemp floatTemp = integerTemp ∨
-      cycleTemp source moves integerTemp floatTemp = floatTemp := by
+theorem cycleTemp_cases (source : loc) (integerTemp floatTemp : mreg) :
+    cycleTemp source integerTemp floatTemp = integerTemp ∨
+      cycleTemp source integerTemp floatTemp = floatTemp := by
   unfold cycleTemp
-  split
-  · split
-    · split <;> simp
-    · simp
-  · split <;> simp
+  split <;> simp
 
 def emitParallelCopy (source destination : loc) (integerTemp floatTemp : mreg)
     : Except String (List instruction) :=
@@ -450,7 +440,7 @@ def parallelMoves (integerTemp floatTemp : mreg) (moves : List (loc × loc)) (ne
           | none => (blocking_of_not_ready moves (by simpa using hempty) hready hpick).elim
           | some (source, sourceDestination) =>
             if hany : isAny64Slot source = false then
-              let temporary := cycleTemp source moves integerTemp floatTemp
+              let temporary := cycleTemp source integerTemp floatTemp
               if hused : moves.any (fun (source, _) => locEqual source (.R temporary)) then
                 let fresh := freshSlot moves nextSlot
                 let type := typ.Tany64
@@ -496,9 +486,9 @@ decreasing_by
          have := List.find?_some hpick; simpa using this
        first
          | exact anyPending_lt _ _ _ _ _ hmem hblocks (by simpa using hany)
-         | exact cycle_saved_lt _ _ _ hsafe _ _ hmem hblocks _ (cycleTemp_cases _ _ _ _) _
+         | exact cycle_saved_lt _ _ _ hsafe _ _ hmem hblocks _ (cycleTemp_cases _ _ _) _
              (freshSlot_ge _ _).2 _
-         | exact cycle_lt _ _ _ hsafe _ _ hmem hblocks _ (cycleTemp_cases _ _ _ _))
+         | exact cycle_lt _ _ _ hsafe _ _ hmem hblocks _ (cycleTemp_cases _ _ _))
 
 def resolveParallelMoves (sources destinations : List loc) (integerTemp floatTemp : mreg)
     (nextSlot : Nat) : Except String (List instruction × Nat) := do

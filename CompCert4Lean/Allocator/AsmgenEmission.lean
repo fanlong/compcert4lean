@@ -351,28 +351,23 @@ theorem temp_class' {t1 t2 : mreg} (ht : Temps t1 t2) (c : Nat) (hc : c = 0 ∨ 
     machineClass (if c == 0 then t1 else t2) = c := by
   rcases hc with rfl | rfl <;> simp [ht.c1, ht.c2]
 
-theorem cycleTemp_ne {t1 t2 : mreg} (ht : Temps t1 t2) (a : loc) (moves : List (loc × loc)) :
-    cycleTemp a moves t1 t2 ≠ .FP0 := by
-  rcases cycleTemp_cases a moves t1 t2 with h | h <;> rw [h]
+theorem cycleTemp_ne {t1 t2 : mreg} (ht : Temps t1 t2) (a : loc) :
+    cycleTemp a t1 t2 ≠ .FP0 := by
+  rcases cycleTemp_cases a t1 t2 with h | h <;> rw [h]
   · exact ht.ne1
   · exact ht.ne2
 
-theorem cycle_src {t1 t2 : mreg} (ht : Temps t1 t2) (a : loc) (moves : List (loc × loc)) :
-    Compat a (.R (cycleTemp a moves t1 t2)) := by
-  unfold cycleTemp
-  by_cases ha : isAny64Slot a = true
-  · exact Or.inr (Or.inl ((isAny64Slot_iff a).mp ha))
-  · rw [if_neg ha]
-    exact Or.inl (temp_class' ht _ (class_cases a)).symm
+theorem cycle_src {t1 t2 : mreg} (ht : Temps t1 t2) (a : loc) :
+    Compat a (.R (cycleTemp a t1 t2)) :=
+  Or.inl (temp_class' ht _ (class_cases a)).symm
 
 /-- The cycle temporary of a source that is not a `Tany64` slot suits each of its moves. -/
 theorem cycle_compat {t1 t2 : mreg} (ht : Temps t1 t2) {moves : List (loc × loc)} {a d : loc}
     (hm : MovesOK cfg sig moves) (hmem : (a, d) ∈ moves) (ha : isAny64Slot a = false) :
-    Compat (.R (cycleTemp a moves t1 t2)) d := by
+    Compat (.R (cycleTemp a t1 t2)) d := by
   by_cases hd : Any64 d
   · exact Or.inr (Or.inr hd)
   unfold cycleTemp
-  rw [ha, if_neg (by simp)]
   have hc := (hm _ hmem).2.2.1
   refine Or.inl ((temp_class' ht _ (class_cases a)).trans ?_)
   rcases hc with hc | hc | hc
@@ -388,15 +383,15 @@ theorem movesOK_cycle {t1 t2 : mreg} (ht : Temps t1 t2) {moves : List (loc × lo
     (hm : MovesOK cfg sig moves) (hs : MovesSafe t1 t2 moves)
     (hblk : blocksMoves moves source = true) (ha : isAny64Slot source = false) (fresh : Nat)
     (hf : ∀ m ∈ moves, destinationEnd m.2 ≤ fresh) :
-    MovesOK cfg sig (replaceMoveSources source (.R (cycleTemp source moves t1 t2))
-      (replaceMoveSources (.R (cycleTemp source moves t1 t2))
+    MovesOK cfg sig (replaceMoveSources source (.R (cycleTemp source t1 t2))
+      (replaceMoveSources (.R (cycleTemp source t1 t2))
         (.S .Local (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat fresh) .Tany64)
         moves)) := by
-  have hnt := temp_not_blocking (moves := moves) hs (cycleTemp_cases source moves t1 t2)
+  have hnt := temp_not_blocking (moves := moves) hs (cycleTemp_cases source t1 t2)
   have hnf := fresh_not_blocking moves fresh .Tany64 hf
-  have hS := movesOK_replace cfg sig (src := .R (cycleTemp source moves t1 t2)) hm
+  have hS := movesOK_replace cfg sig (src := .R (cycleTemp source t1 t2)) hm
     (saved_good cfg sig fresh) hnf (fun _ _ => Or.inr (Or.inl trivial))
-  exact movesOK_replace cfg sig hS (cycleTemp_ne ht _ _)
+  exact movesOK_replace cfg sig hS (cycleTemp_ne ht _)
     (by rw [blocks_replace]; exact hnt)
     (fun d hd => cycle_compat cfg sig ht hm (mem_replace_ne hd (ne_of_blocks hblk hnf)) ha)
 
@@ -481,9 +476,9 @@ theorem parallelMoves_ready {t1 t2 : mreg} (ht : Temps t1 t2) (moves : List (loc
     simp only [List.mem_append] at hi
     rcases hi with (hi | hi) | hi
     · exact hc i hi
-    · exact emitMove_ready cfg sig (a := .R (cycleTemp _ _ t1 t2)) ⟨cycleTemp_ne ht _ _, saved_good cfg sig _,
+    · exact emitMove_ready cfg sig (a := .R (cycleTemp _ t1 t2)) ⟨cycleTemp_ne ht _, saved_good cfg sig _,
         Or.inr (Or.inr trivial), fun _ _ e => by cases e⟩ (by assumption) i hi
-    · exact emitMove_ready cfg sig (b := .R (cycleTemp _ _ t1 t2)) ⟨hmv.1, cycleTemp_ne ht _ _, cycle_src ht _ _,
+    · exact emitMove_ready cfg sig (b := .R (cycleTemp _ t1 t2)) ⟨hmv.1, cycleTemp_ne ht _, cycle_src ht _,
         fun _ _ e => by cases e⟩ (by assumption) i hi
   case case11 =>
     rename_i ih
@@ -492,14 +487,14 @@ theorem parallelMoves_ready {t1 t2 : mreg} (ht : Temps t1 t2) (moves : List (loc
     have hmv := hm _ hmem
     have hblk := List.find?_some hpick
     simp only at hblk
-    refine ih r (movesOK_replace cfg sig hm (cycleTemp_ne ht _ _)
-      (temp_not_blocking ‹_› (cycleTemp_cases _ _ _ _))
+    refine ih r (movesOK_replace cfg sig hm (cycleTemp_ne ht _)
+      (temp_not_blocking ‹_› (cycleTemp_cases _ _ _))
       (fun d hd => cycle_compat cfg sig ht hm hd ‹_›)) ?_ h
     intro i hi
     simp only [List.mem_append] at hi
     rcases hi with hi | hi
     · exact hc i hi
-    · exact emitMove_ready cfg sig (b := .R (cycleTemp _ _ t1 t2)) ⟨hmv.1, cycleTemp_ne ht _ _, cycle_src ht _ _,
+    · exact emitMove_ready cfg sig (b := .R (cycleTemp _ t1 t2)) ⟨hmv.1, cycleTemp_ne ht _, cycle_src ht _,
         fun _ _ e => by cases e⟩ (by assumption) i hi
   case case12 =>
     rename_i ih
