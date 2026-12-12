@@ -2,17 +2,25 @@ import CompCert4Lean.Backend.Allocation
 import CompCert4Lean.Allocator.Allocator
 
 /-!
-# Shape matching for allocator output (§5.5)
+# Shape matching and entry pairing for allocator output (§5.5, §5.8)
 
 The validator pairs every RTL instruction with the LTL block emitted at the
 same node (`Allocation.pair_codes`), and `transfer` rejects a node whose pair
-fails ("unmatched block"). This module gives a block grammar, `LShaped`, that
-is sufficient for `pair_instr_block` to succeed: a run of moves, optionally
-the instruction's own LTL counterpart, more moves where the checker allows
-them, and the terminator. `pair_instr_block_of_shaped` proves that every
-`LShaped` block pairs, and that the resulting shape has the RTL instruction's
-successors, so the live region of the validator's analysis stays inside the
-RTL code.
+fails ("unmatched block"). `allocate_pairs` proves that this never happens for
+the allocator's output, that the pairs carry the RTL successors, that
+`pair_entrypoints` accepts the function-entry block, and that frame size and
+signature are the source function's.
+
+The proof follows a block grammar through the pipeline. `LShaped` is a grammar
+on LTL blocks sufficient for `pair_instr_block` (`pair_instr_block_of_shaped`).
+`Tok` abstracts an instruction to what the pairing compares, `TShaped` is the
+grammar on tokens, and `Pieces` relates a block to its per-instruction
+rewriting, each output `Faithful` to its input; `tshaped_of_pieces` shows
+faithful rewriting keeps the grammar. `buildXTL` produces grammatical blocks
+(`buildXTL_shaped`); dead-code elimination, spill insertion and the spill
+rounds rewrite blocks in place faithfully (`eliminateDeadCode_rel`,
+`spillInstruction_faithful`, `insertSpills_rel`, `allocationRounds_spec`);
+`emitLTL` emits faithfully (`emitInstruction_faithful`, `emitLTL_spec`).
 -/
 
 namespace CompCert4Lean.Allocator.ShapeMatching
@@ -1768,5 +1776,307 @@ theorem allocate_pairs_of_build (cfg : Config.CompilerConfig) (ctx : AllocationC
   all_goals first
     | (cases h; done)
     | exact key _ _ _ (by assumption) h
+
+/-! ## Building XTL -/
+
+/-- Every successful run of `m` returns a value satisfying `P`. -/
+def Ret {α : Type} (m : BuildM α) (P : α → Prop) : Prop :=
+  ∀ s a s', m.run s = .ok (a, s') → P a
+
+theorem ret_pure {α : Type} {P : α → Prop} {a : α} (h : P a) : Ret (pure a : BuildM α) P := by
+  intro s b s' hr
+  simp only [StateT.run_pure] at hr
+  cases hr
+  exact h
+
+theorem Ret.bind {α β : Type} {m : BuildM α} {k : α → BuildM β} {P : α → Prop} {Q : β → Prop}
+    (hm : Ret m P) (hk : ∀ a, P a → Ret (k a) Q) : Ret (m >>= k) Q := by
+  intro s b s' h
+  simp only [StateT.run_bind] at h
+  cases hr : StateT.run m s with
+  | error e => rw [hr] at h; cases h
+  | ok r =>
+  rw [hr] at h
+  exact hk r.1 (hm s r.1 r.2 hr) r.2 b s' h
+
+theorem Ret.mono {α : Type} {m : BuildM α} {P Q : α → Prop} (h : Ret m P) (hpq : ∀ a, P a → Q a) :
+    Ret m Q := fun s a s' hr => hpq a (h s a s' hr)
+
+theorem ret_any {α : Type} (m : BuildM α) : Ret m (fun _ => True) := fun _ _ _ _ => trivial
+
+theorem ret_throw {α : Type} (msg : String) (P : α → Prop) : Ret (throw msg : BuildM α) P := by
+  intro s a s' h
+  cases h
+
+theorem ret_liftM {α : Type} {e : Except String α} {P : α → Prop} (h : ∀ r, e = .ok r → P r) :
+    Ret (liftM e : BuildM α) P := by
+  intro s a s' hr
+  cases he : e with
+  | error _ => rw [he] at hr; cases hr
+  | ok r =>
+    rw [he] at hr
+    cases hr
+    exact h _ he
+
+theorem moveList_moves {a b : List Nat} {r : List XInstruction} (h : moveList a b = .ok r) :
+    AllMv (r.map xtok) := by
+  unfold moveList at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+    intro t ht
+    simp only [List.mem_map, List.mem_filterMap] at ht
+    obtain ⟨x, ⟨p, _, hp⟩, rfl⟩ := ht
+    split at hp
+    · cases hp
+    · cases hp; rfl
+  · cases h
+
+theorem ret_moveList (a b : List Nat) : Ret (liftM (moveList a b) : BuildM _)
+    (fun r => AllMv (r.map xtok)) :=
+  ret_liftM fun _ h => moveList_moves h
+
+theorem ret_parallel (a b : List Nat) : Ret (parallel a b) (fun r => AllMv (r.map xtok)) := by
+  unfold parallel
+  simp only
+  split
+  · split
+    · exact ret_pure allMv_nil
+    · exact ret_moveList _ _
+    · exact Ret.bind (ret_any _) fun _ _ => Ret.bind (ret_any _) fun _ _ =>
+        ret_pure (by simp [AllMv, xtok])
+  · exact Ret.bind (ret_throw _ (fun _ => False)) fun _ h => h.elim
+
+theorem constrainRegisters_length : ∀ (vs : List Nat) (cs : List (Option mreg)),
+    (constrainRegisters vs cs).length = vs.length
+  | [], _ => by simp [constrainRegisters]
+  | _ :: _, [] => by simp [constrainRegisters]
+  | _ :: vs, _ :: cs => by simp [constrainRegisters, constrainRegisters_length vs cs]
+
+theorem ret_makeBlock (cfg : Config.CompilerConfig) (sg : Common.AST.signature) (types : RTLtyping.regenv)
+    (ranges : RangeState) (info : RangeInfo) (i : RTL.instruction) :
+    Ret (makeBlock cfg sg types ranges info i) (fun xs => TShaped i (xs.map xtok)) := by
+  unfold makeBlock
+  simp only
+  split
+  · split
+    next => exact ret_pure ⟨[], allMv_nil, rfl⟩
+    next =>
+      exact Ret.bind (ret_moveList _ _) fun r hr =>
+        ret_pure ⟨r.map xtok, [], hr, allMv_nil, .inl (by simp [xtok])⟩
+    next =>
+      rename_i op args _ _ _ _
+      split
+      · rename_i hc
+        have hne : (constrainRegisters (List.map (fun register => rangeRoot ranges.parents
+            (info.before[regKey register]?.getD 0)) args) (operationConstraints op).fst).tail ≠ [] := by
+          intro h0
+          simp [h0] at hc
+        refine Ret.bind (ret_any _) fun t _ => Ret.bind (ret_pure (P := fun p => p.1.length =
+          args.length) ?_) fun p hp => Ret.bind (ret_moveList _ _) fun r1 h1 => Ret.bind (ret_moveList _ _)
+            fun r2 h2 => ret_pure ⟨r1.map xtok, r2.map xtok, h1, h2, .inr (by simp [xtok, hp])⟩
+        simp only [List.length_cons]
+        rw [List.length_tail, constrainRegisters_length, List.length_map]
+        have := List.length_pos_iff.mpr hne
+        rw [List.length_tail, constrainRegisters_length, List.length_map] at this
+        omega
+      · exact Ret.bind (ret_pure (P := fun p => p.1.length = args.length) (by
+            simp only [constrainRegisters_length, List.length_map])) fun p hp =>
+          Ret.bind (ret_moveList _ _) fun r1 h1 => Ret.bind (ret_moveList _ _)
+            fun r2 h2 => ret_pure ⟨r1.map xtok, r2.map xtok, h1, h2, .inr (by simp [xtok, hp])⟩
+    next => exact ret_pure ⟨[], [], allMv_nil, allMv_nil, .inr (by simp [xtok])⟩
+    next => exact ret_pure ⟨[], allMv_nil, by simp [xtok]⟩
+    next =>
+      exact Ret.bind (ret_any _) fun _ _ => Ret.bind (ret_any _) fun _ _ =>
+        Ret.bind (ret_parallel _ _) fun r1 h1 => Ret.bind (ret_parallel _ _) fun r2 h2 =>
+          ret_pure ⟨r1.map xtok, r2.map xtok, h1, h2, by simp [xtok]⟩
+    next =>
+      exact Ret.bind (ret_any _) fun _ _ => Ret.bind (ret_parallel _ _) fun r1 h1 =>
+        ret_pure ⟨r1.map xtok, h1, by simp [xtok]⟩
+    next =>
+      exact Ret.bind (ret_moveList _ _) fun r1 h1 => Ret.bind (ret_moveList _ _) fun r2 h2 =>
+        ret_pure ⟨r1.map xtok, r2.map xtok, h1, h2, by simp [xtok]⟩
+    next => exact ret_pure ⟨[], allMv_nil, by simp [xtok]⟩
+    next => exact ret_pure ⟨[], allMv_nil, by simp [xtok]⟩
+    next => exact ret_pure ⟨[], allMv_nil, by simp [xtok]⟩
+    next =>
+      exact Ret.bind (ret_any _) fun _ _ => Ret.bind (ret_parallel _ _) fun r1 h1 =>
+        ret_pure ⟨r1.map xtok, h1, by simp [xtok]⟩
+  · exact ret_throw _ _
+
+theorem forIn'_ret {α σ : Type} (P : List α → σ → Prop) :
+    ∀ (ys pre : List α) (f : (a : α) → a ∈ ys → σ → BuildM (ForInStep σ)) (s0 : σ),
+      (∀ x (hx : x ∈ ys) s pre', P pre' s →
+        Ret (f x hx s) (fun r => ∃ s', r = .yield s' ∧ P (pre' ++ [x]) s')) →
+      P pre s0 → Ret (forIn' ys s0 f) (P (pre ++ ys))
+  | [], pre, f, s0, _, hp => by simpa using ret_pure (P := P pre) hp
+  | y :: ys, pre, f, s0, hstep, hp => by
+      rw [List.forIn'_cons]
+      refine Ret.bind (hstep y List.mem_cons_self s0 pre hp) fun r ⟨s', hr, hp'⟩ => ?_
+      subst hr
+      simpa using forIn'_ret P ys (pre ++ [y]) _ s' (fun x hx s pre' h =>
+        hstep x (List.mem_cons_of_mem y hx) s pre' h) hp'
+
+theorem foldl_max_ge {β : Type} (g : β → Nat) :
+    ∀ (l : List β) (init : Nat), init ≤ l.foldl (fun m p => max m (g p)) init ∧
+      ∀ p ∈ l, g p ≤ l.foldl (fun m p => max m (g p)) init
+  | [], init => ⟨Nat.le_refl _, fun _ h => nomatch h⟩
+  | x :: l, init => by
+      obtain ⟨h1, h2⟩ := foldl_max_ge g l (max init (g x))
+      refine ⟨Nat.le_trans (Nat.le_max_left _ _) h1, fun p hp => ?_⟩
+      rcases List.mem_cons.mp hp with rfl | hp
+      · exact Nat.le_trans (Nat.le_max_right _ _) h1
+      · exact h2 p hp
+
+theorem regKey_of_nat {n : Nat} (h : 0 < n) :
+    regKey (Foundation.Numbers.Rocq.Coq.PArith.BinPos.Pos.of_nat n) = n := by
+  unfold regKey
+  exact Foundation.Numbers.Rocq.Coq.posToNat_posOfNat h
+
+/-- The node of the function-entry block is not an RTL node. -/
+theorem entryNode_fresh {A : Type} (m : PTree.t A) :
+    PTree.get (Foundation.Numbers.Rocq.Coq.PArith.BinPos.Pos.of_nat
+      (1 + (PTree.elements m).toArray.foldl (fun highest pair => max highest (regKey pair.1)) 0))
+      m = none := by
+  rw [List.foldl_toArray]
+  cases hget : PTree.get _ m with
+  | none => rfl
+  | some v =>
+    have hmem := PTree.elements_correct_proof _ _ hget
+    have hle := (foldl_max_ge (fun pair : Foundation.Numbers.Rocq.Coq.positive × A => regKey pair.1)
+      (PTree.elements m) 0).2 _ hmem
+    simp only at hle
+    rw [regKey_of_nat (by omega)] at hle
+    omega
+
+theorem splitLiveRanges_instructions {f : RTL.function} {types} {r}
+    (h : splitLiveRanges f types = .ok r) : r.2.2 = (PTree.elements f.fn_code).toArray := by
+  unfold splitLiveRanges at h
+  simp only [bind, Except.bind] at h
+  repeat' (split at h)
+  all_goals first
+    | (cases h; done)
+    | (simp only [pure, Except.pure, Except.ok.injEq] at h; subst h; rfl)
+
+/-- The blocks `buildXTL` produces, before allocation. -/
+def BuildQ (f : RTL.function) (arr : Array XBlock) : Prop :=
+  (∀ b ∈ arr.toList, (∃ i, PTree.get b.source f.fn_code = some i ∧
+      TShaped i (b.instructions.map xtok)) ∨
+    (PTree.get b.source f.fn_code = none ∧ ∃ ms, AllMv ms ∧
+      b.instructions.map xtok = ms ++ [.branch f.fn_entrypoint])) ∧
+  (∀ pc i, PTree.get pc f.fn_code = some i → ∃ b ∈ arr.toList, b.source = pc) ∧
+  (∃ e, arr[arr.size - 1]? = some e ∧ PTree.get e.source f.fn_code = none)
+
+theorem xshaped_of_buildQ {f : RTL.function} {arr : Array XBlock} (h : BuildQ f arr)
+    (vars : Array Variable) :
+    XShapedFn f (XFunction.mk f.fn_sig f.fn_stacksize vars arr (arr.size - 1)) where
+  shape b hb i hi := by
+    rcases h.1 b hb with ⟨i', hi', ht⟩ | ⟨hn, _⟩
+    · rw [hi] at hi'; cases hi'; exact ht
+    · rw [hi] at hn; cases hn
+  cover := h.2.1
+  entryShape b hb hn := by
+    rcases h.1 b hb with ⟨i', hi', _⟩ | ⟨_, he⟩
+    · rw [hn] at hi'; cases hi'
+    · exact he
+  entry := h.2.2
+  sig := rfl
+  stacksize := rfl
+
+theorem mem_modify_same {arr : Array XBlock} {e : Nat} {g : XBlock → XBlock}
+    (hg : ∀ b, (g b).source = b.source ∧ (g b).instructions = b.instructions) {b : XBlock}
+    (hb : b ∈ arr.modify e g) : ∃ b0 ∈ arr, b.source = b0.source ∧ b.instructions = b0.instructions := by
+  obtain ⟨k, hk, rfl⟩ := Array.mem_iff_getElem.mp hb
+  rw [Array.getElem_modify]
+  have hk' : k < arr.size := by simpa using hk
+  split
+  · exact ⟨arr[k], Array.getElem_mem hk', (hg _).1, (hg _).2⟩
+  · exact ⟨arr[k], Array.getElem_mem hk', rfl, rfl⟩
+
+theorem mem_modify_cover {arr : Array XBlock} {e : Nat} {g : XBlock → XBlock}
+    (hg : ∀ b, (g b).source = b.source) {b0 : XBlock}
+    (hb : b0 ∈ arr) : ∃ b ∈ arr.modify e g, b.source = b0.source := by
+  obtain ⟨k, hk, rfl⟩ := Array.mem_iff_getElem.mp hb
+  have hk' : k < (arr.modify e g).size := by simpa using hk
+  refine ⟨(arr.modify e g)[k], Array.getElem_mem hk', ?_⟩
+  rw [Array.getElem_modify]
+  split
+  · exact hg _
+  · rfl
+
+theorem push_last {α : Type} (a : Array α) (x : α) : (a.push x)[(a.push x).size - 1]? = some x := by
+  simp
+
+theorem buildXTL_shaped (cfg : Config.CompilerConfig) (f : RTL.function) (types : RTLtyping.regenv)
+    {X : XFunction} (h : buildXTL cfg f types = .ok X) : XShapedFn f X := by
+  unfold buildXTL at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  rename_i v hv
+  have hins := splitLiveRanges_instructions hv
+  obtain ⟨ranges, params, ins⟩ := v
+  simp only at hins
+  subst hins
+  split at h
+  · cases h
+  rename_i w hw
+  simp only [pure, Except.pure, Except.ok.injEq] at h
+  subst h
+  refine xshaped_of_buildQ (Ret.bind (P := fun arr : Array XBlock =>
+      (∀ b ∈ arr, ∃ i, PTree.get b.source f.fn_code = some i ∧ TShaped i (b.instructions.map xtok)) ∧
+      ∀ pc i, PTree.get pc f.fn_code = some i → ∃ b ∈ arr, b.source = pc) ?_ ?_ _ _ _ hw) _
+  · rw [Std.Legacy.Range.forIn'_eq_forIn'_range']
+    refine (forIn'_ret (fun pre (arr : Array XBlock) =>
+      (∀ b ∈ arr, ∃ i, PTree.get b.source f.fn_code = some i ∧ TShaped i (b.instructions.map xtok)) ∧
+      ∀ idx ∈ pre, ∀ h : idx < (PTree.elements f.fn_code).toArray.size,
+        ∃ b ∈ arr, b.source = ((PTree.elements f.fn_code).toArray[idx]'h).1) _ [] _ _ ?_
+      (by refine ⟨fun b hb => ?_, fun _ h => ?_⟩ <;> simp_all)).mono ?_
+    · intro x hx arr pre ⟨hshape, hcover⟩
+      simp only
+      refine Ret.bind (ret_makeBlock _ _ _ _ _ _) fun code hc => ret_pure ⟨_, rfl, ?_, ?_⟩
+      · intro b hb
+        rcases Array.mem_push.mp hb with hb | rfl
+        · exact hshape b hb
+        · refine ⟨_, PTree.elements_complete_proof _ _ _ ?_, hc⟩
+          exact List.getElem_mem _
+      · intro idx hidx hlt
+        rcases List.mem_append.mp hidx with hidx | hidx
+        · obtain ⟨b, hb, hs⟩ := hcover idx hidx hlt
+          exact ⟨b, Array.mem_push.mpr (.inl hb), hs⟩
+        · simp only [List.mem_singleton] at hidx
+          subst hidx
+          exact ⟨_, Array.mem_push.mpr (.inr rfl), rfl⟩
+    · intro arr ⟨hshape, hcover⟩
+      refine ⟨hshape, fun pc i hi => ?_⟩
+      obtain ⟨idx, hidx, heq⟩ := List.getElem_of_mem (PTree.elements_correct_proof _ _ hi)
+      have hlt : idx < (PTree.elements f.fn_code).toArray.size := by simp; exact hidx
+      obtain ⟨b, hb, hs⟩ := hcover idx (by simp [List.mem_range'_1]; exact hidx) hlt
+      exact ⟨b, hb, by rw [hs]; simp only [List.getElem_toArray, heq]; rfl⟩
+  · intro arr ⟨hshape, hcover⟩
+    split
+    · refine Ret.bind (ret_any _) fun _ _ => Ret.bind (ret_parallel _ _) fun code hc =>
+        ret_pure ⟨fun b hb => ?_, fun pc i hi => ?_, ?_⟩
+      · rcases Array.mem_push.mp (Array.mem_toList_iff.mp hb) with hb | rfl
+        · obtain ⟨b0, hb0, hs, hi⟩ := mem_modify_same (g := fun first =>
+            { first with predecessors := arr.size :: first.predecessors }) (fun _ => ⟨rfl, rfl⟩) hb
+          obtain ⟨i, hget, ht⟩ := hshape b0 hb0
+          exact .inl ⟨i, hs ▸ hget, hi ▸ ht⟩
+        · exact .inr ⟨entryNode_fresh f.fn_code, _, hc, by simp [xtok]⟩
+      · obtain ⟨b0, hb0, hs⟩ := hcover pc i hi
+        obtain ⟨b, hb, hs'⟩ := mem_modify_cover (e := ‹Nat›) (g := fun first =>
+          { first with predecessors := arr.size :: first.predecessors }) (fun _ => rfl) hb0
+        exact ⟨b, Array.mem_toList_iff.mpr (Array.mem_push.mpr (.inl hb)), hs'.trans hs⟩
+      · exact ⟨_, push_last _ _, entryNode_fresh f.fn_code⟩
+    · exact ret_throw _ _
+
+/-- **Shape matching and entry pairing for allocator output** (§5.5, §5.8):
+whenever `allocate` succeeds, `pair_codes` pairs every RTL instruction with
+its emitted block (with the instruction's successors), `pair_entrypoints`
+succeeds, and frame size and signature agree. -/
+theorem allocate_pairs (cfg : Config.CompilerConfig) (ctx : AllocationContext) (f : RTL.function)
+    {tf : LTL.function} {stats : AllocationStats} (h : allocate cfg ctx f = .ok (tf, stats)) :
+    PairsWith f tf :=
+  allocate_pairs_of_build cfg ctx f (fun types _ hb => buildXTL_shaped cfg f types hb) h
 
 end CompCert4Lean.Allocator.ShapeMatching

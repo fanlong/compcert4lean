@@ -168,6 +168,8 @@ import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 #print axioms CompCert4Lean.Allocator.ShapeMatching.insertSpills_rel
 #print axioms CompCert4Lean.Allocator.ShapeMatching.allocationRounds_spec
 #print axioms CompCert4Lean.Allocator.ShapeMatching.allocate_pairs_of_build
+#print axioms CompCert4Lean.Allocator.ShapeMatching.buildXTL_shaped
+#print axioms CompCert4Lean.Allocator.ShapeMatching.allocate_pairs
 #print axioms CompCert4Lean.Allocator.AsmgenReady.transl_op_ok
 #print axioms CompCert4Lean.Allocator.AsmgenReady.transf_function_ok
 #print axioms CompCert4Lean.Allocator.AsmgenReady.stacking_ok
