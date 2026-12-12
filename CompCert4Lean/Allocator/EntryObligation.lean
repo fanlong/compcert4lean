@@ -152,44 +152,29 @@ def FinishInv (t : Trace) (origin : Array (List Nat)) (st fi : Array Holds) : Pr
 theorem holdsAtBlocks_finish (t : Trace) (origin : Array (List Nat)) :
     FinishInv t origin (holdsAtBlocks t origin).1 (holdsAtBlocks t origin).2 := by
   unfold holdsAtBlocks
-  simp only [Id.run_bind]
-  rw [Std.Legacy.Range.forIn_eq_forIn_range']
-  refine forIn_id_all (fun (s : Array Holds × Array Holds × IndexSet × List Nat) =>
-    FinishInv t origin s.1 s.2.1) _ _ ?_ _ ?_
-  · intro x s hs
-    obtain ⟨st, fi, vis, pend⟩ := s
-    dsimp only at hs ⊢
-    split
-    · exact hs
-    · split
-      · exact hs
-      · split
-        · next index rest _ _ block hblock =>
-          simp only [Array.set!_eq_setIfInBounds]
-          obtain ⟨_, hget⟩ := inner_loop (single t.function)
-            (List.foldl (holdsStep origin) (st[index]?.getD ∅) block.instructions) block.successors st rest
-          simp only [Id.run_bind]
-          obtain ⟨hsA, hsB⟩ := hs
-          refine ⟨?_, ?_⟩
-          · intro j hj
-            simp only [Id.run_pure, ForInStep.value]
-            refine (hget j).trans ?_
-            have : ¬ single t.function j = true := by rw [hj]; simp
-            split
-            · next h => exact absurd h.2.1 this
-            · exact hsA j hj
-          · intro i bi hbi hsi
-            simp only [Id.run_pure, ForInStep.value]
-            rw [Array.getElem?_setIfInBounds]
-            by_cases hi : index = i
-            · subst hi
-              rw [hbi] at hblock; cases hblock
-              split
-              · rw [hsA index hsi]; by_cases hlt : index < fi.size <;> simp [hlt]
-              · exact hsB index block hbi hsi
-            · simp only [hi, ↓reduceIte]
-              exact hsB i bi hbi hsi
-        · exact hs
+  refine holdsTraversal_inv _ _ (FinishInv t origin) ?_ _ _ _ _ ?_
+  · intro st fi index block hblock hs
+    obtain ⟨_, hget⟩ := pushSingles_get t.function.blocks
+      (List.foldl (holdsStep origin) (st[index]?.getD ∅) block.instructions) block.successors st
+    obtain ⟨hsA, hsB⟩ := hs
+    refine ⟨?_, ?_⟩
+    · intro j hj
+      refine (hget j).trans ?_
+      have : ¬ single t.function j = true := by rw [hj]; simp
+      split
+      · next h => exact absurd h.2.1 this
+      · exact hsA j hj
+    · intro i bi hbi hsi
+      simp only [Array.set!_eq_setIfInBounds]
+      rw [Array.getElem?_setIfInBounds]
+      by_cases hi : index = i
+      · subst hi
+        rw [hbi] at hblock; cases hblock
+        split
+        · rw [hsA index hsi]; by_cases hlt : index < fi.size <;> simp [hlt]
+        · exact hsB index block hbi hsi
+      · simp only [hi, ↓reduceIte]
+        exact hsB i bi hbi hsi
   · refine ⟨fun j _ => ?_, fun i bi _ _ => .inl ?_⟩ <;>
       simp only [Array.getElem?_replicate] <;> (try split) <;> rfl
 
