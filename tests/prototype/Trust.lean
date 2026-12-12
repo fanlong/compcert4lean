@@ -75,6 +75,7 @@ import CompCert4Lean.Allocator.AsmgenColours
 import CompCert4Lean.Allocator.AsmgenXC
 import CompCert4Lean.Allocator.AsmgenBuild
 import CompCert4Lean.Allocator.AsmgenBuildXTL
+import CompCert4Lean.Allocator.ColourSlots
 import CompCert4Lean.Cfrontend.CminorgenSupportedOps
 import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 import CompCert4Lean.Allocator.RegallocComplete
@@ -418,3 +419,4 @@ import CompCert4Lean.Allocator.MoveSideProof
 #print axioms CompCert4Lean.Allocator.MoveSideProof.moveRegFacts
 #print axioms CompCert4Lean.Allocator.MoveSideProof.trace_good
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
+#print axioms CompCert4Lean.Allocator.ColourSlots.findColoring_aligned
