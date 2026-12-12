@@ -199,10 +199,10 @@ def roundStats (configuration : Config.CompilerConfig) (context : AllocationCont
       { stat with core := size, selectBound := selectOk, freshUnspillable := fresh }
   return stats
 
+/-- Replays `allocationRounds`, with the same progress test and measure. -/
 def rounds (configuration : Config.CompilerConfig) (context : AllocationContext)
-    (original : XFunction) : Nat → Nat → IndexSet → Array RoundStat → Array RoundStat
-  | 0, _, _, acc => acc.push { round := 40, classes := #[], outcome := "fuel" }
-  | fuel + 1, round, spilled, acc =>
+    (original : XFunction) (round : Nat) (spilled : IndexSet) (acc : Array RoundStat) :
+    Array RoundStat :=
       let step : Except String (Array ClassStat × Option IndexSet) := do
         let (function, _) ← if round == 0 then pure (original, 0) else insertSpills original spilled round
         let liveness ← analyzeLiveness function
@@ -222,8 +222,15 @@ def rounds (configuration : Config.CompilerConfig) (context : AllocationContext)
             else (stats, if next.isSome then "spill" else "done")
           let acc := acc.push { round, classes, outcome }
           match next with
-          | some spilled => if outcome == "spill" then rounds configuration context original fuel (round + 1) spilled acc else acc
+          | some next =>
+              if outcome == "spill" then
+                if h : spilled.size < next.size ∧ next.size ≤ original.variables.size then
+                  rounds configuration context original (round + 1) next acc
+                else acc.push { round := round + 1, classes := #[], outcome := s!"error: {noProgressError}" }
+              else acc
           | none => acc
+termination_by original.variables.size - spilled.size
+decreasing_by omega
 
 def measure (configuration : Config.CompilerConfig) (context : AllocationContext)
     (source : RTL.function) : Except String (Array RoundStat) := do
@@ -233,7 +240,7 @@ def measure (configuration : Config.CompilerConfig) (context : AllocationContext
   let initial ← buildXTL configuration source types
   let liveness ← analyzeLiveness initial
   let (original, _) := eliminateDeadCode initial liveness
-  return rounds configuration context original 40 0 {} #[]
+  return rounds configuration context original 0 {} #[]
 
 def classJson (stat : ClassStat) : Lean.Json :=
   .mkObj [("capacity", Lean.toJson stat.capacity), ("pointwise", Lean.toJson stat.pointwise),
