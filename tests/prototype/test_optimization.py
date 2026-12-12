@@ -149,6 +149,33 @@ class OptimizationTests(unittest.TestCase):
             self.assertEqual(execute([executable], timeout=10), expected)
             self.assertNotRegex((folder / "output.s").read_text(), r"jmp\tg\b")
 
+    def test_bool_result_normalized(self):
+        # Upstream CompCert 2685140b (AbsInt/CompCert#612): a _Bool returned by a
+        # GCC-compiled function only defines %al, so the caller must normalize it.
+        library = self.folder / "boollib.c"
+        library.write_text("#include <stdbool.h>\n"
+                           "bool same(const int *p, const int *q) { return *p == *q; }\n")
+        source = self.folder / "boolmain.c"
+        source.write_text("#include <stdio.h>\n#include <stdbool.h>\n"
+                          "bool same(const int *p, const int *q);\n"
+                          "int main(void) {\n"
+                          "  int a = 1000, b = 2000;\n"
+                          "  printf(\"%d %d\\n\", same(&a, &b), same(&a, &a));\n"
+                          "  return 0;\n"
+                          "}\n")
+        library_object = self.folder / "boollib.o"
+        execute(["gcc", "-O2", "-c", "-o", library_object, library], timeout=60)
+        reference = self.folder / "bool-gcc.exe"
+        execute(["gcc", "-O2", "-o", reference, source, library_object], timeout=60)
+        expected = execute([reference], timeout=10)
+        self.assertEqual(expected, b"0 1\n")
+        for flag in ["-O0", "-O2"]:
+            folder = self.folder / ("bool-" + flag[1:])
+            executable = self.folder / ("bool-" + flag[1:] + ".exe")
+            compile_source(parse_args([str(source), str(library_object), flag, "-o", str(executable)]),
+                           prepared=True, artifact_dir=folder)
+            self.assertEqual(execute([executable], timeout=10), expected)
+
     def test_optimized_printer_snapshot(self):
         folder = self.folder / "printer-profile"
         folder.mkdir()
