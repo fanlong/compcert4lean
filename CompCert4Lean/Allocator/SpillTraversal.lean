@@ -141,21 +141,22 @@ theorem spillTraversal_runs (hpred : PredWF original) (hI0 : ∀ H vs, I [] H vs
       (∀ j, visited.contains j = true → visited'.contains j = true) ∧
       (∀ e ∈ pending, visited'.contains e.1 = true) ∧
       (∀ j, visited'.contains j = true → Done original spilled maxAge I S R visited' blocks'
-        (holdsTraversal blocks' step close (pending.map Prod.fst) visited start finish).1 j state')
-  | [], visited, blocks, state, start, finish, blocks', state', visited', _, hsk, _, hdone, _, h => by
+        (holdsTraversal blocks' step close (pending.map Prod.fst) visited start finish).1 j state') ∧
+      S state'
+  | [], visited, blocks, state, start, finish, blocks', state', visited', hSs, hsk, _, hdone, _, h => by
       rw [spillTraversal] at h
       cases h
       exact ⟨hsk, fun _ _ => rfl, fun _ h => h, by simp, fun j hj => by
-        simpa [holdsTraversal] using hdone j hj⟩
+        simpa [holdsTraversal] using hdone j hj, hSs⟩
   | (index, equations) :: pending, visited, blocks, state, start, finish, blocks', state', visited',
       hSs, hsk, hsize, hdone, hpend, h => by
       rw [spillTraversal] at h
       by_cases hvisited : visited.contains index
       · simp only [hvisited, ↓reduceDIte] at h
-        obtain ⟨h1, h2, h3, h4, h5⟩ := spillTraversal_runs hpred hI0 hS hRrefl hRtrans hR0 hImono hrun pending visited blocks
+        obtain ⟨h1, h2, h3, h4, h5, h6⟩ := spillTraversal_runs hpred hI0 hS hRrefl hRtrans hR0 hImono hrun pending visited blocks
           state start finish blocks' state' visited' hSs hsk hsize hdone
           (fun e he => hpend e (by simp [he])) h
-        refine ⟨h1, h2, h3, ?_, ?_⟩
+        refine ⟨h1, h2, h3, ?_, ?_, h6⟩
         · intro e he
           rcases List.mem_cons.1 he with rfl | he
           · exact h3 _ hvisited
@@ -232,10 +233,11 @@ theorem spillTraversal_runs (hpred : PredWF original) (hI0 : ∀ H vs, I [] H vs
           · exact incoming_vars (fun H => hImono state s1 e.2 H
               (hRtrans _ _ _ (hR0 state equations) hR1))
               (incoming_mono hpred hblock hnew out hsize rfl (hpend e (by simp [he])))
-        obtain ⟨h1, h2, h3, h4, h5⟩ := spillTraversal_runs hpred hI0 hS hRrefl hRtrans hR0 hImono hrun _ (visited.insert index)
+        obtain ⟨h1, h2, h3, h4, h5, h6⟩ := spillTraversal_runs hpred hI0 hS hRrefl hRtrans hR0 hImono hrun _ (visited.insert index)
           (blocks.set! index newb) s1 start' (finish.set! index out) blocks' state' visited' hS1
           (skeleton_set hsk hblock _) hsize' hdone' hpend' h
-        refine ⟨h1, fun j hj => ?_, fun j hj => h3 j (by simp [Measures.contains_insert, hj]), ?_, ?_⟩
+        refine ⟨h1, fun j hj => ?_, fun j hj => h3 j (by simp [Measures.contains_insert, hj]), ?_, ?_,
+          h6⟩
         · rw [h2 j (by simp [Measures.contains_insert, hj])]
           have hji : j ≠ index := by rintro rfl; exact hvisited hj
           simp [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, Ne.symm hji]
@@ -349,7 +351,7 @@ theorem insertSpills_runs {spilled : IndexSet} {step : Holds → XInstruction �
         s1.variables)
     (hinit : S { variables := original.variables })
     {g : XFunction} {n : Nat} (h : insertSpills original spilled round = .ok (g, n)) :
-    ∃ fin : SpillState, g.variables = fin.variables ∧
+    ∃ fin : SpillState, g.variables = fin.variables ∧ S fin ∧
     ∀ (j : Nat) (b : XBlock), g.blocks[j]? = some b →
       ∃ visited, Done original spilled (roundAge round) I S R visited g.blocks
         (holdsTraversal g.blocks step close (g.entry :: (List.range g.blocks.size).filter (fun index =>
@@ -362,7 +364,7 @@ theorem insertSpills_runs {spilled : IndexSet} {step : Holds → XInstruction �
   obtain ⟨rfl, -⟩ := h2
   have hsk0 : Skeleton original original.blocks :=
     ⟨rfl, fun j b hb => ⟨b, hb, rfl, rfl⟩⟩
-  obtain ⟨hsk, -, -, hall, hdone⟩ := spillTraversal_runs hpred hI0 hS hRrefl hRtrans hR0 hImono hrun
+  obtain ⟨hsk, -, -, hall, hdone, hfin⟩ := spillTraversal_runs hpred hI0 hS hRrefl hRtrans hR0 hImono hrun
     (((original.entry :: (List.range original.blocks.size).filter fun index =>
         (original.blocks[index]?.map (fun block : XBlock => block.predecessors.length != 1)).getD false) ++
         List.range original.blocks.size).map fun index => ((index, []) : Nat × List Equation))
@@ -372,7 +374,7 @@ theorem insertSpills_runs {spilled : IndexSet} {step : Holds → XInstruction �
     (fun j hj => absurd hj (by simp)) (fun e he => by
       obtain ⟨_, _, rfl⟩ := List.mem_map.1 he
       exact .inl rfl) (by simpa [roundAge] using h1)
-  refine ⟨st, rfl, ?_⟩
+  refine ⟨st, rfl, hfin, ?_⟩
   intro j b hb
   have hsz : blocks.size = original.blocks.size := hsk.1
   have hj : j < original.blocks.size := by
