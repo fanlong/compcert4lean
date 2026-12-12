@@ -16,6 +16,13 @@ import CompCert4Lean.Allocator.Coloring
 import CompCert4Lean.Allocator.Spilling
 import CompCert4Lean.Allocator.LTL
 import CompCert4Lean.Allocator.Allocator
+import CompCert4Lean.Allocator.AsmgenReady
+import CompCert4Lean.Allocator.AsmgenPipeline
+import CompCert4Lean.Allocator.AsmgenSupport
+import CompCert4Lean.Allocator.AsmgenProgram
+import CompCert4Lean.Allocator.AsmgenDebugvar
+import CompCert4Lean.Allocator.BridgeCompat
+import CompCert4Lean.Allocator.ColorabilityProof
 import CompCert4Lean.Prototype.AllocationReport
 import CompCert4Lean.Backend.Allocproof
 import CompCert4Lean.Backend.Asmgenproof0
@@ -39,6 +46,11 @@ import CompCert4Lean.Backend.Inlining
 import CompCert4Lean.Backend.Inliningproof
 import CompCert4Lean.Backend.Inliningspec
 import CompCert4Lean.Backend.Kildall
+import CompCert4Lean.Backend.KildallWF
+import CompCert4Lean.Backend.AllocationComplete
+import CompCert4Lean.Backend.AllocationMonotone
+import CompCert4Lean.Allocator.LivenessSound
+import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Backend.LTL
 import CompCert4Lean.Backend.Linear
 import CompCert4Lean.Backend.Linearize
@@ -53,6 +65,12 @@ import CompCert4Lean.Backend.RTLgen
 import CompCert4Lean.Backend.RTLgenproof
 import CompCert4Lean.Backend.RTLgenspec
 import CompCert4Lean.Backend.RTLtyping
+import CompCert4Lean.Backend.RTLtypingComplete
+import CompCert4Lean.Backend.RTLtypingPreserve
+import CompCert4Lean.Backend.CSEtyping
+import CompCert4Lean.Backend.RTLruntimeCalls
+import CompCert4Lean.Backend.RTLtypingDeadcode
+import CompCert4Lean.Backend.RTLtypingConstprop
 import CompCert4Lean.Backend.Registers
 import CompCert4Lean.Backend.Renumber
 import CompCert4Lean.Backend.Renumberproof
@@ -109,6 +127,7 @@ import CompCert4Lean.Common.Unityping
 import CompCert4Lean.Common.Values
 import CompCert4Lean.Config
 import CompCert4Lean.Driver.Compiler
+import CompCert4Lean.Driver.CompilerTyping
 import CompCert4Lean.Driver.Compopts
 import CompCert4Lean.Driver.Diagnostics
 import CompCert4Lean.Flocq.Calc.Bracket

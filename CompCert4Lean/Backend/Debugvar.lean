@@ -201,7 +201,7 @@ def eq_debuginfo (i1 i2 : debuginfo) : Sumbool (i1 = i2) (i1 ≠ i2) := by
 
 def join : avail → avail → avail
   | [], _ => []
-  | _, [] => []
+  | _ :: _, [] => []
   | (v1, i1) :: rest1, (v2, i2) :: rest2 =>
       match PArith.BinPos.Pos.compare v1 v2 with
       | .Eq =>

@@ -10,13 +10,13 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from compile_c import parse_args
-from prototype import BUILD, LEAN, REPO, Bridge, CompileError, compile_source, execute, prepare, reference_flags
+from prototype import BUILD, COMPCERT_ROOT, LEAN, REPO, Bridge, CompileError, compile_source, execute, prepare, reference_flags
 
 
 class OptimizationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = REPO.parent / "CompCert"
+        cls.root = COMPCERT_ROOT
         prepare(cls.root)
         cls.folder = Path(tempfile.mkdtemp(prefix="optimization-", dir=BUILD))
         print(f"Artifacts: {cls.folder}", flush=True)
@@ -91,6 +91,21 @@ class OptimizationTests(unittest.TestCase):
         target = self.folder / "reordered-target.json"
         execute([LEAN, path, target], timeout=30)
         self.assertEqual(json.loads(target.read_text())["program"], expected)
+
+    def test_signature_mismatch_not_inlined(self):
+        # A direct call through an incompatible function type (undefined behaviour
+        # only if executed). Upstream CompCert inlines it at -O2 and then rejects the
+        # ill-typed RTL at register allocation; it must compile like -O0 here.
+        source = self.folder / "mismatch.c"
+        source.write_text("static double g(double x) { return x * 2.0; }\n"
+                          "int h(void) { return ((int (*)(int))g)(3); }\n"
+                          "int main(void) { return 0; }\n")
+        for flag in ["-O0", "-O2"]:
+            folder = self.folder / ("mismatch-" + flag[1:])
+            executable = self.folder / ("mismatch-" + flag[1:] + ".exe")
+            compile_source(parse_args([str(source), flag, "-o", str(executable)]), prepared=True, artifact_dir=folder)
+            execute([executable], timeout=10)
+            self.assertRegex((folder / "output.s").read_text(), r"(call|jmp)\tg\b")
 
     def test_optimized_printer_snapshot(self):
         folder = self.folder / "printer-profile"

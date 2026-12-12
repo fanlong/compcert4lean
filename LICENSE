@@ -15,8 +15,27 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   translations in Backend/, Cfrontend/, Driver/ and X86/, except for the
   dual-licensed modules listed below. It also covers the allocator adaptations
   of Regalloc.ml, IRC.ml, Splitting.ml and the x86 target rules in Allocator/
-  (the source mapping is in Allocator/README.md). The independently written
-  IndexSetCache.lean and the allocator README are MIT.
+  (the source mapping is in Allocator/README.md). Backend/RTLtypingComplete.lean
+  ports the completeness part of upstream RTLtyping.v and keeps the INRIA
+  terms. The following are independently written and MIT:
+  - in Allocator/: IndexSetCache.lean, Measures.lean, Demand.lean,
+    ColorabilityProof.lean, BudgetAnnotation.lean, LivenessSound.lean,
+    AsmgenReady.lean, AsmgenPipeline.lean, AsmgenSupport.lean,
+    AsmgenProgram.lean, AsmgenDebugvar.lean, BridgeCompat.lean, the allocator
+    README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
+  - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
+    step; the solver it iterates keeps the INRIA terms), AllocationComplete.lean
+    and AllocationMonotone.lean (the allocation checker's acceptance
+    specification and monotonicity), and RTLtypingPreserve.lean,
+    RTLtypingDeadcode.lean, RTLtypingConstprop.lean, CSEtyping.lean and
+    RTLruntimeCalls.lean (well-typedness and runtime-call agreement
+    preservation, with no upstream counterpart);
+  - Driver/CompilerTyping.lean, which composes those proofs along the RTL
+    pipeline.
+  The short round loops replaying the allocator's spill rounds in Demand.lean
+  and BudgetAnnotation.lean (`roundsTrace`) follow the allocator's terms, and
+  the pipeline prefix restated in Driver/CompilerTyping.lean follows
+  Compiler.lean's terms.
 
 * CompCert 3.17, choice of LGPL-2.1-or-later or the INRIA agreement. This
   covers translations of upstream common/ and lib/, Backend/Cminor.lean,

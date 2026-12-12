@@ -93,6 +93,7 @@ mutual
     | tr_call_inlined : ∀ ctx pc sg id args res s c f pc1 ctx',
         Ple res ctx.mreg →
         PTree.get id fenv = some f →
+        f.fn_sig = sg →
         PTree.get (spc ctx pc) c = some (Inop pc1) →
         tr_moves c pc1 (sregs ctx args) (sregs ctx' f.fn_params)
           (spc ctx' f.fn_entrypoint) →
@@ -112,6 +113,7 @@ mutual
         tr_instr fenv stacksize ctx pc (Itailcall sg ros args) c
     | tr_tailcall_inlined : ∀ ctx pc sg id args c f pc1 ctx',
         PTree.get id fenv = some f →
+        f.fn_sig = sg →
         PTree.get (spc ctx pc) c = some (Inop pc1) →
         tr_moves c pc1 (sregs ctx args) (sregs ctx' f.fn_params)
           (spc ctx' f.fn_entrypoint) →
@@ -1236,11 +1238,11 @@ private theorem expand_instr_unchanged_aux :
           simp only [hret] at h
           exact set_instr_other (spc ctx pc) _ s x s' i pc' h hne
   | Icall sig ros args result succ =>
-      cases hcan : can_inline fe ros with
+      cases hcan : can_inline fe sig ros with
       | Cannot_inline =>
           simp only [hcan] at h
           exact set_instr_other (spc ctx pc) _ s x s' i pc' h hne
-      | Can_inline id f target lookup =>
+      | Can_inline id f target lookup hsig =>
           simp only [hcan] at h
           unfold Inlining.bind at h
           cases hi : inline_function fe rec ctx id f lookup args succ result s with
@@ -1257,7 +1259,7 @@ private theorem expand_instr_unchanged_aux :
                   exact (set_instr_other (spc ctx pc) (Inop next) s1 u s2 i2 pc'
                     hs hne).trans hinline
   | Itailcall sig ros args =>
-      cases hcan : can_inline fe ros with
+      cases hcan : can_inline fe sig ros with
       | Cannot_inline =>
           cases hret : ctx.retinfo with
           | none =>
@@ -1266,7 +1268,7 @@ private theorem expand_instr_unchanged_aux :
           | some returnInfo =>
               simp only [hcan, hret] at h
               exact set_instr_other (spc ctx pc) _ s x s' i pc' h hne
-      | Can_inline id f target lookup =>
+      | Can_inline id f target lookup hsig =>
           simp only [hcan] at h
           unfold Inlining.bind at h
           cases hi : inline_tail_function fe rec ctx id f lookup args s with
@@ -1748,7 +1750,7 @@ private theorem inliningspec_expand_instr_spec_aux : expand_instr_specStatement 
           · exact hbase _ _ _ _ _ _ _ hexp hsame
           · exact hret
   | Icall sig ros args result succ =>
-      cases hcan : can_inline fe ros with
+      cases hcan : can_inline fe sig ros with
       | Cannot_inline =>
           simp only [Inlining.expand_instr] at hexp
           simp only [hcan] at hexp
@@ -1757,7 +1759,7 @@ private theorem inliningspec_expand_instr_spec_aux : expand_instr_specStatement 
           apply tr_instr.tr_call
           · exact hdefs _ rfl
           · exact hbase _ _ _ _ _ _ _ hexp hsame
-      | Can_inline id f target lookup =>
+      | Can_inline id f target lookup hsig =>
           subst ros
           simp only [hcan] at hexp
           unfold Inlining.bind at hexp
@@ -1804,9 +1806,10 @@ private theorem inliningspec_expand_instr_spec_aux : expand_instr_specStatement 
                           Nat.add_pos_left (posToNat_positive s.st_nextreg) _
                         rw [posToNat_posOfNat hp]
                         omega
-                      refine @tr_instr.tr_call_inlined fenv stacksize ctx pc sig id args result succ c f next ctx' ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+                      refine @tr_instr.tr_call_inlined fenv stacksize ctx pc sig id args result succ c f next ctx' ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
                       · exact hdefs _ rfl
                       · exact hfe id f lookup
+                      · exact hsig
                       · exact hbase _ _ _ _ _ _ _ houter hsame
                       · apply add_moves_spec _ _ _ s3 next s4 i4 c hmove
                         intro pc0 hpc0 hpc0'
@@ -1974,7 +1977,7 @@ private theorem inliningspec_expand_instr_spec_aux : expand_instr_specStatement 
                           omega
                         -/
   | Itailcall sig ros args =>
-      cases hcan : can_inline fe ros with
+      cases hcan : can_inline fe sig ros with
       | Cannot_inline =>
           cases hret : ctx.retinfo with
           | none =>
@@ -1994,7 +1997,7 @@ private theorem inliningspec_expand_instr_spec_aux : expand_instr_specStatement 
               apply tr_instr.tr_tailcall_call
               · exact hbase _ _ _ _ _ _ _ hexp hsame
               · exact hret
-      | Can_inline id f target lookup =>
+      | Can_inline id f target lookup hsig =>
           subst ros
           simp only [hcan] at hexp
           unfold Inlining.bind at hexp
@@ -2032,8 +2035,9 @@ private theorem inliningspec_expand_instr_spec_aux : expand_instr_specStatement 
                           Nat.add_pos_left (posToNat_positive s.st_nextnode) _
                         rw [posToNat_posOfNat hp]
                         omega
-                      refine @tr_instr.tr_tailcall_inlined fenv stacksize ctx pc sig id args c f next ctx' ?_ ?_ ?_ ?_ ?_ ?_ ?_
+                      refine @tr_instr.tr_tailcall_inlined fenv stacksize ctx pc sig id args c f next ctx' ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
                       · exact hfe id f lookup
+                      · exact hsig
                       · exact hbase _ _ _ _ _ _ _ houter hsame
                       · apply add_moves_spec _ _ _ s3 next s4 i4 c hmove
                         intro pc0 hpc0 hpc0'
@@ -2549,5 +2553,36 @@ namespace CompCert4Lean.Backend.Inliningspec
 
 theorem expand_instr_spec : expand_instr_specStatement := by
   exact inliningspec_expand_instr_spec_aux
+
+end CompCert4Lean.Backend.Inliningspec
+
+namespace CompCert4Lean.Backend.Inliningspec
+
+open CompCert4Lean.Backend.Inlining
+open CompCert4Lean.Backend.RTL
+open CompCert4Lean.Common.AST
+open CompCert4Lean.Lib.Maps
+
+/-- A direct call that was expanded inline (its translated node is an `Inop`)
+targets a function whose signature is the call-site signature. -/
+theorem tr_instr_inlined_call_sig {fenv : funenv} {stacksize} {ctx : context} {pc : node}
+    {sg : signature} {id : ident} {args res s c} {pc1 : node}
+    (htr : tr_instr fenv stacksize ctx pc (Icall sg (.inr id) args res s) c)
+    (hnop : PTree.get (spc ctx pc) c = some (Inop pc1)) :
+    ∃ f, PTree.get id fenv = some f ∧ f.fn_sig = sg := by
+  cases htr with
+  | tr_call _ _ _ _ _ _ _ _ _ hcode => rw [hnop] at hcode; cases hcode
+  | tr_call_inlined _ _ _ _ _ _ _ _ f _ _ _ hf hsig => exact ⟨f, hf, hsig⟩
+
+/-- Tail-call counterpart of `tr_instr_inlined_call_sig`. -/
+theorem tr_instr_inlined_tailcall_sig {fenv : funenv} {stacksize} {ctx : context} {pc : node}
+    {sg : signature} {id : ident} {args c} {pc1 : node}
+    (htr : tr_instr fenv stacksize ctx pc (Itailcall sg (.inr id) args) c)
+    (hnop : PTree.get (spc ctx pc) c = some (Inop pc1)) :
+    ∃ f, PTree.get id fenv = some f ∧ f.fn_sig = sg := by
+  cases htr with
+  | tr_tailcall _ _ _ _ _ _ hcode _ => rw [hnop] at hcode; cases hcode
+  | tr_tailcall_call _ _ _ _ _ _ _ _ hcode _ => rw [hnop] at hcode; cases hcode
+  | tr_tailcall_inlined _ _ _ _ _ _ f _ _ hf hsig => exact ⟨f, hf, hsig⟩
 
 end CompCert4Lean.Backend.Inliningspec
