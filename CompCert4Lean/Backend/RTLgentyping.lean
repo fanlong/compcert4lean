@@ -712,4 +712,134 @@ end
 
 end Expr
 
+/-! ## Builtin arguments -/
+
+section Builtin
+
+variable {venv : ident → typ} {H : ident → signature → Prop}
+
+theorem wt_exprlist_append {le : List typ} :
+    ∀ {l1 l2 : List CminorSel.expr} {t1 t2 : List typ},
+      wt_exprlist venv H le (exprlist_of_expr_list l1) t1 →
+      wt_exprlist venv H le (exprlist_of_expr_list l2) t2 →
+      wt_exprlist venv H le (exprlist_of_expr_list (l1 ++ l2)) (t1 ++ t2)
+  | [], l2, t1, t2, h1, h2 => by
+      cases h1; exact h2
+  | a :: l1, l2, t1, t2, h1, h2 => by
+      cases h1 with
+      | wt_Econs _ _ _ t tl ha hl =>
+          exact .wt_Econs _ _ _ _ _ ha (wt_exprlist_append hl h2)
+
+/-- What converting a typed builtin argument gives. -/
+def ConvOK (a : builtin_arg CminorSel.expr) (t : typ) (tl : List typ) : Prop :=
+  ∀ (env : regenv) (rl rest : List reg), rl.map env = tl →
+    type_of_builtin_arg env (convert_builtin_arg a (rl ++ rest)).1 = t ∧
+    (convert_builtin_arg a (rl ++ rest)).2 = rest ∧
+    params_of_builtin_arg (convert_builtin_arg a (rl ++ rest)).1 = rl ∧
+    globals_of_builtin_arg (convert_builtin_arg a (rl ++ rest)).1 = globals_of_builtin_arg a
+
+theorem split_map (env : reg → typ) :
+    ∀ {rl : List reg} {tl1 tl2 : List typ}, rl.map env = tl1 ++ tl2 →
+      (rl.take tl1.length).map env = tl1 ∧ (rl.drop tl1.length).map env = tl2
+  | rl, [], tl2, h => by simpa using h
+  | [], t :: tl1, tl2, h => by cases h
+  | r :: rs, t :: tl1, tl2, h => by
+      have h' := List.cons.inj (show env r :: rs.map env = t :: (tl1 ++ tl2) from h)
+      obtain ⟨h1, h2⟩ := split_map env h'.2
+      exact ⟨by simp [h'.1, h1], by simpa using h2⟩
+
+theorem map_eq_nil {env : regenv} {rl : List reg} (h : rl.map env = []) : rl = [] := by
+  cases rl with
+  | nil => rfl
+  | cons _ _ => cases h
+
+theorem conv_ok {a : builtin_arg CminorSel.expr} {t : typ} (h : wt_barg venv H a t) :
+    ∃ tl, wt_exprlist venv H [] (exprlist_of_expr_list (params_of_builtin_arg a)) tl ∧
+      ConvOK a t tl := by
+  induction h with
+  | wt_BA e t he =>
+      refine ⟨[t], .wt_Econs _ _ _ _ _ he (.wt_Enil _), ?_⟩
+      intro env rl rest hrl
+      match rl, hrl with
+      | [r], hrl =>
+          have hr : env r = t := (List.cons.inj (show env r :: [] = t :: [] from hrl)).1
+          simp [convert_builtin_arg, type_of_builtin_arg, params_of_builtin_arg,
+            globals_of_builtin_arg, hr]
+  | wt_BA_splitlong hi lo t1 t2 _ _ ih1 ih2 =>
+      obtain ⟨tl1, hw1, hc1⟩ := ih1
+      obtain ⟨tl2, hw2, hc2⟩ := ih2
+      refine ⟨tl1 ++ tl2, wt_exprlist_append hw1 hw2, ?_⟩
+      intro env rl rest hrl
+      have hlen := split_map env hrl
+      obtain ⟨a1, a2, a3, a4⟩ := hc1 env (rl.take tl1.length) (rl.drop tl1.length ++ rest) hlen.1
+      obtain ⟨b1, b2, b3, b4⟩ := hc2 env (rl.drop tl1.length) rest hlen.2
+      have e : rl ++ rest = rl.take tl1.length ++ (rl.drop tl1.length ++ rest) := by
+        rw [← List.append_assoc, List.take_append_drop]
+      simp only [convert_builtin_arg, e, a2, b2]
+      simp only [type_of_builtin_arg, params_of_builtin_arg, globals_of_builtin_arg, a3, b3,
+        a4, b4, List.take_append_drop, and_self]
+  | wt_BA_addptr a1 a2 t1 t2 _ _ ih1 ih2 =>
+      obtain ⟨tl1, hw1, hc1⟩ := ih1
+      obtain ⟨tl2, hw2, hc2⟩ := ih2
+      refine ⟨tl1 ++ tl2, wt_exprlist_append hw1 hw2, ?_⟩
+      intro env rl rest hrl
+      have hlen := split_map env hrl
+      obtain ⟨a1, a2, a3, a4⟩ := hc1 env (rl.take tl1.length) (rl.drop tl1.length ++ rest) hlen.1
+      obtain ⟨b1, b2, b3, b4⟩ := hc2 env (rl.drop tl1.length) rest hlen.2
+      have e : rl ++ rest = rl.take tl1.length ++ (rl.drop tl1.length ++ rest) := by
+        rw [← List.append_assoc, List.take_append_drop]
+      simp only [convert_builtin_arg, e, a2, b2]
+      simp only [type_of_builtin_arg, params_of_builtin_arg, globals_of_builtin_arg, a3, b3,
+        a4, b4, List.take_append_drop, and_self]
+  | _ =>
+      refine ⟨[], .wt_Enil _, ?_⟩
+      intro env rl rest hrl
+      cases map_eq_nil hrl
+      simp [convert_builtin_arg, type_of_builtin_arg, params_of_builtin_arg,
+        globals_of_builtin_arg]
+
+theorem convs_ok :
+    ∀ {args : List (builtin_arg CminorSel.expr)} {ts : List typ},
+      list_forall2 (wt_barg venv H) args ts →
+      ∃ tl, wt_exprlist venv H [] (exprlist_of_expr_list (params_of_builtin_args args)) tl ∧
+        ∀ (env : regenv) (rl : List reg), rl.map env = tl →
+          (convert_builtin_args args rl).map (type_of_builtin_arg env) = ts ∧
+          params_of_builtin_args (convert_builtin_args args rl) = rl ∧
+          globals_of_builtin_args (convert_builtin_args args rl) = globals_of_builtin_args args
+  | [], [], .nil _ => by
+      refine ⟨[], .wt_Enil _, ?_⟩
+      intro env rl hrl
+      cases map_eq_nil hrl
+      simp [convert_builtin_args, params_of_builtin_args, globals_of_builtin_args]
+  | a :: args, t :: ts, .cons _ _ ha hl => by
+      obtain ⟨tl1, hw1, hc1⟩ := conv_ok ha
+      obtain ⟨tl2, hw2, hc2⟩ := convs_ok hl
+      refine ⟨tl1 ++ tl2, ?_, ?_⟩
+      · have : params_of_builtin_args (a :: args) =
+            params_of_builtin_arg a ++ params_of_builtin_args args := rfl
+        rw [this]; exact wt_exprlist_append hw1 hw2
+      · intro env rl hrl
+        have hlen := split_map env hrl
+        obtain ⟨a1, a2, a3, a4⟩ := hc1 env (rl.take tl1.length) (rl.drop tl1.length) hlen.1
+        obtain ⟨b1, b2, b3⟩ := hc2 env (rl.drop tl1.length) hlen.2
+        rw [List.take_append_drop] at a1 a2 a3 a4
+        simp only [convert_builtin_args, a2, List.map_cons, a1, b1]
+        refine ⟨by trivial, ?_, ?_⟩
+        · show params_of_builtin_arg _ ++ params_of_builtin_args _ = rl
+          rw [a3, b2, List.take_append_drop]
+        · show globals_of_builtin_arg _ ++ globals_of_builtin_args _ =
+            globals_of_builtin_arg a ++ globals_of_builtin_args args
+          rw [a4, b3]
+
+theorem exists_types :
+    ∀ {args : List (builtin_arg CminorSel.expr)},
+      (∀ a, a ∈ args → ∃ t, wt_barg venv H a t) → ∃ ts, list_forall2 (wt_barg venv H) args ts
+  | [], _ => ⟨[], .nil _⟩
+  | a :: args, h => by
+      obtain ⟨t, ht⟩ := h a (List.mem_cons_self ..)
+      obtain ⟨ts, hts⟩ := exists_types (fun b hb => h b (List.mem_cons_of_mem _ hb))
+      exact ⟨t :: ts, .cons _ _ ht hts⟩
+
+end Builtin
+
 end CompCert4Lean.Backend.RTLgentyping
