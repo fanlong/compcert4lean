@@ -1355,6 +1355,140 @@ theorem extract_moves_lop (accu : List move) {op : X86.Op.operation} {a : List m
 theorem eq_operation_self (op : X86.Op.operation) : ∃ h, X86.Op.eq_operation op op = .left h :=
   ShapeMatching.sumbool_refl _ rfl
 
+/-- The middle of an operation or load block: the bound at the core instruction, from the end
+annotation through the trailing moves and the branch. -/
+theorem def_tail (P : Premises cfg context f env) (N : NodeBlock A n sh) {K : Nat → Nat → List Nat}
+    (hK : KeyTrace env A.trace A.origin f.fn_sig N.ins N.idx N.block.instructions K)
+    {xa xc : List XInstruction} {core : XInstruction} {s : RTL.node}
+    (hsplit : N.block.instructions = xa ++ core :: (xc ++ [.branch s]))
+    (hxc : ∀ x ∈ xc, ShapeMatching.xtok x = .mv) {m2 : Nat} {cc : List LTL.instruction} {m3 : Nat}
+    (hm2 : allocatedStackWords A.trace.coloring ≤ m2) (hcc : EmitsAll A.trace.coloring xc m2 cc m3) :
+    ∃ mvc : List move, ExtractsAs cc mvc ∧ ∃ e1, track_moves env mvc (A.after n) = some e1 ∧
+      Below A.trace (K (xa.length + 1)) (liveAt A.trace N.idx N.block.instructions (xa.length + 1)) e1 := by
+  have hs2 : N.block.instructions = (xa ++ [core]) ++ xc ++ [.branch s] := by simpa using hsplit
+  obtain ⟨mvc, hex, htr⟩ := moves_segment P.moves P.side A.trace_ok env N.block_get N.not_entry hK
+    xc (xa ++ [core]) [.branch s] hs2 hxc m2 cc m3 hm2 hcc
+  have hs3 : N.block.instructions = (xa ++ core :: xc) ++ [.branch s] := by simpa using hsplit
+  obtain ⟨hend, hlb, hbr⟩ := last_setup N hK hs3
+  simp only [LocalKeys] at hbr
+  have hb1 : Below A.trace (K ((xa ++ core :: xc).length))
+      (liveAt A.trace N.idx N.block.instructions (xa ++ core :: xc).length) (A.after n) := by
+    rw [hlb]
+    simpa [liveBefore] using below_pass hbr (fun z hz => by simpa [liveBefore] using hz) hend
+  obtain ⟨e1, he1, hb⟩ := htr (A.after n) (by simpa [Nat.add_assoc, Nat.add_comm 1] using hb1)
+  exact ⟨mvc, hex, e1, he1, by simpa using hb⟩
+
+/-- Conflicts and kills at an operation or load defining `d`. -/
+theorem def_conflicts {i : Nat} {b : XBlock} (hb : A.trace.function.blocks[i]? = some b)
+    {pre post : List XInstruction} {x : XInstruction} (hsplit : b.instructions = pre ++ x :: post)
+    {d : Nat} {ms : List mreg}
+    (hedges : ∀ L, (d, L) ∈ InterferenceSound.requiredEdges cfg x L ∧
+      ∀ m ∈ ms, (machineIndex m, L.erase d) ∈ InterferenceSound.requiredEdges cfg x L) :
+    (∀ y ∈ post.foldr (liveBefore A.trace.function) (A.trace.liveness.after[i]?.getD {}), d ≠ y →
+        Loc.diff (ColoringSound.locOf A.trace.coloring d) (ColoringSound.locOf A.trace.coloring y)) ∧
+      ∀ m ∈ ms, ∀ y ∈ post.foldr (liveBefore A.trace.function) (A.trace.liveness.after[i]?.getD {}),
+        y ≠ d → machineIndex m ≠ y → Loc.diff (.R m) (ColoringSound.locOf A.trace.coloring y) := by
+  refine ⟨fun y hy hne => TraceConflicts.trace_conflicts A.trace_ok i b hb pre x post hsplit _
+    (hedges _).1 y hy hne, fun m hm y hy hyd hmy => ?_⟩
+  exact TraceConflicts.trace_killed A.trace_ok i b hb pre x post hsplit m _ ((hedges _).2 m hm) y
+    (mem_erase'.2 ⟨hyd, hy⟩) hmy
+
+theorem live_op {f' : XFunction} {L' : IndexSet} {xargs : List Nat} {d z : Nat}
+    (hz : z ∈ L') (hzd : z ≠ d) : z ∈ liveBefore f' (.op o xargs d) L' := by
+  simp only [liveBefore]
+  split
+  · exact (mem_addUses _ _ _).2 (.inl (mem_erase'.2 ⟨hzd, hz⟩))
+  · exact hz
+
+theorem live_load {f' : XFunction} {L' : IndexSet} {xargs : List Nat} {d z : Nat}
+    (hz : z ∈ L') (hzd : z ≠ d) : z ∈ liveBefore f' (.load chunk addr xargs d) L' := by
+  simp only [liveBefore]
+  split
+  · exact (mem_addUses _ _ _).2 (.inl (mem_erase'.2 ⟨hzd, hz⟩))
+  · exact hz
+
+/-- **Operation blocks.** -/
+theorem op_ok (P : Premises cfg context f env) {op : X86.Op.operation} {args : List reg}
+    {res : reg} {mv1 : moves} {args' : List mreg} {res' : mreg} {mv2 : moves} {s : RTL.node}
+    (hsh : A.code n = some (.BSop op args res mv1 args' res' mv2 s)) :
+    ShapeObligations.TransferOK cfg f env (.BSop op args res mv1 args' res' mv2 s) (A.after n)
+      (A.before n) := by
+  obtain ⟨N⟩ := nodeBlock A hsh
+  have hins : N.ins = .Iop op args res s := pair_op N.pair
+  have hpair := N.pair
+  rw [hins] at hpair
+  have hcov : X86.Op.is_move_operation op args = none :=
+    not_move_of_pair hpair (fun _ _ h => by cases h)
+  rw [pair_Iop_eq hcov] at hpair
+  obtain ⟨K, hK⟩ := keyTrace P N (by rw [hins]; exact hcov)
+  have ht := block_tshaped N
+  rw [hins] at ht
+  obtain ⟨ms, ms', hms, hms', htok | htok⟩ := ht
+  · -- no operation left: the pairing gives a dead shape
+    exfalso
+    obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, -⟩ :=
+      prefix_moves P N hK (ShapeMatching.allMv_append.2 ⟨hms, hms'⟩) htok
+    obtain ⟨y, rfl, hy⟩ := single_of_map hbtok
+    rw [xtok_branch hy] at heb
+    rw [emits_branch heb] at hext
+    simp only [pair_Iop_block, (hext []).1, List.append_nil, extract_branch] at hpair
+    split at hpair <;> cases hpair
+  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, hmid, heb, hext, htr⟩ := prefix_moves P N hK hms
+    (Q := .op op args.length :: (ms' ++ [.branch s])) (by simpa using htok)
+  obtain ⟨core, xr, rfl, hcore, hxr⟩ : ∃ core xr, xb = core :: xr ∧
+      ShapeMatching.xtok core = .op op args.length ∧ xr.map ShapeMatching.xtok = ms' ++ [.branch s] := by
+    rcases xb with _ | ⟨core, xr⟩
+    · simp at hbtok
+    · simp only [List.map_cons, List.cons.injEq] at hbtok
+      exact ⟨core, xr, rfl, hbtok.1, hbtok.2⟩
+  obtain ⟨xc, xbr, rfl, hxc, hbr⟩ := map_xtok_split hxr
+  obtain ⟨y, rfl, hy⟩ := single_of_map hbr
+  rw [xtok_branch hy] at hsplit heb
+  obtain ⟨xargs, d, rfl, hxlen⟩ := xtok_op hcore
+  -- emission
+  cases heb with
+  | cons _ _ _ m2 _ ccore crest hecore herest =>
+  obtain ⟨m3, cc, cbr, hcc, hcbr, hcrest⟩ := EntryBlockProof.emitsAll_append herest
+  rw [emits_branch hcbr] at hcrest
+  subst hcrest
+  have hm2 : allocatedStackWords A.trace.coloring ≤ m2 :=
+    Nat.le_trans hmid (EntryBlockProof.emitInstruction_slot _ _ _ _ hecore)
+  -- the key relation and conflicts at the operation
+  obtain ⟨hl0, hl1, hstep⟩ := pos_step hK hsplit
+  rw [hins] at hstep
+  simp only [LocalKeys] at hstep
+  obtain ⟨hconf, hkill⟩ := def_conflicts N.block_get hsplit (ms := destroyed_by_op op) (d := d)
+    (fun L => ⟨by simp [InterferenceSound.requiredEdges], fun m hm => by
+      simp [InterferenceSound.requiredEdges]; exact .inr ⟨m, hm, rfl⟩⟩)
+  obtain ⟨c2, a', dst, mv2a, rfl, hex2, ha'len, hcore'⟩ := op_core_step env hstep hconf hkill
+    (fun z hz hzd => live_op hz hzd)
+    hecore
+  obtain ⟨mvc, hexc, e1, he1, hb1⟩ := def_tail P N hK hsplit
+    (allMv_of_map hxc hms') hm2 hcc
+  -- the pairing
+  have hnm : X86.Op.is_move_operation op a' = none :=
+    is_move_none_length hcov (by rw [ha'len, hxlen])
+  simp only [pair_Iop_block, (hext []).1, List.append_nil, List.append_assoc, List.cons_append,
+    (hex2 _ _).1, extract_moves_lop _ hnm, (hexc [] _).1, extract_branch,
+    ShapeMatching.check_succ_branch, Bool.and_true] at hpair
+  obtain ⟨_, hop⟩ := eq_operation_self op
+  simp only [hop] at hpair
+  simp only [List.nil_append, (hexc [] _).1, List.append_nil, extract_branch, check_succ_self,
+    Bool.and_true] at hpair
+  split at hpair
+  case isFalse hne => exact absurd rfl hne
+  simp only [Option.some.injEq] at hpair
+  injection hpair with _ _ _ hmv1 hargs' hres' hmv2
+  subst hargs' hres'
+  rw [List.reverse_append, List.reverse_reverse, List.reverse_reverse] at hmv1
+  simp only [List.append_nil, List.reverse_reverse] at hmv2
+  subst hmv1 hmv2
+  obtain ⟨e2, he2, e3, he3, hb3⟩ := hcore' e1 (by rw [← hl1]; exact hb1)
+  obtain ⟨e4, he4, hle⟩ := htr e3 (by rw [hl0]; exact hb3)
+  refine ⟨e4, ?_, hle⟩
+  simp only [transfer_aux, he1, he2, track_moves_append, he3]
+  exact he4
+
 end Shapes
 
 end CompCert4Lean.Allocator.ShapeProof
