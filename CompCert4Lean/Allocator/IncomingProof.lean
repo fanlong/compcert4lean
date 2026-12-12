@@ -729,6 +729,8 @@ theorem pr_spill_good (hG : ∀ v, N ≤ v → G v) (sp : IndexSet) (age : Nat) 
             hsave a' (ha hargs) _ (PR.pure trivial)
         | exact (pr_reloadBuiltins hG sp args (fun v hv => hq v (hargs v hv))).bind fun a' ha =>
             hsave a' (ha hargs) _ pr_clear
+        | exact PR.seq pr_clear ((pr_reloadBuiltins hG sp args (fun v hv => hq v (hargs v hv))).bind
+            fun a' ha => hsave a' (ha hargs) _ pr_clear)
   | branch _ => exact pr_emitSpill hx
   | cond c args a b =>
       exact (pr_reloads hG sp _ fun v hv => hq v (hx v hv)).bind fun rs hrs =>
@@ -805,7 +807,7 @@ theorem insertSpills_varsG {original : XFunction} {spilled : IndexSet} {round : 
         (fun x hx => pr_spill_good hG spilled _ x (hgood k b hb hk x hx))
         s0 ⟨hS0, hE0, fun y hy => by simp [hc0] at hy⟩ () s1 hrun
       exact ⟨this.1.1, this.1.2.1, fun _ => this.1.2.2⟩
-  obtain ⟨_, -, hruns⟩ := insertSpills_runs (step := fun H _ => H) (close := fun _ H => H) (I := I)
+  obtain ⟨_, -, -, hruns⟩ := insertSpills_runs (step := fun H _ => H) (close := fun _ H => H) (I := I)
     (S := S) (R := fun _ _ => True) round hpred
     (fun H _ => by simp [I]) (fun s E hs => hs) (fun _ => trivial) (fun _ _ _ _ _ => trivial)
     (fun _ _ => trivial) (fun _ _ _ _ _ h => h)

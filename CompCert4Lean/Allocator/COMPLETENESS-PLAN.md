@@ -71,11 +71,15 @@ Proofs not started.
        - Every written instruction is well typed in any function with the same signature whose code holds its successors.
        - Successors are written, or pending (a reserved loop head or label node).
        - Label nodes are filled because `transl_stmt` visits each `Slabel` that `reserve_labels` reserved. A duplicate label makes `update_instr` fail.
-     - *Selection half* (Cminor `wt_function` → CminorSel judgement): one lemma per SelectOp/SelectLong/SelectDiv smart constructor, then `sel_expr`/`sel_stmt` by induction. `SplitLong` is unused on x86-64.
+     - *Selection half* (Cminor `wt_function` → CminorSel judgement) — **DONE**, `Selectiontyping.sel_program_wt`; composed with RTLgen in `selection_rtlgen_wt`.
+       - A checker `ck ok ext env le` for CminorSel expressions is sound for the judgement. `ok` lists the globals whose address may be taken and `ext` the allowed `Eexternal` calls.
+       - Each SelectOp/SelectLong/SelectDiv constructor has a conditional `@[simp]` lemma `X_ck`, proved by `unfold X; repeat' split; simp_all`. Later constructors discharge earlier ones by `simp`.
+       - On x86-64 the only `Eexternal` calls are SplitLong's unsigned long/float conversions (`i64_dtou`, `i64_utod`, `i64_utof`). `get_helpers_correct` and helper uniqueness give their `SigAgrees`.
+       - The Cminor typing comes from `type_function_sound` on the `type_function` result Selection already computes.
      - *Premises the Cminor typing does not give*, found while designing:
-       - `classify_call` turns `Scall sg` into `Sbuiltin ef` with no check that `ef_sig ef = sg`. This needs a guard, like the Inlining one, or a frontend premise.
-       - `Stailcall` needs `tailcall_possible`. Cshmgen emits no `Stailcall`, so Cminor input has none.
-       - The jumptable size bound in `wt_Ijumptable` follows from Selection's switch compilation, or a premise.
+       - `classify_call` turns `Scall sg` into `Sbuiltin ef` with no check that `ef_sig ef = sg`. Upstream C2C declares each builtin `EF_builtin name sg` with its declared type, so direct calls agree. A call through a cast of a builtin's address does not, so this is not a frontend fact. Carried as a premise (`SelPrem`). A guard (fall back to `Call_imm` when the signatures differ) would remove it; it is not added, and a rough search of the small-tests corpus found no such call.
+       - `Stailcall` needs `tailcall_possible`. Cshmgen emits no `Stailcall`, so the premise is that Cminor input has none.
+       - `validate_switch` checks jumptable entries, not their number, so the `wt_Ijumptable` bound is a premise on the switch oracle (`SwitchOk`).
      - *Agreement at the RTL entry.*
        - Upstream, C2C prepends the `__compcert_i64_*` declarations. A user declaration or implicit declaration of such a name shadows the `EF_runtime` entry in `prog_defmap`, and Selection's `get_helpers` then rejects the program. User code cannot name an undeclared identifier, so it can neither take a helper's address nor call one.
        - This enforcement lives in upstream OCaml, before the Lean pipeline's Csyntax input. It is carried as a premise on the Cminor program: no `Oaddrsymbol`/`Init_addrof` names a helper, and every `EF_runtime` entry is the `prog_defmap` entry for its name (so signatures are unique).
@@ -112,6 +116,19 @@ The approach is inverted: the invariant is defined against the checker's own def
     (through Tunneling/Linearize/CleanupLabels/Stacking as needed).
 
 Expect checker-strictness mismatches (e.g. `mregs_for`-style call/builtin constraints) to force allocator changes. Every such change re-runs §6.
+
+## §7 Whole pipeline: frontend success and premises — §7.0 census DONE (table in `COMPLETENESS.md`)
+
+Goal: from a Csyntax program satisfying decidable predicates, every pass up to CminorSel succeeds and `SelectionPremises` holds.
+
+1. **§7.1 `CWellTyped` (L–XL).** Port the Csyntax typing judgement of upstream `Ctyping.v` (the Lean `Ctyping.lean` only has value typing), with completeness side conditions for `sizeof`/field access. Show SimplExpr maps it to a Clight typing and SimplLocals preserves it. Discharges the Cshmgen (i) rows and SimplExpr's bitfield row. Largest track; done as a checker plus soundness instead of a relational port. Progress: the Clight checker `ClightOk.programOk` and `ClightOk.transl_program_ok` (Cshmgen succeeds) are DONE, as is `SimplLocalsOk.transf_program_ok` (SimplLocals preserves the checker). `CsyntaxOk.programOk` (the CompCert C checker) and `CsyntaxOk.transl_program_ok` (SimplExpr carries it to the Clight checker) are DONE, so `FrontendOk.cshmgen_ok` gives Cshmgen success from the CompCert C checker plus SimplExpr and SimplLocals success. The checker accepts all 113 small-tests programs that the upstream frontend accepts (c/ and regression/). Remaining for §7.1: SimplExpr's own `is_bitfield_access` row follows from the checker but is not yet proved (SimplExpr success is a hypothesis; its other errors are §7.3 `SourceForm`).
+2. **§7.2 `FreshIdents` (S–M).** `gensym` is monotone from `first_unused_ident`; temporaries are fresh, so SimplLocals' two checks pass.
+3. **§7.3 `SourceForm`, `ExtSigs`, `StackFits` (S each).** Syntactic or computable predicates; `StackFits` needs monotonicity of `assign_variables` under removal.
+4. **§7.4 `type_function` succeeds (L).** Cminor produced from well-typed Clight types every variable consistently; then `type_function_complete`-style reasoning for Cminor's unifier. Depends on §7.1. Progress: the unifier half is DONE, `Cminortyping.type_function_complete` (`type_function` succeeds whenever the parameters have the signature types and the body satisfies `wt_stmt` under some environment). The Cshmgen/Cminorgen half is DONE: `ClightTy.programTy` (a Clight typing check: temporaries at their first declared type, operator/cast/load operand and result types, call/builtin/return signatures) gives `ClightTy.cminor_type_function`, and the check accepts SimplLocals output on all 113 accepted small-tests programs. SimplLocals is DONE: `SimplLocalsTy.functionPre` (the check plus variables used at their declared Cminor type and temporaries declared) on SimplLocals input, with temporaries disjoint from local variables (`TempsFresh`, a §7.2 fact), gives the check on its output (`SimplLocalsTy.cminor_type_function`); all 113 programs pass it after SimplExpr. Remaining (L): derive `functionPre` on SimplExpr output from a CompCert C typing check.
+5. **§7.5 Helper premises (M).** `HelpersDeclared`, no `Evar`/`Eaddrof` of a helper and no `Init_addrof` of a helper in Csyntax, transported through the four passes (definition lists are mapped pointwise).
+6. **§7.6 No `Stailcall` (S) — DONE**, `CminorgenPremises.transl_program_noTailcall`.
+7. **§7.7 Switch oracle.** Table bound DONE for the prototype oracle (`Prototype.selectionFor_switchOk`; the jumptable guard was tightened from `span < 2^54 - 1` to `span < 2^30 - 1`, so it only changes switches with at least 2^28 cases). Validation success of the prototype `compileSwitch` remains open (M: a soundness proof of `switchTree` and the jumptable against `validate`).
+8. **Builtin signature.** Premise until the guard/premise decision.
 
 ## Dependency order
 

@@ -46,35 +46,36 @@ def nodeCapacity (context : AllocationContext) (function : XFunction)
   | some (.S ..) => false
   | _ => true
 
-@[inline] def countsNeighbor (function : XFunction) (state : ColoringState)
+@[inline] def countsNeighbor (context : AllocationContext) (function : XFunction) (state : ColoringState)
     (classId other : Nat) : Bool :=
   let info := variableInfo function other
   match info.fixed with
-  | some (.R register) => machineClass register == classId
+  -- A reserved register never holds a coloured node, so it takes no capacity.
+  | some (.R register) => machineClass register == classId && !context.reserved.any (regEqual register)
   | some (.S ..) => false
   | none => IndexSetCache.contains state.active state.activeCache other &&
       (if (state.graph.costs[other]?.getD {}).stackOnly then 2
        else registerClass info.type) == classId
 
-def adjacent (function : XFunction) (state : ColoringState) (index : Nat) : IndexSet :=
+def adjacent (context : AllocationContext) (function : XFunction) (state : ColoringState) (index : Nat) : IndexSet :=
   let classId := nodeClass function state.graph index
   (state.graph.adjacency[index]?.getD {}).foldl (fun result other =>
-    if countsNeighbor function state classId other
+    if countsNeighbor context function state classId other
     then result.insert other else result) {}
 
-def uncachedDegree (function : XFunction) (state : ColoringState) (index : Nat) : Nat :=
+def uncachedDegree (context : AllocationContext) (function : XFunction) (state : ColoringState) (index : Nat) : Nat :=
   let classId := nodeClass function state.graph index
   (state.graph.adjacency[index]?.getD {}).foldl (fun count other =>
-    if countsNeighbor function state classId other
+    if countsNeighbor context function state classId other
     then count + 1 else count) 0
 
-def degree (function : XFunction) (state : ColoringState) (index : Nat) : Nat :=
+def degree (context : AllocationContext) (function : XFunction) (state : ColoringState) (index : Nat) : Nat :=
   match state.degrees[index]? with
   | some value => value
-  | none => uncachedDegree function state index
+  | none => uncachedDegree context function state index
 
-def refreshDegrees (function : XFunction) (indices : IndexSet) (state : ColoringState) : ColoringState :=
-  let updates := indices.toList.map (fun index => (index, uncachedDegree function state index))
+def refreshDegrees (context : AllocationContext) (function : XFunction) (indices : IndexSet) (state : ColoringState) : ColoringState :=
+  let updates := indices.toList.map (fun index => (index, uncachedDegree context function state index))
   let degrees := updates.foldl (fun degrees (index, value) => degrees.set! index value) state.degrees
   { state with degrees }
 
@@ -92,7 +93,7 @@ def classify (context : AllocationContext) (function : XFunction)
     { state with
       simplify := state.simplify.erase index
       freeze := state.freeze.erase index, spill := state.spill.erase index }
-  else if degree function state index >= nodeCapacity context function state index then
+  else if degree context function state index >= nodeCapacity context function state index then
     { state with
       simplify := state.simplify.erase index
       freeze := state.freeze.erase index, spill := state.spill.insert index }
@@ -126,7 +127,7 @@ def refreshNodes (context : AllocationContext) (function : XFunction)
 
 def removeNode (context : AllocationContext) (function : XFunction)
     (index : Nat) (state : ColoringState) : ColoringState :=
-  let neighbors := adjacent function state index
+  let neighbors := adjacent context function state index
   let state := { state with
     active := state.active.erase index
     activeCache := IndexSetCache.erase state.active state.activeCache index
@@ -161,17 +162,17 @@ def briggs (context : AllocationContext) (function : XFunction)
   let rightNeighbors := state.graph.adjacency[right]?.getD {}
   let mut high := 0
   for neighbor in leftNeighbors do
-    let neighborDegree := degree function state neighbor
+    let neighborDegree := degree context function state neighbor
     if (neighborDegree > capacity || precolored function neighbor ||
         (neighborDegree == capacity &&
-          !(rightNeighbors.contains neighbor && countsNeighbor function state rightClass neighbor))) &&
-        countsNeighbor function state leftClass neighbor then
+          !(rightNeighbors.contains neighbor && countsNeighbor context function state rightClass neighbor))) &&
+        countsNeighbor context function state leftClass neighbor then
       high := high + 1
       if high >= capacity then return false
   for neighbor in rightNeighbors do
-    if (degree function state neighbor >= capacity || precolored function neighbor) &&
-        countsNeighbor function state rightClass neighbor &&
-        !(leftNeighbors.contains neighbor && countsNeighbor function state leftClass neighbor) then
+    if (degree context function state neighbor >= capacity || precolored function neighbor) &&
+        countsNeighbor context function state rightClass neighbor &&
+        !(leftNeighbors.contains neighbor && countsNeighbor context function state leftClass neighbor) then
       high := high + 1
       if high >= capacity then return false
   return true
@@ -183,9 +184,9 @@ def george (context : AllocationContext) (function : XFunction)
   let leftFixed := precolored function left
   let neighbors := state.graph.adjacency[left]?.getD {}
   (state.graph.adjacency[right]?.getD {}).all fun neighbor =>
-    !countsNeighbor function state classId neighbor ||
+    !countsNeighbor context function state classId neighbor ||
       (if precolored function neighbor then leftFixed || neighbors.contains neighbor
-       else degree function state neighbor < capacity || neighbors.contains neighbor)
+       else degree context function state neighbor < capacity || neighbors.contains neighbor)
 
 def canCoalesce (context : AllocationContext) (function : XFunction)
     (state : ColoringState) (left right : Nat) : Bool :=
@@ -193,13 +194,12 @@ def canCoalesce (context : AllocationContext) (function : XFunction)
   else
     let leftCost := state.graph.costs[left]?.getD {}
     let rightCost := state.graph.costs[right]?.getD {}
-    -- Never merge an unspillable range with a spillable one: unspillable ranges must stay
-    -- confined to spill/reload temporaries so their register demand stays pointwise bounded.
-    leftCost.unspillable == rightCost.unspillable &&
+    -- Never merge an unspillable range with another non-precolored node: each unspillable range
+    -- stays a single spill/reload/parmove temporary, so its register demand stays bounded.
+    !leftCost.unspillable && !rightCost.unspillable &&
       (briggs context function state left right ||
-        (!leftCost.unspillable &&
-          ((rightCost.accesses <= 3 && george context function state left right) ||
-           (leftCost.accesses <= 3 && george context function state right left))))
+        (rightCost.accesses <= 3 && george context function state left right) ||
+        (leftCost.accesses <= 3 && george context function state right left))
 
 def combineGraph (left right : Nat) (graph : Interference) : Interference := Id.run do
   let neighbors := graph.adjacency[right]?.getD {}
@@ -224,10 +224,10 @@ def combineNodes (context : AllocationContext) (function : XFunction)
   let previousCounts := neighbors.foldl (fun counts neighbor =>
     if neighbor == left || neighbor == right then counts else
       let oldClass := nodeClass function state.graph neighbor
-      let removedRight := if countsNeighbor function state oldClass right then 1 else 0
+      let removedRight := if countsNeighbor context function state oldClass right then 1 else 0
       let removedLeft := if (state.graph.adjacency[neighbor]?.getD {}).contains left &&
-          countsNeighbor function state oldClass left then 1 else 0
-      counts.push (neighbor, degree function state neighbor - removedRight - removedLeft)) #[]
+          countsNeighbor context function state oldClass left then 1 else 0
+      counts.push (neighbor, degree context function state neighbor - removedRight - removedLeft)) #[]
   -- Detach the graph before updating it so its arrays stay uniquely referenced.
   let graph := state.graph
   let state := { state with graph := { adjacency := #[], preferences := #[], costs := #[] } }
@@ -244,11 +244,11 @@ def combineNodes (context : AllocationContext) (function : XFunction)
   let affected := (neighbors.insert left).insert right
   let updates := previousCounts.map fun (neighbor, count) =>
     let newClass := nodeClass function state.graph neighbor
-    let addedLeft := if countsNeighbor function state newClass left then 1 else 0
+    let addedLeft := if countsNeighbor context function state newClass left then 1 else 0
     (neighbor, count + addedLeft)
   let degrees := updates.foldl (fun degrees (neighbor, value) => degrees.set! neighbor value) state.degrees
   let state := { state with degrees }
-  let state := refreshDegrees function (setOfList [left, right]) state
+  let state := refreshDegrees context function (setOfList [left, right]) state
   refreshNodes context function affected state
 
 def coalesceMove (context : AllocationContext) (function : XFunction)
@@ -265,13 +265,13 @@ def coalesceMove (context : AllocationContext) (function : XFunction)
     combineNodes context function left right state
   else { state with activeMoves := state.activeMoves.insert move }
 
-def cheaperSpill (function : XFunction) (state : ColoringState) (left right : Nat) : Bool :=
+def cheaperSpill (context : AllocationContext) (function : XFunction) (state : ColoringState) (left right : Nat) : Bool :=
   let leftCost := state.graph.costs[left]?.getD {}
   let rightCost := state.graph.costs[right]?.getD {}
   if leftCost.unspillable != rightCost.unspillable then !leftCost.unspillable
   else
-    let leftDegree := max 1 (degree function state left)
-    let rightDegree := max 1 (degree function state right)
+    let leftDegree := max 1 (degree context function state left)
+    let rightDegree := max 1 (degree context function state right)
     leftCost.amount * rightDegree * rightDegree < rightCost.amount * leftDegree * leftDegree
 
 end CompCert4Lean.Allocator
@@ -281,25 +281,26 @@ namespace CompilerOptimization.GeorgeSingleLookup
 open CompCert4Lean.Allocator
 open CompCert4Lean.Backend.Locations
 
-@[inline] def neighborAllowed (function : XFunction) (state : ColoringState)
+@[inline] def neighborAllowed (context : AllocationContext) (function : XFunction) (state : ColoringState)
     (classId capacity : Nat) (leftFixed : Bool) (neighbors : IndexSet) (neighbor : Nat) : Bool :=
   let info := variableInfo function neighbor
   match info.fixed with
   | some (.R register) =>
-      !(machineClass register == classId) || (leftFixed || neighbors.contains neighbor)
+      !(machineClass register == classId && !context.reserved.any (regEqual register)) ||
+        (leftFixed || neighbors.contains neighbor)
   | some (.S ..) => true
   | none =>
       !(IndexSetCache.contains state.active state.activeCache neighbor &&
         (if (state.graph.costs[neighbor]?.getD {}).stackOnly then 2
          else registerClass info.type) == classId) ||
-        (degree function state neighbor < capacity || neighbors.contains neighbor)
+        (degree context function state neighbor < capacity || neighbors.contains neighbor)
 
 theorem neighborAllowed_eq (function : XFunction) (state : ColoringState)
     (classId capacity : Nat) (leftFixed : Bool) (neighbors : IndexSet) (neighbor : Nat) :
-    neighborAllowed function state classId capacity leftFixed neighbors neighbor =
-      (!countsNeighbor function state classId neighbor ||
+    neighborAllowed context function state classId capacity leftFixed neighbors neighbor =
+      (!countsNeighbor context function state classId neighbor ||
         (if precolored function neighbor then leftFixed || neighbors.contains neighbor
-         else degree function state neighbor < capacity || neighbors.contains neighbor)) := by
+         else degree context function state neighbor < capacity || neighbors.contains neighbor)) := by
   cases fixed : (variableInfo function neighbor).fixed with
   | none => simp [neighborAllowed, countsNeighbor, precolored, fixed]
   | some location =>
@@ -312,7 +313,7 @@ def georgeOnce (context : AllocationContext) (function : XFunction)
   let leftFixed := precolored function left
   let neighbors := state.graph.adjacency[left]?.getD {}
   (state.graph.adjacency[right]?.getD {}).all
-    (neighborAllowed function state classId capacity leftFixed neighbors)
+    (neighborAllowed context function state classId capacity leftFixed neighbors)
 
 theorem georgeOnce_eq (context : AllocationContext) (function : XFunction)
     (state : ColoringState) (left right : Nat) :
@@ -409,17 +410,17 @@ def briggsCount (context : AllocationContext) (function : XFunction)
   let leftNeighbors := state.graph.adjacency[left]?.getD {}
   let rightNeighbors := state.graph.adjacency[right]?.getD {}
   let leftPredicate := fun neighbor =>
-    let neighborDegree := degree function state neighbor
+    let neighborDegree := degree context function state neighbor
     (neighborDegree > capacity || precolored function neighbor ||
       (neighborDegree == capacity &&
-        !(rightNeighbors.contains neighbor && countsNeighbor function state rightClass neighbor))) &&
-      countsNeighbor function state leftClass neighbor
+        !(rightNeighbors.contains neighbor && countsNeighbor context function state rightClass neighbor))) &&
+      countsNeighbor context function state leftClass neighbor
   let high := countSet leftPredicate capacity 0 leftNeighbors
   if high >= capacity then false else
   let rightPredicate := fun neighbor =>
-    (degree function state neighbor >= capacity || precolored function neighbor) &&
-      countsNeighbor function state rightClass neighbor &&
-      !(leftNeighbors.contains neighbor && countsNeighbor function state leftClass neighbor)
+    (degree context function state neighbor >= capacity || precolored function neighbor) &&
+      countsNeighbor context function state rightClass neighbor &&
+      !(leftNeighbors.contains neighbor && countsNeighbor context function state leftClass neighbor)
   countSet rightPredicate capacity high rightNeighbors < capacity
 
 theorem briggsCount_eq (context : AllocationContext) (function : XFunction)
@@ -447,11 +448,10 @@ def canCoalesceCount (context : AllocationContext) (function : XFunction)
   else
     let leftCost := state.graph.costs[left]?.getD {}
     let rightCost := state.graph.costs[right]?.getD {}
-    leftCost.unspillable == rightCost.unspillable &&
+    !leftCost.unspillable && !rightCost.unspillable &&
       (briggsCount context function state left right ||
-        (!leftCost.unspillable &&
-          ((rightCost.accesses <= 3 && CompilerOptimization.GeorgeSingleLookup.georgeOnce context function state left right) ||
-           (leftCost.accesses <= 3 && CompilerOptimization.GeorgeSingleLookup.georgeOnce context function state right left))))
+        (rightCost.accesses <= 3 && CompilerOptimization.GeorgeSingleLookup.georgeOnce context function state left right) ||
+        (leftCost.accesses <= 3 && CompilerOptimization.GeorgeSingleLookup.georgeOnce context function state right left))
 
 theorem canCoalesceCount_eq (context : AllocationContext) (function : XFunction)
     (state : ColoringState) (left right : Nat) :
@@ -768,7 +768,7 @@ theorem removeNode_work (context : AllocationContext) (function : XFunction)
 
 
 theorem refreshDegrees_workAt (function : XFunction) (indices : IndexSet) (state : ColoringState)
-    (index : Nat) : WorkAt (refreshDegrees function indices state) index ↔ WorkAt state index :=
+    (index : Nat) : WorkAt (refreshDegrees context function indices state) index ↔ WorkAt state index :=
   Iff.rfl
 
 theorem combineNodes_active (context : AllocationContext) (function : XFunction)
@@ -1062,12 +1062,12 @@ theorem spill_step (context : AllocationContext) (function : XFunction)
     (state : ColoringState) (first : Nat) (hmin : state.spill.min? = some first)
     (hinv : WorkInv state) :
     let index := state.spill.foldl (fun best candidate =>
-      if cheaperSpill function state candidate best then candidate else best) first
+      if cheaperSpill context function state candidate best then candidate else best) first
     Lex4 (coloringMeasure (removeNode context function index
       (freezeMoves context function index state))) (coloringMeasure state) := by
   intro index
   have hspill := foldl_select_mem state.spill (fun candidate best =>
-    cheaperSpill function state candidate best) first (Std.TreeSet.contains_min? hmin)
+    cheaperSpill context function state candidate best) first (Std.TreeSet.contains_min? hmin)
   apply lex4_first
   simp only [coloringMeasure, removeNode_active]
   rw [← freezeMoves_active context function index state]
@@ -1098,7 +1098,7 @@ def colorWorklists (context : AllocationContext) (function : XFunction)
   match _hspill : state.spill.min? with
   | some first =>
       let index := state.spill.foldl (fun best candidate =>
-        if cheaperSpill function state candidate best then candidate else best) first
+        if cheaperSpill context function state candidate best then candidate else best) first
       colorWorklists context function
         (removeNode context function index (freezeMoves context function index state))
         (removeNode_work context function index _
@@ -1139,7 +1139,7 @@ def initialMoves (context : AllocationContext) (function : XFunction)
             moves := state.moves.push (left, right)
             workMoves := state.workMoves.insert move
             nodeMoves := nodeMoves.set! right rightMoves }
-  let degrees := (List.range function.variables.size).toArray.map (uncachedDegree function state)
+  let degrees := (List.range function.variables.size).toArray.map (uncachedDegree context function state)
   return { state with degrees }
 
 /-- The worklists start empty; classifying every active node fills them. -/

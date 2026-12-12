@@ -1,4 +1,6 @@
 import CompCert4Lean.Allocator.SpillTraversal
+import CompCert4Lean.Allocator.SpillReuse
+import CompCert4Lean.Allocator.SpillReuseTrace
 import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.EntryBlockProof
 import CompCert4Lean.Allocator.EntryLayoutProof
@@ -30,6 +32,19 @@ import CompCert4Lean.Backend.CSEproof
 import CompCert4Lean.Backend.RTLruntimeCalls
 import CompCert4Lean.Backend.Inliningtyping
 import CompCert4Lean.Backend.RTLgentyping
+import CompCert4Lean.Backend.Selectiontyping
+import CompCert4Lean.Cfrontend.CminorgenPremises
+import CompCert4Lean.Cfrontend.ClightOk
+import CompCert4Lean.Cfrontend.SimplLocalsOk
+import CompCert4Lean.Cfrontend.CsyntaxOk
+import CompCert4Lean.Cfrontend.FrontendOk
+import CompCert4Lean.Backend.CminortypingComplete
+import CompCert4Lean.Cfrontend.ClightTy
+import CompCert4Lean.Cfrontend.SimplLocalsTy
+import CompCert4Lean.Prototype.SwitchBound
+import CompCert4Lean.Cfrontend.FrontendFresh
+import CompCert4Lean.Cfrontend.FrontendForms
+import CompCert4Lean.Cfrontend.FrontendHelpers
 import CompCert4Lean.Driver.CompilerTyping
 import CompCert4Lean.Backend.RTLtypingDeadcode
 import CompCert4Lean.Backend.RTLtypingConstprop
@@ -57,23 +72,57 @@ import CompCert4Lean.Allocator.LTLReady
 import CompCert4Lean.Allocator.ClassRespect
 import CompCert4Lean.Allocator.EmitEdges
 import CompCert4Lean.Allocator.ErrorsOnly
+import CompCert4Lean.Allocator.BridgeLTL
+import CompCert4Lean.Allocator.BridgeAllocation
+import CompCert4Lean.Allocator.BuiltinReadiness
+import CompCert4Lean.Allocator.BuiltinShapesPasses
+import CompCert4Lean.Allocator.BuiltinShapesInlining
+import CompCert4Lean.Allocator.BuiltinShapesRTLgen
+import CompCert4Lean.Allocator.BuiltinShapesSelection
+import CompCert4Lean.Allocator.ColorCoverProof
+import CompCert4Lean.Allocator.SpillPickProof
+import CompCert4Lean.Allocator.BuiltinShapesPipeline
+import CompCert4Lean.Allocator.BuiltinBasesPrincipal
+import CompCert4Lean.Allocator.BuiltinShapesFront
+import CompCert4Lean.Allocator.BuiltinShapesClight
+import CompCert4Lean.Allocator.BuiltinEmission
+import CompCert4Lean.Allocator.BuiltinShapesSimpl
+import CompCert4Lean.Allocator.BuiltinShapesSimplExpr
+import CompCert4Lean.Allocator.AsmgenComplete
+import CompCert4Lean.Allocator.AsmgenEmission
+import CompCert4Lean.Allocator.AsmgenColours
+import CompCert4Lean.Allocator.AsmgenXC
+import CompCert4Lean.Allocator.AsmgenBuild
+import CompCert4Lean.Allocator.AsmgenBuildXTL
+import CompCert4Lean.Allocator.ColourSlots
+import CompCert4Lean.Allocator.AsmgenSpill
+import CompCert4Lean.Allocator.FixedTypes
+import CompCert4Lean.Allocator.AsmgenRounds
+import CompCert4Lean.Allocator.AsmgenNoAny32
+import CompCert4Lean.Allocator.AsmgenFinalCF
+import CompCert4Lean.Cfrontend.CminorgenSupportedOps
+import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.RangeOrigins
 import CompCert4Lean.Allocator.EntryMoves
 import CompCert4Lean.Allocator.ShapeObligations
+import CompCert4Lean.Allocator.ShapeProof
+import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.EntryConflicts
+import CompCert4Lean.Allocator.EmitReady
+import CompCert4Lean.Allocator.ShapeObligations
+import CompCert4Lean.Allocator.EmissionObligations
 import CompCert4Lean.Allocator.LTLReady
 import CompCert4Lean.Allocator.ClassRespect
 import CompCert4Lean.Allocator.EmitEdges
-import CompCert4Lean.Allocator.ParMoves
-import CompCert4Lean.Allocator.EmissionObligations
 import CompCert4Lean.Allocator.MoveStep
 import CompCert4Lean.Allocator.MoveSideProof
 import CompCert4Lean.Allocator.SpillPreserve
 import CompCert4Lean.Allocator.IncomingProof
 import CompCert4Lean.Allocator.XTLEdgeProof
 import CompCert4Lean.Allocator.TempsDeadProof
+import CompCert4Lean.Allocator.DstsNodupProof
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -142,6 +191,24 @@ import CompCert4Lean.Allocator.TempsDeadProof
 #print axioms CompCert4Lean.Backend.RTLgentyping.transl_program_wt
 #print axioms CompCert4Lean.Driver.CompilerTyping.rtlPrefix_wt_of_agree_discharged
 #print axioms CompCert4Lean.Backend.Constpropproof.transf_program_correct
+#print axioms CompCert4Lean.Backend.Selectiontyping.sel_stmt_wt
+#print axioms CompCert4Lean.Backend.Selectiontyping.sel_program_wt
+#print axioms CompCert4Lean.Backend.Selectiontyping.selection_rtlgen_wt
+#print axioms CompCert4Lean.Driver.CompilerTyping.cminorPrefix_wt
+#print axioms CompCert4Lean.Cfrontend.CminorgenPremises.transl_program_noTailcall
+#print axioms CompCert4Lean.Cfrontend.FrontendFresh.simplLocals_succeeds
+#print axioms CompCert4Lean.Cfrontend.FrontendFresh.freshIdentsB_sound
+#print axioms CompCert4Lean.Cfrontend.FrontendForms.simplExpr_error_bitfield
+#print axioms CompCert4Lean.Cfrontend.FrontendForms.sourceFormB_sound
+#print axioms CompCert4Lean.Cfrontend.FrontendForms.cshmgen_succeeds_of_functions
+#print axioms CompCert4Lean.Cfrontend.FrontendForms.extSigsB_sound
+#print axioms CompCert4Lean.Cfrontend.FrontendForms.cminorgen_succeeds
+#print axioms CompCert4Lean.Cfrontend.FrontendForms.stackFitsB_sound
+#print axioms CompCert4Lean.Cfrontend.FrontendHelpers.selectionPremises_of_source
+#print axioms CompCert4Lean.Cfrontend.FrontendHelpers.get_helpers_succeeds
+#print axioms CompCert4Lean.Cfrontend.FrontendHelpers.noHelperRefsB_sound
+#print axioms CompCert4Lean.Cfrontend.FrontendHelpers.helperUniqueB_sound
+#print axioms CompCert4Lean.Cfrontend.FrontendHelpers.helpersDeclaredB_sound
 #print axioms CompCert4Lean.Driver.CompilerTyping.transf_rtl_program_prefix
 #print axioms CompCert4Lean.Backend.RTLtyping.deadcode_transf_function_wt
 #print axioms CompCert4Lean.Backend.RTLtyping.deadcode_transf_program_wt
@@ -271,6 +338,42 @@ import CompCert4Lean.Allocator.TempsDeadProof
 #print axioms CompCert4Lean.Allocator.BridgeCompat.builtinCompatible_eraseOfs
 #print axioms CompCert4Lean.Allocator.AsmgenBuiltins.transf_function_builtins
 #print axioms CompCert4Lean.Allocator.BridgeLinear.asmFunctionCompatible_of_linear
+#print axioms CompCert4Lean.Allocator.BridgeLTL.bridgeAccepts_of_builtinsOK
+#print axioms CompCert4Lean.Allocator.BridgeAllocation.ltlBuiltinsOK_of_emission
+#print axioms CompCert4Lean.Allocator.BuiltinReadiness.rtlBuiltinsReady_of
+#print axioms CompCert4Lean.Allocator.BuiltinReadiness.shapesReady_of_check
+#print axioms CompCert4Lean.Allocator.BuiltinReadiness.basesReady_of_check
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPasses.constprop_program_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPasses.cse_program_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPasses.deadcode_program_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPasses.tailcall_program_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPasses.renumber_program_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPasses.unusedglob_program_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesInlining.inlining_program_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesRTLgen.transl_program_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesSelection.sel_transl_program_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPipeline.rtlPrefix_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPipeline.cminorReady_of_check
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPipeline.cminorOK_of_check
+#print axioms CompCert4Lean.Allocator.BuiltinShapesPipeline.variadicNoinline_of_check
+#print axioms CompCert4Lean.Allocator.BuiltinBasesPrincipal.basesReady_of_typing
+#print axioms CompCert4Lean.Allocator.BuiltinShapesClight.clight_cminor_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesClight.clightReady_of_check
+#print axioms CompCert4Lean.Allocator.BuiltinEmission.emissionMatches_of_allocate
+#print axioms CompCert4Lean.Allocator.BuiltinEmission.ltlBuiltinsOK_of_allocate
+#print axioms CompCert4Lean.Allocator.BuiltinShapesSimpl.simplLocals_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesSimplExpr.csyntax_cminor_ready
+#print axioms CompCert4Lean.Allocator.BuiltinShapesSimplExpr.csyntaxReady_of_check
+#print axioms CompCert4Lean.Allocator.AsmgenComplete.bridge_of_ready
+#print axioms CompCert4Lean.Allocator.AsmgenComplete.asmgenObligation_of
+#print axioms CompCert4Lean.Allocator.AsmgenComplete.pipeline_complete_csyntax
+#print axioms CompCert4Lean.Allocator.AsmgenEmission.emitLTL_asmgenReady
+#print axioms CompCert4Lean.Allocator.AsmgenColours.xl_of_xc
+#print axioms CompCert4Lean.Allocator.AsmgenBuild.makeBlock_cx
+#print axioms CompCert4Lean.Allocator.AsmgenBuildXTL.buildXTL_cx
+#print axioms CompCert4Lean.Allocator.AsmgenBuildXTL.eliminateDeadCode_cx
+#print axioms CompCert4Lean.Cfrontend.CshmgenSupportedOps.transl_program_ok
+#print axioms CompCert4Lean.Cfrontend.CminorgenSupportedOps.transl_program_ok
 #print axioms CompCert4Lean.Allocator.Colorability.assignColors_no_unspillable_error
 #print axioms CompCert4Lean.Allocator.Colorability.registerPool_length_of_reservedWellFormed
 #print axioms CompCert4Lean.Allocator.Colorability.assignColors_unspillable_register
@@ -283,6 +386,19 @@ import CompCert4Lean.Allocator.TempsDeadProof
 #print axioms CompCert4Lean.Allocator.ColoringInvariants.Forest.root
 #print axioms CompCert4Lean.Allocator.ColoringInvariants.colorWorklists_preserves
 #print axioms CompCert4Lean.Allocator.ColoringInvariants.nodeClass_findColoring_state
+#print axioms CompCert4Lean.Allocator.ColoringInvariants.degInv_findColoring_state
+#print axioms CompCert4Lean.Allocator.ColoringInvariants.buildInterference_gok
+#print axioms CompCert4Lean.Allocator.ColoringInvariants.degree_exact
+#print axioms CompCert4Lean.Allocator.ColoringInvariants.memInv_findColoring_state
+#print axioms CompCert4Lean.Allocator.SelectBoundProof.selectBound_findColoring_state
+#print axioms CompCert4Lean.Allocator.SelectBoundProof.sInv_colorWorklists
+#print axioms CompCert4Lean.Allocator.SelectBoundProof.selectBound_buildInterference
+#print axioms CompCert4Lean.Allocator.SelectBoundProof.assignColors_only_unspillable
+#print axioms CompCert4Lean.Allocator.ColorCoverProof.covered_findColoring_state
+#print axioms CompCert4Lean.Allocator.ColorCoverProof.findColoring_ok
+#print axioms CompCert4Lean.Allocator.SpillPickProof.spill_spillable
+#print axioms CompCert4Lean.Allocator.SpillPickProof.invariants_colorWorklists
+#print axioms CompCert4Lean.Allocator.SpillPickProof.findColoring_ok_of_degenerate
 #print axioms CompCert4Lean.Allocator.Provenance.findColoring_registerTemp
 #print axioms CompCert4Lean.Allocator.Provenance.insertSpills_spec
 #print axioms CompCert4Lean.Allocator.Provenance.round_registers
@@ -308,6 +424,10 @@ import CompCert4Lean.Allocator.TempsDeadProof
 #print axioms CompCert4Lean.Allocator.LTLReady.neededSpills_ready
 #print axioms CompCert4Lean.Allocator.LTLReady.emitLTL_ready
 #print axioms CompCert4Lean.Allocator.LTLReady.allocate_errors_ready
+#print axioms CompCert4Lean.Allocator.EmitReady.coloringFacts
+#print axioms CompCert4Lean.Allocator.EmitReady.allocate_errors_colour
+#print axioms CompCert4Lean.Allocator.EmitReady.emissionObligation
+#print axioms CompCert4Lean.Allocator.EmitReady.obligations_of
 #print axioms CompCert4Lean.Allocator.LTLReady.findColoring_classRespecting
 #print axioms CompCert4Lean.Allocator.LTLReady.buildInterference_emitEdges
 #print axioms CompCert4Lean.Allocator.RegallocComplete.rounds_ok
@@ -323,16 +443,44 @@ import CompCert4Lean.Allocator.TempsDeadProof
 #print axioms CompCert4Lean.Allocator.BudgetObligations.budget_of_obligations
 #print axioms CompCert4Lean.Allocator.BudgetObligations.entry_within
 #print axioms CompCert4Lean.Allocator.ShapeObligations.shapeObligation_of_transfer
+#print axioms CompCert4Lean.Allocator.ShapeProof.Premises.of
+#print axioms CompCert4Lean.Allocator.ShapeProof.nop_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.op_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.opdead_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.load_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.loaddead_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.store_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.cond_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.jumptable_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.return_none_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.return_some_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.call_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.tailcall_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.builtin_field
+#print axioms CompCert4Lean.Allocator.CallSitesProof.callSites
+#print axioms CompCert4Lean.Allocator.TailTargetsProof.tailTargets
+#print axioms CompCert4Lean.Allocator.BudgetAssembly.budget_of_open
 #print axioms CompCert4Lean.Allocator.RangeOrigins.splitLiveRanges_owned
 #print axioms CompCert4Lean.Allocator.RangeOrigins.rangeOrigins_ok
 #print axioms CompCert4Lean.Allocator.RangeOrigins.trace_annotation_ok
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.equationsOf_ok
 #print axioms CompCert4Lean.Allocator.EntryMoves.parameters_avoid_entry
+#print axioms CompCert4Lean.Allocator.ParMoves.subst_loc_ok
+#print axioms CompCert4Lean.Allocator.ParMoves.track_ok
 #print axioms CompCert4Lean.Allocator.EntryObligation.annotation_get
 #print axioms CompCert4Lean.Allocator.EntryObligation.compat_entry_of
 #print axioms CompCert4Lean.Allocator.EntryObligation.can_undef_of
 #print axioms CompCert4Lean.Allocator.EntryConflicts.trace_extra
 #print axioms CompCert4Lean.Allocator.EntryObligation.holdsAtBlocks_finish
+#print axioms CompCert4Lean.Allocator.EntryObligation.holdsAtBlocks_keys
+#print axioms CompCert4Lean.Prototype.selectionFor_switchOk
+#print axioms CompCert4Lean.Cfrontend.ClightOk.transl_program_ok
+#print axioms CompCert4Lean.Cfrontend.SimplLocalsOk.transf_program_ok
+#print axioms CompCert4Lean.Cfrontend.CsyntaxOk.transl_program_ok
+#print axioms CompCert4Lean.Cfrontend.FrontendOk.cshmgen_ok
+#print axioms CompCert4Lean.Backend.Cminortyping.type_function_complete
+#print axioms CompCert4Lean.Cfrontend.ClightTy.cminor_type_function
+#print axioms CompCert4Lean.Cfrontend.SimplLocalsTy.cminor_type_function
 #print axioms CompCert4Lean.Allocator.EntryShapes.entry_obligation
 #print axioms CompCert4Lean.Allocator.SlotSeparation.trace_slotBlocks
 #print axioms CompCert4Lean.Allocator.EntryShapes.Ctx.case_parmove
@@ -372,11 +520,18 @@ import CompCert4Lean.Allocator.TempsDeadProof
 #print axioms CompCert4Lean.Allocator.IncomingProof.incomingFacts
 #print axioms CompCert4Lean.Allocator.IncomingProof.mentionAvoidFacts'
 #print axioms CompCert4Lean.Allocator.XTLEdge.xtl_edge
+#print axioms CompCert4Lean.Allocator.DstsNodup.dstsNodupFacts
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
 #print axioms CompCert4Lean.Allocator.SplitStable.splitRanges_stable
 #print axioms CompCert4Lean.Allocator.EntryLiveRoots.live_roots
 #print axioms CompCert4Lean.Allocator.EntryLiveRoots.entryLiveRootsFacts
+#print axioms CompCert4Lean.Allocator.ColourSlots.findColoring_aligned
+#print axioms CompCert4Lean.Allocator.AsmgenSpill.insertSpills_cx
+#print axioms CompCert4Lean.Allocator.AsmgenRounds.allocate_final_cx
+#print axioms CompCert4Lean.Allocator.AsmgenFinalCF.findColoring_cf
 #print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs
 #print axioms CompCert4Lean.Allocator.TempsDead.buildXTL_fresh
 #print axioms CompCert4Lean.Allocator.TempsDead.insertSpills_tq
 #print axioms CompCert4Lean.Allocator.TempsDead.tempsDeadFacts
+#print axioms CompCert4Lean.Allocator.SpillReuse.insertSpills_reuse
+#print axioms CompCert4Lean.Allocator.SpillReuseTrace.trace_reuse

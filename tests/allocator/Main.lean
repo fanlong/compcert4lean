@@ -3,6 +3,7 @@ import CompCert4Lean.Backend.AllocationComplete
 import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.AsmgenReady
 import CompCert4Lean.Allocator.BridgeCompat
+import CompCert4Lean.Allocator.BridgeLTL
 import CompCert4Lean.Allocator.Demand
 
 namespace AllocatorTests
@@ -124,6 +125,8 @@ it. -/
 def checkAsmgenReady (name : String) (target : LTL.function) : Except String Unit := do
   unless AsmgenReady.AsmgenReady Prototype.cfg target do
     throw s!"{name}: allocated code is not AsmgenReady"
+  unless BridgeLTL.LTLBuiltinsOK target do
+    throw s!"{name}: allocated builtins fail LTLBuiltinsOK"
   let linear ← match Linearize.transf_function Prototype.enumeration
       (Tunneling.tunnel_function target) with
     | .OK linear => pure (CleanupLabels.transf_function linear)
@@ -136,7 +139,7 @@ def checkAsmgenReady (name : String) (target : LTL.function) : Except String Uni
   | .Error errors => throw (name ++ ": asmgen: " ++ Prototype.errorText errors)
 
 def validate (name : String) (source : RTL.function) (context : AllocationContext := {})
-    : Except String (LTL.function × AllocationStats) := do
+    (asmgen : Bool := true) : Except String (LTL.function × AllocationStats) := do
   let (target, stats) ← (allocate Prototype.cfg context source).mapError (name ++ ": " ++ ·)
   let types ← match RTLtyping.type_function Prototype.cfg source with
     | .OK types => pure types
@@ -157,8 +160,10 @@ def validate (name : String) (source : RTL.function) (context : AllocationContex
         for stat in round.classes do
           require stat.selectBound s!"{name}: select bound fails in round {round.round}"
           require stat.freshUnspillable s!"{name}: spill temporary not unspillable in round {round.round}"
+          require (stat.maxMergedUnspillable ≤ 1)
+            s!"{name}: unspillable range merged with another node in round {round.round}"
   | .Error errors => throw (name ++ ": validator: " ++ Prototype.errorText errors)
-  checkAsmgenReady name target
+  if asmgen then checkAsmgenReady name target
   return (target, stats)
 
 def pressureBody (count : Nat) (float : Bool) : List (RTL.node → RTL.instruction) :=
@@ -339,6 +344,28 @@ def inlineAsm (count : Nat) (float : Bool := false) (result : Bool := false)
   linear (sign [] type) [] ((List.range count).map (fun index => define (index + 1)) ++
     [asm] ++ after ++ [ret 1])
 
+/-- Two single-predecessor arms each feed the same parameter to inline assembly that clobbers
+every integer register but one, a different one in each arm. Every statement fits
+(`asmFits`), but the parameter conflicts with all 15 integer registers, so it is spilled. The
+reload placed before the branch must not be reused by both statements. -/
+def asmBranches : RTL.function :=
+  let integerNames := ["RAX", "RBX", "RCX", "RDX", "RSI", "RDI", "RBP", "R8", "R9", "R10", "R11",
+    "R12", "R13", "R14", "R15"]
+  let asm (keep : String) (next : Nat) : RTL.instruction :=
+    .Ibuiltin (.EF_inline_asm (text "nop") (sign [.Xint] .Xvoid)
+        ((integerNames.filter (· != keep)).map text))
+      [.BA (positiveOf 1)] .BR_none (positiveOf next)
+  let code : List (Nat × RTL.instruction) := [
+    (1, .Icond (.Ccompimm .Ceq Int.zero) [positiveOf 1] (positiveOf 2) (positiveOf 3)),
+    (2, asm "RAX" 4), (3, asm "RCX" 4), (4, .Ireturn none)]
+  { fn_sig := sign [.Xint] .Xvoid, fn_params := [positiveOf 1], fn_stacksize := number 0
+    fn_entrypoint := positiveOf 1
+    fn_code := code.foldl (fun code (node, instruction) => PTree.set (positiveOf node) instruction code)
+      (PTree.empty RTL.instruction) }
+
+def testAsmBranches : Except String Unit := do
+  let _ ← validate "inline asm in both arms of a branch" asmBranches
+
 def testInlineAsmFits : Except String Unit := do
   let reserved : AllocationContext := { reserved := integerRemaining }
   let accepted : List (String × RTL.function × AllocationContext) := [
@@ -394,7 +421,7 @@ def testDegreeCache : Except String Unit := do
   let mut state := initialColoring {} function graph
   for _ in [:300] do
     for index in state.active.toList do
-      require (degree function state index == uncachedDegree function state index) "stale interference degree"
+      require (degree {} function state index == uncachedDegree {} function state index) "stale interference degree"
     if let some move := state.workMoves.toList.head? then
       state := coalesceMove {} function move state
     else if let some index := state.active.toList.head? then
@@ -408,7 +435,7 @@ def checkDegrees (function : XFunction) (state : ColoringState) : Except String 
       "active membership cache differs from ordered set"
   for index in state.graph.present.toList do
     if state.active.contains index || (precolored function index && registerNode function index) then
-      require (degree function state index == uncachedDegree function state index)
+      require (degree {} function state index == uncachedDegree {} function state index)
         ("stale interference degree at " ++ toString index)
     require (hasPendingMoves state index == !(pendingMoves state index).isEmpty)
       "pending-move predicate changed"
@@ -418,17 +445,17 @@ def checkCoalescingCriteria (function : XFunction) (state : ColoringState)
   for left in state.graph.present.toList do
     for right in state.graph.present.toList do
       let capacity := nodeCapacity context function state left
-      let leftAdjacent := adjacent function state left
-      let rightAdjacent := adjacent function state right
+      let leftAdjacent := adjacent context function state left
+      let rightAdjacent := adjacent context function state right
       let high := (setUnion leftAdjacent rightAdjacent).foldl (fun count neighbor =>
         let adjustment := if leftAdjacent.contains neighbor && rightAdjacent.contains neighbor then 1 else 0
-        if precolored function neighbor || degree function state neighbor - adjustment >= capacity
+        if precolored function neighbor || degree context function state neighbor - adjustment >= capacity
           then count + 1 else count) 0
       require (briggs context function state left right == (high < capacity)) "Briggs criterion changed"
       let conservative := rightAdjacent.toList.all fun neighbor =>
         let edge := (state.graph.adjacency[left]?.getD {}).contains neighbor
         if precolored function neighbor then precolored function left || edge
-        else degree function state neighbor < capacity || edge
+        else degree context function state neighbor < capacity || edge
       require (george context function state left right == conservative) "George criterion changed"
 
 def enableMovesReference (indices : IndexSet) (state : ColoringState) : ColoringState :=
@@ -471,15 +498,15 @@ def combineNodesReference (context : AllocationContext) (function : XFunction)
     if neighbor == left || neighbor == right then degrees else
       let oldClass := nodeClass function previous.graph neighbor
       let newClass := nodeClass function state.graph neighbor
-      let removedRight := if countsNeighbor function previous oldClass right then 1 else 0
+      let removedRight := if countsNeighbor context function previous oldClass right then 1 else 0
       let removedLeft := if (previous.graph.adjacency[neighbor]?.getD {}).contains left &&
-          countsNeighbor function previous oldClass left then 1 else 0
-      let addedLeft := if countsNeighbor function state newClass left then 1 else 0
-      degrees.set! neighbor (degree function previous neighbor - removedRight - removedLeft + addedLeft))
+          countsNeighbor context function previous oldClass left then 1 else 0
+      let addedLeft := if countsNeighbor context function state newClass left then 1 else 0
+      degrees.set! neighbor (degree context function previous neighbor - removedRight - removedLeft + addedLeft))
       state.degrees
   state := { state with degrees }
   let degrees := (setOfList [left, right]).foldl (fun degrees index =>
-    degrees.set! index (uncachedDegree function state index)) state.degrees
+    degrees.set! index (uncachedDegree context function state index)) state.degrees
   state := { state with degrees }
   return refreshNodes context function affected state
 
@@ -503,7 +530,7 @@ def classifyReference (context : AllocationContext) (function : XFunction)
     freeze := state.freeze.erase index
     spill := state.spill.erase index }
   if !state.active.contains index then state
-  else if degree function state index >= nodeCapacity context function state index then
+  else if degree context function state index >= nodeCapacity context function state index then
     { state with spill := state.spill.insert index }
   else if hasPendingMoves state index then
     { state with freeze := state.freeze.insert index }
@@ -633,7 +660,7 @@ def testCoalescingThresholds : Except String Unit := do
     checkCoalescingCriteria function state { reserved := integerRemaining }
     let active := state.active.filter (fun index => index % 5 != density % 5)
     let state := { state with active, activeCache := IndexSetCache.empty active, degrees := #[] }
-    let degrees := (List.range variables.size).toArray.map (uncachedDegree function state)
+    let degrees := (List.range variables.size).toArray.map (uncachedDegree {} function state)
     checkCoalescingCriteria function { state with degrees }
 
 def testIndexSetCache : Except String Unit := do
@@ -954,7 +981,34 @@ def testCycleTempAnyFanout : Except String Unit := do
   require (cycleTemp (.R .X0) [(.R .X0, any2)] .R11 .X15 == .X15)
     "cycle temporary of a float register is not the float one"
 
+/-- `count` volatile stores whose `BR` results (well-typed, never produced by the pipeline) are
+live across a call. Upstream marks these results unspillable; with all callee-saved registers
+reserved, or more such results than callee-saved registers, that made allocation fail. -/
+def vstoreAcrossCall (count : Nat) : RTL.function :=
+  let stores : List (Nat × RTL.instruction) := (List.range count).map fun index =>
+    (index + 1, .Ibuiltin (.EF_vstore .Mint32) [.BA (positiveOf 1), .BA (positiveOf 2)]
+      (.BR (positiveOf (index + 3))) (positiveOf (index + 2)))
+  let call : Nat × RTL.instruction :=
+    (count + 1, .Icall (sign [] .Xvoid) (.inr (positiveOf 77)) [] (positiveOf 50)
+      (positiveOf (count + 2)))
+  let sums : List (Nat × RTL.instruction) := (List.range count).map fun index =>
+    (count + 2 + index, .Iop .Osub [positiveOf 2, positiveOf (index + 3)] (positiveOf 2)
+      (positiveOf (count + 3 + index)))
+  let code := stores ++ [call] ++ sums ++ [(2 * count + 2, .Ireturn (some (positiveOf 2)))]
+  { fn_sig := sign [.Xlong, .Xint] .Xint, fn_params := [positiveOf 1, positiveOf 2]
+    fn_stacksize := number 0, fn_entrypoint := positiveOf 1
+    fn_code := code.foldl (fun code (node, instruction) => PTree.set (positiveOf node) instruction code)
+      (PTree.empty RTL.instruction) }
+
+/-- Asmgen expands `EF_vstore` only with a `BR_none` result, so these are not Asmgen-ready; the
+allocator and its validator must still accept them. -/
+def testVstoreResults : Except String Unit := do
+  let _ ← validate "vstore result across a call, 6 reserved" (vstoreAcrossCall 1)
+    { reserved := integerRemaining } (asmgen := false)
+  let _ ← validate "7 vstore results across a call" (vstoreAcrossCall 7) (asmgen := false)
+
 def tests : Except String (List (String × AllocationStats)) := do
+  testVstoreResults
   testParallelSaveType
   testParallelSaveCopyClass
   testParallelCycleAnyClass
@@ -972,6 +1026,7 @@ def tests : Except String (List (String × AllocationStats)) := do
   testCallsAndConstraints
   testBuiltins
   testInlineAsmFits
+  testAsmBranches
   testClobberModel
   testReloadReuse
   testMoveActivation

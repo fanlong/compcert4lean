@@ -46,6 +46,7 @@ structure Ctx (cfg : Config.CompilerConfig) (context : AllocationContext) (f : R
     RangeOf t x (regKey r) → x = paramRoot t r
   win : X86_64.Archi.win64 cfg = false
   wt : RTLtyping.wt_function cfg f env
+  /- Redundant since `SlotSeparation.trace_slotEdgesSeparated`; kept for existing callers. -/
   slot : SlotEdgesSeparated (buildInterference cfg t.function t.liveness) t.function
 
 section
@@ -684,7 +685,7 @@ theorem Ctx.case_parmove {A : Annotated cfg context f} {eb : EntryBlock cfg f A.
     rw [eb.block_code, hmv]; rfl
   have hpost : [XInstruction.branch f.fn_entrypoint].foldr (liveBefore A.trace.function) (A.trace.liveness.after[A.trace.function.entry]?.getD {}) = (A.trace.liveness.after[A.trace.function.entry]?.getD {}) := rfl
   have hconf := TraceConflicts.trace_conflicts_of C.ok C.slot _ _ eb.block_get [] _ _ hinstr
-  have hextra := EntryConflicts.trace_extra C.ok C.slot _ _ eb.block_get [] _ _ hinstr
+  have hextra := EntryConflicts.trace_extra C.ok _ _ eb.block_get [] _ _ hinstr
   rw [hpost] at hconf hextra
   obtain ⟨hsz, _, hfc, _⟩ := C.coloring
   obtain ⟨hitf, hftf, hitu, hftu⟩ := eb.temps_fresh
