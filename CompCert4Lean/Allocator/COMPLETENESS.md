@@ -332,9 +332,8 @@ Entry-live values interfere with `destroyed_at_function_entry`. Combined with
 §5.3 this holds at the final round's liveness. The three allocator-weaker
 §1.4 cases are not graph edges, so they are not in `requiredEdges`.
 
-**§5.4 progress** (`Allocator/ColoringSound.lean`). `rangeRoot_root`:
-`rangeRoot` returns a root of any union-find forest (`Forest`, stated as
-reachability, since `combineNodes` can point a parent to a larger index).
+**§5.4 progress** (`Allocator/ColoringSound.lean`). The union-find forest
+facts live in `ColoringInvariants.lean` (`Forest.rangeRoot_eq` and the like).
 `conflicts_disjoint`, `killed_disjoint` and `entry_disjoint` take a proper
 coloring (`Proper`, with `Loc.diff` so typed slot overlap counts) that keeps
 machine registers fixed (`FixedColored`). Under that hypothesis they turn
