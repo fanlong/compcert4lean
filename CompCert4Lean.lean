@@ -89,6 +89,7 @@ import CompCert4Lean.Allocator.D1Build
 import CompCert4Lean.Allocator.D1All
 import CompCert4Lean.Allocator.D1Call
 import CompCert4Lean.Allocator.OkRegs
+import CompCert4Lean.Allocator.D1Moves
 import CompCert4Lean.Allocator.D1Parmove
 import CompCert4Lean.Allocator.D1BuiltinCount
 import CompCert4Lean.Allocator.D1BuiltinLeaves

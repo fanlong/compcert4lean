@@ -132,6 +132,7 @@ import CompCert4Lean.Allocator.D1Build
 import CompCert4Lean.Allocator.D1All
 import CompCert4Lean.Allocator.D1Call
 import CompCert4Lean.Allocator.OkRegs
+import CompCert4Lean.Allocator.D1Moves
 import CompCert4Lean.Allocator.D1Parmove
 import CompCert4Lean.Allocator.D1BuiltinCount
 import CompCert4Lean.Allocator.D1BuiltinLeaves
@@ -548,6 +549,7 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.D1Call.d1_tailcall
 #print axioms CompCert4Lean.Allocator.OkRegs.original_okRegs
 #print axioms CompCert4Lean.Allocator.OkRegs.okW_length
+#print axioms CompCert4Lean.Allocator.D1Moves.d1_move
 #print axioms CompCert4Lean.Allocator.D1Parmove.d1_parmove
 #print axioms CompCert4Lean.Allocator.D1Parmove.d1_parmove_of
 #print axioms CompCert4Lean.Allocator.D1Parmove.parmove_neighbours

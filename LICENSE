@@ -23,7 +23,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     SelectBoundProof.lean, ColorCoverProof.lean, Degenerate.lean, SpillPickProof.lean,
     InterferenceFootprint.lean, UnspillableOrigin.lean,
     BoundaryRegisters.lean, DegenerateOfPeeling.lean, LocalCompetitors.lean,
-    WindowCounts.lean, FixedRanges.lean, D1Kinds.lean, D1VarsPrefix.lean, SegShapes.lean, D1Simple.lean, D1Temps.lean, D1Call.lean, OkRegs.lean, D1Parmove.lean, OArity.lean, D1Lsc.lean, D1Op.lean, D1Glue.lean, D1Build.lean, D1All.lean,
+    WindowCounts.lean, FixedRanges.lean, D1Kinds.lean, D1VarsPrefix.lean, SegShapes.lean, D1Simple.lean, D1Temps.lean, D1Call.lean, OkRegs.lean, D1Parmove.lean, D1Moves.lean, OArity.lean, D1Lsc.lean, D1Op.lean, D1Glue.lean, D1Build.lean, D1All.lean,
     D1BuiltinCount.lean, D1BuiltinLeaves.lean, D1BuiltinNbrs.lean, D1BuiltinWindow.lean,
     D1BuiltinReload.lean, D1BuiltinSave.lean, D1Builtin.lean, DegenerateProof.lean, SpillExpansion.lean,
     SpillProvenance.lean, SpillLoop.lean, RegallocComplete.lean, RoundObligations.lean,
