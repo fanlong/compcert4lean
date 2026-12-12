@@ -608,6 +608,98 @@ theorem saveValueF (spilled : IndexSet) (value : Nat) (hv : value < V)
     subst hq
     exact ⟨hV, hv, hnp⟩
 
+theorem saveBuiltinF (spilled : IndexSet) :
+    ∀ (result : builtin_res Nat), (∀ y ∈ params_of_builtin_res result, y < V) →
+      ∀ (Pend : List (Nat × Nat)) (E0 : List Equation),
+      SOutcome spillErrors (fun s => InvF origin V H B m Pend PK Low s ∧ s.equations = E0)
+        (fun r s => ∃ P', InvF origin V H B m (P' ++ Pend) PK Low s ∧ r.2 = spillsOf P' ∧
+          NewPend V Pend P' ∧
+          (∀ y ∈ params_of_builtin_res r.1, y ∈ params_of_builtin_res result ∨ Pends P' y) ∧
+          (∀ p ∈ P', p.2 ∈ params_of_builtin_res result) ∧
+          KillP P' (params_of_builtin_res result) s.equations ∧ FromP P' E0 s.equations ∧
+          Ord s.equations P')
+        (saveBuiltin spilled result)
+  | .BR value, hres, Pend, E0 => by
+      unfold saveBuiltin
+      have hv : value < V := hres value (by simp [params_of_builtin_res])
+      refine SOutcome.bind (saveValueF spilled value hv Pend E0) fun r =>
+        SOutcome.pure fun _ ⟨P', hi, hc, hn, hr, hP, hk, hf⟩ =>
+          ⟨P', hi, hc, hn, fun y hy => ?_, fun p hp => ?_, hk, hf, ?_⟩
+      · simp only [params_of_builtin_res, List.mem_singleton] at hy ⊢
+        subst hy
+        exact hr
+      · rcases hP with rfl | rfl
+        · simp at hp
+        · simp only [List.mem_singleton] at hp; subst hp; simp [params_of_builtin_res]
+      · rcases hP with rfl | rfl
+        · trivial
+        · exact ⟨by simp, trivial⟩
+  | .BR_none, _, Pend, E0 => by
+      unfold saveBuiltin
+      exact SOutcome.pure fun _ ⟨hs, hE⟩ => ⟨[], by simpa using hs, rfl, fun _ h => by simp at h,
+        fun y hy => by simp [params_of_builtin_res] at hy, fun _ h => by simp at h,
+        fun e _ h => by simp [params_of_builtin_res] at h,
+        fun e he => .inl (hE ▸ he), trivial⟩
+  | .BR_splitlong high low, hres, Pend, E0 => by
+      unfold saveBuiltin
+      refine SOutcome.bind (saveBuiltinF spilled high
+        (fun y hy => hres y (by simp [params_of_builtin_res, hy])) Pend E0) fun h' => ?_
+      refine SOutcome.of_forall fun s ⟨P1, hs, hc1, hn1, hp1, hv1, hk1, hf1, ho1⟩ => ?_
+      refine SOutcome.mono (P := fun s' => InvF origin V H B m (P1 ++ Pend) PK Low s' ∧
+        s'.equations = s.equations) ?_ (fun _ h => by subst h; exact ⟨hs, rfl⟩) (fun _ h => h)
+        fun _ _ h => h
+      refine SOutcome.bind (saveBuiltinF spilled low
+        (fun y hy => hres y (by simp [params_of_builtin_res, hy])) (P1 ++ Pend) s.equations)
+        fun l' => SOutcome.pure fun s' ⟨P2, hs', hc2, hn2, hp2, hv2, hk2, hf2, ho2⟩ => ?_
+      -- temporaries of `P2` are not pending in `P1`
+      have hnew : ∀ q ∈ P2, ∀ p ∈ P1, q.1 ≠ p.1 := fun q hq p hp hqp =>
+        (hn2 q hq).2.2 ⟨p, List.mem_append_left _ hp, hqp.symm⟩
+      have hval : ∀ e ∈ s'.equations, ∀ p ∈ P1, e.temporary = p.1 → e.value = p.2 := by
+        intro e he p hp hep
+        exact ((hs'.2.2.2.1 e he (by rw [hep]; exact (hn1 p hp).1)).2.1 p
+          (by simp [hp]) hep.symm).symm
+      refine ⟨P1 ++ P2, hs'.perm fun p => by simp only [List.mem_append]; grind, ?_, ?_, ?_, ?_, ?_,
+        ?_, ?_⟩
+      · simp [hc1, hc2, spillsOf]
+      · intro p hq
+        rcases List.mem_append.1 hq with hq | hq
+        · exact hn1 p hq
+        · obtain ⟨a, b, c⟩ := hn2 p hq
+          exact ⟨a, b, fun ⟨q, hq', hqt⟩ => c ⟨q, List.mem_append_right _ hq', hqt⟩⟩
+      · intro y hy
+        simp only [params_of_builtin_res, List.mem_append] at hy ⊢
+        rcases hy with hy | hy
+        · exact (hp1 y hy).imp .inl fun ⟨q, hq, hqt⟩ => ⟨q, List.mem_append_left _ hq, hqt⟩
+        · exact (hp2 y hy).imp .inr fun ⟨q, hq, hqt⟩ => ⟨q, List.mem_append_right _ hq, hqt⟩
+      · intro p hp
+        simp only [params_of_builtin_res, List.mem_append]
+        rcases List.mem_append.1 hp with hp | hp
+        · exact .inl (hv1 p hp)
+        · exact .inr (hv2 p hp)
+      · intro e he hm
+        simp only [params_of_builtin_res, List.mem_append] at hm
+        rcases hm with hm | hm
+        · rcases hf2 e he with he' | ⟨q, hq, hqt⟩
+          · obtain ⟨q, hq, hqt⟩ := hk1 e he' hm
+            exact ⟨q, List.mem_append_left _ hq, hqt⟩
+          · exact ⟨q, List.mem_append_right _ hq, hqt⟩
+        · obtain ⟨q, hq, hqt⟩ := hk2 e he hm
+          exact ⟨q, List.mem_append_right _ hq, hqt⟩
+      · intro e he
+        rcases hf2 e he with he' | ⟨q, hq, hqt⟩
+        · rcases hf1 e he' with h | ⟨q, hq, hqt⟩
+          · exact .inl h
+          · exact .inr ⟨q, List.mem_append_left _ hq, hqt⟩
+        · exact .inr ⟨q, List.mem_append_right _ hq, hqt⟩
+      · refine ord_append _ P1 P2 (ord_mono P1 ho1 fun e he p hp hep => ?_) ho2 ?_
+        · rcases hf2 e he with he' | ⟨q, hq, hqt⟩
+          · exact he'
+          · exact absurd (hqt.trans hep) (hnew q hq p hp)
+        · intro p hp q hq hqp e he hep
+          have hev : e.value = q.2 := (hval e he p hp hep).trans hqp.symm
+          obtain ⟨q', hq', hqt'⟩ := hk2 e he (hev ▸ hv2 q hq)
+          exact hnew q' hq' p hp (hqt'.trans hep)
+
 end Prims
 
 end CompCert4Lean.Allocator.FilteredReuse
