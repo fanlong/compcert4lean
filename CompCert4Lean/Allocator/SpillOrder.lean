@@ -39,7 +39,7 @@ def Done (O : XFunction) (spilled : IndexSet) (maxAge : Nat) (P : List Equation 
     (visited : IndexSet) (blocks : Array XBlock) (state : SpillState)
     (rec : Nat → SpillState × SpillState) (ord : Nat → Nat) (N : Nat) : Prop :=
   (∀ j, visited.contains j = true →
-    RunIn O spilled maxAge blocks state.variables.size j (rec j) ∧
+    RunIn O spilled maxAge blocks state.variables j (rec j) ∧
     LinkO O visited rec ord (ord j) j (rec j).1.equations ∧ P (rec j).1.equations ∧ ord j < N) ∧
   (∀ j k, visited.contains j = true → visited.contains k = true → ord j < ord k →
     (rec j).2.variables.size ≤ (rec k).1.variables.size) ∧
@@ -99,6 +99,7 @@ theorem spillTraversal_ordered (P : List Equation → Prop)
           intro p hp; simp [ord1, hne p hp]
         have hs01 : s0.variables.size ≤ s1.variables.size :=
           run_size_le spilled maxAge _ _ s0 s1 hr
+        have he01 : XTLFixed.Ext s0.variables s1.variables := run_ext spilled maxAge _ _ s0 s1 hr
         have hP0 : P equations := (hpend (index, equations) (by simp)).2
         have hP1 : P s1.equations := hP index block hblock s0 s1 hgrow rfl hP0 hr
         have hlt : index < blocks.size := by
@@ -116,13 +117,13 @@ theorem spillTraversal_ordered (P : List Equation → Prop)
             · have hr1 : rec1 j = (s0, s1) := by simp [rec1]
               have ho1 : ord1 j = N := by simp [ord1]
               rw [hr1, ho1]
-              refine ⟨⟨block, newb, hblock, ?_, rfl, hr, rfl, hgrow, Nat.le_refl _, hs01⟩,
+              refine ⟨⟨block, newb, hblock, ?_, rfl, hr, rfl, hgrow, Nat.le_refl _, hs01, fun _ _ => rfl⟩,
                 linkO_mono j hrec hord (Nat.le_refl _) (hpend (j, equations) (by simp)).1, hP0,
                 Nat.lt_succ_self _⟩
               simp [Array.set!_eq_setIfInBounds, hlt]
             · obtain ⟨hrun, hlink, hPj, hoj⟩ := hd1 j hjv
               rw [hrec j hjv, hord j hjv]
-              refine ⟨runIn_mono ?_ hs01 hrun, linkO_mono index hrec hord (Nat.le_refl _) hlink, hPj,
+              refine ⟨runIn_mono ?_ he01 hrun, linkO_mono index hrec hord (Nat.le_refl _) hlink, hPj,
                 Nat.lt_succ_of_lt hoj⟩
               simp [Array.set!_eq_setIfInBounds, Ne.symm (hne j hjv)]
           · rcases hmem j hj with rfl | hjv <;> rcases hmem k hk with rfl | hkv

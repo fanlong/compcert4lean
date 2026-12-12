@@ -29,10 +29,14 @@ def IsOriginal (cfg : CompilerConfig) (f : RTL.function) (env : regenv) (origina
   ∃ initial liveness, buildXTL cfg f env = .ok initial ∧ analyzeLiveness initial = .ok liveness ∧
     eliminateDeadCode initial liveness = (original, dead)
 
+/-- No spilled variable is fixed to a machine register. -/
+def SpillFix (original : XFunction) (spilled : IndexSet) : Prop :=
+  ∀ x, spilled.contains x = true → ∀ m, (variableInfo original x).fixed ≠ some (.R m)
+
 /-- Round `round` of the spill loop, with spill set `spilled`, works on `function`. -/
 def RoundReaches (original : XFunction) (round : Nat) (spilled : IndexSet) (function : XFunction)
     (reused : Nat) : Prop :=
-  RoundInv original round spilled ∧
+  (RoundInv original round spilled ∧ SpillFix original spilled) ∧
     (if round == 0 then pure (original, 0) else insertSpills original spilled round) =
       (.ok (function, reused) : Except String (XFunction × Nat))
 
