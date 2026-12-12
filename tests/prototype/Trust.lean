@@ -136,6 +136,9 @@ import CompCert4Lean.Allocator.EntryMoves
 import CompCert4Lean.Allocator.ShapeObligations
 import CompCert4Lean.Allocator.ShapeProof
 import CompCert4Lean.Allocator.KeyFinishField
+import CompCert4Lean.Allocator.KeyStep
+import CompCert4Lean.Allocator.KeyAssembly
+import CompCert4Lean.Allocator.CallKeysProof
 import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.KeyFinishProof
 import CompCert4Lean.Allocator.EntryObligation
@@ -480,6 +483,8 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.RegallocComplete.rounds_ok
 #print axioms CompCert4Lean.Allocator.RegallocComplete.allocate_ok
 #print axioms CompCert4Lean.Allocator.RegallocComplete.regalloc_complete
+#print axioms CompCert4Lean.Allocator.BudgetAssembly.shapeKeys
+#print axioms CompCert4Lean.Allocator.BudgetAssembly.callKeys
 #print axioms CompCert4Lean.Allocator.RegallocComplete.colorability_of_degenerate
 #print axioms CompCert4Lean.Allocator.RegallocComplete.round_bounds
 #print axioms CompCert4Lean.Allocator.RegallocComplete.transf_function_complete
@@ -511,6 +516,9 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.BudgetAssembly.budget_of_open
 #print axioms CompCert4Lean.Allocator.KeyFinish.finish_field
 #print axioms CompCert4Lean.Allocator.KeyFinish.dead_field
+#print axioms CompCert4Lean.Allocator.KeyFinish.step_field
+#print axioms CompCert4Lean.Allocator.KeyFinish.shapeKeys_of
+#print axioms CompCert4Lean.Allocator.KeyFinish.callKeys_of
 #print axioms CompCert4Lean.Allocator.RangeOrigins.splitLiveRanges_owned
 #print axioms CompCert4Lean.Allocator.RangeOrigins.rangeOrigins_ok
 #print axioms CompCert4Lean.Allocator.RangeOrigins.trace_annotation_ok

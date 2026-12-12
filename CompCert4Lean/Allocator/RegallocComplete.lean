@@ -137,9 +137,9 @@ structure Obligations (cfg : CompilerConfig) (context : AllocationContext) (f : 
     ∀ round spilled function reused l, RoundReaches original round spilled function reused →
       analyzeLiveness function = .ok l →
       Degenerate.Degenerate context function (buildInterference cfg function l)
-  /-- The premises `BudgetAssembly.budget_of_open` still needs for `BudgetObligation`. Owner:
-  alloc-shapes (aad2534) for `keys` and `callKeys`; alloc-emission (aa078b6) for `moveKeys`. -/
-  budget : KeyFinish.SimpleBuiltins f → ∀ env, RTLtyping.type_function cfg f = .OK env →
+  /-- The premises `BudgetAssembly.budget_of_open` still needs for `BudgetObligation`; each
+  field of `OpenBudget` names its owner. -/
+  budget : ∀ env, RTLtyping.type_function cfg f = .OK env →
     BudgetAssembly.OpenBudget cfg context f env
 
 /-! ## The spill loop terminates successfully -/
@@ -273,7 +273,7 @@ theorem regalloc_complete (cfg : CompilerConfig) (context : AllocationContext) (
       (EntryLayoutProof.entryLayoutFacts cfg context f env htype)
       fun _ ht => SlotSeparation.trace_slotBlocks ht
   obtain ⟨B⟩ := BudgetObligations.budget_of_obligations
-    (BudgetAssembly.budget_of_open hwin htype (O.budget hsimple env htype)) hentry htype hreg
+    (BudgetAssembly.budget_of_open hwin htype hsimple (O.budget env htype)) hentry htype hreg
   exact ⟨env, tf, htype, hreg, AllocationComplete.check_function_of_budget B⟩
 
 /-- `Allocation.transf_function` with the allocator as oracle succeeds. -/
