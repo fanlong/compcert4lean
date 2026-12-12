@@ -1984,6 +1984,46 @@ theorem spill_eo {age : Nat} {s s' : SpillState} {y : XInstruction}
 
 end EqsOnly
 
+/-! ### Blocks -/
+
+theorem forM_ext {age : Nat} : ∀ (L : List XInstruction) {s s' : SpillState} {u : PUnit},
+    (L.forM (spillInstruction sp age)).run s = .ok (u, s') → Ext s s'
+  | [], s, s', u, h => by obtain ⟨-, rfl⟩ := run_pure h; exact Ext.refl _
+  | y :: L, s, s', u, h => by
+      obtain ⟨s1, h1, h⟩ := forM_run_cons h
+      exact (ext_spill h1).trans (forM_ext L h)
+
+theorem spillBlock_eo {age : Nat} : ∀ (L : List XInstruction) {s s' : SpillState} {u : PUnit},
+    V ≤ s.variables.size → (∀ e ∈ s.equations, EO X V e) → (∀ y ∈ L, MT X sp y) →
+    CompCert4Lean.Allocator.EntryBlockProof.Prefix s'.variables X.variables →
+    (L.forM (spillInstruction sp age)).run s = .ok (u, s') → ∀ e ∈ s'.equations, EO X V e
+  | [], s, s', u, _, hE, _, _, h => by obtain ⟨-, rfl⟩ := run_pure h; exact hE
+  | y :: L, s, s', u, hV, hE, hL, hP, h => by
+      obtain ⟨s1, h1, h⟩ := forM_run_cons h
+      have e1 := ext_spill h1
+      have e2 := forM_ext L h
+      exact spillBlock_eo L (Nat.le_trans hV e1.size)
+        (spill_eo hV hE (hL y List.mem_cons_self) (e2.1.trans hP) h1)
+        (fun z hz => hL z (List.mem_cons_of_mem _ hz)) hP h
+
+theorem spillBlock_st (C : Ctx X sv sp V) {age : Nat} :
+    ∀ (L : List XInstruction) {Mo : Nat → typ} {s s' : SpillState} {u : PUnit},
+      St env X sv ins sp V Mo s → MOwn X Mo → (∀ e ∈ s.equations, EO X V e) →
+      TypedL env X ins Mo L → (∀ y ∈ L, ∀ w ∈ xtlDefs y, w < V) →
+      (∀ y ∈ L, ∀ e a r, y = .builtin e a r → SimpleR r) →
+      (L.forM (spillInstruction sp age)).run s = .ok (u, s') → Guard X sv s' →
+      ∃ M, St env X sv ins sp V M s'
+  | [], Mo, s, s', u, hI, _, _, _, _, _, h, _ => by
+      obtain ⟨-, rfl⟩ := run_pure h; exact ⟨Mo, hI⟩
+  | y :: L, Mo, s, s', u, hI, hMo, hE, ⟨hty, hno, hL⟩, hdV, hres, h, hG => by
+      obtain ⟨s1, h1, h⟩ := forM_run_cons h
+      have hG1 := (forM_ext L h).guard hG
+      obtain ⟨hI1, hE1⟩ := spill_st C hI hMo hE hty hno (hdV y List.mem_cons_self)
+        (hres y List.mem_cons_self) h1 hG1
+      exact spillBlock_st C L hI1 (mOwn_mStep hMo y) hE1 hL
+        (fun z hz => hdV z (List.mem_cons_of_mem _ hz))
+        (fun z hz => hres z (List.mem_cons_of_mem _ hz)) h hG
+
 end Spill
 
 end CompCert4Lean.Allocator.SlotFlowProof
