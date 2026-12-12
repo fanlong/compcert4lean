@@ -18,9 +18,9 @@ import CompCert4Lean.Allocator.AsmgenFinal
   registers are integers under the inferred typing: this is `basesReadyB`, an executable
   check on the RTL reaching allocation.
 * `functionHyps`: `AsmgenReady.FunctionHyps` of each allocated function. Its `ready` part is
-  `AsmgenFinal.regalloc_asmgenReady`, from `RTLSupported`, `NoAny32` and the parallel-move
-  premise `ParmovesShared` of the source; the other parts are the named premises of
-  `FunctionPremises`, each an executable check on the allocator's output.
+  `AsmgenFinal.regalloc_asmgenReady`, from `RTLSupported` and `NoAny32` of the source; the
+  other parts are the named premises of `FunctionPremises`, each an executable check on the
+  allocator's output.
 
 `pipeline_complete_csyntax` is the end-to-end statement. From a Csyntax program, if the
 frontend succeeds and the listed premises hold, `Compiler.transf_c_program` succeeds and the
@@ -120,12 +120,11 @@ theorem functionHyps_of {cfg : CompilerConfig} {service : Linearize.EnumerationS
   ⟨hr, h.enumerate, h.frame, h.code⟩
 
 /-- The allocator-input premises `regalloc_asmgenReady` needs of a function reaching allocation:
-`RTLSupported`, `NoAny32`, and the parallel-move premise `ParmovesShared` of its emitting round. -/
+`RTLSupported` and `NoAny32`. -/
 structure ReadyPremises (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) :
     Prop where
   supported : AsmgenReady.RTLSupported f = true
   noAny32 : AsmgenNoAny32.NoAny32 cfg f
-  shared : ∀ X L col, findColoring cfg context X L = .ok col → AsmgenFinal.ParmovesShared X col
 
 /-- **`AsmgenObligation`** from the builtin-readiness chain and the per-function premises. -/
 theorem asmgenObligation_of (cfg : CompilerConfig) (context : AllocationContext)
@@ -143,7 +142,7 @@ theorem asmgenObligation_of (cfg : CompilerConfig) (context : AllocationContext)
   exact AsmgenFinal.regalloc_asmgenReady h P.supported (fun env henv =>
     BuiltinReadiness.rtlBuiltinsReady_of (RTLtyping.type_function_correct cfg f env henv)
       (hs i f hin) (BuiltinReadiness.basesReady_of_check f env (hb f env ⟨i, hin⟩ henv)))
-    P.noAny32 P.shared
+    P.noAny32
 
 /-! ## From C abstract syntax -/
 

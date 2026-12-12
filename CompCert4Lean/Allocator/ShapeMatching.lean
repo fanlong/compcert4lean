@@ -764,6 +764,9 @@ theorem parallelMoves_moves (t1 t2 : mreg) (moves : List (loc × loc)) (n : Nat)
        repeat' apply allMoves_append
        all_goals first
          | exact hc
+         | -- the pieces of `anySaveCode`
+           (split <;> intro x hx <;> simp at hx <;>
+             first | (subst hx; rfl) | (rcases hx with rfl | rfl <;> rfl))
          | exact emitMove_moves (by assumption)
          | exact emitParallelCopy_moves (by assumption))
 
@@ -1589,14 +1592,21 @@ theorem spillInstruction_faithful (spilled : IndexSet) (maxAge : Nat) (x : XInst
         movesOnly_forM_emitSpill after hafter
     · rename_i heq
       cases heq
-      refine EmitsF.moves_bind (by intro _ h; cases h)
-        (movesOnly_mapM _ (movesOnly_reloadBuiltin spilled) _) fun _ => ?_
-      refine Emits.save_bind (saveBuiltin_spec spilled _) fun ⟨r, after⟩ hafter => ?_
-      refine EmitsF.bind_moves trivial (EmitsF.emitSpill rfl) fun _ =>
-        MovesOnly.bind (movesOnly_forM_emitSpill after hafter) fun _ => ?_
+      -- Inline assembly first forgets the reload equations, silently.
       split
-      · exact (silent_modify (fun state => { state with equations := [] }) fun _ => rfl).movesOnly
-      · exact movesOnly_pure _
+      all_goals try refine Emits.silent_bind (silent_modify _ fun _ => rfl) fun _ => ?_
+      all_goals
+        refine EmitsF.moves_bind (by intro _ h; cases h)
+          (movesOnly_mapM _ (movesOnly_reloadBuiltin spilled) _) fun _ => ?_
+        refine Emits.save_bind (saveBuiltin_spec spilled _) fun ⟨r, after⟩ hafter => ?_
+        refine EmitsF.bind_moves trivial (EmitsF.emitSpill rfl) fun _ =>
+          MovesOnly.bind (movesOnly_forM_emitSpill after hafter) fun _ => ?_
+        first
+          | exact (silent_modify (fun state => { state with equations := [] }) fun _ => rfl).movesOnly
+          | exact movesOnly_pure _
+          | split
+            · exact (silent_modify (fun state => { state with equations := [] }) fun _ => rfl).movesOnly
+            · exact movesOnly_pure _
   case op operation as res =>
     have nb : ∀ s, Tok.op operation as.length ≠ .branch s := by intro _ h; cases h
     split

@@ -1103,37 +1103,46 @@ theorem hs_spillInstruction (maxAge : Nat) (x : XInstruction) :
           ⟨trivial, cxs_mono _ _ _ hE3 haf⟩ h
         exact ⟨hs4, hE1.trans (hE2.trans (hE3.trans hE4)), trivial⟩
       rename_i heq; cases heq
-      obtain ⟨hb, hA, hR⟩ := hx1
-      obtain ⟨as', s2, h2, h⟩ := run_bind h
-      obtain ⟨hs2, hE2, hrelA⟩ := hs_reloadArgs hT0 hsp _ s1 as' s2 hs1
-        (fun v hv => ⟨hb v (by simp [instrVars, hv]), (hA v hv).1⟩) h2
-      have hP2 := Prefix.of_ext hE2
-      obtain ⟨p, s3, h3, h⟩ := run_bind h
-      obtain ⟨hs3, hE3, hrel, haf⟩ := hs_saveBuiltin hT0 hsp _ s2 p s3 hs2
-        (fun v hv => ⟨Nat.lt_of_lt_of_le (hb v (by simp [instrVars, hv])) hE2.1,
-          good_mono (hR v hv).1 (hb v (by simp [instrVars, hv])) hP2,
-          notInc_mono (hR v hv).2 (hb v (by simp [instrVars, hv])) hP2⟩) h3
-      have hP3 := Prefix.of_ext (hE2.trans hE3)
-      have hres := rel_res hrel fun v hv => notInc_mono (hR v hv).2 (hb v (by simp [instrVars, hv])) hP3
-      have hargs := rel_args (rel_mono _ _ hE3 hrelA) fun v hv =>
-        notSlot_mono (hA v hv).2 (hb v (by simp [instrVars, hv])) hP3
-      obtain ⟨u4, s4, h4, h⟩ := run_bind h
-      obtain ⟨hs4, hE4, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.builtin _ as' p.1) (fun _ => True) s3 u4 s4 hs3
-        ⟨trivial, fun v hv => by
-            simp only [instrVars, List.mem_append] at hv
-            rcases hv with hv | hv
-            · exact (hargs v hv).1
-            · exact (hres v hv).1,
-          fun v hv => (hargs v hv).2, fun v hv => (hres v hv).2⟩ h4
-      obtain ⟨u5, s5, h5, h⟩ := run_bind h
-      obtain ⟨hs5, hE5, -⟩ := hs_forM_emit (cfg := cfg) (V0 := V0) (fun _ => True) _ s4 u5 s5 hs4
-        ⟨trivial, cxs_mono _ _ _ hE4 haf⟩ h5
-      have hE := hE1.trans (hE2.trans (hE3.trans (hE4.trans hE5)))
+      -- inline assembly first clears the equations
       split at h
-      · obtain ⟨hs6, hE6, -⟩ := hs_clear (cfg := cfg) (V0 := V0) (fun _ => True) s5 u s' hs5 trivial h
-        exact ⟨hs6, hE.trans hE6, trivial⟩
-      · obtain ⟨-, rfl⟩ := run_pure h
-        exact ⟨hs5, hE, trivial⟩
+      -- (on the first goal, the inline-assembly one)
+      obtain ⟨u0, s1, h0, h⟩ := run_bind h
+      obtain ⟨hs1, hE0, -⟩ := hs_clear (cfg := cfg) (V0 := V0) (fun _ => True) _ u0 s1 hs1 trivial h0
+      have hx1 := cx_mono (cfg := cfg) _ _ _ hE0 hx1
+      have hE1 := hE1.trans hE0
+      all_goals
+        obtain ⟨hb, hA, hR⟩ := hx1
+        obtain ⟨as', s2, h2, h⟩ := run_bind h
+        obtain ⟨hs2, hE2, hrelA⟩ := hs_reloadArgs hT0 hsp _ s1 as' s2 hs1
+          (fun v hv => ⟨hb v (by simp [instrVars, hv]), (hA v hv).1⟩) h2
+        have hP2 := Prefix.of_ext hE2
+        obtain ⟨p, s3, h3, h⟩ := run_bind h
+        obtain ⟨hs3, hE3, hrel, haf⟩ := hs_saveBuiltin hT0 hsp _ s2 p s3 hs2
+          (fun v hv => ⟨Nat.lt_of_lt_of_le (hb v (by simp [instrVars, hv])) hE2.1,
+            good_mono (hR v hv).1 (hb v (by simp [instrVars, hv])) hP2,
+            notInc_mono (hR v hv).2 (hb v (by simp [instrVars, hv])) hP2⟩) h3
+        have hP3 := Prefix.of_ext (hE2.trans hE3)
+        have hres := rel_res hrel fun v hv => notInc_mono (hR v hv).2 (hb v (by simp [instrVars, hv])) hP3
+        have hargs := rel_args (rel_mono _ _ hE3 hrelA) fun v hv =>
+          notSlot_mono (hA v hv).2 (hb v (by simp [instrVars, hv])) hP3
+        obtain ⟨u4, s4, h4, h⟩ := run_bind h
+        obtain ⟨hs4, hE4, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.builtin _ as' p.1) (fun _ => True) s3 u4 s4 hs3
+          ⟨trivial, fun v hv => by
+              simp only [instrVars, List.mem_append] at hv
+              rcases hv with hv | hv
+              · exact (hargs v hv).1
+              · exact (hres v hv).1,
+            fun v hv => (hargs v hv).2, fun v hv => (hres v hv).2⟩ h4
+        obtain ⟨u5, s5, h5, h⟩ := run_bind h
+        obtain ⟨hs5, hE5, -⟩ := hs_forM_emit (cfg := cfg) (V0 := V0) (fun _ => True) _ s4 u5 s5 hs4
+          ⟨trivial, cxs_mono _ _ _ hE4 haf⟩ h5
+        have hE := hE1.trans (hE2.trans (hE3.trans (hE4.trans hE5)))
+        split at h
+        all_goals first
+          | exact (fun ⟨hs6, hE6, _⟩ => ⟨hs6, hE.trans hE6, trivial⟩)
+              (hs_clear (cfg := cfg) (V0 := V0) (fun _ => True) s5 u s' hs5 trivial h)
+          | (obtain ⟨-, rfl⟩ := run_pure h
+             exact ⟨hs5, hE, trivial⟩)
 end
 
 /-! ## Blocks and rounds -/
