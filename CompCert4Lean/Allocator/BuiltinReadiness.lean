@@ -111,7 +111,8 @@ def SigReady : external_function → Bool
       (!named name intNames || (sg.sig_args.all (xclass · == 0) && xclass sg.sig_res == 0)) &&
       (!(named name sqrtNames || named name fmaNames) ||
         (sg.sig_args.all (xclass · == 1) && xclass sg.sig_res == 1)) &&
-      (!named name writeNames || sg.sig_args.all (xclass · == 0))
+      (!named name writeNames || sg.sig_args.all (xclass · == 0)) &&
+      (!stringEqual name "__builtin_va_start" || sg.sig_args.all (xclass · == 0))
   | .EF_vload c | .EF_vstore c => intChunk c || floatChunk c
   | _ => true
 
@@ -173,7 +174,7 @@ theorem inline_of_shape {env : Env} {name} {sg : signature} {args : List (builti
   simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, Bool.not_eq_true',
     Bool.or_eq_false_iff] at hs hsig
   obtain ⟨hall, hs⟩ := hs
-  obtain ⟨⟨h0, h1⟩, h2⟩ := hsig
+  obtain ⟨⟨⟨h0, h1⟩, h2⟩, _⟩ := hsig
   unfold inlineReady
   simp only [Bool.and_eq_true, Bool.or_eq_true]
   rcases hs with ((((⟨⟨hn, hl⟩, hb⟩ | ⟨⟨hn, hl⟩, hb⟩) | ⟨⟨hn, hl⟩, hb⟩) | ⟨hn, hl⟩) | ⟨hn, hl⟩)
@@ -290,8 +291,15 @@ theorem ready_of_shape {cfg f} {v : Bool} {env : Env} {ef : external_function}
       · simp only [hv, ite_true, Bool.and_eq_true, beq_iff_eq] at hs ⊢
         obtain ⟨⟨⟨hvv, hl⟩, hall⟩, hn⟩ := hs
         refine ⟨hvv, ?_⟩
+        have hva : sg.sig_args.all (xclass · == 0) = true := by
+          unfold SigReady at hsig
+          simp only [hv, Bool.not_true, Bool.false_or, Bool.and_eq_true] at hsig
+          exact hsig.2
         match args, hl, res, hn with
-        | [a], _, .BR_none, _ => cases a <;> simp [isBA] at hall ⊢
+        | [a], _, .BR_none, _ =>
+          have := regArgs_of_types [a] sg.sig_args hall hargs hva
+          cases a <;> simp [isBA] at hall
+          simpa [regArg] using this
       · simp only [hv, ite_false, Bool.false_eq_true] at hs ⊢
         exact inline_of_shape hs hsig hargs hres
   | EF_annot_val kind text targ =>
