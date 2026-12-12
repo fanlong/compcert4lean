@@ -719,15 +719,11 @@ theorem inner_loop (c : Coloring)
 /-- The block loop of `emitLTL`: the slot counter grows, and the last block's code is emitted from
 a counter at least the starting one. -/
 theorem outer_loop (c : Coloring)
-    (inner : XInstruction → Nat × Nat × List LTL.instruction →
-      Except String (ForInStep (Nat × Nat × List LTL.instruction)))
-    (hinner : ∀ src st step, inner src st = .ok step → ∃ code slot' rem,
-      emitInstruction c src st.1 = .ok (code, slot') ∧ step = .yield (slot', rem, st.2.2 ++ code))
     (body : XBlock → Lib.Maps.PTree.t (List LTL.instruction) × Nat × Nat →
       Except String (ForInStep (Lib.Maps.PTree.t (List LTL.instruction) × Nat × Nat)))
-    (hbody : ∀ block st step, body block st = .ok step → ∃ r,
-      forIn block.instructions (st.2.1, st.2.2, []) inner = .ok r ∧
-        step = .yield (Lib.Maps.PTree.set block.source r.2.2 st.1, r.1, r.2.1)) :
+    (hbody : ∀ block st step, body block st = .ok step → ∃ codeAll slot' rem,
+      EmitsAll c block.instructions st.2.1 codeAll slot' ∧
+        step = .yield (Lib.Maps.PTree.set block.source codeAll st.1, slot', rem)) :
     ∀ (blocks : List XBlock) (st r : Lib.Maps.PTree.t (List LTL.instruction) × Nat × Nat),
       forIn blocks st body = .ok r → st.2.1 ≤ r.2.1 ∧
         ∀ L B, blocks = L ++ [B] → ∃ slot codeB slot' code0, st.2.1 ≤ slot ∧
@@ -739,10 +735,9 @@ theorem outer_loop (c : Coloring)
   | b :: rest, st, r, h => by
       rw [List.forIn_cons] at h
       obtain ⟨step, hs, h⟩ := ex_bind_eq_ok h
-      obtain ⟨ri, hri, rfl⟩ := hbody b st step hs
-      obtain ⟨codeAll, -, hemit⟩ := inner_loop c inner hinner _ _ _ hri
+      obtain ⟨codeAll, slot', rem, hemit, rfl⟩ := hbody b st step hs
       have hmono := emitsAll_slot hemit
-      obtain ⟨hle, hlast⟩ := outer_loop c inner hinner body hbody rest _ r h
+      obtain ⟨hle, hlast⟩ := outer_loop c body hbody rest _ r h
       refine ⟨Nat.le_trans hmono hle, fun L B hL => ?_⟩
       cases L with
       | nil =>
@@ -750,11 +745,43 @@ theorem outer_loop (c : Coloring)
           obtain ⟨rfl, rfl⟩ := hL
           simp only [List.forIn_nil, pure, Except.pure, Except.ok.injEq] at h
           subst h
-          obtain ⟨codeAll, h1, h2⟩ := inner_loop c inner hinner _ _ _ hri
-          exact ⟨_, codeAll, _, st.1, Nat.le_refl _, h2, by rw [h1]; rfl⟩
+          exact ⟨_, codeAll, _, st.1, Nat.le_refl _, hemit, rfl⟩
       | cons l L =>
           simp only [List.cons_append, List.cons.injEq] at hL
           obtain ⟨slot, codeB, slot', code0, h1, h2, h3⟩ := hlast L B hL.2
           exact ⟨slot, codeB, slot', code0, Nat.le_trans hmono h1, h2, h3⟩
+
+/-- The LTL code of the last block, when it is the entry. -/
+theorem emitLTL_last {g : XFunction} {c : Coloring} {tg : LTL.function} {a b : Nat}
+    {L : List XBlock} {B : XBlock} (h : emitLTL g c = .ok (tg, a, b))
+    (hlast : g.blocks.toList = L ++ [B]) (hentry : g.blocks[g.entry]? = some B) :
+    tg.fn_entrypoint = B.source ∧ ∃ slot codeB slot', allocatedStackWords c ≤ slot ∧
+      EmitsAll c B.instructions slot codeB slot' ∧
+      Lib.Maps.PTree.get B.source tg.fn_code = some codeB := by
+  unfold emitLTL at h
+  simp only [← Array.forIn_toList] at h
+  obtain ⟨r, hr, h⟩ := ex_bind_eq_ok h
+  rw [hentry] at h
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, -, -⟩ := h
+  have key := outer_loop c _ ?hbody _ _ _ hr
+  · obtain ⟨-, hl⟩ := key
+    obtain ⟨slot, codeB, slot', code0, h1, h2, h3⟩ := hl L B hlast
+    refine ⟨rfl, slot, codeB, slot', h1, h2, ?_⟩
+    rw [h3]; exact Lib.Maps.PTree.gss _ _ _
+  case hbody =>
+    intro block st step hs
+    obtain ⟨x, hx, hs⟩ := ex_bind_eq_ok hs
+    simp only [pure, Except.pure, Except.ok.injEq] at hs
+    have key2 := inner_loop c _ ?hin _ _ _ hx
+    · obtain ⟨codeAll, h1, h2⟩ := key2
+      refine ⟨codeAll, x.1, x.2.1, h2, ?_⟩
+      rw [← hs]; simp only at h1; rw [h1]; rfl
+    case hin =>
+      intro src st step hs
+      obtain ⟨x, hx, hs⟩ := ex_bind_eq_ok hs
+      refine ⟨x.1, x.2, ?_⟩
+      split at hs <;> (try split at hs) <;>
+        (simp only [pure, Except.pure, Except.ok.injEq] at hs; exact ⟨_, hx, hs.symm⟩)
 
 end CompCert4Lean.Allocator.EntryBlockProof
