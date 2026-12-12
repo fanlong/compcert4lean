@@ -110,6 +110,7 @@ import CompCert4Lean.Allocator.EmissionObligations
 import CompCert4Lean.Allocator.MoveStep
 import CompCert4Lean.Allocator.MoveSideProof
 import CompCert4Lean.Allocator.SpillPreserve
+import CompCert4Lean.Allocator.SelectBoundProof
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
