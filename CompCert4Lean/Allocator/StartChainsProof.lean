@@ -268,6 +268,163 @@ def DefsAppear : Prop :=
     (xs.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) →
     ∀ x ∈ xs, ∀ v ∈ xtlDefs x, ∃ y ∈ s1.code.toList, v ∈ xtlDefs y
 
+
+theorem saveBuiltin_defs (spilled : IndexSet) :
+    ∀ (a : builtin_res Nat) {s s' : SpillState} {r : builtin_res Nat × List XInstruction},
+      (saveBuiltin spilled a).run s = .ok (r, s') →
+      ∀ v ∈ params_of_builtin_res a, v ∈ params_of_builtin_res r.1 ∨ ∃ y ∈ r.2, v ∈ xtlDefs y
+  | .BR x, s, s', r, h => by
+      unfold saveBuiltin at h
+      obtain ⟨p, s1, h1, h⟩ := OperandChainsProof.run_bind h
+      obtain ⟨rfl, rfl⟩ := OperandChainsProof.run_pure h
+      intro v hv
+      simp only [params_of_builtin_res, List.mem_singleton] at hv
+      subst hv
+      rcases (ShapeWebsProof.run_saveValue spilled v _ p _ h1).2.2 with ⟨rfl, -⟩ | ⟨rfl, -⟩
+      · exact .inl (by simp [params_of_builtin_res])
+      · exact .inr ⟨_, List.mem_singleton_self _, by simp [xtlDefs]⟩
+  | .BR_none, s, s', r, h => by
+      intro v hv; simp [params_of_builtin_res] at hv
+  | .BR_splitlong hi lo, s, s', r, h => by
+      unfold saveBuiltin at h
+      obtain ⟨p, s1, h1, h⟩ := OperandChainsProof.run_bind h
+      obtain ⟨q, s2, h2, h⟩ := OperandChainsProof.run_bind h
+      obtain ⟨rfl, rfl⟩ := OperandChainsProof.run_pure h
+      intro v hv
+      simp only [params_of_builtin_res, List.mem_append] at hv
+      rcases hv with hv | hv
+      · rcases saveBuiltin_defs spilled hi h1 v hv with h | ⟨y, hy, hvy⟩
+        · exact .inl (by simp [params_of_builtin_res, h])
+        · exact .inr ⟨y, List.mem_append_left _ hy, hvy⟩
+      · rcases saveBuiltin_defs spilled lo h2 v hv with h | ⟨y, hy, hvy⟩
+        · exact .inl (by simp [params_of_builtin_res, h])
+        · exact .inr ⟨y, List.mem_append_right _ hy, hvy⟩
+
+/-- Emitting `y` and then running code that only appends: `y` is in the final code. -/
+theorem emit_mem {α : Type} {y : XInstruction} {k : PUnit → SpillM α} (hk : Ext (k ()))
+    {s s' : SpillState} {a : α} (h : (emitSpill y >>= k).run s = .ok (a, s')) :
+    y ∈ s'.code.toList := by
+  obtain ⟨u, s1, h1, h⟩ := OperandChainsProof.run_bind h
+  have := OperandChainsProof.run_emit h1; subst this
+  exact ext_mem hk h (by simp)
+
+/-- The save-and-emit tail of a builtin. -/
+theorem builtin_tail_defs (spilled : IndexSet) (ef : external_function)
+    (args : List (builtin_arg Nat)) (res : builtin_res Nat) {β : Type}
+    (tail : List XInstruction → SpillM β)
+    (hta : ∀ (after : List XInstruction) (s s' : SpillState) (b : β),
+      (tail after).run s = .ok (b, s') → ∀ y ∈ s.code.toList ++ after, y ∈ s'.code.toList)
+    {s s' : SpillState} {b : β}
+    (h : (saveBuiltin spilled res >>= fun p => match p with
+      | (result, after) => emitSpill (.builtin ef args result) >>= fun _ => tail after).run s =
+        .ok (b, s')) :
+    ∀ v ∈ params_of_builtin_res res, ∃ y ∈ s'.code.toList, v ∈ xtlDefs y := by
+  obtain ⟨⟨r, after⟩, s1, h1, h⟩ := OperandChainsProof.run_bind h
+  obtain ⟨u, s2, h2, h⟩ := OperandChainsProof.run_bind h
+  have := OperandChainsProof.run_emit h2; subst this
+  intro v hv
+  rcases saveBuiltin_defs spilled res h1 v hv with hr | ⟨y, hy, hvy⟩
+  · exact ⟨.builtin ef args r, hta after _ _ _ h _ (by simp), by simpa [xtlDefs] using hr⟩
+  · exact ⟨y, hta after _ _ _ h _ (by simp [hy]), hvy⟩
+
+theorem tail_plain (after : List XInstruction) (s s' : SpillState) (b : PUnit)
+    (h : (after.forM emitSpill).run s = .ok (b, s')) :
+    ∀ y ∈ s.code.toList ++ after, y ∈ s'.code.toList := by
+  rw [(OperandChainsProof.run_forM_emit after h).1]; exact fun _ h => h
+
+theorem tail_bind {β : Type} {k : SpillM β} (hk : Ext k) (after : List XInstruction)
+    (s s' : SpillState) (b : β)
+    (h : (after.forM emitSpill >>= fun _ => k).run s = .ok (b, s')) :
+    ∀ y ∈ s.code.toList ++ after, y ∈ s'.code.toList := by
+  obtain ⟨u, s1, h1, h⟩ := OperandChainsProof.run_bind h
+  intro y hy
+  exact ext_mem hk h (tail_plain after s s1 u h1 y hy)
+
+theorem spillInstruction_defs (spilled : IndexSet) (maxAge : Nat) (x : XInstruction)
+    {s s' : SpillState} (hr : (spillInstruction spilled maxAge x).run s = .ok ((), s')) :
+    ∀ v ∈ xtlDefs x, ∃ y ∈ s'.code.toList, v ∈ xtlDefs y := by
+  have hop : ∀ a, ShapeWebsProof.OpR a s s' → a ∈ xtlDefs x → ∃ y ∈ s'.code.toList, a ∈ xtlDefs y := by
+    intro a ⟨_, o, ho, _, d', ⟨pre, w, _, hwd, hend⟩, _⟩ _
+    rcases hend with ⟨rfl, rfl⟩ | rfl
+    · exact ⟨w, by rw [ho]; simp, by rw [ShapeWebsProof.xtlDefs_eq, hwd]; simp⟩
+    · exact ⟨.spill d' a, by rw [ho]; simp, by simp [xtlDefs]⟩
+  cases x with
+  | op o args a =>
+      intro v hv
+      simp only [xtlDefs, List.mem_singleton] at hv; subst hv
+      exact hop v (ShapeWebsProof.run_spill_op spilled maxAge o args v s () s' hr) (by simp [xtlDefs])
+  | load c ad args a =>
+      intro v hv
+      simp only [xtlDefs, List.mem_singleton] at hv; subst hv
+      exact hop v (ShapeWebsProof.run_spill_load spilled maxAge c ad args v s () s' hr) (by simp [xtlDefs])
+  | move src d =>
+      intro v hv
+      simp only [xtlDefs, List.mem_singleton] at hv; subst hv
+      unfold spillInstruction at hr
+      obtain ⟨_, s1, -, h⟩ := OperandChainsProof.run_bind hr
+      dsimp only at h
+      split at h
+      · obtain ⟨t, s2, -, h⟩ := OperandChainsProof.run_bind h
+        exact ⟨_, emit_mem (ext_bind (ext_kill _) fun _ => ext_remember _ _) h, by simp [xtlDefs]⟩
+      · exact ⟨_, emit_mem (ext_kill _) h, by simp [xtlDefs]⟩
+  | parmove ss ds t1 t2 =>
+      intro v hv
+      unfold spillInstruction at hr
+      obtain ⟨_, s1, -, h⟩ := OperandChainsProof.run_bind hr
+      exact ⟨_, emit_mem (ext_forM ext_kill _) h, hv⟩
+  | call sg tgt args res =>
+      intro v hv
+      unfold spillInstruction at hr
+      obtain ⟨_, s1, -, h⟩ := OperandChainsProof.run_bind hr
+      obtain ⟨_, s2, -, h⟩ := OperandChainsProof.run_bind h
+      dsimp only at h
+      split at h
+      all_goals
+        obtain ⟨tgt', s3, -, h⟩ := OperandChainsProof.run_bind h
+        exact ⟨_, emit_mem (by exact ext_modify _ fun _ => rfl) h, hv⟩
+  | builtin ef args res =>
+      intro v hv
+      unfold spillInstruction at hr
+      obtain ⟨_, s1, -, h⟩ := OperandChainsProof.run_bind hr
+      cases ef
+      all_goals dsimp only at h
+      all_goals first
+        | exact builtin_tail_defs spilled _ args res _ tail_plain h v hv
+        | exact builtin_tail_defs spilled _ args res _ (tail_bind (ext_pure _)) h v hv
+        | (obtain ⟨args', s2, -, h⟩ := OperandChainsProof.run_bind h
+           first
+             | exact builtin_tail_defs spilled _ args' res _ tail_plain h v hv
+             | exact builtin_tail_defs spilled _ args' res _ (tail_bind (ext_pure _)) h v hv
+             | exact builtin_tail_defs spilled _ args' res _
+                 (tail_bind (by exact ext_modify _ fun _ => rfl)) h v hv)
+        | (obtain ⟨_, s2, -, h⟩ := OperandChainsProof.run_bind h
+           obtain ⟨args', s3, -, h⟩ := OperandChainsProof.run_bind h
+           first
+             | exact builtin_tail_defs spilled _ args' res _ tail_plain h v hv
+             | exact builtin_tail_defs spilled _ args' res _ (tail_bind (ext_pure _)) h v hv
+             | exact builtin_tail_defs spilled _ args' res _
+                 (tail_bind (by exact ext_modify _ fun _ => rfl)) h v hv)
+  | reload a d | spill a d =>
+      intro v _
+      unfold spillInstruction at hr
+      obtain ⟨_, s1, -, h⟩ := OperandChainsProof.run_bind hr
+      exact ShapeWebsProof.Run.throw (R := fun _ _ s' => ∃ y ∈ s'.code.toList, v ∈ xtlDefs y) _ s1 () s' h
+  | _ => intro v hv; simp [xtlDefs] at hv
+
+theorem defsAppear : DefsAppear := by
+  intro spilled maxAge s0 s1 xs
+  induction xs generalizing s0 with
+  | nil => intro _ x hx; cases hx
+  | cons x xs ih =>
+      intro hr y hy v hv
+      obtain ⟨u, s2, h1, h2⟩ := OperandChainsProof.run_bind (show
+        (spillInstruction spilled maxAge x >>= fun _ => xs.forM (spillInstruction spilled maxAge)).run s0
+          = .ok ((), s1) from hr)
+      rcases List.mem_cons.1 hy with rfl | hy
+      · obtain ⟨z, hz, hvz⟩ := spillInstruction_defs spilled maxAge y h1 v hv
+        exact ⟨z, ext_mem (ext_forM (ext_spillInstruction spilled maxAge) xs) h2 hz, hvz⟩
+      · exact ih s2 h2 y hy v hv
+
 /-- **Operand roots are current (statement).** In a covered or call-like non-entry block of the
 dead-code-eliminated first XTL, the range root an operand of the core instruction is read from is
 `Current` at the block. -/
