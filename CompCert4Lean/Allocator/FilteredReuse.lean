@@ -173,41 +173,45 @@ def Cur (code : List XInstruction) (v : Nat) : Prop :=
 /-- The filtered holds after the code emitted so far, from `H`. -/
 def HofF (s : SpillState) : Holds := s.code.toList.foldl (holdsStep origin) H
 
-/-- `SpillReuse.Inv` on the filtered holds, for current values not pending a kill (`PK`). -/
-def InvF (m : Nat) (Pend : List (Nat × Nat)) (PK : List Nat) (s : SpillState) : Prop :=
+/-- `SpillReuse.Inv` on the filtered holds, for current values not pending a kill (`PK`). Every
+equation temporary is fresh or in `Low`. -/
+def InvF (m : Nat) (Pend : List (Nat × Nat)) (PK Low : List Nat) (s : SpillState) : Prop :=
   V ≤ m ∧ m ≤ s.variables.size ∧ (∀ p ∈ Pend, V ≤ p.1 ∧ p.1 < s.variables.size) ∧
-  ∀ e ∈ s.equations, V ≤ e.temporary → e.temporary < s.variables.size ∧
+  (∀ e ∈ s.equations, V ≤ e.temporary → e.temporary < s.variables.size ∧
     (∀ p ∈ Pend, p.1 = e.temporary → p.2 = e.value) ∧
     (¬ Pends Pend e.temporary → e.value ∉ PK → Cur origin B s.code.toList e.value →
-      OK origin e (HofF origin H s))
+      OK origin e (HofF origin H s))) ∧
+  ∀ e ∈ s.equations, V ≤ e.temporary ∨ e.temporary ∈ Low
 
 end Inv
 
 section InvFacts
 
 variable {origin : Array (List Nat)} {V : Nat} {H : Holds} {B : Nat → Prop} {m : Nat}
-  {Pend : List (Nat × Nat)} {PK : List Nat}
+  {Pend : List (Nat × Nat)} {PK Low : List Nat}
 
-theorem InvF.frame {s s' : SpillState} (h : InvF origin V H B m Pend PK s)
+theorem InvF.frame {s s' : SpillState} (h : InvF origin V H B m Pend PK Low s)
     (hv : s'.variables = s.variables) (hc : s'.code = s.code)
     (he : ∀ e ∈ s'.equations, ∃ o ∈ s.equations, e.value = o.value ∧ e.temporary = o.temporary) :
-    InvF origin V H B m Pend PK s' := by
-  obtain ⟨h1, h2, h3, h4⟩ := h
+    InvF origin V H B m Pend PK Low s' := by
+  obtain ⟨h1, h2, h3, h4, h5⟩ := h
   have hH : HofF origin H s' = HofF origin H s := by simp only [HofF, hc]
-  refine ⟨h1, hv ▸ h2, fun p hp => hv ▸ h3 p hp, fun e hee hV => ?_⟩
-  obtain ⟨o, ho, hval, htmp⟩ := he e hee
-  obtain ⟨a, b, c⟩ := h4 o ho (htmp ▸ hV)
-  refine ⟨hv ▸ htmp ▸ a, fun p hp ht => hval ▸ b p hp (htmp ▸ ht), fun hn hpk hcur => ?_⟩
-  rw [hH]
-  intro k hk
-  rw [htmp]
-  exact c (htmp ▸ hn) (hval ▸ hpk) (by rw [hc] at hcur; exact hval ▸ hcur) k (hval ▸ hk)
+  refine ⟨h1, hv ▸ h2, fun p hp => hv ▸ h3 p hp, fun e hee hV => ?_, fun e hee => ?_⟩
+  · obtain ⟨o, ho, hval, htmp⟩ := he e hee
+    obtain ⟨a, b, c⟩ := h4 o ho (htmp ▸ hV)
+    refine ⟨hv ▸ htmp ▸ a, fun p hp ht => hval ▸ b p hp (htmp ▸ ht), fun hn hpk hcur => ?_⟩
+    rw [hH]
+    intro k hk
+    rw [htmp]
+    exact c (htmp ▸ hn) (hval ▸ hpk) (by rw [hc] at hcur; exact hval ▸ hcur) k (hval ▸ hk)
+  · obtain ⟨o, ho, -, htmp⟩ := he e hee
+    rw [htmp]; exact h5 o ho
 
-theorem InvF.pend {s : SpillState} (h : InvF origin V H B m Pend PK s) {t v : Nat} (ht : V ≤ t)
+theorem InvF.pend {s : SpillState} (h : InvF origin V H B m Pend PK Low s) {t v : Nat} (ht : V ≤ t)
     (hlt : t < s.variables.size) (hab : ∀ e ∈ s.equations, e.temporary ≠ t) :
-    InvF origin V H B m ((t, v) :: Pend) PK s := by
-  obtain ⟨h1, h2, h3, h4⟩ := h
-  refine ⟨h1, h2, fun p hp => ?_, fun e he hV => ?_⟩
+    InvF origin V H B m ((t, v) :: Pend) PK Low s := by
+  obtain ⟨h1, h2, h3, h4, h5⟩ := h
+  refine ⟨h1, h2, fun p hp => ?_, fun e he hV => ?_, h5⟩
   · rcases List.mem_cons.1 hp with rfl | hp
     · exact ⟨ht, hlt⟩
     · exact h3 p hp
@@ -217,60 +221,66 @@ theorem InvF.pend {s : SpillState} (h : InvF origin V H B m Pend PK s) {t v : Na
     · exact absurd hpt.symm (hab e he)
     · exact b p hp hpt
 
+/-- Pending temporaries can be dropped once those with an equation hold their value's keys. -/
 theorem InvF.unpend {s : SpillState} {P' : List (Nat × Nat)}
-    (h : InvF origin V H B m (P' ++ Pend) PK s)
-    (hok : ∀ p ∈ P', p.2 ∉ PK → Cur origin B s.code.toList p.2 →
+    (h : InvF origin V H B m (P' ++ Pend) PK Low s)
+    (hok : ∀ p ∈ P', (∃ e ∈ s.equations, e.temporary = p.1) → p.2 ∉ PK →
+      Cur origin B s.code.toList p.2 →
       OK origin { value := p.2, temporary := p.1 } (HofF origin H s)) :
-    InvF origin V H B m Pend PK s := by
-  obtain ⟨h1, h2, h3, h4⟩ := h
-  refine ⟨h1, h2, fun p hp => h3 p (by simp [hp]), fun e he hV => ?_⟩
+    InvF origin V H B m Pend PK Low s := by
+  obtain ⟨h1, h2, h3, h4, h5⟩ := h
+  refine ⟨h1, h2, fun p hp => h3 p (by simp [hp]), fun e he hV => ?_, h5⟩
   obtain ⟨a, b, c⟩ := h4 e he hV
   refine ⟨a, fun p hp hpt => b p (by simp [hp]) hpt, fun hn hpk hcur => ?_⟩
   by_cases hq : Pends P' e.temporary
   · obtain ⟨p, hp, hpt⟩ := hq
     have hval := b p (by simp [hp]) hpt
     intro k hk
-    have := hok p hp (hval ▸ hpk) (hval ▸ hcur) k (by simpa [hval] using hk)
+    have := hok p hp ⟨e, he, hpt.symm⟩ (hval ▸ hpk) (hval ▸ hcur) k (by simpa [hval] using hk)
     simpa [hpt] using this
   · refine c (fun ⟨p, hp, hpt⟩ => ?_) hpk hcur
     rcases List.mem_append.1 hp with hp | hp
     · exact hq ⟨p, hp, hpt⟩
     · exact hn ⟨p, hp, hpt⟩
 
-theorem InvF.unpend_absent {s : SpillState} {P' : List (Nat × Nat)}
-    (h : InvF origin V H B m (P' ++ Pend) PK s) (hab : ∀ e ∈ s.equations, ¬ Pends P' e.temporary) :
-    InvF origin V H B m Pend PK s := by
-  obtain ⟨h1, h2, h3, h4⟩ := h
-  refine ⟨h1, h2, fun p hp => h3 p (by simp [hp]), fun e he hV => ?_⟩
-  obtain ⟨a, b, c⟩ := h4 e he hV
-  refine ⟨a, fun p hp hpt => b p (by simp [hp]) hpt, fun hn => c fun ⟨p, hp, hpt⟩ => ?_⟩
-  rcases List.mem_append.1 hp with hp | hp
-  · exact hab e he ⟨p, hp, hpt⟩
-  · exact hn ⟨p, hp, hpt⟩
-
-theorem InvF.perm {P1 P2 : List (Nat × Nat)} {s : SpillState} (h : InvF origin V H B m P1 PK s)
-    (hp : ∀ p, p ∈ P1 ↔ p ∈ P2) : InvF origin V H B m P2 PK s := by
-  obtain ⟨h1, h2, h3, h4⟩ := h
-  refine ⟨h1, h2, fun p hq => h3 p ((hp p).2 hq), fun e he hV => ?_⟩
+theorem InvF.perm {P1 P2 : List (Nat × Nat)} {s : SpillState}
+    (h : InvF origin V H B m P1 PK Low s) (hp : ∀ p, p ∈ P1 ↔ p ∈ P2) :
+    InvF origin V H B m P2 PK Low s := by
+  obtain ⟨h1, h2, h3, h4, h5⟩ := h
+  refine ⟨h1, h2, fun p hq => h3 p ((hp p).2 hq), fun e he hV => ?_, h5⟩
   obtain ⟨a, b, c⟩ := h4 e he hV
   exact ⟨a, fun p hq hpt => b p ((hp p).2 hq) hpt,
     fun hn => c fun ⟨p, hq, hpt⟩ => hn ⟨p, (hp p).1 hq, hpt⟩⟩
 
-theorem InvF.push {s : SpillState} (h : InvF origin V H B m Pend PK s) (info : Variable) :
-    InvF origin V H B m Pend PK { s with variables := s.variables.push info } := by
-  obtain ⟨h1, h2, h3, h4⟩ := h
-  refine ⟨h1, by simp; omega, fun p hp => ?_, fun e he hV => ?_⟩
+theorem InvF.push {s : SpillState} (h : InvF origin V H B m Pend PK Low s) (info : Variable) :
+    InvF origin V H B m Pend PK Low { s with variables := s.variables.push info } := by
+  obtain ⟨h1, h2, h3, h4, h5⟩ := h
+  refine ⟨h1, by simp; omega, fun p hp => ?_, fun e he hV => ?_, h5⟩
   · have := h3 p hp; simp; omega
   · obtain ⟨a, b, c⟩ := h4 e he hV
     exact ⟨by simp; omega, b, c⟩
 
-/-- Weakening: more pending kills. -/
-theorem InvF.pk_mono {s : SpillState} {PK' : List Nat} (h : InvF origin V H B m Pend PK s)
-    (hsub : ∀ v ∈ PK, v ∈ PK') : InvF origin V H B m Pend PK' s := by
-  obtain ⟨h1, h2, h3, h4⟩ := h
-  refine ⟨h1, h2, h3, fun e he hV => ?_⟩
+/-- Pending kills of values no fresh equation has can be dropped. -/
+theorem InvF.pk_drop {s : SpillState} {PK' : List Nat} (h : InvF origin V H B m Pend PK Low s)
+    (hd : ∀ e ∈ s.equations, V ≤ e.temporary → e.value ∈ PK → e.value ∈ PK') :
+    InvF origin V H B m Pend PK' Low s := by
+  obtain ⟨h1, h2, h3, h4, h5⟩ := h
+  refine ⟨h1, h2, h3, fun e he hV => ?_, h5⟩
   obtain ⟨a, b, c⟩ := h4 e he hV
-  exact ⟨a, b, fun hn hpk => c hn fun hm => hpk (hsub _ hm)⟩
+  exact ⟨a, b, fun hn hpk => c hn fun hm => hpk (hd e he hV hm)⟩
+
+theorem InvF.pk_mono {s : SpillState} {PK' : List Nat} (h : InvF origin V H B m Pend PK Low s)
+    (hsub : ∀ v ∈ PK, v ∈ PK') : InvF origin V H B m Pend PK' Low s :=
+  h.pk_drop fun _ _ _ hm => hsub _ hm
+
+theorem InvF.low_drop {s : SpillState} {Low' : List Nat} (h : InvF origin V H B m Pend PK Low s)
+    (hd : ∀ e ∈ s.equations, e.temporary ∈ Low → V ≤ e.temporary ∨ e.temporary ∈ Low') :
+    InvF origin V H B m Pend PK Low' s := by
+  obtain ⟨h1, h2, h3, h4, h5⟩ := h
+  refine ⟨h1, h2, h3, h4, fun e he => ?_⟩
+  rcases h5 e he with h | h
+  · exact .inl h
+  · exact hd e he h
 
 end InvFacts
 
@@ -287,7 +297,7 @@ def NoEq (V : Nat) (Pend : List (Nat × Nat)) (d : Nat) (E : List Equation) : Pr
 section Prims
 
 variable {origin : Array (List Nat)} {V : Nat} {H : Holds} {B : Nat → Prop} {m : Nat}
-  {Pend : List (Nat × Nat)} {PK : List Nat}
+  {Pend : List (Nat × Nat)} {PK Low : List Nat}
 
 theorem cur_push {code : List XInstruction} {y : XInstruction} {v : Nat}
     (h : Cur origin B (code ++ [y]) v) (hv : v ∉ hitVars y) :
@@ -301,34 +311,25 @@ theorem cur_push {code : List XInstruction} {y : XInstruction} {v : Nat}
     subst hz
     exact absurd (xtlDefs_sub_hitVars _ _ hvz) hv
 
-/-- Pending kills of values no fresh equation has can be dropped. -/
-theorem InvF.pk_drop {s : SpillState} {PK' : List Nat} (h : InvF origin V H B m Pend PK s)
-    (hd : ∀ e ∈ s.equations, V ≤ e.temporary → e.value ∈ PK → e.value ∈ PK') :
-    InvF origin V H B m Pend PK' s := by
-  obtain ⟨h1, h2, h3, h4⟩ := h
-  refine ⟨h1, h2, h3, fun e he hV => ?_⟩
-  obtain ⟨a, b, c⟩ := h4 e he hV
-  exact ⟨a, b, fun hn hpk => c hn fun hm => hpk (hd e he hV hm)⟩
-
 theorem trimF (maxAge : Nat) (F : Array XInstruction → Array Variable → Prop) :
-    SOutcome spillErrors (fun s => InvF origin V H B m Pend PK s ∧ F s.code s.variables)
-      (fun _ s => InvF origin V H B m Pend PK s ∧ F s.code s.variables)
+    SOutcome spillErrors (fun s => InvF origin V H B m Pend PK Low s ∧ F s.code s.variables)
+      (fun _ s => InvF origin V H B m Pend PK Low s ∧ F s.code s.variables)
       (modify fun state => { state with equations := trimEquations 3 maxAge state.equations } :
         SpillM Unit) :=
   SOutcome.modify' fun s ⟨h, hf⟩ =>
     ⟨h.frame rfl rfl fun e he => trimEquations_mem 3 maxAge s.equations e he, hf⟩
 
 theorem clearF (F : Array XInstruction → Array Variable → Prop) :
-    SOutcome spillErrors (fun s => InvF origin V H B m Pend PK s ∧ F s.code s.variables)
-      (fun _ s => InvF origin V H B m Pend [] s ∧ F s.code s.variables)
+    SOutcome spillErrors (fun s => InvF origin V H B m Pend PK Low s ∧ F s.code s.variables)
+      (fun _ s => InvF origin V H B m Pend [] Low s ∧ F s.code s.variables)
       (modify fun state => { state with equations := [] } : SpillM Unit) :=
   SOutcome.modify' fun s ⟨h, hf⟩ =>
     ⟨(h.frame (s' := { s with equations := [] }) rfl rfl fun e he => by simp at he).pk_drop
       fun e he => by simp at he, hf⟩
 
 theorem killF (value : Nat) (F : Array XInstruction → Array Variable → Prop) :
-    SOutcome spillErrors (fun s => InvF origin V H B m Pend PK s ∧ F s.code s.variables)
-      (fun _ s => InvF origin V H B m Pend PK s ∧ F s.code s.variables ∧
+    SOutcome spillErrors (fun s => InvF origin V H B m Pend PK Low s ∧ F s.code s.variables)
+      (fun _ s => InvF origin V H B m Pend PK Low s ∧ F s.code s.variables ∧
         ∀ e ∈ s.equations, e.value ≠ value ∧ e.temporary ≠ value) (killValue value) := by
   refine SOutcome.modify' fun s ⟨h, hf⟩ => ⟨h.frame rfl rfl fun e he => ?_, hf, fun e he => ?_⟩
   · simp only [killEquation, List.mem_filter] at he
@@ -338,8 +339,8 @@ theorem killF (value : Nat) (F : Array XInstruction → Array Variable → Prop)
 
 /-- Killing a value ends its pending kill. -/
 theorem kill_unpk (value : Nat) (F : Array XInstruction → Array Variable → Prop) :
-    SOutcome spillErrors (fun s => InvF origin V H B m Pend (value :: PK) s ∧ F s.code s.variables)
-      (fun _ s => InvF origin V H B m Pend PK s ∧ F s.code s.variables ∧
+    SOutcome spillErrors (fun s => InvF origin V H B m Pend (value :: PK) Low s ∧ F s.code s.variables)
+      (fun _ s => InvF origin V H B m Pend PK Low s ∧ F s.code s.variables ∧
         ∀ e ∈ s.equations, e.value ≠ value ∧ e.temporary ≠ value) (killValue value) :=
   SOutcome.mono (killF value F) (fun _ h => h) (fun _ h => h) fun _ _ ⟨h, hf, hk⟩ =>
     ⟨h.pk_drop fun e he _ hm => by
@@ -348,43 +349,47 @@ theorem kill_unpk (value : Nat) (F : Array XInstruction → Array Variable → P
       · exact hm, hf, hk⟩
 
 theorem kill_unpk' (value : Nat) (F : Array XInstruction → Array Variable → Prop) :
-    SOutcome spillErrors (fun s => InvF origin V H B m Pend (value :: PK) s ∧ F s.code s.variables)
-      (fun _ s => InvF origin V H B m Pend PK s ∧ F s.code s.variables) (killValue value) :=
+    SOutcome spillErrors (fun s => InvF origin V H B m Pend (value :: PK) Low s ∧ F s.code s.variables)
+      (fun _ s => InvF origin V H B m Pend PK Low s ∧ F s.code s.variables) (killValue value) :=
   SOutcome.mono (kill_unpk value F) (fun _ h => h) (fun _ h => h) fun _ _ h => ⟨h.1, h.2.1⟩
 
 theorem killF' (value : Nat) (F : Array XInstruction → Array Variable → Prop) :
-    SOutcome spillErrors (fun s => InvF origin V H B m Pend PK s ∧ F s.code s.variables)
-      (fun _ s => InvF origin V H B m Pend PK s ∧ F s.code s.variables) (killValue value) :=
+    SOutcome spillErrors (fun s => InvF origin V H B m Pend PK Low s ∧ F s.code s.variables)
+      (fun _ s => InvF origin V H B m Pend PK Low s ∧ F s.code s.variables) (killValue value) :=
   SOutcome.mono (killF value F) (fun _ h => h) (fun _ h => h) fun _ _ h => ⟨h.1, h.2.1⟩
 
 theorem rememberF (value temporary : Nat) (F : Array XInstruction → Array Variable → Prop)
     (hfun : ∀ p ∈ Pend, p.1 = temporary → p.2 = value) :
-    SOutcome spillErrors (fun s => InvF origin V H B m Pend PK s ∧ F s.code s.variables ∧
-        (V ≤ temporary → temporary < s.variables.size ∧
+    SOutcome spillErrors (fun s => InvF origin V H B m Pend PK Low s ∧ F s.code s.variables ∧
+        (V ≤ temporary ∨ temporary ∈ Low) ∧ (V ≤ temporary → temporary < s.variables.size ∧
           (¬ Pends Pend temporary → value ∉ PK → Cur origin B s.code.toList value →
             OK origin { value, temporary } (HofF origin H s))))
-      (fun _ s => InvF origin V H B m Pend PK s ∧ F s.code s.variables)
+      (fun _ s => InvF origin V H B m Pend PK Low s ∧ F s.code s.variables)
       (rememberValue value temporary) := by
-  refine SOutcome.modify' fun s ⟨⟨h1, h2, h3, h4⟩, hf, ht⟩ => ⟨⟨h1, h2, h3, fun e he hV => ?_⟩, hf⟩
-  rcases List.mem_cons.1 he with rfl | he
-  · obtain ⟨a, b⟩ := ht hV
-    exact ⟨a, hfun, b⟩
-  · exact h4 e he hV
+  refine SOutcome.modify' fun s ⟨⟨h1, h2, h3, h4, h5⟩, hf, hl, ht⟩ =>
+    ⟨⟨h1, h2, h3, fun e he hV => ?_, fun e he => ?_⟩, hf⟩
+  · rcases List.mem_cons.1 he with rfl | he
+    · obtain ⟨a, b⟩ := ht hV
+      exact ⟨a, hfun, b⟩
+    · exact h4 e he hV
+  · rcases List.mem_cons.1 he with rfl | he
+    · exact hl
+    · exact h5 e he
 
 theorem emitF (hroot : ∀ x, V ≤ x → NonRoot origin x) (ins : XInstruction) (G : Holds)
     (Fv : Array Variable → List Equation → Prop) :
-    SOutcome spillErrors (fun s => InvF origin V H B m Pend PK s ∧ HofF origin H s = G ∧
+    SOutcome spillErrors (fun s => InvF origin V H B m Pend PK Low s ∧ HofF origin H s = G ∧
         Fv s.variables s.equations ∧
         (∀ x ∈ xtlDefs ins, V ≤ x → Pends Pend x ∨ ∀ e ∈ s.equations, e.temporary ≠ x) ∧
         (∀ d ∈ hitVars ins, NonRoot origin d ∨ d ∈ PK ∨ NoEq V Pend d s.equations))
-      (fun _ s => InvF origin V H B m Pend PK s ∧ HofF origin H s = holdsStep origin G ins ∧
+      (fun _ s => InvF origin V H B m Pend PK Low s ∧ HofF origin H s = holdsStep origin G ins ∧
         Fv s.variables s.equations)
       (emitSpill ins) := by
-  refine SOutcome.modify' fun s ⟨⟨h1, h2, h3, h4⟩, hG, hFv, hdef, hhit⟩ => ?_
+  refine SOutcome.modify' fun s ⟨⟨h1, h2, h3, h4, h5⟩, hG, hFv, hdef, hhit⟩ => ?_
   have hH : HofF origin H { s with code := s.code.push ins } = holdsStep origin G ins := by
     simp only [HofF, Array.toList_push, List.foldl_append, List.foldl_cons, List.foldl_nil]
     rw [← hG]; rfl
-  refine ⟨⟨h1, h2, h3, fun e he hV => ?_⟩, hH, hFv⟩
+  refine ⟨⟨h1, h2, h3, fun e he hV => ?_, h5⟩, hH, hFv⟩
   obtain ⟨a, b, c⟩ := h4 e he hV
   refine ⟨a, b, fun hn hpk hcur => ?_⟩
   rw [hH]
@@ -404,9 +409,9 @@ theorem emitF (hroot : ∀ x, V ≤ x → NonRoot origin x) (ins : XInstruction)
       (hG ▸ c hn hpk hc1 k hk)
 
 theorem spillTemporaryF (value : Nat) (G : Holds) (E0 : List Equation) :
-    SOutcome spillErrors (fun s => InvF origin V H B m Pend PK s ∧ HofF origin H s = G ∧
+    SOutcome spillErrors (fun s => InvF origin V H B m Pend PK Low s ∧ HofF origin H s = G ∧
         s.equations = E0)
-      (fun r s => InvF origin V H B m Pend PK s ∧ HofF origin H s = G ∧ s.equations = E0 ∧
+      (fun r s => InvF origin V H B m Pend PK Low s ∧ HofF origin H s = G ∧ s.equations = E0 ∧
         V ≤ r ∧ r < s.variables.size ∧
         (∀ e ∈ s.equations, e.temporary ≠ r) ∧ ¬ Pends Pend r) (spillTemporary value) := by
   intro state ⟨hi, hG, hE⟩
@@ -420,7 +425,7 @@ theorem spillTemporaryF (value : Nat) (G : Holds) (E0 : List Equation) :
     simp only [StateT.run, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
       Except.bind, Except.pure, set, StateT.set, StateT.pure, hv]
     have hpush := hi.push { type := info.type }
-    obtain ⟨h1, h2, h3, h4⟩ := hi
+    obtain ⟨h1, h2, h3, h4, -⟩ := hi
     refine ⟨hpush, hG, hE, by omega, by simp, fun e he => ?_, fun ⟨p, hp, hpt⟩ => ?_⟩
     · by_cases hV : V ≤ e.temporary
       · have := (h4 e he hV).1; omega
@@ -429,9 +434,10 @@ theorem spillTemporaryF (value : Nat) (G : Holds) (E0 : List Equation) :
 
 theorem reloadValueF (hroot : ∀ x, V ≤ x → NonRoot origin x) (spilled : IndexSet)
     (value : Nat) :
-    SOutcome spillErrors (InvF origin V H B m Pend PK)
-      (fun r s => InvF origin V H B m Pend PK s ∧
-        ((r = value ∧ spilled.contains value = false) ∨ (V ≤ r → r < s.variables.size)))
+    SOutcome spillErrors (InvF origin V H B m Pend PK Low)
+      (fun r s => InvF origin V H B m Pend PK Low s ∧
+        ((r = value ∧ spilled.contains value = false) ∨
+          ((V ≤ r ∨ r ∈ Low) ∧ (V ≤ r → r < s.variables.size))))
       (reloadValue spilled value) := by
   unfold reloadValue
   refine SOutcome.ite (fun hc => SOutcome.pure fun s hs => ⟨hs, .inl ⟨rfl, by simpa using hc⟩⟩)
@@ -439,18 +445,20 @@ theorem reloadValueF (hroot : ∀ x, V ≤ x → NonRoot origin x) (spilled : In
   refine SOutcome.get_bind fun current _ => ?_
   split
   · rename_i equation hfind
-    refine SOutcome.bind (SOutcome.modify' (Q := fun _ s => InvF origin V H B m Pend PK s ∧
+    refine SOutcome.bind (SOutcome.modify' (Q := fun _ s => InvF origin V H B m Pend PK Low s ∧
+      (V ≤ equation.temporary ∨ equation.temporary ∈ Low) ∧
       (V ≤ equation.temporary → equation.temporary < s.variables.size)) fun s hs => ?_) fun _ =>
         SOutcome.pure fun _ hs => ⟨hs.1, .inr hs.2⟩
     obtain ⟨rfl, hs⟩ := hs
     exact ⟨hs.frame rfl rfl fun e he => ⟨e, he, rfl, rfl⟩,
-      fun hV => (hs.2.2.2 equation (List.mem_of_find?_eq_some hfind) hV).1⟩
+      hs.2.2.2.2 equation (List.mem_of_find?_eq_some hfind),
+      fun hV => (hs.2.2.2.1 equation (List.mem_of_find?_eq_some hfind) hV).1⟩
   · refine SOutcome.bind (SOutcome.mono (spillTemporaryF value (HofF origin H current)
       current.equations) (fun s hs => ⟨hs.2, hs.1 ▸ rfl, hs.1 ▸ rfl⟩) (fun _ h => h)
       fun _ _ h => h) fun temporary => ?_
     refine SOutcome.of_forall fun s ⟨hs, _, _, hV, hlt, hab, hnp⟩ => ?_
     refine SOutcome.bind (SOutcome.mono
-      (emitF (H := H) (m := m) (Pend := Pend) (PK := PK) (B := B) hroot (.reload value temporary)
+      (emitF (H := H) (m := m) (Pend := Pend) (PK := PK) (Low := Low) (B := B) hroot (.reload value temporary)
         (HofF origin H s) (fun vs _ => temporary < vs.size))
       (fun s' h => ?_) (fun _ h => h) fun _ _ h => h) fun _ => ?_
     · subst h
@@ -459,18 +467,18 @@ theorem reloadValueF (hroot : ∀ x, V ≤ x → NonRoot origin x) (spilled : In
         subst hx; exact hab
       · simp only [hitVars, xtlDefs, List.mem_singleton] at hd
         subst hd; exact hroot _ hV
-    refine SOutcome.bind (SOutcome.mono (rememberF (H := H) (m := m) (B := B) (PK := PK)
+    refine SOutcome.bind (SOutcome.mono (rememberF (H := H) (m := m) (B := B) (PK := PK) (Low := Low)
       (F := fun _ vs => temporary < vs.size)
       value temporary (fun p hp hpt => absurd ⟨p, hp, hpt⟩ hnp)) (fun s' h => ?_) (fun _ h => h)
-      fun _ _ h => h) fun _ => SOutcome.pure fun _ h => ⟨h.1, .inr fun _ => h.2⟩
+      fun _ _ h => h) fun _ => SOutcome.pure fun _ h => ⟨h.1, .inr ⟨.inl hV, fun _ => h.2⟩⟩
     obtain ⟨hi, hH, hlt'⟩ := h
-    refine ⟨hi, hlt', fun _ => ⟨hlt', fun _ _ _ => ?_⟩⟩
+    refine ⟨hi, hlt', .inl hV, fun _ => ⟨hlt', fun _ _ _ => ?_⟩⟩
     rw [hH]
     exact step_reload (hroot _ hV)
 
 theorem reloadValuesF (hroot : ∀ x, V ≤ x → NonRoot origin x) (spilled : IndexSet)
     (values : List Nat) :
-    SOutcome spillErrors (InvF origin V H B m Pend PK) (fun _ s => InvF origin V H B m Pend PK s)
+    SOutcome spillErrors (InvF origin V H B m Pend PK Low) (fun _ s => InvF origin V H B m Pend PK Low s)
       (values.mapM (reloadValue spilled)) :=
   SOutcome.mono (SOutcome.mapM (Q := fun _ _ => True) _ (fun v => SOutcome.mono
     (reloadValueF hroot spilled v) (fun _ h => h) (fun _ h => h) fun _ _ h => ⟨trivial, h.1⟩)
@@ -478,7 +486,7 @@ theorem reloadValuesF (hroot : ∀ x, V ≤ x → NonRoot origin x) (spilled : I
 
 theorem reloadBuiltinF (hroot : ∀ x, V ≤ x → NonRoot origin x) (spilled : IndexSet) :
     ∀ (argument : builtin_arg Nat),
-      SOutcome spillErrors (InvF origin V H B m Pend PK) (fun _ s => InvF origin V H B m Pend PK s)
+      SOutcome spillErrors (InvF origin V H B m Pend PK Low) (fun _ s => InvF origin V H B m Pend PK Low s)
         (reloadBuiltin spilled argument)
   | .BA value => by
       unfold reloadBuiltin
@@ -495,7 +503,7 @@ theorem reloadBuiltinF (hroot : ∀ x, V ≤ x → NonRoot origin x) (spilled : 
 
 theorem reloadBuiltinsF (hroot : ∀ x, V ≤ x → NonRoot origin x) (spilled : IndexSet)
     (arguments : List (builtin_arg Nat)) :
-    SOutcome spillErrors (InvF origin V H B m Pend PK) (fun _ s => InvF origin V H B m Pend PK s)
+    SOutcome spillErrors (InvF origin V H B m Pend PK Low) (fun _ s => InvF origin V H B m Pend PK Low s)
       (arguments.mapM (reloadBuiltin spilled)) :=
   SOutcome.mono (SOutcome.mapM (Q := fun _ _ => True) _ (fun a => SOutcome.mono
     (reloadBuiltinF hroot spilled a) (fun _ h => h) (fun _ h => h) fun _ _ h => ⟨trivial, h⟩)
