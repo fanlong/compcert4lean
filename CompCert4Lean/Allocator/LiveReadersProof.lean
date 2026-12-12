@@ -1481,4 +1481,279 @@ theorem block (maxAge : Nat) : ∀ (c : List XInstruction) (s s' : SpillState),
 
 end Block
 
+/-! ## Liveness of `O` and `F` agree on original instructions -/
+
+section Congr
+
+theorem fixedStack_eq {O F : XFunction} (h : XTLFixed.Ext O.variables F.variables) (x : Nat) :
+    fixedStack F x = fixedStack O x := by
+  obtain ⟨hsz, hlo, hhi⟩ := h
+  by_cases hx : x < O.variables.size
+  · simp only [fixedStack, variableInfo, hlo x hx]
+  · have hO : O.variables[x]? = none := Array.getElem?_eq_none (by omega)
+    have hF : (F.variables[x]?.getD { type := .Tint }).fixed = none := by
+      cases hF : F.variables[x]? with
+      | none => rfl
+      | some y => exact hhi x y (by omega) hF
+    simp only [fixedStack, variableInfo, hO, Option.getD_none, hF]
+
+theorem liveBefore_eq {O F : XFunction} (h : XTLFixed.Ext O.variables F.variables) :
+    liveBefore F = liveBefore O := by
+  funext J A
+  cases J <;> simp only [liveBefore, fixedStack_eq h]
+
+end Congr
+
+/-! ## Simulation of `O`'s inductive liveness at block entries -/
+
+section Sim
+
+variable {O F : XFunction} {spilled : IndexSet} {maxAge : Nat} (fr : SpillChains.Frame O F spilled maxAge)
+
+theorem sem_entry (hO : SpillExpansion.OrigVars O) (hext : XTLFixed.Ext O.variables F.variables)
+    (hcfg : SameCFG F.blocks O.blocks) (hpred : PredWF O) {L : Liveness} (hpost : PostFixpoint F L)
+    (hTwo : ∀ (j : Nat) (b0 : XBlock), O.blocks[j]? = some b0 → ∀ J ∈ b0.instructions, TwoOK J) :
+    ∀ i v, LiveLeast.LiveB O i v → v < O.variables.size →
+      Sem spilled (fr.runs i).1.equations (L.before[i]?.getD {}) v := by
+  intro i v hl
+  induction hl with
+  | step i b0 hb0 S succ hsucc hS v hv ih =>
+    intro hvV
+    have hi : i < O.blocks.size := (Array.getElem?_eq_some_iff.1 hb0).1
+    obtain ⟨b0', b, hb0', hb, hc0, hrun, hbF, hV1, -, -⟩ := fr.ran i hi
+    rw [hb0] at hb0'; cases hb0'
+    have hET : ∀ j, j < O.blocks.size → ET (fr.runs j).1 := fun j hj e he =>
+      (fr.eqsLt hO hj).1 e he (fr.fresh j hj e he)
+    obtain ⟨-, -, D, hD, hblk⟩ := block (F := F) (spilled := spilled) (V0 := O.variables.size)
+      maxAge b0.instructions _ _ hrun (hET i hi) hV1
+      (fun J hJ => ⟨hO i b0 hb0 J hJ, hTwo i b0 hb0 J hJ⟩)
+    rw [hc0] at hD; simp only [Array.toList_empty, List.nil_append] at hD
+    have hsuccs := SpillExpansion.successors_eq hcfg hb hb0
+    obtain ⟨hpS, hpB⟩ := hpost i b hb
+    have h1 := (hblk S (L.after[i]?.getD {}) ?_).1 v hvV (by rw [← liveBefore_eq hext] at hv; exact hv)
+    · rw [← hD, ← hbF] at h1
+      exact h1.mono (fun x hx => hpB x hx) fun e he _ => ⟨e, he, rfl, rfl⟩
+    · intro w hw hwS
+      have hj := hsucc w hwS
+      have hsub := hpS (succ w) (by rw [hsuccs]; exact hj)
+      have hIH := ih w hwS hw
+      obtain ⟨bj, hbj⟩ : ∃ bj, O.blocks[succ w]? = some bj := by
+        cases hS w hwS with | step _ bj hbj => exact ⟨bj, hbj⟩
+      rcases fr.link (succ w) (Array.getElem?_eq_some_iff.1 hbj).1 with hn | ⟨hs, p, bp, hbp, hjp, -, hE⟩
+      · rw [hn] at hIH
+        rcases hIH with h | ⟨-, e, he, -⟩
+        · exact .inl (hsub w h)
+        · simp at he
+      · have hpi : p = i := SpillExpansion.single_pred hbj hs (hpred p bp hbp _ hjp bj hbj)
+          (hpred i b0 hb0 _ hj bj hbj)
+        subst hpi
+        rw [hE] at hIH
+        exact hIH.mono (fun x hx => hsub x hx) fun e he _ => ⟨e, he, rfl, rfl⟩
+
+end Sim
+
+/-! ## Dead-code elimination keeps inductive liveness (call-shaped parallel moves) -/
+
+section Elim
+
+/-- Each parallel move pairs its sources with its destinations, and every later instruction
+list reads all its destinations (`buildXTL` follows it by a call on them). -/
+def PC (c : List XInstruction) : Prop :=
+  ∀ c1 srcs ds it ft c2, c = c1 ++ XInstruction.parmove srcs ds it ft :: c2 →
+    srcs.length = ds.length ∧ ∀ (f : XFunction) (T : IndexSet), ∀ d ∈ ds, d ∈ c2.foldr (liveBefore f) T
+
+theorem PC.tail {I : XInstruction} {c : List XInstruction} (h : PC (I :: c)) : PC c :=
+  fun c1 srcs ds it ft c2 hc => h (I :: c1) srcs ds it ft c2 (by rw [hc]; rfl)
+
+theorem PC.drop : ∀ {c1 c : List XInstruction}, PC (c1 ++ c) → PC c
+  | [], _, h => h
+  | _ :: c1, _, h => PC.drop (c1 := c1) h.tail
+
+theorem dead_of {Y X : IndexSet} {d : Nat} (h : Sub Y X) (hx : X.contains d = false) :
+    Y.contains d = false := by
+  cases hy : Y.contains d
+  · rfl
+  · exact absurd (contains_iff.2 (h d (contains_iff.1 hy))) (by simp [hx])
+
+theorem incl (f : XFunction) : ∀ (c : List XInstruction) (S0 S' : IndexSet), PC c → Sub S' S0 →
+    Sub (c.foldr (liveBefore f) S') ((eliminateBlock f c S0).foldr (liveBefore f) S')
+  | [], _, _, _, _ => Sub.refl _
+  | I :: c, S0, S', hpc, hS => by
+      have ih := incl f c S0 S' hpc.tail hS
+      have hYX : Sub (c.foldr (liveBefore f) S') (c.foldr (liveBefore f) S0) :=
+        foldr_liveBefore_mono f c hS
+      have hcode : eliminateBlock f (I :: c) S0 =
+          eliminateInstruction f I (c.foldr (liveBefore f) S0) ++ eliminateBlock f c S0 := by
+        simp only [eliminateBlock, List.foldr_cons, eliminateBlock_fst]
+      rw [hcode, List.foldr_append, List.foldr_cons]
+      have hpm : ∀ srcs ds it ft, I = .parmove srcs ds it ft → srcs.length = ds.length ∧
+          (∀ d ∈ ds, d ∈ c.foldr (liveBefore f) S0) ∧ (∀ d ∈ ds, d ∈ c.foldr (liveBefore f) S') :=
+        fun srcs ds it ft h => by
+          obtain ⟨h1, h2⟩ := hpc [] srcs ds it ft c (by rw [h]; rfl)
+          exact ⟨h1, h2 f S0, h2 f S'⟩
+      generalize c.foldr (liveBefore f) S0 = X at hYX hpm ⊢
+      generalize c.foldr (liveBefore f) S' = Y at ih hYX hpm ⊢
+      generalize (eliminateBlock f c S0).foldr (liveBefore f) S' = Z at ih ⊢
+      cases I with
+      | move s d =>
+          simp only [eliminateInstruction]
+          split
+          · exact liveBefore_mono f _ ih
+          · rename_i h
+            simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at h
+            have hy := dead_of hYX h.1
+            simp only [liveBefore, hy, h.2, Bool.or_false, Bool.false_eq_true, ↓reduceIte,
+              List.foldr_nil]
+            exact ih
+      | op o args d | load ch a args d =>
+          simp only [eliminateInstruction]
+          split
+          · exact liveBefore_mono f _ ih
+          · rename_i h
+            have hy := dead_of hYX (Bool.eq_false_iff.2 h)
+            simp only [liveBefore, hy, Bool.false_eq_true, ↓reduceIte, List.foldr_nil]
+            exact ih
+      | parmove srcs ds it ft =>
+          obtain ⟨hlen, hX, hY⟩ := hpm srcs ds it ft rfl
+          have hf : (srcs.zip ds).filter (fun (p : Nat × Nat) => X.contains p.2 || fixedStack f p.1) =
+              srcs.zip ds := List.filter_eq_self.2 fun p hp => by
+            simp [contains_iff.2 (hX p.2 (List.of_mem_zip hp).2)]
+          simp only [eliminateInstruction, hf]
+          have h1 : (srcs.zip ds).map Prod.fst = srcs := List.map_fst_zip (by omega)
+          have h2 : (srcs.zip ds).map Prod.snd = ds := List.map_snd_zip (by omega)
+          split
+          · rename_i hz
+            have : srcs = [] ∧ ds = [] := by
+              rw [← h1, ← h2, hz]; simp
+            obtain ⟨rfl, rfl⟩ := this
+            intro x hx
+            simp only [liveBefore, mem_addUses, mem_setRemove] at hx
+            exact ih x (by simpa using hx)
+          · rename_i s d hz
+            have hs : srcs = [s] := by rw [← h1, hz]; rfl
+            have hd : ds = [d] := by rw [← h2, hz]; rfl
+            subst hs hd
+            have hdZ : Z.contains d = true := contains_iff.2 (ih d (hY d (by simp)))
+            simp only [List.foldr_cons, List.foldr_nil, liveBefore, hdZ, Bool.true_or, ↓reduceIte]
+            intro x hx
+            simp only [mem_addUses, mem_setRemove, List.mem_singleton] at hx
+            rw [mem_insert', mem_erase']
+            rcases hx with ⟨hx, hxd⟩ | hx
+            · exact .inr ⟨hxd, ih x hx⟩
+            · exact .inl hx
+          · simp only [List.foldr_cons, List.foldr_nil, h1, h2]
+            exact liveBefore_mono f _ ih
+      | builtin ext args res =>
+          cases ext <;> simp only [eliminateInstruction, List.foldr_cons, List.foldr_nil] <;>
+            first
+            | exact liveBefore_mono f _ ih
+            | exact setRemove_mono _ ih
+      | _ => exact liveBefore_mono f _ ih
+
+end Elim
+
+section ElimLive
+
+variable {f0 : XFunction} {L0 : Liveness}
+
+/-- Inductive liveness is below any post-fixpoint. -/
+theorem liveB_sub (hpost : PostFixpoint f0 L0) : ∀ i v, LiveLeast.LiveB f0 i v →
+    v ∈ L0.before[i]?.getD {} := by
+  intro i v h
+  induction h with
+  | step i b hb S succ hsucc hS v hv ih =>
+    obtain ⟨h1, h2⟩ := hpost i b hb
+    exact h2 v (foldr_liveBefore_mono f0 b.instructions (fun w hw => h1 _ (hsucc w hw) w (ih w hw)) v hv)
+
+/-- Liveness at a successor survives dead-code elimination. -/
+theorem liveB_elim (hpost : PostFixpoint f0 L0)
+    (hPC : ∀ (i : Nat) (b : XBlock), f0.blocks[i]? = some b →
+      (∃ (j : Nat) (bj : XBlock), f0.blocks[j]? = some bj ∧ i ∈ bj.successors) → PC b.instructions) :
+    ∀ s w, LiveLeast.LiveB f0 s w →
+      (∃ (j : Nat) (bj : XBlock), f0.blocks[j]? = some bj ∧ s ∈ bj.successors) →
+      LiveLeast.LiveB (eliminateDeadCode f0 L0).1 s w := by
+  intro s w h
+  induction h with
+  | step i b hb S succ hsucc hS v hv ih =>
+    intro hi
+    have hb' := eliminateDeadCode_blocks f0 L0 i
+    rw [hb, Option.map_some] at hb'
+    refine .step i _ hb' S succ hsucc (fun w hw => ih w hw ⟨i, b, hb, hsucc w hw⟩) v ?_
+    have hSub : Sub S (L0.after[i]?.getD {}) := fun w hw =>
+      (hpost i b hb).1 _ (hsucc w hw) w (liveB_sub hpost _ w (hS w hw))
+    rw [liveBefore_variables (f := (eliminateDeadCode f0 L0).1) (f' := f0) rfl]
+    exact incl f0 b.instructions _ S (hPC i b hb hi) hSub v hv
+
+end ElimLive
+
+section ElimCond
+
+theorem eliminateInstruction_short (f : XFunction) (I : XInstruction) (A : IndexSet) :
+    eliminateInstruction f I A = [] ∨ ∃ K, eliminateInstruction f I A = [K] := by
+  cases I with
+  | move | op | load =>
+      simp only [eliminateInstruction]; split
+      · exact .inr ⟨_, rfl⟩
+      · exact .inl rfl
+  | parmove =>
+      simp only [eliminateInstruction]; split
+      · exact .inl rfl
+      · exact .inr ⟨_, rfl⟩
+      · exact .inr ⟨_, rfl⟩
+  | builtin ext => cases ext <;> exact .inr ⟨_, rfl⟩
+  | _ => exact .inr ⟨_, rfl⟩
+
+theorem elim_split (f : XFunction) (S0 : IndexSet) : ∀ (c c1 c2 : List XInstruction)
+    (J : XInstruction), eliminateBlock f c S0 = c1 ++ J :: c2 →
+    ∃ c1' I c2', c = c1' ++ I :: c2' ∧
+      J ∈ eliminateInstruction f I (c2'.foldr (liveBefore f) S0) ∧ c2 = eliminateBlock f c2' S0
+  | [], c1, c2, J, h => by simp [eliminateBlock] at h
+  | I :: c, c1, c2, J, h => by
+      have hcode : eliminateBlock f (I :: c) S0 =
+          eliminateInstruction f I (c.foldr (liveBefore f) S0) ++ eliminateBlock f c S0 := by
+        simp only [eliminateBlock, List.foldr_cons, eliminateBlock_fst]
+      rw [hcode] at h
+      rcases eliminateInstruction_short f I (c.foldr (liveBefore f) S0) with hE | ⟨K, hE⟩
+      · rw [hE, List.nil_append] at h
+        obtain ⟨c1', I', c2', rfl, h2, h3⟩ := elim_split f S0 c c1 c2 J h
+        exact ⟨I :: c1', I', c2', rfl, h2, h3⟩
+      · rw [hE] at h
+        cases c1 with
+        | nil =>
+            simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact ⟨[], I, c, rfl, by simp [hE], rfl⟩
+        | cons K' c1 =>
+            simp only [List.cons_append, List.nil_append, List.cons.injEq] at h
+            obtain ⟨c1', I', c2', rfl, h2, h3⟩ := elim_split f S0 c c1 c2 J h.2
+            exact ⟨I :: c1', I', c2', rfl, h2, h3⟩
+
+theorem liveCond_mono {f g : XFunction} (hfs : ∀ x, fixedStack g x = fixedStack f x) {A B : IndexSet}
+    (hAB : Sub A B) {J : XInstruction} (h : LiveCond f A J) : LiveCond g B J := by
+  have hc : ∀ d, A.contains d = true → B.contains d = true := fun d hd =>
+    contains_iff.2 (hAB d (contains_iff.1 hd))
+  cases J with
+  | move s d | reload s d =>
+      simp only [LiveCond, Bool.or_eq_true, hfs] at h ⊢
+      exact h.imp_left (hc d)
+  | op _ _ d | load _ _ _ d => exact hc d h
+  | _ => trivial
+
+/-- Instructions kept by dead-code elimination satisfy `LiveCond` against the eliminated
+suffix's liveness. -/
+theorem liveCond_kept {f0 : XFunction} (S0 : IndexSet) {c : List XInstruction}
+    (hns : ∀ I ∈ c, isSpillCode I = false) (hPC : PC c.tail) :
+    ∀ c1 J c2, eliminateBlock f0 c S0 = c1 ++ J :: c2 →
+      LiveCond f0 (c2.foldr (liveBefore f0) S0) J := by
+  intro c1 J c2 h
+  obtain ⟨c1', I, c2', rfl, hJ, rfl⟩ := elim_split f0 S0 c c1 c2 J h
+  have hpc : PC c2' := by
+    cases c1' with
+    | nil => exact hPC
+    | cons x c1' => exact (PC.drop (c1 := c1') hPC).tail
+  exact liveCond_mono (fun _ => rfl) (incl f0 c2' S0 S0 hpc (Sub.refl _))
+    (liveCond_of_elim f0 I _ J (hns I (by simp)) hJ)
+
+end ElimCond
+
 end CompCert4Lean.Allocator.LiveReadersProof
