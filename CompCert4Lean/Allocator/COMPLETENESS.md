@@ -532,7 +532,7 @@ earlier passes' success or typing; (iii) needs a premise.
 
 | Pass | Site | Trigger | Class | Predicate / argument |
 | --- | --- | --- | --- | --- |
-| SimplExpr | `transl_expr` `Eloc` | runtime-only form | (i) | `SourceForm p`: no `Eloc`, `Eparen`, or non-numeric `Eval` in any function body (syntactic) |
+| SimplExpr | `transl_expr` `Eloc` | runtime-only form | (i) | `SourceForm p`: no `Eloc`, `Eparen`, or non-numeric `Eval` in any function body (syntactic). A genuine source hypothesis: these are run-time forms of the CompCert C semantics that the elaborator never emits, and `CsyntaxOk.programOk` types them like ordinary expressions. Checker `sourceFormB` (`sourceFormB_sound`); the frontend corpus test runs it (113/113) |
 | SimplExpr | `transl_expr` `Eval` (`Vundef`/`Vptr`) | runtime-only form | (i) | `SourceForm p` |
 | SimplExpr | `transl_expr` `Eparen` | runtime-only form | (i) | `SourceForm p` |
 | SimplExpr | `is_bitfield_access` unknown composite / field, non-composite `Efield` | assignment or `++`/`--` through a bad field | (i) | `CWellTyped p` (§7.1): `Efield r f` has `r : Tstruct/Tunion id`, `id ∈ prog_comp_env`, `f` a member |

@@ -2,12 +2,14 @@ import CompCert4Lean.Prototype.Main
 import CompCert4Lean.Cfrontend.CsyntaxOk
 import CompCert4Lean.Cfrontend.CsyntaxTy
 import CompCert4Lean.Cfrontend.FrontendFresh
+import CompCert4Lean.Cfrontend.FrontendForms
 
 /-!
 Runs `CsyntaxOk.programOk` and `CsyntaxTy.programTy` on CompCert C
 interchange files (`csyntax.json`). For each rejected function it prints the
 innermost subexpressions that are neither a well-typed rvalue nor a well-typed
-lvalue. On accepted files it checks `FrontendFresh.FreshIdents`, runs SimplExpr and checks
+lvalue. On accepted files it checks `FrontendFresh.FreshIdents` and
+`FrontendForms.SourceForm`, runs SimplExpr and checks
 `SimplLocalsTy.functionPre` and the freshness hypothesis
 `CsyntaxTy.TempsFreshE` on its output, then SimplLocals and checks `ClightTy.programTy` on the result,
 printing the statements it rejects. The exit code is the number of rejected
@@ -131,6 +133,9 @@ def main (args : List String) : IO UInt32 := do
       unless FrontendFresh.freshIdentsB fresh p do
         rejected := rejected + 1
         IO.println "  FreshIdents rejected"
+      unless FrontendForms.sourceFormB p do
+        rejected := rejected + 1
+        IO.println "  SourceForm rejected"
       match SimplExpr.transl_program fresh p with
       | .Error _ => IO.println "  SimplExpr failed"
       | .OK p1 =>
