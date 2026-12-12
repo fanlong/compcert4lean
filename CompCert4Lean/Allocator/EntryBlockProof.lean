@@ -1303,6 +1303,80 @@ theorem entryBlockFacts (cfg : Config.CompilerConfig) (context : AllocationConte
       · rw [hvars1] at h3
         exact .inr ⟨s, d, tmp, h1, h2, by omega, h4, h5⟩
   obtain ⟨block, moves, hTentry, hblock, hbinstr, hmoves⟩ := hfinal
-  sorry
+  -- the successor
+  obtain ⟨hentryL, hentryP, -⟩ := List.findIdx?_eq_some_iff_getElem.1 hfind
+  have hentryI : entry < I.size := by simpa using hentryL
+  obtain ⟨b0e, hb0e, hb0es⟩ := hblocksI entry hentryI
+  obtain ⟨sb, hsb, hsbs, -⟩ := sameCFG_get hcfg hb0e
+  have hsrc : I[entry].1 = f.fn_entrypoint := by
+    simp only [Array.getElem_toList, beq_iff_eq] at hentryP
+    exact regKey_inj hentryP
+  have hsucc : block.successors = [entry] := by
+    obtain ⟨y, hy, -, hys⟩ := sameCFG_get' hcfg hblock
+    rw [hlast0] at hy; cases hy; exact hys
+  -- emission
+  have hsize : t.function.blocks.size = I.size + 1 := (sameCFG_size hcfg).trans hbsize
+  obtain ⟨a, b, hemit⟩ := hfin.2.2.2
+  obtain ⟨hep, slot, codeB, slot', hslot, hemits, hget⟩ :=
+    emitLTL_last hemit (toList_last _ _ _ hsize hblock) (hTentry ▸ hblock)
+  rw [hbinstr] at hemits
+  obtain ⟨middle, codeP, codeQ, hP, hQ, rfl⟩ := emitsAll_append hemits
+  have hQ' : codeQ = [.Lbranch f.fn_entrypoint] := by
+    cases hQ with
+    | cons _ _ _ m _ first others he hrest =>
+      cases hrest
+      simp only [emitInstruction, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl⟩ := he
+      rfl
+  refine ⟨{
+    block := block
+    pairs := pairs
+    integerTemp := it
+    floatTemp := ft
+    moves := moves
+    successor := entry
+    successorBlock := sb
+    code := codeP
+    slot := slot
+    slot' := middle
+    block_get := hTentry ▸ hblock
+    moves_shape := hmoves
+    temps_fresh := ⟨hit1, hft1, hit2, hft2⟩
+    block_code := hbinstr
+    block_successors := hsucc
+    successor_get := hsb
+    successor_source := by rw [hsbs, hb0es, hsrc]
+    successor_ne := by rw [hTentry]; omega
+    pairs_params := ?_
+    pairs_live := ?_
+    target_code := ?_
+    slot_above := hslot
+    emitted := hP
+    sources_unique := ?_ }⟩
+  · intro p hp
+    obtain ⟨i, h1, h2⟩ := hpidx p hp
+    obtain ⟨hi, hy, -, -⟩ := hdest i _ h2
+    obtain ⟨l, hl1, hl2⟩ := hloc i _ h1
+    exact ⟨i, hi, l, hl1, by rw [hfixT _ (fixedAt_lt hl2)]; exact hl2, hy⟩
+  · intro i hi hlive
+    have hy : (f.fn_params.map fun r =>
+        rangeRoot t.ranges.parents ((t.parameters[regKey r]?).getD 0))[i]? =
+        some (paramRoot t f.fn_params[i]) := by
+      rw [List.getElem?_map, List.getElem?_eq_getElem hi]; rfl
+    obtain ⟨-, -, hylt, hyfx⟩ := hdest i _ hy
+    have hA := (trace_live_original ht _ _ hylt).2 hlive
+    rw [hTentry] at hA
+    have hil : i < locations.length := by rw [hdlen]; simpa using hi
+    obtain ⟨l, -, hxl⟩ := hloc i _ (List.getElem?_eq_getElem hil)
+    have hne : locations[i] ≠ paramRoot t f.fn_params[i] := fun he => by
+      rw [he, hyfx] at hxl; cases hxl
+    have hc : (t.initialLiveness.after[I.size]?.getD {}).contains (paramRoot t f.fn_params[i]) = true :=
+      Std.TreeSet.contains_iff_mem.2 hA
+    exact ⟨_, hkeep i _ _ (List.getElem?_eq_getElem hil) hy hne (by rw [hc]; rfl)⟩
+  · rw [hep, hget, hQ']; rfl
+  · intro i i' b b' hb hb' hs
+    obtain ⟨y, hy, hys, -⟩ := sameCFG_get' hcfg hb
+    obtain ⟨y', hy', hys', -⟩ := sameCFG_get' hcfg hb'
+    exact buildXTL_sources_unique hinit i i' y y' hy hy' (by rw [← hys, ← hys', hs])
 
 end CompCert4Lean.Allocator.EntryBlockProof

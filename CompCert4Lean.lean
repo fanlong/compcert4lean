@@ -44,6 +44,8 @@ import CompCert4Lean.Allocator.RangeOrigins
 import CompCert4Lean.Allocator.BudgetObligations
 import CompCert4Lean.Allocator.EntryMoves
 import CompCert4Lean.Allocator.EntryPremises
+import CompCert4Lean.Allocator.SpillLiveness
+import CompCert4Lean.Allocator.EntryBlockProof
 import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.EntryLayout
 import CompCert4Lean.Allocator.EntryObligation

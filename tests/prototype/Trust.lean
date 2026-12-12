@@ -1,3 +1,4 @@
+import CompCert4Lean.Allocator.EntryBlockProof
 import CompCert4Lean.Allocator.AnnotationEdges
 import CompCert4Lean.Allocator.XTLFixed
 import CompCert4Lean.Allocator.TraceConflicts
@@ -264,3 +265,5 @@ import CompCert4Lean.Allocator.EmitEdges
 #print axioms CompCert4Lean.Allocator.LTLReady.allocate_errors_ready
 #print axioms CompCert4Lean.Allocator.LTLReady.findColoring_classRespecting
 #print axioms CompCert4Lean.Allocator.LTLReady.buildInterference_emitEdges
+#print axioms CompCert4Lean.Allocator.SpillLiveness.trace_live_original
+#print axioms CompCert4Lean.Allocator.EntryBlockProof.entryBlockFacts
