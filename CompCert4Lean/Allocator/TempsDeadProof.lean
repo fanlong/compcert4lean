@@ -452,4 +452,147 @@ theorem makeBlock_fresh {cfg : Config.CompilerConfig} {sg : signature} {types : 
         | some m => exact wm m
     all_goals (rename_i heq; cases heq)
 
+theorem BF.mono {N lo hi : Nat} {V V' : Array Variable} {code : List XInstruction}
+    (h : BF N lo hi V code) (hp : Prefix V V') (hhi : hi ≤ V.size) : BF N lo hi V' code :=
+  fun y hy => ⟨fun v hv => ((h y hy).1 v hv).mono hp hhi,
+    fun w hw => ((h y hy).2 w hw).imp (fun h => h.mono hp) id⟩
+
+/-! ## The block loop of `buildXTL` -/
+
+/-- The block loop, with each block's run between sizes `lo k` and `hi k`, in order. -/
+theorem run_pushLoopT {β γ : Type} :
+    ∀ (L : List Nat) (g : (a : Nat) → a ∈ L → BuildM γ) (mk : (a : Nat) → a ∈ L → γ → β)
+      (init r : Array β) (s s' : BuildState),
+      (∀ a h w, Pres (GrowInv w) (g a h)) → BInv s →
+      (forIn' L init fun a h acc => do
+          let c ← g a h
+          pure (ForInStep.yield (acc.push (mk a h c)))).run s = .ok (r, s') →
+      Prefix s.variables s'.variables ∧ ∃ lo hi : Nat → Nat,
+      ∀ k (hk : k < L.length), s.variables.size ≤ lo k ∧ hi k ≤ s'.variables.size ∧
+        (∀ j < k, hi j ≤ lo k) ∧ ∃ t c t', BInv t ∧ t.variables.size = lo k ∧
+          t'.variables.size = hi k ∧
+          (g L[k] (List.getElem_mem hk)).run t = .ok (c, t') ∧ Prefix t'.variables s'.variables ∧
+          r[init.size + k]? = some (mk L[k] (List.getElem_mem hk) c)
+  | [], g, mk, init, r, s, s', _, _, h => by
+      simp only [List.forIn'_nil] at h
+      obtain ⟨rfl, rfl⟩ := run_pure h
+      exact ⟨Prefix.refl _, fun _ => 0, fun _ => 0, fun k hk => by simp at hk⟩
+  | a :: L, g, mk, init, r, s, s', hg, hs, h => by
+      rw [List.forIn'_cons] at h
+      obtain ⟨step, s1, h1, h⟩ := run_bind h
+      obtain ⟨c, s0, h0, h1⟩ := run_bind h1
+      obtain ⟨rfl, rfl⟩ := run_pure h1
+      dsimp only at h
+      have hG := hg a (List.mem_cons_self ..) s.variables
+      unfold Pres at hG
+      obtain ⟨hb0, hp0⟩ := hG s ⟨hs, Prefix.refl _⟩ c s1 h0
+      obtain ⟨-, hkeep, -⟩ := run_pushLoop L _ _ _ r s1 s' h
+      obtain ⟨hP, lo, hi, hnew⟩ := run_pushLoopT L (fun a h => g a (List.mem_cons_of_mem _ h))
+        (fun a h => mk a (List.mem_cons_of_mem _ h)) _ r s1 s' (fun a h w => hg a _ w) hb0 h
+      refine ⟨hp0.trans hP, fun k => if k = 0 then s.variables.size else lo (k - 1),
+        fun k => if k = 0 then s1.variables.size else hi (k - 1), fun k hk => ?_⟩
+      cases k with
+      | zero =>
+          refine ⟨by simp, by simpa using hP.1, fun j hj => by omega, s, c, s1, hs, by simp, by simp, h0, hP,
+            ?_⟩
+          rw [Nat.add_zero, hkeep _ (by simp), Array.getElem?_push]; simp
+      | succ k =>
+          have hk' : k < L.length := by simpa using hk
+          obtain ⟨a0, a1, a2, t, c', t', b1, b2, b3, b4, b5, b6⟩ := hnew k hk'
+          refine ⟨by simp; have := hp0.1; omega, by simpa using a1, fun j hj => ?_, t, c', t', b1,
+            by simpa using b2, by simpa using b3, b4, b5, ?_⟩
+          · cases j with
+            | zero => simp; exact a0
+            | succ j => simp; exact a2 j (by omega)
+          · rw [Array.size_push] at b6
+            rw [show init.size + (k + 1) = init.size + 1 + k by omega]
+            exact b6
+
+/-- **Fresh temporaries in `buildXTL`.** Block `k` is built between sizes `lo k` and `hi k`, in
+block order, and has the block facts relative to the range count `N`. -/
+theorem buildXTL_fresh {cfg : Config.CompilerConfig} {src : RTL.function} {types : RTLtyping.regenv}
+    {X : XFunction} (h : buildXTL cfg src types = .ok X) :
+    ∃ (N : Nat) (lo hi : Nat → Nat),
+      (∀ k b, X.blocks[k]? = some b →
+        N ≤ lo k ∧ hi k ≤ X.variables.size ∧ BF N (lo k) (hi k) X.variables b.instructions) ∧
+      ∀ j k, j < k → k < X.blocks.size → hi j ≤ lo k := by
+  unfold buildXTL at h
+  obtain ⟨r, hr, h⟩ := ex_bind_eq_ok h
+  obtain ⟨indices, hfacts⟩ := SlotBuild.splitLiveRanges_facts hr
+  obtain ⟨R, P, I⟩ := r
+  have hV := splitLiveRanges_ext hr
+  dsimp only at h hfacts
+  obtain ⟨a, hx, h⟩ := ex_bind_eq_ok h
+  obtain ⟨blocks, st⟩ := a
+  simp only [pure, Except.pure, Except.ok.injEq] at h
+  subst h
+  rw [Std.Legacy.Range.forIn'_eq_forIn'_range'] at hx
+  obtain ⟨loopBlocks, s1, h1, hx⟩ := run_bind hx
+  obtain ⟨hP1, lo, hi, hnew⟩ := run_pushLoopT _ _ _ _ _ _ _ (fun _ _ w => g_makeBlock ..)
+    (binv_init hV) h1
+  have hloop := run_pushLoop _ _ _ _ _ _ _ h1
+  obtain ⟨hlsize, -, -⟩ := hloop
+  simp only [List.length_range', Std.Legacy.Range.size, Array.size_empty, Nat.zero_add, Nat.sub_zero,
+    Nat.add_sub_cancel, Nat.div_one, List.getElem_range', Nat.one_mul] at hlsize hnew
+  have hb1 := (inv_pushLoop _ _ _ _ _ _ _ (fun _ _ => g_makeBlock ..) h1 ⟨binv_init hV, Prefix.refl _⟩).1
+  split at hx
+  · rename_i entry hentry
+    obtain ⟨locations, s2, h2, hx⟩ := run_bind hx
+    obtain ⟨code, s3, h3, hx⟩ := run_bind hx
+    obtain ⟨rfl, rfl⟩ := run_pure hx
+    obtain ⟨-, hp2, -, hl2⟩ := run_fixedPairs _ hb1 h2
+    have hf2 := mem_fixed_of_fixedPairs hb1 h2
+    obtain ⟨-, hp3, -⟩ := run_parallel _ _ h3
+    let N := R.variables.size
+    have hu : ∀ k r, useV R (entryOf R k) r < N := fun k r =>
+      (hfacts.ok.root_good (hfacts.ok.entryOf k).1 _).1
+    have hd : ∀ k r, defV R (entryOf R k) r < N := fun k r =>
+      (hfacts.ok.root_good (hfacts.ok.entryOf k).2.2.2 _).1
+    have hm : ∀ m, machineIndex m < N := fun m => (hfacts.ok.machine_good m).1
+    refine ⟨N, fun k => if k < I.size then lo k else s1.variables.size,
+      fun k => if k < I.size then hi k else st.variables.size, fun k b hb => ?_, fun j k hjk hk => ?_⟩
+    · by_cases hk : k < I.size
+      · obtain ⟨a0, a1, -, t, c, t', b1, b2, b3, b4, b5, b6⟩ := hnew k hk
+        have hks : k < loopBlocks.size := by omega
+        simp only [Array.getElem?_push, Array.size_modify, Nat.ne_of_lt hks, ↓reduceIte,
+          Array.getElem?_modify, Nat.zero_add, b6] at hb
+        have hbi : b.instructions = c := by
+          split at hb <;> (simp only [Option.map_some, Option.some.injEq] at hb; subst hb; rfl)
+        simp only [hk, ↓reduceIte]
+        have hbf := makeBlock_fresh b1 (hu k) (hd k) hm b4
+        rw [b2, b3] at hbf
+        have hX : Prefix t'.variables st.variables := b5.trans (hp2.trans hp3)
+        refine ⟨by simpa using a0, by rw [← b3]; exact hX.1, ?_⟩
+        rw [hbi]
+        exact hbf.mono hX (by rw [b3]; exact Nat.le_refl _)
+      · have hk' : k = loopBlocks.size := by
+          have hlt : k < (((loopBlocks.modify entry fun first =>
+              { first with predecessors := loopBlocks.size :: first.predecessors }).push _)).size :=
+            (Array.getElem?_eq_some_iff.mp hb).1
+          simp only [Array.size_push, Array.size_modify] at hlt
+          omega
+        subst hk'
+        rw [Array.getElem?_push] at hb
+        simp only [Array.size_modify, ↓reduceIte, Option.some.injEq] at hb
+        subst hb
+        simp only [hk, ↓reduceIte]
+        refine ⟨Nat.le_trans hP1.1 (by simp), Nat.le_refl _, ?_⟩
+        refine (SF.append (sf_parallel h3 (fun w hw => ?_) (fun w hw => ?_) hp2.1 (Nat.le_refl _))
+          (sf_plain fun y hy => ?_)).bf
+        · obtain ⟨l, hl⟩ := hf2 w hw
+          exact .inr ⟨l, hp3.fixedAt hl⟩
+        · obtain ⟨r, -, rfl⟩ := List.mem_map.mp hw
+          exact .inl (hfacts.ok.root_good hfacts.params_bound _).1
+        · simp only [List.mem_singleton] at hy; subst hy
+          exact ⟨rfl, fun w hw => by simp [instrVars] at hw⟩
+    · simp only [Array.size_push, Array.size_modify] at hk
+      have hj : j < I.size := by omega
+      obtain ⟨-, a1, -, -⟩ := hnew j hj
+      by_cases hk' : k < I.size
+      · simp only [hj, hk', ↓reduceIte]
+        exact (hnew k hk').2.2.1 j hjk
+      · simp only [hj, hk', ↓reduceIte]
+        exact a1
+  · exact (run_throw hx).elim
+
 end CompCert4Lean.Allocator.TempsDead
