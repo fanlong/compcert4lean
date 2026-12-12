@@ -100,8 +100,8 @@ theorem tailcall_transf_function_wt (cfg : Cfg) (f : function) (env : regenv)
           simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
           cases hi' with
           | wt_Icall _ _ _ _ _ h1 h2 _ _ =>
-              exact wt_Itailcall sig ros args h1 h2 hcond.2
-                (Conventions.tailcall_is_possible_correct cfg sig hcond.1.2)
+              exact wt_Itailcall sig ros args h1 h2 hcond.1.2
+                (Conventions.tailcall_is_possible_correct cfg sig hcond.1.1.2)
         · exact hmono
     | _ => exact hmono
   · exact hwt

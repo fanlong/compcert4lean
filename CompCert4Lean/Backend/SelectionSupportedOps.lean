@@ -490,7 +490,8 @@ macro_rules | `(tactic| sel_apply) => `(tactic| first
     (h_args : exprlistOK args = true) (h_e1 : exprOK e1 = true) (h_e2 : exprOK e2 = true) :
     exprOK (CompCert4Lean.X86.SelectOp.select ty cond args e1 e2) = true := by
   unfold CompCert4Lean.X86.SelectOp.select
-  cases ty <;> simp_all [CompCert4Lean.X86.SelectOp.select_supported] <;> split <;> simp_all
+  cases ty <;> simp_all [CompCert4Lean.X86.SelectOp.select_supported] <;> split <;>
+    simp_all [CompCert4Lean.Backend.RTLSupportedOps.select_swap_negate]
 
 @[local simp] theorem SplitLong_lowlong_ok (e : CminorSel.expr) (h_e : exprOK e = true) :
     exprOK (CompCert4Lean.Backend.SplitLong.lowlong e) = true := by
