@@ -101,6 +101,7 @@ import CompCert4Lean.Cfrontend.ClightOk
 import CompCert4Lean.Cfrontend.SimplLocalsOk
 import CompCert4Lean.Cfrontend.CsyntaxOk
 import CompCert4Lean.Cfrontend.FrontendOk
+import CompCert4Lean.Backend.CminortypingComplete
 import CompCert4Lean.Prototype.SwitchBound
 import CompCert4Lean.Backend.RTLgentyping
 import CompCert4Lean.Backend.RTLSupportedOps
