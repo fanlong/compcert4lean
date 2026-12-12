@@ -1,3 +1,4 @@
+import CompCert4Lean.Allocator.SpillTraversal
 import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.EntryBlockProof
 import CompCert4Lean.Allocator.EntryLayoutProof
@@ -68,6 +69,10 @@ import CompCert4Lean.Allocator.EmitEdges
 import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.EmissionObligations
 import CompCert4Lean.Allocator.MoveStep
+import CompCert4Lean.Allocator.MoveSideProof
+import CompCert4Lean.Allocator.SpillPreserve
+import CompCert4Lean.Allocator.IncomingProof
+import CompCert4Lean.Allocator.XTLEdgeProof
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -218,6 +223,7 @@ import CompCert4Lean.Allocator.MoveStep
 #print axioms CompCert4Lean.Allocator.ColoringProper.findColoring_proper
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.equationsOf_spec
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.holdsAtBlocks_spec
+#print axioms CompCert4Lean.Allocator.AnnotationEdges.holdsAtBlocks_close
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.annotation_edge
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.trace_annotation_edge
 #print axioms CompCert4Lean.Allocator.XTLFixed.splitRanges_ext
@@ -349,7 +355,24 @@ import CompCert4Lean.Allocator.MoveStep
 #print axioms CompCert4Lean.Allocator.EmissionObligations.pairs
 #print axioms CompCert4Lean.Allocator.EmissionObligations.split_long
 #print axioms CompCert4Lean.Allocator.MoveStep.moveStepFacts
+#print axioms CompCert4Lean.Allocator.MoveSideProof.moveSideFacts_of
+#print axioms CompCert4Lean.Allocator.MoveSideProof.liveAvoidFacts
+#print axioms CompCert4Lean.Allocator.MoveSideProof.mentionAvoidFacts
+#print axioms CompCert4Lean.Allocator.MoveSideProof.trace_ready
+#print axioms CompCert4Lean.Allocator.MoveSideProof.moveRegFacts
+#print axioms CompCert4Lean.Allocator.MoveSideProof.trace_good
+#print axioms CompCert4Lean.Allocator.MoveSideProof.unfixedColourFacts
+#print axioms CompCert4Lean.Allocator.MoveSideProof.fixedKindsFacts
+#print axioms CompCert4Lean.Allocator.MoveSideProof.liveAvoidFacts'
+#print axioms CompCert4Lean.Allocator.SpillPreserve.insertSpills_preserves
+#print axioms CompCert4Lean.Allocator.SpillPreserve.spillInstruction_codeP
+#print axioms CompCert4Lean.Allocator.SpillPreserve.eliminateDeadCode_preserves
+#print axioms CompCert4Lean.Allocator.SpillPreserve.eliminateInstruction_cases
+#print axioms CompCert4Lean.Allocator.IncomingProof.incomingFacts
+#print axioms CompCert4Lean.Allocator.IncomingProof.mentionAvoidFacts'
+#print axioms CompCert4Lean.Allocator.XTLEdge.xtl_edge
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
 #print axioms CompCert4Lean.Allocator.SplitStable.splitRanges_stable
 #print axioms CompCert4Lean.Allocator.EntryLiveRoots.live_roots
 #print axioms CompCert4Lean.Allocator.EntryLiveRoots.entryLiveRootsFacts
+#print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs

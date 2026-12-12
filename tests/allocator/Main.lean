@@ -884,6 +884,45 @@ def testParallelSaveType : Except String Unit := do
     require (Allocation.track_moves env moves equations).isSome
       "parallel move save slot cannot hold a single-precision value"
 
+/-- A float cycle between two stack slots: breaking it saves the float temporary into a `Tany64`
+slot, and the copy out of that slot into a `Tfloat` slot must go through a float register (an
+integer one would give an `Lsetstack` Asmgen rejects). -/
+def testParallelSaveCopyClass : Except String Unit := do
+  let sources := [loc.S .Local (number 0) .Tfloat, .S .Local (number 2) .Tfloat]
+  let destinations := [loc.S .Local (number 2) .Tfloat, .S .Local (number 0) .Tfloat]
+  let (code, _) ← resolveParallelMoves sources destinations .R11 .X15 4
+  checkParallel sources destinations
+  require (code.any fun
+      | .Lsetstack _ _ _ .Tany64 => true
+      | _ => false) "parallel move float cycle no longer exercises the save slot"
+  for instruction in code do
+    match instruction with
+    | .Lsetstack register _ _ type | .Lgetstack _ _ type register =>
+        require (type == .Tany64 || machineClass register == registerClass type)
+          "parallel move copies a stack value through a register of the wrong class"
+    | _ => pure ()
+  let moves := (Allocation.extract_moves_ext [] code).1
+  let env : RTLtyping.regenv := fun _ => .Tfloat
+  for (destination, index) in destinations.zip [1, 2] do
+    let equations := Allocation.add_equation
+      { ekind := .Full, ereg := positiveOf index, eloc := destination } Allocation.empty_eqs
+    require (Allocation.track_moves env moves equations).isSome
+      "parallel move float cycle cannot be tracked"
+
+def testParallelCycleAnyClass : Except String Unit := do
+  -- A float value in a `Tany64` colour slot swapped with a float register: the cycle break must
+  -- route through the float temporary, never `Lop Omove` between register classes.
+  let sources := [loc.S .Local (number 0) .Tany64, .R .X0]
+  let destinations := [loc.R .X0, .S .Local (number 0) .Tany64]
+  let (code, _) ← resolveParallelMoves sources destinations .R11 .X15 4
+  checkParallel sources destinations
+  for instruction in code do
+    match instruction with
+    | .Lop .Omove [source] destination =>
+        require (machineClass source == machineClass destination)
+          "parallel move cycle copies a float through the integer temporary"
+    | _ => pure ()
+
 /-- `count` live `Olowlong` pairs. A two-address preference coalesces each `Tlong` source with its
 `Tint` result, so under register pressure a type-mixed class lands on a stack slot (in an
 intermediate round), which `classTypes` widens to `Tany64`. -/
@@ -903,8 +942,23 @@ def testMixedSlots : Except String Unit := do
       if count == 24 then
         require (stackOperations target > 0) s!"type-mixed coalescing {count} did not spill"
 
+def testCycleTempAnyFanout : Except String Unit := do
+  -- A `Tany64` slot breaking a cycle with a `Tany64`-slot and a float-register destination: the
+  -- temporary takes the float register's class, whichever pending move is listed first.
+  let any0 := loc.S .Local (number 0) .Tany64
+  let any2 := loc.S .Local (number 2) .Tany64
+  require (cycleTemp any0 [(any0, any2), (any0, .R .X0)] .R11 .X15 == .X15)
+    "cycle temporary follows a Tany64 destination instead of the float one"
+  require (cycleTemp any0 [(any0, any2)] .R11 .X15 == .R11)
+    "cycle temporary between Tany64 slots is not the integer one"
+  require (cycleTemp (.R .X0) [(.R .X0, any2)] .R11 .X15 == .X15)
+    "cycle temporary of a float register is not the float one"
+
 def tests : Except String (List (String × AllocationStats)) := do
   testParallelSaveType
+  testParallelSaveCopyClass
+  testParallelCycleAnyClass
+  testCycleTempAnyFanout
   testMixedSlots
   testAnnotationResults
   testAsmgenReadyRejects
