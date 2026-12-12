@@ -145,6 +145,13 @@ theorem run_fresh (t : typ) {s s' : BuildState} {v : Nat} (h : (fresh t).run s =
   obtain ⟨rfl, rfl⟩ := h
   exact Prefix.push _ _
 
+theorem run_fresh_eq (t : typ) {s s' : BuildState} {v : Nat} (h : (fresh t).run s = .ok (v, s')) :
+    v = s.variables.size ∧ s'.variables = s.variables.push { type := t } := by
+  simp [fresh, StateT.run, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, set,
+    StateT.set, pure, StateT.pure, Except.bind, Except.pure] at h
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨rfl, rfl⟩
+
 /-- What `parallel` builds: nothing, one move unless the pair is trivial, or a parallel move. -/
 theorem run_parallel (a b : List Nat) {s s' : BuildState} {code : List XInstruction}
     (h : (parallel a b).run s = .ok (code, s')) :
@@ -173,6 +180,38 @@ theorem run_parallel (a b : List Nat) {s s' : BuildState} {code : List XInstruct
       | [], [], _ => exact (hnil rfl rfl).elim
       | [x], [y], _ => exact (hone x y rfl rfl).elim
       | _ :: _ :: _, _, _ => simp
+  · obtain ⟨u, s1, h1, _⟩ := run_bind h
+    exact (run_throw h1).elim
+
+/-- The temporaries of the parallel move `parallel` builds are fresh. -/
+theorem run_parallel_temps (a b : List Nat) {s s' : BuildState} {code : List XInstruction}
+    (h : (parallel a b).run s = .ok (code, s')) :
+    ∀ it ft, code = [.parmove a b it ft] →
+      s.variables.size ≤ it ∧ s.variables.size ≤ ft ∧ it < s'.variables.size ∧
+        ft < s'.variables.size ∧ XTLFixed.fixedAt s'.variables it = none ∧
+        XTLFixed.fixedAt s'.variables ft = none := by
+  intro it' ft' hc
+  have hsh := (run_parallel a b h).2.2
+  unfold parallel at h
+  dsimp only at h
+  split at h
+  · split at h
+    · obtain ⟨rfl, rfl⟩ := run_pure h; cases hc
+    · exfalso
+      subst hc
+      rcases hsh with ⟨_, h⟩ | ⟨x, y, _, _, h⟩ | ⟨h, _⟩
+      · cases h
+      · split at h <;> cases h
+      · simp_all
+    · obtain ⟨it, s2, h2, h⟩ := run_bind h
+      obtain ⟨ft, s3, h3, h⟩ := run_bind h
+      obtain ⟨rfl, rfl⟩ := run_pure h
+      simp only [List.cons.injEq, XInstruction.parmove.injEq, and_true] at hc
+      obtain ⟨-, -, rfl, rfl⟩ := hc
+      obtain ⟨rfl, h2v⟩ := run_fresh_eq _ h2
+      obtain ⟨rfl, h3v⟩ := run_fresh_eq _ h3
+      rw [h3v, h2v]
+      simp [XTLFixed.fixedAt, Array.getElem?_push, Array.getElem_push]; omega
   · obtain ⟨u, s1, h1, _⟩ := run_bind h
     exact (run_throw h1).elim
 
@@ -303,7 +342,11 @@ theorem buildXTL_entry {cfg : Config.CompilerConfig} {src : RTL.function} {types
       locations.length = destinations.length ∧
       ((locations = [] ∧ code = []) ∨
         (∃ x y, locations = [x] ∧ destinations = [y] ∧ code = if x = y then [] else [.move x y]) ∨
-        (2 ≤ locations.length ∧ ∃ it ft, code = [.parmove locations destinations it ft])) := by
+        (2 ≤ locations.length ∧ ∃ it ft, code = [.parmove locations destinations it ft])) ∧
+      ∀ it ft, code = [.parmove locations destinations it ft] →
+        ranges.variables.size ≤ it ∧ ranges.variables.size ≤ ft ∧ it < f.variables.size ∧
+          ft < f.variables.size ∧ XTLFixed.fixedAt f.variables it = none ∧
+          XTLFixed.fixedAt f.variables ft = none := by
   unfold buildXTL at h
   obtain ⟨r, hr, h⟩ := ex_bind_eq_ok h
   obtain ⟨R, P, I⟩ := r
@@ -329,8 +372,10 @@ theorem buildXTL_entry {cfg : Config.CompilerConfig} {src : RTL.function} {types
     obtain ⟨rfl, rfl⟩ := run_pure hx
     obtain ⟨hl1, hp2, hb2, hl2⟩ := run_fixedPairs _ hb1 h2
     obtain ⟨hl3, hp3, hl4⟩ := run_parallel _ _ h3
+    have htemps := run_parallel_temps _ _ h3
     refine ⟨R, P, I, entry, locations, code, hr, hentry, ?_, ?_, ?_, ?_,
-      Nat.le_trans hg1.2 (Nat.le_trans hp2.1 hp3.1), hl1, fun i hi => ?_, hl3, hl4⟩
+      Nat.le_trans hg1.2 (Nat.le_trans hp2.1 hp3.1), hl1, fun i hi => ?_, hl3, hl4,
+      fun it ft hc => ?_⟩
     · simp [hlsize]
     · simp [hlsize]
     · intro k hk
@@ -342,6 +387,9 @@ theorem buildXTL_entry {cfg : Config.CompilerConfig} {src : RTL.function} {types
     · rw [Array.getElem?_push]; simp [hlsize]
     · obtain ⟨l, v, h1, h2, h3⟩ := hl2 i hi
       exact ⟨l, v, h1, h2, hp3.fixedAt h3⟩
+    · obtain ⟨a1, a2, a3, a4, a5, a6⟩ := htemps it ft hc
+      have := Nat.le_trans hg1.2 hp2.1
+      exact ⟨by omega, by omega, a3, a4, a5, a6⟩
   · exact (run_throw hx).elim
 
 /-! ## The entry block through a spill round -/
@@ -956,28 +1004,31 @@ theorem dce_entry (f : XFunction) (A : IndexSet) (locations destinations : List 
       (∃ x y, locations = [x] ∧ destinations = [y] ∧ code = if x = y then [] else [.move x y]) ∨
       (2 ≤ locations.length ∧ ∃ it ft, code = [.parmove locations destinations it ft])) :
     ∃ pairs it ft, eliminateBlock f code A = entryCode pairs it ft ∧
+      (2 ≤ pairs.length → code = [.parmove locations destinations it ft]) ∧
       (∀ p ∈ pairs, ∃ i : Nat, locations[i]? = some p.1 ∧ destinations[i]? = some p.2) ∧
       ∀ (i : Nat) x y, locations[i]? = some x → destinations[i]? = some y → x ≠ y →
         (A.contains y || fixedStack f x) = true → (x, y) ∈ pairs := by
   rcases hcode with ⟨rfl, rfl⟩ | ⟨x, y, rfl, rfl, rfl⟩ | ⟨-, it, ft, rfl⟩
-  · exact ⟨[], 0, 0, rfl, fun p hp => (by cases hp), fun i x y hx => by simp at hx⟩
+  · exact ⟨[], 0, 0, rfl, fun h => by simp at h, fun p hp => (by cases hp),
+      fun i x y hx => by simp at hx⟩
   · by_cases hxy : x = y
     · subst hxy
-      refine ⟨[], 0, 0, by simp [eliminateBlock, entryCode], fun p hp => (by cases hp), ?_⟩
+      refine ⟨[], 0, 0, by simp [eliminateBlock, entryCode], fun h => by simp at h,
+        fun p hp => (by cases hp), ?_⟩
       intro i a b ha hb hne
       cases i with
       | zero => simp at ha hb; subst ha; subst hb; exact (hne rfl).elim
       | succ i => simp at ha
     · by_cases hk : (A.contains y || fixedStack f x) = true
       · have hk2 : y ∈ A ∨ fixedStack f x = true := by simpa using hk
-        refine ⟨[(x, y)], 0, 0, ?_, fun p hp => ⟨0, ?_⟩, ?_⟩
+        refine ⟨[(x, y)], 0, 0, ?_, fun h => by simp at h, fun p hp => ⟨0, ?_⟩, ?_⟩
         · simp [eliminateBlock, eliminateInstruction, entryCode, hxy, hk2]
         · simp at hp; subst hp; simp
         intro i a b ha hb _ _
         cases i with
         | zero => simp at ha hb; subst ha; subst hb; simp
         | succ i => simp at ha
-      · refine ⟨[], 0, 0, ?_, fun p hp => (by cases hp), ?_⟩
+      · refine ⟨[], 0, 0, ?_, fun h => by simp at h, fun p hp => (by cases hp), ?_⟩
         · have hk2 : ¬(y ∈ A ∨ fixedStack f x = true) := by simpa using hk
           simp only [eliminateBlock, eliminateInstruction, entryCode, hxy, ite_false,
             List.foldr_cons, List.foldr_nil]
@@ -987,7 +1038,7 @@ theorem dce_entry (f : XFunction) (A : IndexSet) (locations destinations : List 
           | zero => simp at ha hb; subst ha; subst hb; exact absurd hk' (by simpa using hk)
           | succ i => simp at ha
   · refine ⟨(locations.zip destinations).filter fun p => A.contains p.2 || fixedStack f p.1, it, ft,
-      ?_, fun p hp => mem_zip_iff.1 (List.mem_filter.1 hp).1, ?_⟩
+      ?_, fun _ => rfl, fun p hp => mem_zip_iff.1 (List.mem_filter.1 hp).1, ?_⟩
     · simp only [eliminateBlock, List.foldr_cons, List.foldr_nil, List.append_nil, eliminateInstruction,
         entryCode]
       rfl
