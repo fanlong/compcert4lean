@@ -476,4 +476,98 @@ theorem param_loc_type (cfg : Config.CompilerConfig) (sg : signature)
           · subst h
             exact subtype_refl ty
 
+/-! ## Tracking through the entry moves -/
+
+open EntryMoves
+
+theorem locEqual_iff {a b : loc} : locEqual a b = true ↔ a = b := by
+  unfold locEqual
+  cases h : Loc.eq a b with
+  | left e => simp [e]
+  | right e => simp [e]
+
+theorem parPre_of_diff {srcs dsts : List loc} {l : loc} (h : ∀ d ∈ dsts, Loc.diff l d) :
+    parPre srcs dsts l = l := by
+  unfold parPre
+  have : dsts.findIdx? (fun d => locEqual d l) = none := by
+    rw [List.findIdx?_eq_none_iff]
+    intro d hd
+    rw [Bool.eq_false_iff]
+    intro he
+    exact Loc.diff_not_eq _ _ (h d hd) (locEqual_iff.1 he).symm
+  rw [this]
+
+theorem parPre_mem_dst {srcs dsts : List loc} (hlen : srcs.length = dsts.length) {l : loc}
+    (hl : l ∈ dsts) : parPre srcs dsts l ∈ srcs := by
+  unfold parPre
+  split
+  · next i hi =>
+    have hlt : i < dsts.length := (List.findIdx?_eq_some_iff_getElem.1 hi).1
+    rw [List.getElem?_eq_getElem (by omega)]
+    exact List.getElem_mem _
+  · next hn =>
+    rw [List.findIdx?_eq_none_iff] at hn
+    exact absurd (hn l hl) (by simp [locEqual_iff.2 rfl])
+
+theorem parPre_dst {srcs dsts : List loc} (hlen : srcs.length = dsts.length)
+    (hd : dsts.Pairwise Loc.diff) (i : Nat) (hi : i < dsts.length) :
+    parPre srcs dsts dsts[i] = srcs[i]'(by omega) := by
+  unfold parPre
+  have : dsts.findIdx? (fun d => locEqual d dsts[i]) = some i := by
+    rw [List.findIdx?_eq_some_iff_getElem]
+    refine ⟨hi, locEqual_iff.2 rfl, fun j hj he => ?_⟩
+    have := List.pairwise_iff_getElem.1 hd j i (by omega) hi hj
+    exact Loc.diff_not_eq _ _ this (locEqual_iff.1 he)
+  rw [this]
+  simp [List.getElem?_eq_getElem (show i < srcs.length by omega)]
+
+/-- Tracking through moves that `TracksAs` describes leaves equations renamed by `parPre`, and
+none in a register destroyed at function entry when the sources avoid them. -/
+theorem track_entry {env : RTLtyping.regenv} {srcs dsts : List loc} {it ft : mreg} {slot : Nat}
+    {code : List LTL.instruction} (hT : TracksAs env srcs dsts it ft slot code)
+    (hlen : srcs.length = dsts.length)
+    (hsrcs : ∀ s ∈ srcs, ∀ m ∈ destroyed_at_function_entry, Loc.diff (.R m) s)
+    {E : eqs} (hE : ParSafe env srcs dsts it ft slot E) :
+    ∃ mv M, (∀ (accu : List move) (rest : List LTL.instruction),
+      extract_moves_ext accu (code ++ rest) = extract_moves_ext (mv.reverse ++ accu) rest) ∧
+      track_moves env mv E = some M ∧
+      (∀ q', EqSet.In q' M.eqs1 → ∃ q, EqSet.In q E.eqs1 ∧ q'.ereg = q.ereg ∧
+        q'.ekind = q.ekind ∧ q'.eloc = parPre srcs dsts q.eloc) ∧
+      can_undef destroyed_at_function_entry M = true := by
+  obtain ⟨mv, hex, htr⟩ := hT
+  obtain ⟨M, hM, hren⟩ := htr E hE
+  refine ⟨mv, M, hex, hM, hren, can_undef_of fun m hm q' hq' => ?_⟩
+  obtain ⟨q, hq, _, _, hloc⟩ := hren q' hq'
+  rw [hloc]
+  rcases hE q hq with ⟨i, hi, hs, heq, _, _⟩ | ⟨hdiff, hav⟩
+  · exact hsrcs _ (parPre_mem_dst hlen (heq ▸ List.getElem_mem hi)) m hm
+  · rw [parPre_of_diff hdiff]
+    simp only [destroyed_at_function_entry, List.mem_cons, List.not_mem_nil, or_false] at hm
+    rcases hm with rfl | rfl
+    · exact Loc.diff_sym _ _ hav.2.2.1
+    · exact Loc.diff_sym _ _ hav.2.2.2.1
+
+open EntryPremises BudgetObligations ColoringSound in
+/-- Each equation at the RTL entry sits at the color of a variable live at the successor's start,
+for a key the variable is a live range of, or one the successor's holds give it. -/
+theorem entry_eq_class {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : RTL.function} (A : Annotated cfg context f) (eb : EntryBlock cfg f A.trace)
+    {K : Nat → Nat → Prop}
+    (hK : HoldsIn ((holdsAtBlocks A.trace A.origin).1[eb.successor]?.getD {}) K) :
+    ∀ q, EqSet.In q (A.before f.fn_entrypoint).eqs1 →
+      ∃ x ∈ A.trace.liveness.before[eb.successor]?.getD {}, ∃ key,
+        x < A.trace.coloring.locations.size ∧
+        q = AnnotationEdges.eqOf key (locOf A.trace.coloring x) ∧
+        (RangeOf A.trace x key ∨ K x key) := by
+  intro q hq
+  obtain ⟨x, hx, l, hl, key, hkey, rfl⟩ := entry_start_eqs A eb q hq
+  have hlt : x < A.trace.coloring.locations.size := (Array.getElem?_eq_some_iff.1 hl).1
+  have hloc : locOf A.trace.coloring x = l := by simp [locOf, hl]
+  refine ⟨x, hx, key, hlt, by rw [hloc], ?_⟩
+  rcases holdsOf_mem hkey with ⟨o, ho, hko⟩ | h
+  · rcases origin_sound A.origin_ok x o ho with rfl | ⟨k, rfl, hk⟩
+    · cases hko
+    · simp only [List.mem_singleton] at hko; subst hko; exact .inl hk
+  · exact .inr (hK x key h)
+
 end CompCert4Lean.Allocator.EntryObligation
