@@ -1590,28 +1590,18 @@ theorem allocatedRegister_loc {c : Coloring} {d : Nat} {r : mreg}
     simp [List.mapM_cons, h, bind, Except.bind, pure, Except.pure]
   simpa using (mapM_allocatedRegister h1).2 0 (by simp) (by simp)
 
-/-- **Load blocks.** -/
-theorem load_ok (P : Premises cfg context f env) {chunk : memory_chunk} {addr : X86.Op.addressing}
-    {args : List reg} {dst : reg} {mv1 : moves} {args' : List mreg} {dst' : mreg} {mv2 : moves}
-    {s : RTL.node} (hsh : A.code n = some (.BSload chunk addr args dst mv1 args' dst' mv2 s)) :
-    ShapeObligations.TransferOK cfg f env (.BSload chunk addr args dst mv1 args' dst' mv2 s)
-      (A.after n) (A.before n) := by
-  obtain ⟨N⟩ := nodeBlock A hsh
-  have hins : N.ins = .Iload chunk addr args dst s := pair_load N.pair
+/-- A load block whose load survived. -/
+theorem load_live (P : Premises cfg context f env) (N : NodeBlock A n sh) {chunk : memory_chunk}
+    {addr : X86.Op.addressing} {args : List reg} {dst : reg} {s : RTL.node}
+    (hins : N.ins = .Iload chunk addr args dst s) {K : Nat → Nat → List Nat}
+    (hK : KeyTrace env A.trace A.origin f.fn_sig N.ins N.idx N.block.instructions K)
+    {ms ms' : List ShapeMatching.Tok} (hms : ShapeMatching.AllMv ms) (hms' : ShapeMatching.AllMv ms')
+    (htok : N.block.instructions.map ShapeMatching.xtok =
+      ms ++ .load chunk addr :: ms' ++ [.branch s]) :
+    ∃ mv1 args' dst' mv2, sh = .BSload chunk addr args dst mv1 args' dst' mv2 s ∧
+      ShapeObligations.TransferOK cfg f env sh (A.after n) (A.before n) := by
   have hpair := N.pair
   rw [hins] at hpair
-  obtain ⟨K, hK⟩ := keyTrace P N (by rw [hins]; trivial)
-  have ht := block_tshaped N
-  rw [hins] at ht
-  obtain ⟨ms, ms', hms, hms', htok | htok⟩ := ht
-  · exfalso
-    obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, -⟩ :=
-      prefix_moves P N hK (ShapeMatching.allMv_append.2 ⟨hms, hms'⟩) htok
-    obtain ⟨y, rfl, hy⟩ := single_of_map hbtok
-    rw [xtok_branch hy] at heb
-    rw [emits_branch heb] at hext
-    simp only [pair_instr_block, (hext []).1, List.append_nil, extract_branch] at hpair
-    split at hpair <;> cases hpair
   obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, hmid, heb, hext, htr⟩ := prefix_moves P N hK hms
     (Q := .load chunk addr :: (ms' ++ [.branch s])) (by simpa using htok)
   obtain ⟨core, xr, rfl, hcore, hxr⟩ : ∃ core xr, xb = core :: xr ∧
@@ -1661,16 +1651,80 @@ theorem load_ok (P : Premises cfg context f env) {chunk : memory_chunk} {addr : 
   split at hpair
   case isFalse hne => exact absurd rfl hne
   simp only [Option.some.injEq] at hpair
-  injection hpair with _ _ _ _ hmv1 hargs' hres' hmv2
-  subst hargs' hres'
-  simp only [List.append_nil, List.reverse_reverse] at hmv1 hmv2
-  subst hmv1 hmv2
+  subst hpair
+  refine ⟨_, _, _, _, rfl, ?_⟩
   obtain ⟨e2, he2, hb2⟩ := useDef_step hstep (allocatedRegister_loc hr) hconf hkill
     (fun z hz hzd => live_load hz hzd) hlen hloc (by rw [← hl1]; exact hb1)
   obtain ⟨e4, he4, hle⟩ := htr e2 (by rw [hl0]; exact hb2)
   refine ⟨e4, ?_, hle⟩
-  simp only [transfer_aux, he1, he2]
+  simp only [transfer_aux, List.append_nil, List.reverse_reverse, he1, he2]
   exact he4
+
+/-- A load block whose load was removed. -/
+theorem load_dead (P : Premises cfg context f env) (N : NodeBlock A n sh) {chunk : memory_chunk}
+    {addr : X86.Op.addressing} {args : List reg} {dst : reg} {s : RTL.node}
+    (hins : N.ins = .Iload chunk addr args dst s) {K : Nat → Nat → List Nat}
+    (hK : KeyTrace env A.trace A.origin f.fn_sig N.ins N.idx N.block.instructions K)
+    {ms : List ShapeMatching.Tok} (hms : ShapeMatching.AllMv ms)
+    (htok : N.block.instructions.map ShapeMatching.xtok = ms ++ [.branch s]) :
+    ∃ mv, sh = .BSloaddead chunk addr args dst mv s ∧
+      ShapeObligations.TransferOK cfg f env sh (A.after n) (A.before n) := by
+  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, htr⟩ := prefix_moves P N hK hms htok
+  obtain ⟨y, rfl, hy⟩ := single_of_map hbtok
+  rw [xtok_branch hy] at heb hsplit
+  rw [emits_branch heb] at hext
+  have hpair := N.pair
+  rw [hins] at hpair
+  simp only [pair_instr_block, (hext []).1, List.append_nil, extract_branch, check_succ_self,
+    ↓reduceIte, Option.some.injEq] at hpair
+  subst hpair
+  refine ⟨_, rfl, ?_⟩
+  have hres : deadResult N.ins N.block.instructions = some dst := by
+    rw [hins]; simp [deadResult, no_def_of_tok hms htok]
+  obtain ⟨hu, hb⟩ := dead_core N hK hsplit hres
+  obtain ⟨e', he', hle⟩ := htr _ hb
+  exact ⟨e', by simp only [transfer_aux, hu, ↓reduceIte, List.reverse_reverse]; exact he', hle⟩
+
+/-- **Load blocks.** -/
+theorem load_ok (P : Premises cfg context f env) {chunk : memory_chunk} {addr : X86.Op.addressing}
+    {args : List reg} {dst : reg} {mv1 : moves} {args' : List mreg} {dst' : mreg} {mv2 : moves}
+    {s : RTL.node} (hsh : A.code n = some (.BSload chunk addr args dst mv1 args' dst' mv2 s)) :
+    ShapeObligations.TransferOK cfg f env (.BSload chunk addr args dst mv1 args' dst' mv2 s)
+      (A.after n) (A.before n) := by
+  obtain ⟨N⟩ := nodeBlock A hsh
+  have hins : N.ins = .Iload chunk addr args dst s := pair_load N.pair
+  obtain ⟨K, hK⟩ := keyTrace P N (by rw [hins]; trivial)
+  have ht := block_tshaped N
+  rw [hins] at ht
+  obtain ⟨ms, ms', hms, hms', htok | htok⟩ := ht
+  · obtain ⟨_, h, -⟩ := load_dead P N hins hK (ShapeMatching.allMv_append.2 ⟨hms, hms'⟩) htok
+    cases h
+  · obtain ⟨_, _, _, _, -, h⟩ := load_live P N hins hK hms hms' htok
+    exact h
+
+theorem pair_loaddead {ins : RTL.instruction} {b : List LTL.instruction} {chunk : memory_chunk}
+    {addr : X86.Op.addressing} {args : List reg} {dst : reg} {mv : moves} {s : RTL.node}
+    (h : pair_instr_block ins b = some (.BSloaddead chunk addr args dst mv s)) :
+    ins = .Iload chunk addr args dst s := by
+  cases ins <;> simp only [pair_instr_block, pair_Iop_block] at h <;> (repeat' split at h) <;>
+    simp_all
+
+/-- **Dead load blocks.** -/
+theorem loaddead_ok (P : Premises cfg context f env) {chunk : memory_chunk}
+    {addr : X86.Op.addressing} {args : List reg} {dst : reg} {mv : moves} {s : RTL.node}
+    (hsh : A.code n = some (.BSloaddead chunk addr args dst mv s)) :
+    ShapeObligations.TransferOK cfg f env (.BSloaddead chunk addr args dst mv s) (A.after n)
+      (A.before n) := by
+  obtain ⟨N⟩ := nodeBlock A hsh
+  have hins : N.ins = .Iload chunk addr args dst s := pair_loaddead N.pair
+  obtain ⟨K, hK⟩ := keyTrace P N (by rw [hins]; trivial)
+  have ht := block_tshaped N
+  rw [hins] at ht
+  obtain ⟨ms, ms', hms, hms', htok | htok⟩ := ht
+  · obtain ⟨_, -, h⟩ := load_dead P N hins hK (ShapeMatching.allMv_append.2 ⟨hms, hms'⟩) htok
+    exact h
+  · obtain ⟨_, _, _, _, h, -⟩ := load_live P N hins hK hms hms' htok
+    cases h
 
 end Shapes
 
