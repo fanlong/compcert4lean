@@ -32,9 +32,16 @@ def regBody (spilled : IndexSet) (external : external_function) (arguments : Lis
       if clearsAroundBuiltin external then
         modify fun state => { state with equations := [] }
 
+/-- A debug builtin first drops the equations of its arguments. -/
+def annotKill (external : external_function) (arguments : List (builtin_arg Nat)) : SpillM Unit :=
+  match external with
+  | .EF_debug .. => (params_of_builtin_args arguments).forM killValue
+  | _ => pure ()
+
 /-- The body of `spillInstruction` for an annotation or debug builtin. -/
 def annotBody (spilled : IndexSet) (external : external_function) (arguments : List (builtin_arg Nat))
     (result : builtin_res Nat) : SpillM Unit := do
+      annotKill external arguments
       let (result, after) ← saveBuiltin spilled result
       emitSpill (.builtin external arguments result)
       after.forM emitSpill
@@ -354,6 +361,19 @@ theorem builtin_window {spilled : IndexSet} {maxAge : Nat} {ext : external_funct
       by_cases hc : clearsAroundBuiltin ext = true <;> simp [hfin, hc]
     rw [this, f3, e3, ← c2]; simp
 
+theorem run_forM_kill : ∀ (l : List Nat) {s s' : SpillState},
+    (l.forM killValue : SpillM PUnit).run s = .ok ((), s') →
+      s'.variables = s.variables ∧ s'.code = s.code
+  | [], s, s', h => by
+      obtain ⟨-, rfl⟩ := run_pure' (a := PUnit.unit) h; exact ⟨rfl, rfl⟩
+  | v :: l, s, s', h => by
+      simp only [List.forM] at h
+      obtain ⟨_, s1, h1, h⟩ := SpillWindows.run_bind h
+      have e1 := run_modify' h1
+      obtain ⟨a, b⟩ := run_forM_kill l h
+      subst e1
+      exact ⟨a, b⟩
+
 /-- **Window of an annotation or debug builtin.** -/
 theorem annot_window {spilled : IndexSet} {maxAge : Nat} {ext : external_function}
     {args : List (builtin_arg Nat)} {res : builtin_res Nat} {s s' : SpillState}
@@ -361,21 +381,26 @@ theorem annot_window {spilled : IndexSet} {maxAge : Nat} {ext : external_functio
     (h : (spillInstruction spilled maxAge (.builtin ext args res)).run s = .ok ((), s')) :
     ∃ (s0 s2 : SpillState) (res' : builtin_res Nat) (after : List XInstruction),
       s0.variables = s.variables ∧ s0.code = s.code ∧
-      s0.equations = trimEquations 3 maxAge s.equations ∧
       SegShapes.SB spilled s0 res (res', after) s2 ∧ s2.code = s0.code ∧
       s'.variables = s2.variables ∧ s'.equations = s2.equations ∧
       s'.code.toList = s0.code.toList ++ .builtin ext args res' :: after := by
   rw [spill_annot spilled maxAge args res hn] at h
-  obtain ⟨_, s0, h1, h⟩ := SpillWindows.run_bind h
+  obtain ⟨_, sa, h1, h⟩ := SpillWindows.run_bind h
   have e1 := run_modify' h1
   unfold annotBody at h
+  obtain ⟨_, s0, hk, h⟩ := SpillWindows.run_bind h
+  have hk' : s0.variables = sa.variables ∧ s0.code = sa.code := by
+    unfold annotKill at hk
+    split at hk
+    · exact run_forM_kill _ hk
+    · obtain ⟨-, rfl⟩ := run_pure' hk; exact ⟨rfl, rfl⟩
   obtain ⟨⟨res', after⟩, s2, hs, h⟩ := SpillWindows.run_bind h
   obtain ⟨_, s3, he, h⟩ := SpillWindows.run_bind h
   have e3 := run_modify' he
   obtain ⟨f1, f2, f3⟩ := run_forM_emit after h
   have hsb := saveBuiltin_sb spilled hs
   obtain ⟨c2, -, -, -⟩ := sb_facts hsb
-  refine ⟨s0, s2, res', after, by simp [e1], by simp [e1], by simp [e1], hsb, c2,
+  refine ⟨s0, s2, res', after, by simp [hk'.1, e1], by simp [hk'.2, e1], hsb, c2,
     by simp [f1, e3], by simp [f2, e3], ?_⟩
   rw [f3, e3, ← c2]; simp
 
