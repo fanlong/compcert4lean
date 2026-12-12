@@ -136,6 +136,7 @@ import CompCert4Lean.Allocator.LiveReadersProof
 import CompCert4Lean.Allocator.LiveReadersBuild
 import CompCert4Lean.Allocator.MemberClass
 import CompCert4Lean.Allocator.DegenerateBuild
+import CompCert4Lean.Allocator.OpFirstArg
 import CompCert4Lean.Allocator.MemberOrigin
 import CompCert4Lean.Allocator.SpillChains
 import CompCert4Lean.Allocator.SpillStep
@@ -557,6 +558,9 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.DegenerateBuild.Frame.sep
 #print axioms CompCert4Lean.Allocator.DegenerateBuild.cap9_of_class
 #print axioms CompCert4Lean.Allocator.DegenerateBuild.degenerate_of_build
+#print axioms CompCert4Lean.Allocator.OpFirstArg.makeBlock_ops
+#print axioms CompCert4Lean.Allocator.OpFirstArg.o_op_first'
+#print axioms CompCert4Lean.Allocator.OpFirstArg.o_op_first
 #print axioms CompCert4Lean.Allocator.MemberOrigin.origVars
 #print axioms CompCert4Lean.Allocator.MemberOrigin.machine_lt
 #print axioms CompCert4Lean.Allocator.MemberOrigin.buildXTL_hp
