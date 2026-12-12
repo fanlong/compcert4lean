@@ -381,9 +381,11 @@ keep their slot). `trace_conflicts`, `trace_killed` and
 `trace_entry` give, for every XTL instruction class, the register conflicts
 that `ShapeObligation` and `EntryObligation` check: the defined location
 avoids what is live across, and destroyed registers avoid what is live across
-or live at entry. The file's table lists them. Their premises are
-`SlotEdgesSeparated` and that instructions only name variables of the
-function.
+or live at entry. The file's table lists them. Their only premise is
+`SlotEdgesSeparated`. Every variable they mention is in range: the final
+function is `XWellFormed` (`trace_wf`, via the termination track's
+`buildXTL_spec`, `eliminateDeadCode_wf` and `insertSpills_spec`), and live
+sets only hold variables some instruction uses (`analyzeLiveness_bound`).
 
 The rest of each `ShapeObligation` depends on emission and is left to the
 emission track (§5.5–§5.8):
