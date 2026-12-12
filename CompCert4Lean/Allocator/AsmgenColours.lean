@@ -62,14 +62,15 @@ def XC (cfg : CompCert4Lean.Config.CompilerConfig) (X : XFunction) : XInstructio
       (twoAddress op = true → as ≠ []) ∧ NotSlot X d
   | .load ch a as d => (∀ v ∈ d :: as, NoFP0.Good X v) ∧
       as.map (vclass X) = (type_of_addressing a).map registerClass ∧
-      loadClass (CompCert4Lean.Backend.Stacking.simplify_load ch) = some (vclass X d)
+      loadClass (CompCert4Lean.Backend.Stacking.simplify_load ch) = some (vclass X d) ∧ NotInc X d
   | .store ch a as s => (∀ v ∈ s :: as, NoFP0.Good X v) ∧
       as.map (vclass X) = (type_of_addressing a).map registerClass ∧
       storeClass (CompCert4Lean.Backend.Stacking.simplify_store ch) = some (vclass X s)
   | .call _ t _ _ => ∀ v, t = .inl v → NoFP0.Good X v ∧ vclass X v = 0
   | .tailcall sg t _ => (∀ v, t = .inl v → NoFP0.Good X v ∧ vclass X v = 0) ∧
       ∀ f, CompCert4Lean.Backend.Lineartyping.wt_instr cfg f (.Ltailcall sg (.inr .xH)) = true
-  | .builtin _ as _ => ∀ v ∈ params_of_builtin_args as, NoFP0.Good X v ∧ NotSlot X v
+  | .builtin _ as r => (∀ v ∈ params_of_builtin_args as, NoFP0.Good X v ∧ NotSlot X v) ∧
+      ∀ v ∈ params_of_builtin_res r, NotInc X v
   | .cond c as _ _ => (∀ v ∈ as, NoFP0.Good X v) ∧
       as.map (vclass X) = (type_of_condition c).map registerClass
   | .jumptable a _ => NoFP0.Good X a ∧ vclass X a = 0
@@ -326,7 +327,7 @@ theorem xl_of_xc (x : XInstruction) (hx : XC cfg X x) : XL cfg sig col x := by
   | op op as d => exact fun ras rd hras hrd => opX_of hcf hmach hx hras hrd
   | load ch a as d =>
       intro ras rd hras hrd
-      obtain ⟨hg, hcl, hld⟩ := hx
+      obtain ⟨hg, hcl, hld, -⟩ := hx
       obtain ⟨hne, hmc⟩ := regs_of hcf (fun v hv => hg v (List.mem_cons_of_mem _ hv))
         (mapM_forall2 hras)
       rw [hcl] at hmc
@@ -391,7 +392,7 @@ theorem xl_of_xc (x : XInstruction) (hx : XC cfg X x) : XL cfg sig col x := by
       refine EmissionLocations.builtinArgs_q (Q := fun l =>
         CompCert4Lean.Backend.Lineartyping.loc_valid cfg (sigShell sig) l = true) ?_ has l hl
       intro v hv l hcol
-      obtain ⟨hg, hns⟩ := hx v hv
+      obtain ⟨hg, hns⟩ := hx.1 v hv
       cases l with
       | R _ => rfl
       | S sl o ty =>

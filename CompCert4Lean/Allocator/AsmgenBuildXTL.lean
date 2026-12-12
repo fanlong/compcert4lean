@@ -356,7 +356,7 @@ theorem eliminateInstruction_cx (F : XFunction) (x : XInstruction) (after : Inde
         intro v hv
         obtain ⟨a, ha, hva⟩ := NoFP0.mem_params_args hv
         exact NoFP0.mem_params_args' (NoFP0.keepDebug_sub _ _ _ a ha) hva
-      refine one_cx ⟨fun v hv => ?_, fun v hv => hx v (hk v hv)⟩
+      refine one_cx ⟨fun v hv => ?_, fun v hv => hx.1 v (hk v hv), hx.2⟩
       simp only [instrVars, List.mem_append] at hv
       rcases hv with hv | hv
       · exact hb v (by simp only [instrVars, List.mem_append]; exact .inl (hk v hv))

@@ -434,7 +434,8 @@ theorem makeBlock_cx (hw : X86_64.Archi.win64 cfg = false) (i : RTL.instruction)
             · exact hd.good
             · exact (ha r hr).good
           · rw [map_un _ ha, hargs]
-          · rw [hd.vclass, hdst]; exact load_class (by simpa [rtlInstrSupported] using hsup)
+          · rw [hd.vclass, hdst]
+            exact ⟨load_class (by simpa [rtlInstrSupported] using hsup), hd.notInc⟩
         · exact cx_branch _
   case h_5 ch ad args src sc =>
     obtain ⟨rfl, rfl⟩ := run_pure h
@@ -598,7 +599,7 @@ theorem makeBlock_cx (hw : X86_64.Archi.win64 cfg = false) (i : RTL.instruction)
         refine mvin_un_fx (hus r hr) (machine_fx hs m) (fun e' => ?_) (fun _ _ e' => nomatch e') ?_
         · injection e' with e'; subst e'; cases hm0
         · rw [hpin (by intro he; rw [he] at hm; cases hm) r hr]; exact hm0.symm
-    · refine ⟨fun v hv => ?_, fun v hv => ?_⟩
+    · refine ⟨fun v hv => ?_, fun v hv => ?_, fun v hv => ?_⟩
       · simp only [instrVars, List.mem_append] at hv
         rcases hv with hv | hv
         · rcases hleaf v hv with ⟨r, -, hu⟩ | ⟨m, -, hf, -⟩
@@ -613,6 +614,12 @@ theorem makeBlock_cx (hw : X86_64.Archi.win64 cfg = false) (i : RTL.instruction)
       · rcases hleaf v hv with ⟨r, -, hu⟩ | ⟨m, -, hf, hmn⟩
         · exact ⟨hu.good, hu.notSlot⟩
         · exact ⟨hf.good (fun e => hmn (by injection e)), hf.notSlot⟩
+      · obtain ⟨x, hx, hp⟩ := hPR.mem v hv
+        rw [hres2] at hp
+        rcases hp with rfl | ⟨m, hm, _⟩
+        · obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hx
+          exact (hds r hr).notInc
+        · cases hm
     · rw [params_of_map_builtin_res] at hm2
       refine moveList_cx hm2 (fun p hp hne => ?_) x hx
       have hp' := forall2_zip_mem' hPR p hp

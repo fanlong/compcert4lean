@@ -78,9 +78,9 @@ theorem xc_congr {cfg : CompCert4Lean.Config.CompilerConfig} {X Y : XFunction} (
       · rw [← hcl]; exact (map_vclass_congr fun v hv => h' v (List.mem_cons_of_mem _ hv)).symm
       · rw [← hcd]; exact (vclass_congr (h' d List.mem_cons_self)).symm
   | load ch a as d =>
-      obtain ⟨hg, hcl, hld⟩ := hx
+      obtain ⟨hg, hcl, hld, hni⟩ := hx
       have h' : ∀ v ∈ d :: as, variableInfo X v = variableInfo Y v := fun v hv => h v hv
-      refine ⟨fun v hv => good_congr (h' v hv) (hg v hv), ?_, ?_⟩
+      refine ⟨fun v hv => good_congr (h' v hv) (hg v hv), ?_, ?_, notInc_congr (h' d List.mem_cons_self) hni⟩
       · rw [← hcl]; exact (map_vclass_congr fun v hv => h' v (List.mem_cons_of_mem _ hv)).symm
       · rw [hld, vclass_congr (h' d List.mem_cons_self)]
   | store ch a as d =>
@@ -102,9 +102,9 @@ theorem xc_congr {cfg : CompCert4Lean.Config.CompilerConfig} {X Y : XFunction} (
       obtain ⟨a, b⟩ := hx.1 v rfl
       exact ⟨good_congr e a, (vclass_congr e).symm.trans b⟩
   | builtin ef as r =>
-      intro v hv
+      refine ⟨fun v hv => ?_, fun v hv => notInc_congr (h v (by simp [instrVars, hv])) (hx.2 v hv)⟩
       have e := h v (by simp [instrVars, hv])
-      exact ⟨good_congr e (hx v hv).1, notSlot_congr e (hx v hv).2⟩
+      exact ⟨good_congr e (hx.1 v hv).1, notSlot_congr e (hx.1 v hv).2⟩
   | cond c as _ _ =>
       refine ⟨fun v hv => good_congr (h v hv) (hx.1 v hv), ?_⟩
       rw [← hx.2]; exact (map_vclass_congr h).symm
