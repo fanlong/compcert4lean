@@ -725,6 +725,52 @@ theorem spill_block (spilled : IndexSet) (maxAge : Nat) (hN : ∀ z, N ≤ z →
         · obtain ⟨rfl, rfl⟩ := reloadSpill h
           exact ⟨.reload a0 t, by simp, by simp [SlotSeparation.instrDefs]⟩
 
+
+theorem allNR_moves {A : List XInstruction} (hA : ∀ y ∈ A, ∃ a d, y = .move a d ∧ NR d) :
+    AllNR NR A := fun y hy z hz => by
+  obtain ⟨a, d, rfl, hd⟩ := hA y hy
+  simp [SlotSeparation.instrDefs] at hz; subst hz; exact hd
+
+/-- The round-0 case: the block after dead-code elimination, unspilled. -/
+theorem unspilled_shape {v : Nat} {A T : List XInstruction}
+    (hA : ∀ y ∈ A, ∃ a d, y = .move a d ∧ NR d) (hT : TForm (NR := NR) v T) :
+    DefShapeV (NR := NR) v (A ++ T) ∧
+      ((∃ y ∈ T, v ∈ SlotSeparation.instrDefs y) →
+        ∃ y ∈ A ++ T, v ∈ SlotSeparation.instrDefs y) := by
+  refine ⟨?_, fun ⟨y, hy, h⟩ => ⟨y, List.mem_append_right _ hy, h⟩⟩
+  have hAN := allNR_moves hA
+  obtain ⟨n, rfl | ⟨x0, a0, hx0, hd0, ⟨rfl, ha0⟩ | ⟨rfl, ha0, hav⟩⟩⟩ := hT
+  · exact .inl (allNR_append NR hAN fun y hy z hz => by
+      simp at hy; subst hy; simp [SlotSeparation.instrDefs] at hz)
+  · by_cases hav : a0 = v
+    · subst hav
+      refine .inr ⟨A, x0, [.branch n], rfl, hx0, fun y hy z hz => .inl (hAN y hy z hz),
+        ⟨x0, by simp, by simp [hd0]⟩, fun y hy z hz => ?_, fun p t q h => ?_⟩
+      · simp at hy
+        rcases hy with rfl | rfl
+        · rw [hd0, List.mem_singleton] at hz; exact .inr hz
+        · simp [SlotSeparation.instrDefs] at hz
+      · rcases p with _ | ⟨a, p⟩
+        · simp at h; exact absurd h.1 (ne_spill_of_isDef hx0 t _)
+        · simp at h; exact (noSpill_branch h.2).elim
+    · have ha0 : NR a0 := ha0.resolve_left hav
+      refine .inl (allNR_append NR hAN fun y hy z hz => ?_)
+      simp at hy
+      rcases hy with rfl | rfl
+      · rw [hd0, List.mem_singleton] at hz; subst hz; exact ha0
+      · simp [SlotSeparation.instrDefs] at hz
+  · refine .inr ⟨A, x0, [.move a0 v, .branch n], rfl, hx0, fun y hy z hz => .inl (hAN y hy z hz),
+      ⟨.move a0 v, by simp, by simp [SlotSeparation.instrDefs]⟩, fun y hy z hz => ?_,
+      fun p t q h => ?_⟩
+    · simp at hy
+      rcases hy with rfl | rfl | rfl
+      · rw [hd0, List.mem_singleton] at hz; subst hz; exact .inl ha0
+      · simp [SlotSeparation.instrDefs] at hz; exact .inr hz
+      · simp [SlotSeparation.instrDefs] at hz
+    · rcases p with _ | ⟨a, p⟩
+      · simp at h; exact absurd h.1 (ne_spill_of_isDef hx0 t _)
+      · simp at h; exact (noSpill_move h.2).elim
+
 end Block
 
 
