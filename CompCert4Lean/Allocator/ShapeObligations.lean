@@ -134,4 +134,103 @@ theorem shapeObligation_of_transfer {cfg : CompilerConfig} {f : RTL.function} {e
       exact fun e he => (transferMonotone_all cfg f env _ e A r he hr).imp
         fun _ h => ⟨h.1, h.2.trans hle⟩
 
+theorem callResultGuard_anti (cfg : CompilerConfig) (res : reg) (res' : rpair X86.Machregs.mreg) :
+    Antitone (callResultGuard cfg res res') :=
+  (Antitone.all _ (fun l => reg_loc_unconstrained res (R l))
+    (fun l => reg_loc_unconstrained_anti res (R l))).and (no_caller_saves_anti cfg)
+
+theorem builtinResultGuard_anti (ef : external_function) (res : builtin_res reg)
+    (res' : builtin_res X86.Machregs.mreg) : Antitone (builtinResultGuard ef res res') :=
+  ((Antitone.all _ (fun r => reg_unconstrained r) (fun r => reg_unconstrained_anti r)).and
+    (Antitone.all _ (fun mr => loc_unconstrained (R mr))
+      (fun mr => loc_unconstrained_anti (R mr)))).and (can_undef_anti _)
+
+theorem builtinArgsStep_mono (env : regenv) (ef : external_function)
+    (args : List (builtin_arg reg)) (args' : List (builtin_arg loc)) :
+    StepMono (builtinArgsStep env ef args args') := by
+  intro e e' r' hle h
+  cases ef <;> simp only [builtinArgsStep] at h ⊢
+  all_goals first
+    | exact add_equations_debug_args_mono env _ _ e' e r' hle h
+    | exact add_equations_builtin_args_mono env _ _ e' e r' hle h
+
+/-- A successful transfer gives the obligation of a call block. -/
+theorem callObligation_of_transfer {cfg : CompilerConfig} {f : RTL.function} {env : regenv}
+    {sg : signature} {ros : Sum reg ident} {args : List reg} {res : reg} {mv1 : moves}
+    {ros' : Sum X86.Machregs.mreg ident} {mv2 : moves} {s : RTL.node} {A B : eqs}
+    (h : TransferOK cfg f env (.BScall sg ros args res mv1 ros' mv2 s) A B) :
+    ShapeObligation cfg f env (.BScall sg ros args res mv1 ros' mv2 s) A B := by
+  obtain ⟨r, hr, hle⟩ := h
+  simp only [transfer_aux] at hr
+  split at hr
+  · cases hr
+  rename_i M1 h1
+  split at hr
+  · cases hr
+  rename_i M2 h2
+  split at hr
+  · rename_i hg
+    split at hr
+    · cases hr
+    rename_i M3 h3
+    split at hr
+    · cases hr
+    rename_i M4 h4
+    exact ⟨M1, M2, M3, M4, within_of_step (track_moves_mono env mv2) h1,
+      within_of_step (remove_equations_res_mono _ _) h2,
+      guard_of_anti (callResultGuard_anti _ _ _) (by simpa [callResultGuard] using hg),
+      within_of_step (add_equation_ros_mono _ _) h3,
+      within_of_step (fun e e' r' hle h => add_equations_args_mono _ _ _ e' e r' hle h) h4,
+      within_le (within_of_step (track_moves_mono env mv1) hr) hle⟩
+  · cases hr
+
+/-- A successful transfer gives the obligation of a tail-call block. -/
+theorem tailcallObligation_of_transfer {cfg : CompilerConfig} {f : RTL.function} {env : regenv}
+    {sg : signature} {ros : Sum reg ident} {args : List reg} {mv1 : moves}
+    {ros' : Sum X86.Machregs.mreg ident} {A B : eqs}
+    (h : TransferOK cfg f env (.BStailcall sg ros args mv1 ros') A B) :
+    ShapeObligation cfg f env (.BStailcall sg ros args mv1 ros') A B := by
+  obtain ⟨r, hr, hle⟩ := h
+  simp only [transfer_aux] at hr
+  split at hr
+  · rename_i hc
+    split at hr
+    · cases hr
+    rename_i e1 h1
+    split at hr
+    · cases hr
+    rename_i e2 h2
+    exact ⟨hc, e1, e2, h1, h2, within_le (within_of_step (track_moves_mono env mv1) hr) hle⟩
+  · cases hr
+
+/-- A successful transfer gives the obligation of a builtin block. -/
+theorem builtinObligation_of_transfer {cfg : CompilerConfig} {f : RTL.function} {env : regenv}
+    {ef : external_function} {args : List (builtin_arg reg)} {res : builtin_res reg}
+    {mv1 : moves} {args' : List (builtin_arg loc)} {res' : builtin_res X86.Machregs.mreg} {mv2 : moves}
+    {s : RTL.node} {A B : eqs}
+    (h : TransferOK cfg f env (.BSbuiltin ef args res mv1 args' res' mv2 s) A B) :
+    ShapeObligation cfg f env (.BSbuiltin ef args res mv1 args' res' mv2 s) A B := by
+  obtain ⟨r, hr, hle⟩ := h
+  simp only [transfer_aux] at hr
+  split at hr
+  · cases hr
+  rename_i M1 h1
+  split at hr
+  · cases hr
+  rename_i M2 h2
+  split at hr
+  · rename_i hg
+    have hg' : builtinResultGuard ef res res' M2 = true := by
+      simpa [builtinResultGuard, Bool.and_assoc] using hg
+    obtain ⟨M3, h3, h4⟩ : ∃ M3, builtinArgsStep env ef args args' M2 = some M3 ∧
+        track_moves env mv1 M3 = some r := by
+      cases ef <;> simp only [builtinArgsStep] at hr ⊢ <;> split at hr <;>
+        first | cases hr | exact ⟨_, by assumption, hr⟩
+    exact ⟨M1, M2, M3, within_of_step (track_moves_mono env mv2) h1,
+      within_of_step (remove_equations_builtin_res_mono _ _ _) h2,
+      guard_of_anti (builtinResultGuard_anti _ _ _) hg',
+      within_of_step (builtinArgsStep_mono _ _ _ _) h3,
+      within_le (within_of_step (track_moves_mono env mv1) h4) hle⟩
+  · cases hr
+
 end CompCert4Lean.Allocator.ShapeObligations

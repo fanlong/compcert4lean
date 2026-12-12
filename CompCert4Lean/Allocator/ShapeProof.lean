@@ -215,6 +215,85 @@ theorem args_step {t : Trace} {K K' : Nat → List Nat} {L' L : IndexSet} {args 
   obtain ⟨e', he', hspec⟩ := add_equations_spec args args' e (by rw [hlen, hk.1])
   exact ⟨e', he', add_args_below hk hlen hloc (fun q hq => below_pass hp hlive hb q hq) hspec⟩
 
+theorem allocatedRegister_loc' {c : Coloring} {d : Nat} {r : mreg}
+    (h : allocatedRegister c d = .ok r) : c.locations[d]? = some (.R r) := by
+  unfold allocatedRegister allocatedLocation at h
+  cases hl : c.locations[d]? with
+  | none => simp [hl, bind, Except.bind] at h
+  | some l =>
+    simp only [hl, bind, Except.bind] at h
+    cases l with
+    | R r' => simp only [pure, Except.pure, Except.ok.injEq] at h; subst h; rfl
+    | S => cases h
+
+/-- The convention argument equations of a call are below the key map before it. -/
+theorem conv_args_aux {t : Trace} {K : Nat → List Nat} {L : IndexSet} :
+    ∀ (args : List reg) (tys : List typ) (ls : List (rpair loc)) (locs : List Nat) (e : eqs),
+      locs.length = args.length → ls.length = locs.length → tys.length = locs.length →
+      (∀ j (h1 : j < locs.length) (h2 : j < ls.length), ∃ l, ls[j] = .One l ∧
+        t.coloring.locations[locs[j]]? = some l) →
+      (∀ j (h1 : j < locs.length) (h2 : j < args.length), locs[j] ∈ L ∧ regKey args[j] ∈ K locs[j]) →
+      Below t K L e → ∃ e', add_equations_args args tys ls e = some e' ∧ Below t K L e'
+  | [], [], [], [], e, _, _, _, _, _, hb => ⟨e, rfl, hb⟩
+  | r :: args, ty :: tys, l0 :: ls, x :: locs, e, h1, h2, h3, hl, hk, hb => by
+      obtain ⟨l, hl0, hxl⟩ := hl 0 (by simp) (by simp)
+      simp only [List.getElem_cons_zero] at hl0 hxl
+      subst hl0
+      obtain ⟨hxL, hxk⟩ := hk 0 (by simp) (by simp)
+      simp only [List.getElem_cons_zero] at hxL hxk
+      have hb' : Below t K L (add_equation { ekind := .Full, ereg := r, eloc := l } e) := by
+        intro q hq
+        rcases (mem_add_equation _ q e).1 hq with rfl | hq
+        · exact ⟨x, hxL, l, hxl, _, hxk, (eqOf_regKey _ _).symm⟩
+        · exact hb q hq
+      exact conv_args_aux args tys ls locs _ (by simpa using h1) (by simpa using h2)
+        (by simpa using h3)
+        (fun j a b => by
+          have := hl (j + 1) (by simpa using a) (by simpa using b)
+          simp only [List.getElem_cons_succ] at this
+          exact this)
+        (fun j a b => by
+          have := hk (j + 1) (by simpa using a) (by simpa using b)
+          simp only [List.getElem_cons_succ] at this
+          exact this) hb'
+  | [], _ :: _, _, _, _, h1, h2, h3, _, _, _ => by simp_all
+  | [], [], _ :: _, _, _, h1, h2, h3, _, _, _ => by simp_all
+  | [], [], [], _ :: _, _, h1, h2, h3, _, _, _ => by simp_all
+  | _ :: _, [], _, _, _, h1, h2, h3, _, _, _ => by simp_all
+  | _ :: _, _ :: _, [], _, _, h1, h2, h3, _, _, _ => by simp_all
+  | _ :: _, _ :: _, _ :: _, [], _, h1, h2, h3, _, _, _ => by simp_all
+
+theorem conv_args_step {cfg : CompilerConfig} {t : Trace} {K : Nat → List Nat} {L : IndexSet}
+    {sg : signature} {args : List reg} {locs : List Nat} (hk : ArgKeys args locs K L)
+    (hl : CallPremises.ArgLocs cfg t sg locs) {e : eqs} (hb : Below t K L e) :
+    ∃ e', add_equations_args args (proj_sig_args sg) (X86.Conventions1.loc_arguments cfg sg) e =
+      some e' ∧ Below t K L e' :=
+  conv_args_aux _ _ _ locs e hk.1 hl.1.symm hl.2.1 (fun j h1 h2 => hl.2.2 j h1 h2)
+    (fun j h1 h2 => hk.2 j h1 h2) hb
+
+/-- The target equation of a call is below the key map before it. -/
+theorem ros_step {t : Trace} {K : Nat → List Nat} {L : IndexSet} {ros : Sum reg ident}
+    {tgt : Sum Nat ident} {ros' : Sum mreg ident} (hk : CallPremises.TargetKeys ros tgt K L)
+    (he : allocatedTarget t.coloring tgt = .ok ros') {e : eqs} (hb : Below t K L e) :
+    ∃ e', add_equation_ros ros ros' e = some e' ∧ Below t K L e' := by
+  cases ros <;> cases tgt <;> simp only [CallPremises.TargetKeys] at hk
+  · rename_i r v
+    simp only [allocatedTarget, bind, Except.bind, pure, Except.pure] at he
+    split at he
+    · cases he
+    rename_i r' hr'
+    cases he
+    refine ⟨_, rfl, fun q hq => ?_⟩
+    rcases (mem_add_equation _ q e).1 hq with rfl | hq
+    · exact ⟨v, hk.1, _, allocatedRegister_loc' hr', _, hk.2, (eqOf_regKey _ _).symm⟩
+    · exact hb q hq
+  · rename_i id v
+    subst hk
+    simp only [allocatedTarget, pure, Except.pure] at he
+    cases he
+    obtain ⟨_, hid⟩ := ShapeMatching.sumbool_refl (ident_eq id id) rfl
+    exact ⟨e, by simp only [add_equation_ros, hid]; rfl, hb⟩
+
 /-! ## The final round's blocks and their emitted code -/
 
 open ShapeMatching EntryPremises EntryBlockProof in
@@ -1727,6 +1806,96 @@ theorem loaddead_ok (P : Premises cfg context f env) {chunk : memory_chunk}
   · obtain ⟨_, _, _, _, h, -⟩ := load_live P N hins hK hms hms' htok
     cases h
 
+/-! ## Calls and tail calls -/
+
+theorem callKeys (C : CallPremises.CallKeys cfg context f env) (N : NodeBlock A n sh)
+    (hc : CallPremises.CallLike N.ins) :
+    ∃ K, Trail env A.trace A.origin N.idx N.block.instructions K ∧
+      ∀ p (hp : p < N.block.instructions.length),
+        CallPremises.CallCore cfg A.trace f.fn_sig N.ins N.block.instructions[p] (K p) (K (p + 1))
+          (liveAt A.trace N.idx N.block.instructions (p + 1))
+          (liveAt A.trace N.idx N.block.instructions p) :=
+  C A.trace A.origin A.trace_ok A.origin_ok N.idx N.block N.block_get N.not_entry N.ins
+    (by rw [N.source]; exact N.ins_get) hc
+
+theorem pair_tailcall {ins : RTL.instruction} {b : List LTL.instruction} {sg : signature}
+    {ros : Sum reg ident} {args : List reg} {mv : moves} {ros' : Sum mreg ident}
+    (h : pair_instr_block ins b = some (.BStailcall sg ros args mv ros')) :
+    ins = .Itailcall sg ros args := by
+  cases ins <;> simp only [pair_instr_block, pair_Iop_block] at h <;> (repeat' split at h) <;>
+    simp_all
+
+theorem xtok_tailcall {x : XInstruction} {sg : signature}
+    (h : ShapeMatching.xtok x = .tailcall sg) : ∃ tgt locs, x = .tailcall sg tgt locs := by
+  cases x <;> simp_all [ShapeMatching.xtok]
+
+theorem core_at {K : Nat → Nat → List Nat} {xs : List XInstruction} {xa : List XInstruction}
+    {y : XInstruction} {rest : List XInstruction} (hsplit : xs = xa ++ y :: rest)
+    {R : XInstruction → (Nat → List Nat) → (Nat → List Nat) → IndexSet → IndexSet → Prop}
+    {L : Nat → IndexSet}
+    (hcore : ∀ p (hp : p < xs.length), R xs[p] (K p) (K (p + 1)) (L (p + 1)) (L p)) :
+    R y (K xa.length) (K (xa.length + 1)) (L (xa.length + 1)) (L xa.length) := by
+  have hp : xa.length < xs.length := by rw [hsplit]; simp
+  have := hcore xa.length hp
+  have hy : xs[xa.length] = y := by simp [hsplit]
+  rwa [hy] at this
+
+/-- **Tail-call blocks.** -/
+theorem tailcall_ok (P : Premises cfg context f env) (C : CallPremises.CallKeys cfg context f env)
+    {sg : signature} {ros : Sum reg ident} {args : List reg} {mv1 : moves}
+    {ros' : Sum mreg ident} (hsh : A.code n = some (.BStailcall sg ros args mv1 ros')) :
+    ShapeObligations.TransferOK cfg f env (.BStailcall sg ros args mv1 ros') (A.after n)
+      (A.before n) := by
+  obtain ⟨N⟩ := nodeBlock A hsh
+  have hins : N.ins = .Itailcall sg ros args := pair_tailcall N.pair
+  obtain ⟨K, hT, hcore⟩ := callKeys C N (by rw [hins]; trivial)
+  have ht := block_tshaped N
+  rw [hins] at ht
+  obtain ⟨ms, hms, htok⟩ := ht
+  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, htr⟩ := prefix_moves P N hT hms htok
+  obtain ⟨y, rfl, hy⟩ := single_of_map hbtok
+  obtain ⟨tgt, locs, rfl⟩ := xtok_tailcall hy
+  have he := emits_one heb
+  simp only [emitInstruction, bind, Except.bind] at he
+  split at he
+  · cases he
+  rename_i tgt' htgt
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+  obtain ⟨rfl, -⟩ := he
+  have hc := core_at (rest := []) hsplit hcore
+  rw [hins] at hc
+  simp only [CallPremises.CallCore] at hc
+  obtain ⟨hak, hal, htk, hposs, hres, hcomp⟩ := hc
+  have hpair := N.pair
+  rw [hins] at hpair
+  simp only [pair_instr_block, (hext []).2, List.append_nil, extract_moves_ext] at hpair
+  obtain ⟨_, hsg⟩ := ShapeMatching.sumbool_refl (signature_eq sg sg) rfl
+  simp only [hsg] at hpair
+  split at hpair
+  case isFalse hne => exact absurd rfl hne
+  simp only [Option.some.injEq] at hpair
+  injection hpair with _ _ _ hmv hros
+  subst hmv hros
+  have hrc : ros_compatible_tailcall cfg tgt' = true := by
+    cases tgt with
+    | inl v =>
+        simp only [allocatedTarget, bind, Except.bind, pure, Except.pure] at htgt
+        split at htgt
+        · cases htgt
+        rename_i r' hr'
+        cases htgt
+        simp [ros_compatible_tailcall, hcomp v r' rfl (allocatedRegister_loc' hr')]
+    | inr id =>
+        simp only [allocatedTarget, pure, Except.pure] at htgt
+        cases htgt; rfl
+  obtain ⟨e1, he1, hb1⟩ := ros_step htk htgt (below_empty A.trace _ _)
+  obtain ⟨e2, he2, hb2⟩ := conv_args_step hak hal hb1
+  obtain ⟨e3, he3, hle⟩ := htr e2 hb2
+  refine ⟨e3, ?_, hle⟩
+  simp only [transfer_aux, hposs, hres, hrc, decide_true, Bool.and_self, ↓reduceIte, he1, he2,
+    List.reverse_reverse]
+  exact he3
+
 end Shapes
 
 /-! ## The `BudgetObligation` fields
@@ -1802,6 +1971,17 @@ theorem return_some_field : ∀ (A : BudgetObligations.Annotated cfg context f) 
     ∃ e1, add_equations_res arg (proj_sig_res f.fn_sig) (X86.Conventions1.loc_result f.fn_sig)
         empty_eqs = some e1 ∧ MovesWithin env mv e1 (A.before n) :=
   fun _ _ _ _ h => ShapeObligations.shapeObligation_of_transfer rfl (return_ok P h)
+
+theorem tailcall_field (C : CallPremises.CallKeys cfg context f env) :
+    ∀ (A : BudgetObligations.Annotated cfg context f) n sg ros args mv1 ros',
+    A.code n = some (.BStailcall sg ros args mv1 ros') →
+    (Conventions.tailcall_is_possible cfg sg && decide (sg.sig_res = f.fn_sig.sig_res) &&
+        ros_compatible_tailcall cfg ros') = true ∧
+      ∃ e1 e2, add_equation_ros ros ros' empty_eqs = some e1 ∧
+        add_equations_args args (proj_sig_args sg) (X86.Conventions1.loc_arguments cfg sg) e1 =
+          some e2 ∧
+        MovesWithin env mv1 e2 (A.before n) :=
+  fun _ _ _ _ _ _ _ h => ShapeObligations.tailcallObligation_of_transfer (tailcall_ok P C h)
 
 end Fields
 
