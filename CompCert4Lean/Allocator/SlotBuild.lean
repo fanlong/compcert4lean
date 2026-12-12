@@ -1,4 +1,5 @@
 import CompCert4Lean.Allocator.SlotShape
+import CompCert4Lean.Allocator.RangeOrigins
 
 /-!
 # `buildXTL` emits blocks meeting `SlotList`
@@ -371,14 +372,15 @@ def CallI (cfg : Config.CompilerConfig) (V : Array Variable) : XInstruction → 
       FixedList V (X86.Conventions1.loc_arguments cfg sg) locs ∧
       ∃ m, X86.Conventions1.loc_result sg = .One m ∧ res = [machineIndex m]
   | .tailcall sg tgt args, locs => args = locs ∧ (∀ v ∈ targetUses tgt, NotOutV V v) ∧
-      FixedList V (X86.Conventions1.loc_arguments cfg sg) locs
+      FixedList V (X86.Conventions1.loc_arguments cfg sg) locs ∧
+      ∀ v, tgt = .inl v → ∀ m, v ≠ machineIndex m
   | _, _ => False
 
 theorem callI_mono {cfg : Config.CompilerConfig} {a b : Array Variable} (he : Extends a b)
     {c : XInstruction} {locs : List Nat} (h : CallI cfg a c locs) : CallI cfg b c locs := by
   cases c <;> simp only [CallI] at h ⊢
   · exact ⟨h.1, fun v hv => notOut_mono he (h.2.1 v hv), fixedList_mono he h.2.2.1, h.2.2.2⟩
-  · exact ⟨h.1, fun v hv => notOut_mono he (h.2.1 v hv), fixedList_mono he h.2.2⟩
+  · exact ⟨h.1, fun v hv => notOut_mono he (h.2.1 v hv), fixedList_mono he h.2.2.1, h.2.2.2⟩
 
 /-- The parallel move before a call: nothing (the arguments are already in place), one move, or
 one parallel move, defining exactly the argument variables. -/
@@ -534,7 +536,9 @@ theorem ht_makeBlock (cfg : Config.CompilerConfig) (sg : signature) (types : RTL
     (ranges : RangeState) (info : RangeInfo) (ins : RTL.instruction) (V0 : Array Variable)
     (huse : ∀ r, GoodIn V0 (rangeRoot ranges.parents ((info.before[regKey r]?).getD 0)))
     (hdef : ∀ r, GoodIn V0 (rangeRoot ranges.parents ((info.definitions[regKey r]?).getD 0)))
-    (hm : ∀ m, GoodIn V0 (machineIndex m)) :
+    (hm : ∀ m, GoodIn V0 (machineIndex m))
+    (hroot : ∀ r, info.before.contains (regKey r) = true →
+      ∀ m, rangeRoot ranges.parents ((info.before[regKey r]?).getD 0) ≠ machineIndex m) :
     HT (Extends V0) (fun code V => BlockOK cfg V code) (makeBlock cfg sg types ranges info ins) := by
   have hR : Mono (Extends V0) := fun _ _ h he => h.trans he
   have gu : ∀ V, Extends V0 V → ∀ r, GoodIn V (rangeRoot ranges.parents ((info.before[regKey r]?).getD 0)) :=
@@ -633,16 +637,23 @@ theorem ht_makeBlock (cfg : Config.CompilerConfig) (sg : signature) (types : RTL
         · exact gd V h.1.1.1 _
       · exact plain_branch V _
   case h_7.isTrue =>
-    rename_i sg' callee args _
+    rename_i sg' callee args hchk
     refine ht_bind (ht_fixedPairs _ hR) fun locs => ?_
     refine ht_bind (ht_parallel (Inv := fun V => Extends V0 V ∧ FixedList V _ locs)
       (fun V V' h he => ⟨h.1.trans he, fixedList_mono he h.2⟩) _ _) fun c1 => ?_
     refine ht_pure fun V h => ?_
     rw [← List.append_nil (c1 ++ _)]
-    refine blockOK_call ⟨rfl, fun v hv => ?_, h.1.2⟩ (argsOK_args h.1.2)
+    refine blockOK_call ⟨rfl, fun v hv => ?_, h.1.2, fun v hv m => ?_⟩ (argsOK_args h.1.2)
       (mvOK_of_par h.2 (fun v hv => goodIn_notOut (gus V h.1.1 _ v hv))) fun i hi => by cases hi
-    cases callee <;> simp only [targetUses, List.mem_singleton, List.not_mem_nil] at hv
-    subst hv; exact goodIn_notOut (gu V h.1.1 _)
+    · cases callee <;> simp only [targetUses, List.mem_singleton, List.not_mem_nil] at hv
+      subst hv; exact goodIn_notOut (gu V h.1.1 _)
+    · cases callee with
+      | inr _ => cases hv
+      | inl r =>
+          cases hv
+          refine hroot r ?_ m
+          simp only [RTL.instr_uses, List.all_cons, Bool.and_eq_true] at hchk
+          exact hchk.1.1
   case h_8.isTrue =>
     rename_i e args res succ _
     have hp := params_of_map_builtin_args
@@ -763,6 +774,30 @@ theorem notOut_params {V : Array Variable} {cfg : Config.CompilerConfig} {sg : s
       unfold Conventions.parameter_of_argument at he
       split at he <;> simp_all
 
+/-- A used register's range root is a range variable, not a machine variable. -/
+theorem root_not_machine {src : RTL.function} {types : RTLtyping.regenv} {R : RangeState}
+    {P : IndexMap} {I : Array (RTL.node × RTL.instruction)}
+    (hr : splitLiveRanges src types = .ok (R, P, I)) (hok : RangeOK R) (i : Nat)
+    (r : Registers.reg) (hc : (entryOf R i).before.contains (regKey r) = true) (m : mreg) :
+    rangeRoot R.parents (((entryOf R i).before[regKey r]?).getD 0) ≠ machineIndex m := by
+  obtain ⟨owner, ho, -⟩ := RangeOrigins.splitLiveRanges_owned hr
+  obtain ⟨k, hk⟩ : ∃ k, (entryOf R i).before[regKey r]? = some k :=
+    Option.isSome_iff_exists.1 (by rw [Std.TreeMap.isSome_getElem?_eq_contains]; exact hc)
+  rw [hk, Option.getD_some]
+  have hown : owner k = some (regKey r) := (ho.entries i).1 _ _ hk
+  have hroot := RangeOrigins.owner_rangeRoot ho k
+  have hlt : rangeRoot R.parents k < R.variables.size :=
+    rangeRoot_lt hok ((hok.entryOf i).1 _ _ hk)
+  intro heq
+  obtain ⟨v, hv⟩ : ∃ v, R.variables[rangeRoot R.parents k]? = some v :=
+    ⟨_, Array.getElem?_eq_getElem hlt⟩
+  have hfix := ho.unfixed _ _ v (hroot.trans hown) hv
+  have hm := fixedAt_ext (splitLiveRanges_ext hr) (machineIndex m)
+  rw [fixedAt_initialVars, all_mregs_machineIndex, ← heq] at hm
+  unfold fixedAt at hm
+  rw [hv] at hm
+  simp [hfix] at hm
+
 theorem buildXTL_blockOK {cfg : Config.CompilerConfig} {src : RTL.function}
     {types : RTLtyping.regenv} {f : XFunction} (h : buildXTL cfg src types = .ok f) :
     ∀ b ∈ f.blocks.toList, BlockOK cfg f.variables b.instructions := by
@@ -787,7 +822,8 @@ theorem buildXTL_blockOK {cfg : Config.CompilerConfig} {src : RTL.function}
     refine ht_forIn' Inv _ _ _ fun i _ bs => ?_
     refine ht_bind (ht_mono (ht_frame (F := Inv bs) (ht_makeBlock cfg src.fn_sig types R _ _ R.variables
       (fun r => hfacts.ok.root_good (hfacts.ok.entryOf i).1 _)
-      (fun r => hfacts.ok.root_good (hfacts.ok.entryOf i).2.2.2 _) hfacts.ok.machine_good) (hInv bs))
+      (fun r => hfacts.ok.root_good (hfacts.ok.entryOf i).2.2.2 _) hfacts.ok.machine_good
+      (fun r hc m => root_not_machine hr hfacts.ok i r hc m)) (hInv bs))
       (fun V h => ⟨h.1, h⟩) (fun _ _ h => h)) fun code => ht_pure fun V h => ⟨h.2.1, fun b hb => ?_⟩
     simp only [ForInStep.value, Array.toList_push, List.mem_append, List.mem_singleton] at hb
     rcases hb with hb | rfl
