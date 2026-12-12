@@ -1213,4 +1213,235 @@ theorem expand_cfg_ok (fe : funenv) : RunOK cfg rsig H fe (expand_cfg fe) := by
 
 end Cfg
 
+/-! ## Functions -/
+
+section Fun
+
+variable {cfg : Cfg} {H : ident → signature → Prop}
+
+theorem norepet_map_inj {A B : Type} (g : A → B) (hg : ∀ x y, g x = g y → x = y) :
+    ∀ {l : List A}, list_norepet l → list_norepet (l.map g)
+  | _, .nil _ => .nil _
+  | _, .cons hd hnot htl => by
+      refine .cons (g hd) ?_ (norepet_map_inj g hg htl)
+      intro hm
+      obtain ⟨x, hx, he⟩ := List.mem_map.mp hm
+      exact hnot (hg _ _ he ▸ hx)
+
+open CompCert4Lean.Backend.Inliningspec in
+theorem transf_function_wt {fe : funenv} {f f' : function} {envf : regenv}
+    (hF : HF cfg H fe) (hwt : wt_function cfg f envf) (hag : FunAgrees H f)
+    (h : Inlining.transf_function fe f = .OK f') :
+    ∃ env', wt_function cfg f' env' ∧ FunAgrees H f' := by
+  unfold Inlining.transf_function at h
+  cases he : expand_function fe f initstate with
+  | R ctx s3 inc =>
+  rw [he] at h
+  simp only at h
+  split at h
+  case h_2 => cases h
+  case h_1 =>
+  cases h
+  simp only [expand_function] at he
+  obtain ⟨dpc, s1, i1, _, h1, he⟩ := bind_inv he
+  simp only [reserve_nodes] at h1
+  cases h1
+  obtain ⟨dreg, s2, i2, _, h2, he⟩ := bind_inv he
+  simp only [reserve_regs] at h2
+  cases h2
+  obtain ⟨u, s3, i3, i4, h3, h4⟩ := bind_inv he
+  simp only [Inlining.ret] at h4
+  cases h4
+  -- the root context
+  generalize hctx : initcontext initstate.st_nextnode initstate.st_nextreg (max_reg_function f)
+    f.fn_stacksize = ctx at h3
+  have hdreg : ctx.dreg = initstate.st_nextreg := by rw [← hctx]; rfl
+  have hmreg : ctx.mreg = max_reg_function f := by rw [← hctx]; rfl
+  have hret : ctx.retinfo = none := by rw [← hctx]; rfl
+  let nb := PArith.BinPos.Pos.add initstate.st_nextreg (max_reg_function f)
+  let env1 := extend (fun _ => Tint) initstate.st_nextreg (max_reg_function f) envf
+  let P0 : node → Prop := fun m => ∃ pc, PTree.get pc f.fn_code ≠ none ∧ m = spc ctx pc
+  have hinv : Inv cfg f.fn_sig H (Inlining.state.mk nb
+      (PArith.BinPos.Pos.add initstate.st_nextnode (max_pc_function f))
+      initstate.st_code initstate.st_stksize) env1 P0 := by
+    refine ⟨?_, ?_, ?_⟩ <;> intro n i hi <;>
+      exact nomatch hi.symm.trans (PTree.gempty instruction n)
+  have hc : CtxOK cfg f.fn_sig H env1 P0 nb ctx f envf := by
+    refine ⟨hwt, hag, hmreg, ?_, ?_, ?_, ?_⟩
+    · intro r hr
+      show env1 (shiftpos r ctx.dreg) = envf r
+      rw [hdreg]
+      exact extend_in _ _ _ _ r (by rw [hmreg] at hr; exact hr)
+    · rw [hdreg, hmreg]; exact Nat.le_refl _
+    · intro pc hpc; exact ⟨pc, hpc, rfl⟩
+    · rw [hret]
+  obtain ⟨env', hinv', hag', _, hfill, _⟩ :=
+    expand_cfg_ok (cfg := cfg) (rsig := f.fn_sig) (H := H) fe ctx f envf _ u s3 i3 env1 P0 h3 hF hinv hc
+  have hP : ∀ m, P0 m → Dom s3 m := by
+    rintro m ⟨pc, hpc, rfl⟩; exact hfill pc hpc
+  have hdst : ∀ r, r ∈ sregs ctx f.fn_params → Plt r nb := by
+    intro r hr
+    obtain ⟨r0, h0, rfl⟩ := List.mem_map.mp hr
+    exact sreg_lt (by rw [hmreg]; exact max_reg_function_params f r0 h0) hc.below
+  refine ⟨env', ⟨?_, ?_, ?_, ?_⟩, ?_⟩
+  · show (sregs ctx f.fn_params).map env' = proj_sig_args f.fn_sig
+    have e2 : (sregs ctx f.fn_params).map env' = (sregs ctx f.fn_params).map env1 :=
+      List.map_congr_left (fun r hr => hag' r (hdst r hr))
+    have e4 := sregs_type (env := env1) ctx f.fn_params (fun r hr => hc.regmap r
+        (by rw [hmreg]; exact max_reg_function_params f r hr))
+    exact e2.trans (e4.trans hwt.wt_params)
+  · exact norepet_map_inj (sreg ctx) (fun x y hxy => shiftpos_inj x y _ hxy) hwt.wt_norepet
+  · intro pc i hi
+    refine (hinv'.good pc i hi).2 _ rfl (fun m hm => ?_)
+    have := hinv'.succ pc i hi m hm
+    have hd : Dom s3 m := this.elim id (hP m)
+    unfold Dom at hd
+    cases hg : PTree.get m s3.st_code with
+    | none => exact absurd hg hd
+    | some j => exact ⟨j, hg⟩
+  · obtain ⟨j, hj⟩ := hwt.wt_entrypoint
+    have hd := hfill f.fn_entrypoint (by rw [hj]; simp)
+    unfold Dom at hd
+    show ∃ i, PTree.get (spc ctx f.fn_entrypoint) s3.st_code = some i
+    cases hg : PTree.get (spc ctx f.fn_entrypoint) s3.st_code with
+    | none => exact absurd hg hd
+    | some j => exact ⟨j, rfl⟩
+  · intro pc i hi
+    exact (hinv'.good pc i hi).1
+
+end Fun
+
+/-! ## Programs -/
+
+section Prog
+
+open CompCert4Lean.Common.Errors
+
+theorem transf_globdefs_var_mem {A B V W : Type} (tfun : ident → A → res B)
+    (tvar : ident → V → res W) :
+    ∀ (defs : List (ident × globdef A V)) (defs' : List (ident × globdef B W)),
+      transf_globdefs tfun tvar defs = OK defs' →
+      ∀ i w, (i, Gvar w) ∈ defs' → ∃ v, (i, Gvar v) ∈ defs ∧ w.gvar_init = v.gvar_init
+  | [], defs', h, i, w, hm => by
+      simp [transf_globdefs] at h
+      subst h
+      cases hm
+  | (j, .Gfun f) :: rest, defs', h, i, w, hm => by
+      simp only [transf_globdefs] at h
+      cases hf : tfun j f with
+      | Error _ => simp [hf] at h
+      | OK g =>
+          cases hr : transf_globdefs tfun tvar rest with
+          | Error _ => simp [hf, hr] at h
+          | OK tail =>
+              simp [hf, hr] at h
+              subst h
+              rcases List.mem_cons.mp hm with he | hm
+              · simp at he
+              · obtain ⟨v, hin, hv⟩ := transf_globdefs_var_mem tfun tvar rest tail hr i w hm
+                exact ⟨v, List.mem_cons_of_mem _ hin, hv⟩
+  | (j, .Gvar v) :: rest, defs', h, i, w, hm => by
+      simp only [transf_globdefs] at h
+      cases hv : transf_globvar tvar j v with
+      | Error _ => simp [hv] at h
+      | OK g =>
+          cases hr : transf_globdefs tfun tvar rest with
+          | Error _ => simp [hv, hr] at h
+          | OK tail =>
+              simp [hv, hr] at h
+              subst h
+              rcases List.mem_cons.mp hm with he | hm
+              · simp only [Prod.mk.injEq, globdef.Gvar.injEq] at he
+                obtain ⟨rfl, rfl⟩ := he
+                refine ⟨v, List.mem_cons_self .., ?_⟩
+                unfold transf_globvar at hv
+                split at hv
+                · cases hv
+                · cases hv; rfl
+              · obtain ⟨v', hin, hv'⟩ := transf_globdefs_var_mem tfun tvar rest tail hr i w hm
+                exact ⟨v', List.mem_cons_of_mem _ hin, hv'⟩
+
+/-- Agreement through a partial function transformation that preserves
+agreement of each function with the source program's helpers. -/
+theorem transform_partial_agree (tf : function → res function) (p p' : program)
+    (ht : transform_partial_program (transf_partial_fundef tf) p = OK p')
+    (h : RuntimeCallsAgree p)
+    (hf : ∀ i f f', (i, Gfun (Internal f)) ∈ p.prog_defs → tf f = OK f' →
+      FunAgrees (IsHelper p) f') :
+    RuntimeCallsAgree p' := by
+  unfold transform_partial_program transform_partial_program2 at ht
+  cases hd : transf_globdefs (fun _ f => transf_partial_fundef tf f)
+      (fun _ v => (OK v : res Unit)) p.prog_defs with
+  | Error _ => simp [hd] at ht
+  | OK defs =>
+      simp [hd] at ht
+      have hdefs : p'.prog_defs = defs := by cases ht; rfl
+      have hH : ∀ id sg, IsHelper p' id sg → IsHelper p id sg := by
+        rintro id sg ⟨name, hm⟩
+        rw [hdefs] at hm
+        obtain ⟨fd, hin, hfd⟩ := transf_globdefs_mem _ _ _ _ hd _ _ hm
+        cases fd with
+        | Internal f =>
+            simp only [transf_partial_fundef] at hfd
+            cases hf : tf f with
+            | Error _ => simp [hf] at hfd
+            | OK _ => simp [hf] at hfd
+        | External ef =>
+            simp [transf_partial_fundef] at hfd
+            cases hfd
+            exact ⟨name, hin⟩
+      refine ⟨?_, ?_⟩
+      · intro i f' hm pc ins hins
+        rw [hdefs] at hm
+        obtain ⟨fd, hin, hfd⟩ := transf_globdefs_mem _ _ _ _ hd _ _ hm
+        cases fd with
+        | External ef => simp [transf_partial_fundef] at hfd
+        | Internal f =>
+            simp only [transf_partial_fundef] at hfd
+            cases hf' : tf f with
+            | Error _ => simp [hf'] at hfd
+            | OK g =>
+                simp [hf'] at hfd
+                cases hfd
+                have ha := hf i f _ hin hf' pc ins hins
+                exact ⟨fun sg id args res s sg' heq hh => ha.call sg id args res s sg' heq (hH _ _ hh),
+                  fun sg id args sg' heq hh => ha.tailcall sg id args sg' heq (hH _ _ hh),
+                  fun id hid sg hh => ha.noaddr id hid sg (hH _ _ hh)⟩
+      · intro i w hm id ofs hinit sg hh
+        rw [hdefs] at hm
+        obtain ⟨v, hin, hv⟩ := transf_globdefs_var_mem _ _ _ _ hd _ _ hm
+        rw [hv] at hinit
+        exact h.vars i v hin id ofs hinit sg (hH _ _ hh)
+
+theorem funenv_hf {cfg : Cfg} {H : ident → signature → Prop} (icfg : InliningConfig)
+    (p : program) (hwt : wt_program cfg p)
+    (hag : ∀ i f, (i, Gfun (Internal f)) ∈ p.prog_defs → FunAgrees H f) :
+    HF cfg H (funenv_program icfg p) := by
+  intro id g hg
+  have hm := in_prog_defmap _ _ p id _ (Inliningspec.funenv_program_compat icfg p id g hg)
+  cases hwt _ _ hm with
+  | wt_function_internal _ env h => exact ⟨env, h, hag _ _ hm⟩
+
+theorem funagrees_false (f : function) : FunAgrees (fun _ _ => False) f :=
+  fun _ _ _ => ⟨fun _ _ _ _ _ _ _ h => h.elim, fun _ _ _ _ _ h => h.elim, fun _ _ _ h => h⟩
+
+theorem transf_program_wt (cfg : Cfg) (icfg : InliningConfig) (p p' : program)
+    (ht : Inlining.transf_program icfg p = OK p') (hwt : wt_program cfg p) :
+    wt_program cfg p' := by
+  have hF : HF cfg (fun _ _ => False) (funenv_program icfg p) :=
+    funenv_hf icfg p hwt (fun _ f _ => funagrees_false f)
+  refine wt_program_transform_partial_mem cfg _ p p' (fun i f f' env _ htf hw => ?_) hwt ht
+  exact (transf_function_wt hF hw (funagrees_false f) htf).imp fun _ h => h.1
+
+theorem transf_program_agree (cfg : Cfg) (icfg : InliningConfig) (p p' : program)
+    (ht : Inlining.transf_program icfg p = OK p') (hwt : wt_program cfg p)
+    (hag : RuntimeCallsAgree p) : RuntimeCallsAgree p' := by
+  have hF := funenv_hf (cfg := cfg) icfg p hwt hag.funs
+  refine transform_partial_agree _ p p' ht hag (fun i f f' hin htf => ?_)
+  cases hwt _ _ hin with
+  | wt_function_internal _ env hw =>
+      exact (transf_function_wt hF hw (hag.funs i f hin) htf).elim fun _ h => h.2
+
+end Prog
+
 end CompCert4Lean.Backend.Inliningtyping

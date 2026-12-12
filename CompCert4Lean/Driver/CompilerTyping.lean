@@ -1,6 +1,7 @@
 import CompCert4Lean.Driver.Compiler
 import CompCert4Lean.Backend.RTLtypingPreserve
 import CompCert4Lean.Backend.RTLruntimeCalls
+import CompCert4Lean.Backend.Inliningtyping
 
 /-!
 # Well-typedness of the RTL program reaching register allocation
@@ -212,9 +213,17 @@ theorem rtlPrefix_wt (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig
 
 open CompCert4Lean.Backend.RuntimeCalls (RuntimeCallsAgree)
 
-def InliningPreservesAgree (inlineCfg : Inlining.InliningConfig) : Prop :=
+def InliningPreservesAgree (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig) : Prop :=
   ∀ p p', Inlining.transf_program inlineCfg p = .OK p' →
-    RuntimeCallsAgree p → RuntimeCallsAgree p'
+    wt_program cfg p → RuntimeCallsAgree p → RuntimeCallsAgree p'
+
+theorem inlining_preserves_wt (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig) :
+    InliningPreservesWT cfg inlineCfg :=
+  fun p p' h hp => Backend.Inliningtyping.transf_program_wt cfg inlineCfg p p' h hp
+
+theorem inlining_preserves_agree (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig) :
+    InliningPreservesAgree cfg inlineCfg :=
+  fun p p' h hp ha => Backend.Inliningtyping.transf_program_agree cfg inlineCfg p p' h hp ha
 
 def ConstpropPreservesAgree (cfg : CompilerConfig) : Prop :=
   ∀ p, RuntimeCallsAgree p →
@@ -222,15 +231,13 @@ def ConstpropPreservesAgree (cfg : CompilerConfig) : Prop :=
       (binary64_certificate := binary64_certificate)
       (binary32_certificate := binary32_certificate) cfg p)
 
-/-- As `rtlPrefix_wt`, with CSE discharged: the input's runtime calls agree
-with their declarations, and Inlining and Constprop preserve that. -/
+/-- As `rtlPrefix_wt`, with CSE and Inlining discharged: the input's
+runtime calls agree with their declarations, and Constprop preserves that. -/
 theorem rtlPrefix_wt_of_agree (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig)
-    (hinl : InliningPreservesWT cfg inlineCfg)
     (hcp : ConstpropPreservesWT (binary64_certificate := binary64_certificate)
       (binary32_certificate := binary32_certificate) cfg)
     (hdc : DeadcodePreservesWT (binary64_certificate := binary64_certificate)
       (binary32_certificate := binary32_certificate) cfg)
-    (hinlA : InliningPreservesAgree inlineCfg)
     (hcpA : ConstpropPreservesAgree (binary64_certificate := binary64_certificate)
       (binary32_certificate := binary32_certificate) cfg)
     (f q : RTL.program) (hf : wt_program cfg f) (hfa : RuntimeCallsAgree f)
@@ -256,7 +263,8 @@ theorem rtlPrefix_wt_of_agree (cfg : CompilerConfig) (inlineCfg : Inlining.Inlin
   refine total_wt (P := P) (fun p hp =>
     ⟨renumber_transf_program_wt cfg p hp.1, RuntimeCalls.renumber_agree p hp.2⟩) _ ?_
   refine total_wt (print_wt _) _ ?_
-  refine partial_wt (P := P) (fun p p' h hp => ⟨hinl p p' h hp.1, hinlA p p' h hp.2⟩) _ ?_
+  refine partial_wt (P := P) (fun p p' h hp => ⟨inlining_preserves_wt cfg inlineCfg p p' h hp.1,
+    inlining_preserves_agree cfg inlineCfg p p' h hp.1 hp.2⟩) _ ?_
   refine total_wt (print_wt _) _ ?_
   refine total_wt (total_if_wt _ (P := P) (fun p hp =>
     ⟨tailcall_transf_program_wt cfg p hp.1, RuntimeCalls.tailcall_agree cfg p hp.2⟩)) _ ?_

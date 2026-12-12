@@ -29,8 +29,8 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     analysis terminate without fuel), AllocationComplete.lean
     and AllocationMonotone.lean (the allocation checker's acceptance
     specification and monotonicity), and RTLtypingPreserve.lean,
-    RTLtypingDeadcode.lean, RTLtypingConstprop.lean, CSEtyping.lean and
-    RTLruntimeCalls.lean (well-typedness and runtime-call agreement
+    RTLtypingDeadcode.lean, RTLtypingConstprop.lean, CSEtyping.lean,
+    Inliningtyping.lean and RTLruntimeCalls.lean (well-typedness and runtime-call agreement
     preservation, with no upstream counterpart);
   - Driver/CompilerTyping.lean, which composes those proofs along the RTL
     pipeline.
