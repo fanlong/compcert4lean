@@ -1028,13 +1028,17 @@ theorem hs_spillInstruction (maxAge : Nat) (x : XInstruction) :
   | call sg tgt args res =>
       simp only at h
       obtain ⟨hb, hx⟩ := hx1
+      obtain ⟨u0, s1c, h0, h⟩ := run_bind h
+      obtain ⟨hs1c, hE1c, -⟩ := hs_clear (cfg := cfg) (V0 := V0) (fun _ => True) s1 u0 s1c hs1 trivial h0
+      simp only [StateT.run_modify, Pure.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
+      obtain ⟨-, rfl⟩ := h0
       obtain ⟨tgt', s2, h2, h⟩ : ∃ tgt' s2, (match tgt with
           | .inl value => Sum.inl <$> reloadValue spilled value
-          | .inr symbol => pure (Sum.inr symbol) : SpillM (Sum Nat ident)).run s1 = .ok (tgt', s2) ∧
+          | .inr symbol => pure (Sum.inr symbol) : SpillM (Sum Nat ident)).run { s1 with equations := [] } = .ok (tgt', s2) ∧
           (do emitSpill (.call sg tgt' args res); modify fun state => { state with equations := [] } : SpillM Unit).run s2 =
             .ok (u, s') := by
         cases tgt <;> exact run_bind h
-      obtain ⟨hs2, hE2, hl, -⟩ := hs_target hT0 hsp tgt s1 tgt' s2 hs1
+      obtain ⟨hs2, hE2, hl, -⟩ := hs_target hT0 hsp tgt _ tgt' s2 hs1c
         ⟨fun v hv => hb v (by simp [instrVars, hv]), fun v e => (hx v e).1⟩ h2
       have hP2 := Prefix.of_ext hE2
       have ht := target_cx hl (V := s2.variables) fun v e =>
@@ -1050,17 +1054,21 @@ theorem hs_spillInstruction (maxAge : Nat) (x : XInstruction) :
             · exact Nat.lt_of_lt_of_le (hb v (by simp [instrVars, hv])) hE2.1,
           ht.2⟩ h3
       obtain ⟨hs4, hE4, -⟩ := hs_clear (cfg := cfg) (V0 := V0) (fun _ => True) s3 u s' hs3 trivial h
-      exact ⟨hs4, hE1.trans (hE2.trans (hE3.trans hE4)), trivial⟩
+      exact ⟨hs4, hE1.trans (hE1c.trans (hE2.trans (hE3.trans hE4))), trivial⟩
   | tailcall sg tgt args =>
       simp only at h
       obtain ⟨hb, hx, hw⟩ := hx1
+      obtain ⟨u0, s1c, h0, h⟩ := run_bind h
+      obtain ⟨hs1c, hE1c, -⟩ := hs_clear (cfg := cfg) (V0 := V0) (fun _ => True) s1 u0 s1c hs1 trivial h0
+      simp only [StateT.run_modify, Pure.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
+      obtain ⟨-, rfl⟩ := h0
       obtain ⟨tgt', s2, h2, h⟩ : ∃ tgt' s2, (match tgt with
           | .inl value => Sum.inl <$> reloadValue spilled value
-          | .inr symbol => pure (Sum.inr symbol) : SpillM (Sum Nat ident)).run s1 = .ok (tgt', s2) ∧
+          | .inr symbol => pure (Sum.inr symbol) : SpillM (Sum Nat ident)).run { s1 with equations := [] } = .ok (tgt', s2) ∧
           (do emitSpill (.tailcall sg tgt' args); modify fun state => { state with equations := [] } : SpillM Unit).run s2 =
             .ok (u, s') := by
         cases tgt <;> exact run_bind h
-      obtain ⟨hs2, hE2, hl, -⟩ := hs_target hT0 hsp tgt s1 tgt' s2 hs1
+      obtain ⟨hs2, hE2, hl, -⟩ := hs_target hT0 hsp tgt _ tgt' s2 hs1c
         ⟨fun v hv => hb v (by simp [instrVars, hv]), fun v e => (hx v e).1⟩ h2
       have hP2 := Prefix.of_ext hE2
       have ht := target_cx hl (V := s2.variables) fun v e =>
@@ -1075,7 +1083,7 @@ theorem hs_spillInstruction (maxAge : Nat) (x : XInstruction) :
             · exact Nat.lt_of_lt_of_le (hb v (by simp [instrVars, hv])) hE2.1,
           ht.2, hw⟩ h3
       obtain ⟨hs4, hE4, -⟩ := hs_clear (cfg := cfg) (V0 := V0) (fun _ => True) s3 u s' hs3 trivial h
-      exact ⟨hs4, hE1.trans (hE2.trans (hE3.trans hE4)), trivial⟩
+      exact ⟨hs4, hE1.trans (hE1c.trans (hE2.trans (hE3.trans hE4))), trivial⟩
   | builtin ef args res =>
       simp only at h
       split at h
