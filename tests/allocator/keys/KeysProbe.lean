@@ -1,5 +1,6 @@
 import CompCert4Lean.Allocator.KeyTraceProof
 import CompCert4Lean.Allocator.MoveBlockProof
+import CompCert4Lean.Allocator.CallKeysProof
 import CompCert4Lean.Prototype.Services
 import CompCert4Lean.Prototype.Main
 
@@ -20,6 +21,21 @@ def leaves : builtin_arg α → List α
   | .BA x => [x]
   | .BA_splitlong a b | .BA_addptr a b => leaves a ++ leaves b
   | _ => []
+
+def argMatchB (K : Nat → List Nat) (L : IndexSet) : builtin_arg reg → builtin_arg Nat → Bool
+  | .BA r, .BA v => L.contains v && (K v).contains (regKey r)
+  | .BA_splitlong a b, .BA_splitlong c d | .BA_addptr a b, .BA_addptr c d =>
+      argMatchB K L a c && argMatchB K L b d
+  | a, x => KeyFinish.eraseArg a == KeyFinish.eraseArg x && (leaves a).isEmpty
+
+/-- The greedy `DebugMatch`: keep when the operand matches, skip when it does not fit. -/
+def debugMatchB (env : RTLtyping.regenv) (K : Nat → List Nat) (L : IndexSet) :
+    List (builtin_arg reg) → List (builtin_arg Nat) → Bool
+  | _, [] => true
+  | a :: args, x :: xs =>
+      (argMatchB K L a x && debugMatchB env K L args xs) ||
+        (!CallPremises.shapeFits env a x && debugMatchB env K L args (x :: xs))
+  | [], _ :: _ => false
 
 def checkFn (cfg : Config.CompilerConfig) (ctx : AllocationContext) (f : RTL.function) :
     List String := Id.run do
@@ -176,6 +192,11 @@ def checkFn (cfg : Config.CompilerConfig) (ctx : AllocationContext) (f : RTL.fun
               (K (p+1) (machineIndex m)).isEmpty
           let others := fun (d : Nat) (res : Nat) => L'.all fun z => z == d ||
             (K (p+1) z).all fun k => k != res && (K p z).contains k
+          let tgtShapeB := fun (ros : Sum reg Common.AST.ident) (tgt : Sum Nat Common.AST.ident) =>
+            match ros, tgt with
+            | .inl _, .inl _ => true
+            | .inr a, .inr b => a == b
+            | _, _ => false
           let tgtk := fun (ros : Sum reg Common.AST.ident) (tgt : Sum Nat Common.AST.ident) =>
             match ros, tgt with
             | .inl r, .inl v => Lp.contains v && (K p v).contains (regKey r)
@@ -213,6 +234,18 @@ def checkFn (cfg : Config.CompilerConfig) (ctx : AllocationContext) (f : RTL.fun
                   | _ => argk ((args.flatMap leaves).map regKey) (xargs.flatMap leaves)
                 s!"{if resk then "" else "res "}{if killed (destroyed_by_builtin ef) rv then "" else "killed "}{if argsk then "" else "args"}"
             | _, _ => "shape"
+          let shapeOk : Bool := match ins, x with
+            | .Icall _ ros args _ _, .call _ tgt locs results =>
+                results.length == 1 && locs.length == args.length && tgtShapeB ros tgt
+            | .Itailcall _ ros args, .tailcall _ tgt locs => locs.length == args.length && tgtShapeB ros tgt
+            | .Ibuiltin ef' args res _, .builtin ef xargs xres =>
+                ef == ef' && (match res, xres with
+                  | .BR _, .BR _ | .BR_none, .BR_none => true
+                  | _, _ => false) &&
+                (KeyFinish.isDebug ef' || args.map KeyFinish.eraseArg == xargs.map KeyFinish.eraseArg) &&
+                (!KeyFinish.isDebug ef' || debugMatchB env (K p) Lp args xargs)
+            | _, _ => true
+          unless shapeOk do out := out ++ [s!"CALLSHAPE/DEBUG {tag} pos {p}"]
           unless (ok.replace " " "").isEmpty do
             out := out ++ [s!"STEP {tag} pos {p}: {ok}"]
       return out
