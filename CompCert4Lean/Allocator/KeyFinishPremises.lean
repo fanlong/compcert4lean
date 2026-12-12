@@ -32,13 +32,20 @@ def coreDest : XInstruction → Option Nat
   | .op _ _ d | .load _ _ _ d | .call _ _ _ [d] | .builtin _ _ (.BR d) => some d
   | _ => none
 
+/-- A builtin result the allocator's key trace handles: a register or nothing. A split-long
+result has no RTL definition (`instr_defs`) and its halves have no key. -/
+def SimpleRes : builtin_res reg → Prop
+  | .BR _ | .BR_none => True
+  | .BR_splitlong .. => False
+
 /-- The blocks the statements are about: non-entry blocks of the final round whose RTL
-instruction is covered or call-like. -/
+instruction is covered or call-like, with a simple result if it is a builtin. -/
 def AtBlock (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
     (P : Trace → Array (List Nat) → Nat → XBlock → RTL.instruction → Prop) : Prop :=
   ∀ t origin, allocateTrace cfg context f = .ok t → rangeOrigins t = .ok origin →
     ∀ (i : Nat) (b : XBlock), t.function.blocks[i]? = some b → i ≠ t.function.entry →
     ∀ ins, PTree.get b.source f.fn_code = some ins → (Covered ins ∨ CallPremises.CallLike ins) →
+      (∀ ef args res s, ins = .Ibuiltin ef args res s → SimpleRes res) →
       P t origin i b ins
 
 /-- **Allocator statement.** Every range root a block defines originates from its RTL result. -/
