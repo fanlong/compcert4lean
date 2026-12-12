@@ -139,7 +139,6 @@ import CompCert4Lean.Allocator.ErrorsOnly
 #print axioms CompCert4Lean.Allocator.LivenessSound.trace_liveness
 #print axioms CompCert4Lean.Allocator.InterferenceSound.instr_sound
 #print axioms CompCert4Lean.Allocator.InterferenceSound.interference_sound
-#print axioms CompCert4Lean.Allocator.ColoringSound.rangeRoot_root
 #print axioms CompCert4Lean.Allocator.ColoringSound.conflicts_disjoint
 #print axioms CompCert4Lean.Allocator.ColoringSound.killed_disjoint
 #print axioms CompCert4Lean.Allocator.ColoringSound.entry_disjoint

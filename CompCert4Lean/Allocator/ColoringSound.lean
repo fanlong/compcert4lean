@@ -4,10 +4,6 @@ import CompCert4Lean.Allocator.Coloring
 /-!
 # Coloring soundness (completeness plan §5.4)
 
-* `rangeRoot_root`: `rangeRoot` returns a root whenever every index reaches a
-  root within `parents.size` parent steps (`Forest`). Parent links may point to
-  larger indices (`combineNodes` sets `parents.set! right left`), so `Forest`
-  is stated as reachability rather than index order.
 * `conflicts_disjoint`, `killed_disjoint`, `entry_disjoint`: under a proper
   coloring (`Proper`: interfering variables get `Loc.diff` locations, which
   includes typed stack-slot overlap) that keeps machine registers in place
@@ -24,57 +20,6 @@ executably, together with the three allocator-weaker cases of the §1.4 audit.
 namespace CompCert4Lean.Allocator.ColoringSound
 open LivenessSound InterferenceSound
 open Common.AST Backend.Locations X86.Machregs
-
-/-! ## Union-find roots -/
-
-/-- One parent step; out-of-range indices are their own parent. -/
-def up (parents : Array Nat) (c : Nat) : Nat := parents[c]?.getD c
-
-def IsRoot (parents : Array Nat) (r : Nat) : Prop := up parents r = r
-
-def iterUp (parents : Array Nat) : Nat → Nat → Nat
-  | 0, c => c
-  | k + 1, c => iterUp parents k (up parents c)
-
-/-- Every index reaches a root in at most `parents.size` steps. Parent links
-may point to larger indices (`combineNodes` sets `parents.set! right left`),
-so this is stated as reachability, not as index order. -/
-def Forest (parents : Array Nat) : Prop :=
-  ∀ i, ∃ k, k ≤ parents.size ∧ IsRoot parents (iterUp parents k i)
-
-theorem search_root (parents : Array Nat) :
-    ∀ fuel c k, k ≤ fuel → IsRoot parents (iterUp parents k c) →
-      IsRoot parents (rangeRoot.search parents fuel c)
-  | 0, c, k, hk, h => by
-      have : k = 0 := by omega
-      subst this; simpa [rangeRoot.search, iterUp] using h
-  | fuel + 1, c, k, hk, h => by
-      unfold rangeRoot.search
-      dsimp only
-      by_cases hc : (parents[c]?.getD c == c) = true
-      · rw [if_pos hc]; exact beq_iff_eq.1 hc
-      · rw [if_neg hc]
-        cases k with
-        | zero =>
-            exfalso; apply hc; simp only [iterUp, IsRoot, up] at h; simp [h]
-        | succ k => exact search_root parents fuel _ k (by omega) h
-
-/-- `rangeRoot` returns a root of a forest. -/
-theorem rangeRoot_root (parents : Array Nat) (hf : Forest parents) (i : Nat) :
-    IsRoot parents (rangeRoot parents i) := by
-  obtain ⟨k, hk, h⟩ := hf i
-  exact search_root parents _ i k hk h
-
-/-- A root is its own representative. -/
-theorem rangeRoot_of_root (parents : Array Nat) (r : Nat) (h : IsRoot parents r) :
-    rangeRoot parents r = r := by
-  unfold rangeRoot
-  cases parents.size with
-  | zero => rfl
-  | succ n =>
-      unfold rangeRoot.search
-      simp only [IsRoot, up] at h
-      simp [h]
 
 /-! ## Proper colorings -/
 
