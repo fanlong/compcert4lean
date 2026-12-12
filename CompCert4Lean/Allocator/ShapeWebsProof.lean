@@ -1578,4 +1578,142 @@ theorem defShape_of {NR : Nat → Prop} (hNR : ∀ z, NR z → NonRoot origin z)
 
 end Holds
 
+/-! ## The final block of a covered operation or load -/
+
+section Final
+
+open BudgetAnnotation XTLFixed EntryBlockProof EntryLiveRoots LivenessSound
+
+/-- **The final block's shape.** In the final round, a non-entry block whose RTL instruction is a
+covered operation or load has `DefShapeV` for the defined root `v`, and defines `v` whenever `v`
+is live after it in the initial liveness. -/
+theorem final_shape {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : Backend.RTL.function} {t : Trace} {origin : Array (List Nat)}
+    (ht : allocateTrace cfg context f = .ok t) (hor : rangeOrigins t = .ok origin)
+    {i : Nat} {b : XBlock} (hb : t.function.blocks[i]? = some b) (hi : i ≠ t.function.entry)
+    {ins : Backend.RTL.instruction} (hget : Lib.Maps.PTree.get b.source f.fn_code = some ins)
+    (hcov : ShapeKeys.Covered ins) {res : Backend.Registers.reg}
+    (hres : ShapeWebs.defResult ins = some res) :
+    DefShapeV (NR := NonRoot origin) (defV t.ranges (entryOf t.ranges i) res) b.instructions ∧
+      ((t.initialLiveness.after[i]?.getD {}).contains (defV t.ranges (entryOf t.ranges i) res) =
+          true →
+        ∃ y ∈ b.instructions, defV t.ranges (entryOf t.ranges i) res ∈ SlotSeparation.instrDefs y) := by
+  obtain ⟨types, I, hsplit, hX, -, -⟩ := trace_parts ht
+  obtain ⟨R, P, I', hs', hsize, hblk⟩ := buildXTL_blocks hX
+  rw [hsplit] at hs'
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hs'
+  obtain ⟨rfl, -, rfl⟩ := hs'
+  obtain ⟨R0, P0, I0, entry, locs, code0, hs0, -, -, hentry, -, hlast, hrv, -⟩ := buildXTL_entry hX
+  rw [hsplit] at hs0
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hs0
+  obtain ⟨rfl, -, rfl⟩ := hs0
+  obtain ⟨owner, ho, hg⟩ := RangeOrigins.splitLiveRanges_owned hsplit
+  have labels := rangeOrigins_labels ho hg hor
+  have nr_of : ∀ z, owner z = none → NonRoot origin z := fun z hz l hl => by
+    rcases labels z l hl with h | ⟨k, rfl, hk⟩
+    · exact h
+    · rw [hz] at hk; cases hk
+  have hfresh : ∀ z, t.ranges.parents.size ≤ z → NonRoot origin z :=
+    fun z hz => nr_of z (ho.fresh z hz)
+  have hN0 : t.ranges.parents.size ≤ t.initial.variables.size := by rw [← ho.sizes]; exact hrv
+  -- the block after dead-code elimination
+  let D := (eliminateDeadCode t.initial t.initialLiveness).1
+  have hDb : ∀ j, D.blocks[j]? = (t.initial.blocks[j]?).map
+      (eliminatedBlock t.initial t.initialLiveness j) := fun j => eliminateDeadCode_blocks _ _ j
+  have hDentry : D.entry = t.initial.entry := eliminateDeadCode_entry _ _
+  obtain ⟨⟨round, spilled, reused, hround⟩, -⟩ := EntryLayoutProof.trace_round ht
+  -- the final block is `bD`, or a spill rewriting of it
+  obtain ⟨bD, hbD, hsrc, hrel, hent⟩ : ∃ bD, D.blocks[i]? = some bD ∧ b.source = bD.source ∧
+      (b.instructions = bD.instructions ∨ ∃ (s0 s1 : SpillState) (maxAge : Nat),
+        t.ranges.parents.size ≤ s0.variables.size ∧ s0.code = #[] ∧
+        (bD.instructions.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) ∧
+        b.instructions = s1.code.toList) ∧ t.function.entry = t.initial.entry := by
+    by_cases h0 : round = 0
+    · subst h0
+      simp only [beq_self_eq_true, ↓reduceIte, pure, Except.pure, Except.ok.injEq,
+        Prod.mk.injEq] at hround
+      obtain ⟨hfun, -⟩ := hround
+      rw [← hfun] at hb hi ⊢
+      exact ⟨b, hb, rfl, .inl rfl, hDentry⟩
+    · have h0' : (round == 0) = false := by simpa using h0
+      simp only [h0', Bool.false_eq_true, ↓reduceIte] at hround
+      have hcfg := LivenessSound.sameCFG_insertSpills _ _ _ _ _ hround i
+      rw [hb] at hcfg
+      cases hDi : D.blocks[i]? with
+      | none => rw [hDi] at hcfg; cases hcfg
+      | some bD =>
+          rw [hDi] at hcfg
+          simp only [Option.map_some, Option.some.injEq, LivenessSound.blockShape,
+            Prod.mk.injEq] at hcfg
+          have hpredD : PredWF D := LivenessSound.predWF_of_sameCFG
+            (LivenessSound.sameCFG_eliminateDeadCode _ _) (SlotSeparation.trace_predWF ht)
+          obtain ⟨fin, -, -, hall⟩ := SpillTraversal.insertSpills_runs
+            (step := holdsStep origin) (close := holdsClose t origin)
+            (I := fun _ _ _ => True) (S := fun s => t.ranges.parents.size ≤ s.variables.size)
+            (R := fun _ _ => True) round hpredD (fun _ _ => trivial) (fun _ _ h => h)
+            (fun _ => trivial) (fun _ _ _ _ _ => trivial) (fun _ _ => trivial)
+            (fun _ _ _ _ _ _ => trivial)
+            (fun _ _ _ s0 s1 _ hS0 _ _ hrun =>
+              ⟨Nat.le_trans hS0 (grows_forM_spill _ _ _ s0 () s1 hrun), trivial, trivial⟩)
+            (by simp only [D, eliminateDeadCode_variables]; exact hN0) hround
+          obtain ⟨visited, hd⟩ := hall i b hb
+          unfold SpillTraversal.Done at hd
+          obtain ⟨b0, b', E, s0, s1, hb0, hb', hS0, hc0, -, hrun, hins, -⟩ := hd
+          rw [hb] at hb'; cases hb'
+          rw [hDi] at hb0; cases hb0
+          have hlastD : D.blocks[D.entry]? ≠ none := by
+            rw [hDb, hDentry, hentry, hlast]; simp
+          obtain ⟨blk, hblk'⟩ := Option.ne_none_iff_exists'.1 hlastD
+          refine ⟨bD, rfl, hcfg.1, .inr ⟨s0, s1, _, hS0, hc0, hrun, hins⟩, ?_⟩
+          rw [(insertSpills_entry hblk' hround).1, hDentry]
+  -- the initial block
+  obtain ⟨bX, hbX, rfl⟩ : ∃ bX, t.initial.blocks[i]? = some bX ∧
+      bD = eliminatedBlock t.initial t.initialLiveness i bX := by
+    rw [hDb] at hbD
+    cases hX' : t.initial.blocks[i]? with
+    | none => rw [hX'] at hbD; cases hbD
+    | some bX => rw [hX'] at hbD; cases hbD; exact ⟨bX, rfl, rfl⟩
+  have hk : i < I.size := by
+    have := (Array.getElem?_eq_some_iff.1 hbX).1
+    rw [hsize] at this
+    rw [hent, hentry] at hi
+    omega
+  obtain ⟨bX', tk, code, tk', hbX', hsrcX, hinsX, -, hBI, hpre1, hmk, -⟩ := hblk i hk
+  rw [hbX] at hbX'; cases hbX'
+  -- the RTL instruction is the one the block was built from
+  have hins : ins = I[i].2 := by
+    obtain ⟨_, hI, -⟩ := splitLiveRanges_unfold hsplit
+    have hmem : I[i] ∈ Lib.Maps.PTree.elements f.fn_code := by
+      have h2 : I.toList = Lib.Maps.PTree.elements f.fn_code := by rw [hI]
+      rw [← h2]
+      exact Array.getElem_mem_toList hk
+    have := Lib.Maps.PTree.elements_complete_proof _ _ _ hmem
+    simp only [List.get_eq_getElem, Array.getElem_toList] at this
+    rw [hsrc, eliminatedBlock, hsrcX] at hget
+    rw [hget] at this
+    exact (Option.some.inj this)
+  subst hins
+  have hP : Prefix tk.variables tk'.variables := by
+    have := g_makeBlock tk.variables cfg f.fn_sig types t.ranges (entryOf t.ranges i) I[i].2
+    unfold Pres at this
+    exact (this tk ⟨hBI, Prefix.refl _⟩ code tk' hmk).2
+  obtain ⟨A, x0, a0, n, hcode, hx0, hd0, hA, ha0⟩ := makeBlock_shape hBI hmk hcov hres
+  have nrG : ∀ z, Gs tk tk' z → NonRoot origin z := fun z hz =>
+    nr_of z (owner_none_of_Gs ho hpre1 hP hz)
+  obtain ⟨A', T', heq, hA', hT, hlive⟩ := dce_block (NR := NonRoot origin) t.initial
+    (fun y hy => by obtain ⟨a, d, h1, h2⟩ := hA y hy; exact ⟨a, d, h1, nrG d h2⟩) hx0 hd0
+    (ha0.imp id (nrG a0)) (n := n) (t.initialLiveness.after[i]?.getD {})
+  have hbDins : (eliminatedBlock t.initial t.initialLiveness i bX).instructions = A' ++ T' := by
+    simp only [eliminatedBlock]; rw [hinsX, hcode]; exact heq
+  rcases hrel with hrel | ⟨s0, s1, maxAge, hs0, hc0, hrun, hins⟩
+  · rw [hrel, hbDins]
+    have := unspilled_shape (NR := NonRoot origin) hA' hT
+    exact ⟨this.1, fun h => this.2 (hlive h)⟩
+  · rw [hbDins] at hrun
+    rw [hins]
+    have := spill_block (NR := NonRoot origin) spilled maxAge hfresh hA' hT hs0 hc0 hrun
+    exact ⟨this.1, fun h => this.2 (hlive h)⟩
+
+end Final
+
 end CompCert4Lean.Allocator.ShapeWebsProof
