@@ -215,3 +215,7 @@ import CompCert4Lean.Allocator.RegallocComplete
 #print axioms CompCert4Lean.Allocator.RegallocComplete.pipeline_complete
 #print axioms CompCert4Lean.Allocator.RegallocComplete.regalloc_complete_driver
 #print axioms CompCert4Lean.Allocator.RegallocComplete.allocate_requires_asmFits
+#print axioms CompCert4Lean.Allocator.BudgetObligations.rounds_trace
+#print axioms CompCert4Lean.Allocator.BudgetObligations.allocateTrace_target
+#print axioms CompCert4Lean.Allocator.BudgetObligations.shape_of_obligations
+#print axioms CompCert4Lean.Allocator.BudgetObligations.budget_of_obligations

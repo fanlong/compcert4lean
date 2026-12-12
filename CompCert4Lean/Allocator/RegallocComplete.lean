@@ -2,6 +2,7 @@ import CompCert4Lean.Allocator.SpillLoop
 import CompCert4Lean.Allocator.ErrorsOnly
 import CompCert4Lean.Prototype.Services
 import CompCert4Lean.Allocator.BudgetAnnotation
+import CompCert4Lean.Allocator.BudgetObligations
 import CompCert4Lean.Allocator.AsmgenProgram
 import CompCert4Lean.Allocator.AsmgenSupport
 import CompCert4Lean.Backend.RTLtypingComplete
@@ -23,7 +24,8 @@ named `Prop` structures whose field docstrings name the track expected to discha
 
 * `ColorabilityObligation`: `findColoring` raises none of `colorMessages`;
 * `EmissionObligation`: `emitLTL` raises none of `ltlMessages` in the final round;
-* `BudgetObligation`: the checker accepts (an `AllocationBudget` exists).
+* `BudgetObligations.BudgetObligation`: the per-shape emission obligations from which
+  `BudgetObligations.budget_of_obligations` builds the checker's `AllocationBudget`.
 
 These match `allocate_errors_only` (`ErrorsOnly.lean`): the colouring and LTL-emitter messages
 are the only failures left. `regalloc_complete_driver` instantiates the theorem at the
@@ -91,16 +93,6 @@ structure EmissionObligation (cfg : CompilerConfig) (context : AllocationContext
     neededSpills function coloring = .ok needed → needed.isEmpty = true →
     ∀ m ∈ ltlMessages, emitLTL function coloring ≠ .error m
 
-/-- The validator accepts (plan §5.2–§5.8). -/
-structure BudgetObligation (cfg : CompilerConfig) (context : AllocationContext)
-    (f : RTL.function) (env : regenv) : Prop where
-  /-- Every allocation `regalloc` returns has an equation budget. Expected from
-  `BudgetAnnotation.budget_of_annotation`: the annotation read off the final round passes
-  (`annotationOk = true`, §5.2–§5.8), and `allocateTrace`'s target is `allocate`'s result
-  (`allocateTrace_target`, still to be stated). -/
-  budget : ∀ tf, regalloc cfg context f = .OK tf →
-    Nonempty (AllocationComplete.AllocationBudget cfg f tf env)
-
 /-- All open allocator obligations for one function, at the type assignment `type_function`
 returns. -/
 structure Obligations (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) :
@@ -109,7 +101,8 @@ structure Obligations (cfg : CompilerConfig) (context : AllocationContext) (f : 
     IsOriginal cfg f env original dead → ColorabilityObligation cfg context original
   emit : ∀ env original dead, RTLtyping.type_function cfg f = .OK env →
     IsOriginal cfg f env original dead → EmissionObligation cfg context original
-  budget : ∀ env, RTLtyping.type_function cfg f = .OK env → BudgetObligation cfg context f env
+  budget : ∀ env, RTLtyping.type_function cfg f = .OK env →
+    BudgetObligations.BudgetObligation cfg context f env
 
 /-! ## The spill loop terminates successfully -/
 
@@ -234,7 +227,7 @@ theorem regalloc_complete (cfg : CompilerConfig) (context : AllocationContext) (
   obtain ⟨env, htype⟩ := RTLtyping.type_function_complete cfg f env0 hw
   obtain ⟨⟨tf, stats⟩, ha⟩ := allocate_ok cfg context f env hwin hres htype (hasm env htype) O
   have hreg : regalloc cfg context f = .OK tf := by simp [regalloc, ha]
-  obtain ⟨B⟩ := (O.budget env htype).budget tf hreg
+  obtain ⟨B⟩ := BudgetObligations.budget_of_obligations (O.budget env htype) htype hreg
   exact ⟨env, tf, htype, hreg, AllocationComplete.check_function_of_budget B⟩
 
 /-- `Allocation.transf_function` with the allocator as oracle succeeds. -/
