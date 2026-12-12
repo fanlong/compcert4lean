@@ -300,4 +300,164 @@ theorem mem_trim : ∀ (n a : Nat) (E : List Equation), ∀ e ∈ trimEquations 
           exact ⟨e', List.mem_cons_of_mem _ h1, h2⟩
       · cases he
 
+/-! ## Reloads -/
+
+open CompCert4Lean.Allocator.ShapeWebsProof (Run Run.bind Run.pure Run.mono Run.modify Run.get
+  Run.throw run_reloadValue ReloadR run_spillTemporary run_emitSpill run_killValue
+  run_rememberValue run_trim run_forM_emit run_saveValue)
+
+/-- Every equation's temporary is a variable and its value is spilled. -/
+def Inv (sp : IndexSet) (s : SpillState) : Prop :=
+  ∀ e ∈ s.equations, e.temporary < s.variables.size ∧ sp.contains e.value = true
+
+/-- `R` only reloads into temporaries in `[n, m)`. -/
+def Fresh (n m : Nat) (R : List XInstruction) : Prop :=
+  ∀ y ∈ R, ∃ a u, y = .reload a u ∧ n ≤ u ∧ u < m
+
+theorem fresh_nil (n m : Nat) : Fresh n m [] := fun _ h => nomatch h
+
+theorem fresh_keep {g : XFunction} {n m : Nat} {R : List XInstruction} (h : Fresh n m R)
+    {L : IndexSet} {w : Nat} (hw : w ∈ L) (hn : w < n) : w ∈ LB g R L :=
+  lb_keep g R hw fun y hy => by
+    obtain ⟨a, u, rfl, h1, -⟩ := h y hy
+    simp only [SpillLiveness.LKill]; omega
+
+/-- Equation `e` after reloads `R` is an earlier equation, or a new one whose value `R` reads
+whenever its temporary is live after `R`. -/
+def EqBack (g : XFunction) (n : Nat) (s : SpillState) (R : List XInstruction) (e : Equation) :
+    Prop :=
+  (∃ e0 ∈ s.equations, e0.value = e.value ∧ e0.temporary = e.temporary) ∨
+    (s.variables.size ≤ e.temporary ∧ e.value < n ∧ ∀ L, e.temporary ∈ L → e.value ∈ LB g R L)
+
+/-- What reloading `args` (values below `n`) from `s` to `s1` gives. -/
+def RLR (sp : IndexSet) (g : XFunction) (n : Nat) (args : List Nat) (s : SpillState)
+    (args' : List Nat) (s1 : SpillState) : Prop :=
+  Inv sp s → (∀ a ∈ args, a < n) → n ≤ s.variables.size →
+    Inv sp s1 ∧ s.variables.size ≤ s1.variables.size ∧
+    ∃ R, s1.code.toList = s.code.toList ++ R ∧ Fresh s.variables.size s1.variables.size R ∧
+      (∀ e ∈ s1.equations, EqBack g n s R e) ∧
+      (∀ a' ∈ args', a' < n ∨ (∃ e ∈ s.equations, e.temporary = a') ∨
+        (s.variables.size ≤ a' ∧ a' < s1.variables.size)) ∧
+      (∀ L, (∀ a' ∈ args', a' ∈ L) → ∀ a ∈ args, Good sp s.equations (LB g R L) a)
+
+theorem lb_reload (g : XFunction) {v u : Nat} {L : IndexSet} (hL : u ∈ L) :
+    v ∈ LB g [.reload v u] L := by
+  simp only [LB, List.foldr_cons, List.foldr_nil, liveBefore, contains_iff.2 hL, Bool.true_or,
+    ↓reduceIte]
+  exact mem_insert'.2 (.inl rfl)
+
+theorem rl_one (sp : IndexSet) (g : XFunction) (n v : Nat) :
+    Run (reloadValue sp v) (fun s u s1 => RLR sp g n [v] s [u] s1) := by
+  intro s u s1 h hI hv hn
+  have hv : v < n := hv v List.mem_cons_self
+  rcases OperandChainsProof.run_reload h with ⟨rfl, rfl⟩ | ⟨e, hm, h1, rfl, hc, he, hvs⟩ |
+    ⟨info, rfl, hvs, hc, he⟩
+  · refine ⟨hI, Nat.le_refl _, [], by simp, fresh_nil _ _, fun e h' => .inl ⟨e, h', rfl, rfl⟩,
+      fun a' ha' => ?_, fun L hL a ha => ?_⟩
+    · simp only [List.mem_singleton] at ha'; subst ha'; exact .inl hv
+    · simp only [List.mem_singleton] at ha; subst ha
+      exact .inl (hL a List.mem_cons_self)
+  · refine ⟨fun e' h' => by rw [hvs]; exact hI e' (he ▸ h'), by rw [hvs]; exact Nat.le_refl _, [],
+      by simp [hc],
+      fresh_nil _ _, fun e' h' => .inl ⟨e', he ▸ h', rfl, rfl⟩, fun a' ha' => ?_, fun L hL a ha => ?_⟩
+    · simp only [List.mem_singleton] at ha'; subst ha'
+      exact .inr (.inl ⟨e, hm, rfl⟩)
+    · simp only [List.mem_singleton] at ha; subst ha
+      exact .inr ⟨h1 ▸ (hI e hm).2, e, hm, h1, hL _ List.mem_cons_self⟩
+  · have hspv : sp.contains v = true := by
+      cases hc' : sp.contains v
+      · exfalso
+        unfold reloadValue at h
+        simp only [hc', Bool.not_false, ↓reduceIte] at h
+        obtain ⟨-, rfl⟩ := OperandChainsProof.run_pure h
+        have := congrArg Array.size hc
+        simp at this
+      · rfl
+    have hsz : s1.variables.size = s.variables.size + 1 := by rw [hvs]; simp
+    refine ⟨fun e h' => ?_, by omega, [.reload v s.variables.size], by simp [hc],
+      fun y hy => ⟨v, s.variables.size, List.mem_singleton.1 hy, Nat.le_refl _, by omega⟩,
+      fun e h' => ?_, fun a' ha' => ?_, fun L hL a ha => ?_⟩
+    · rw [he] at h'
+      rcases List.mem_cons.1 h' with rfl | h'
+      · exact ⟨by simp; omega, hspv⟩
+      · exact ⟨by have := (hI e h').1; omega, (hI e h').2⟩
+    · rw [he] at h'
+      rcases List.mem_cons.1 h' with rfl | h'
+      · exact .inr ⟨Nat.le_refl _, hv, fun L hL => lb_reload g hL⟩
+      · exact .inl ⟨e, h', rfl, rfl⟩
+    · simp only [List.mem_singleton] at ha'; subst ha'
+      exact .inr (.inr ⟨Nat.le_refl _, by omega⟩)
+    · simp only [List.mem_singleton] at ha; subst ha
+      exact .inl (lb_reload g (hL _ List.mem_cons_self))
+
+/-- Reloads keep what was `Good` of values below the start size. -/
+theorem rl_back {sp : IndexSet} {g : XFunction} {n : Nat} {s s1 : SpillState} {R : List XInstruction}
+    (hI : Inv sp s) (hf : Fresh s.variables.size s1.variables.size R)
+    (he : ∀ e ∈ s1.equations, EqBack g n s R e) {L : IndexSet} {w : Nat}
+    (hw : w < s.variables.size) (h : Good sp s1.equations L w) : Good sp s.equations (LB g R L) w := by
+  rcases h with h | ⟨hs, e, hm, hv, ht⟩
+  · exact .inl (fresh_keep hf h hw)
+  · rcases he e hm with ⟨e0, h0, h1, h2⟩ | ⟨-, -, hb⟩
+    · exact .inr ⟨hs, e0, h0, h1.trans hv, fresh_keep hf (h2 ▸ ht) (h2 ▸ (hI e0 h0).1)⟩
+    · exact .inl (hv ▸ hb L ht)
+
+theorem fresh_append {n m k : Nat} {R1 R2 : List XInstruction} (h1 : Fresh n m R1) (h2 : Fresh m k R2)
+    (hnm : n ≤ m) (hmk : m ≤ k) : Fresh n k (R1 ++ R2) := by
+  intro y hy
+  rcases List.mem_append.1 hy with hy | hy
+  · obtain ⟨a, u, rfl, h, h'⟩ := h1 y hy; exact ⟨a, u, rfl, h, by omega⟩
+  · obtain ⟨a, u, rfl, h, h'⟩ := h2 y hy; exact ⟨a, u, rfl, by omega, h'⟩
+
+theorem rl_mapM (sp : IndexSet) (g : XFunction) (n : Nat) :
+    ∀ args : List Nat, Run (args.mapM (reloadValue sp)) (fun s args' s1 => RLR sp g n args s args' s1)
+  | [] => (Run.pure _).mono fun s _ s' ⟨h1, h2⟩ => by
+      subst h1 h2
+      intro hI _ _
+      exact ⟨hI, Nat.le_refl _, [], by simp, fresh_nil _ _, fun e h => .inl ⟨e, h, rfl, rfl⟩,
+        by simp, by simp⟩
+  | a :: l => by
+      simp only [List.mapM_cons]
+      refine (Run.bind (rl_one sp g n a) fun u => Run.bind (rl_mapM sp g n l)
+        fun _ => Run.pure _).mono fun s _ s' ⟨u, s1, h1, us, s2, h2, h3⟩ => ?_
+      obtain ⟨rfl, rfl⟩ := h3
+      intro hI hargs hn
+      obtain ⟨hI1, hs1, R1, hc1, hf1, he1, ho1, hu1⟩ :=
+        h1 hI (fun x hx => hargs x (by simp at hx; simp [hx])) hn
+      obtain ⟨hI2, hs2, R2, hc2, hf2, he2, ho2, hu2⟩ :=
+        h2 hI1 (fun x hx => hargs x (List.mem_cons_of_mem _ hx)) (by omega)
+      refine ⟨hI2, by omega, R1 ++ R2, by rw [hc2, hc1, List.append_assoc],
+        fresh_append hf1 hf2 hs1 hs2, fun e he => ?_, fun a' ha' => ?_, fun L hL x hx => ?_⟩
+      · rcases he2 e he with ⟨e1, h1', h2', h3'⟩ | ⟨h1', h2', h3'⟩
+        · rcases he1 e1 h1' with ⟨e0, h0, h4, h5⟩ | ⟨h4, h5, h6⟩
+          · exact .inl ⟨e0, h0, h4.trans h2', h5.trans h3'⟩
+          · refine .inr ⟨h3' ▸ h4, h2' ▸ h5, fun L hL => ?_⟩
+            rw [lb_append, ← h2']
+            exact h6 _ (fresh_keep hf2 (h3' ▸ hL) (hI1 e1 h1').1)
+        · refine .inr ⟨by omega, h2', fun L hL => ?_⟩
+          rw [lb_append]
+          exact fresh_keep hf1 (h3' L hL) (by omega)
+      · rcases List.mem_cons.1 ha' with rfl | ha'
+        · rcases ho1 a' List.mem_cons_self with h | h | h
+          · exact .inl h
+          · exact .inr (.inl h)
+          · exact .inr (.inr ⟨h.1, by omega⟩)
+        · rcases ho2 a' ha' with h | ⟨e, hm, rfl⟩ | h
+          · exact .inl h
+          · rcases he1 e hm with ⟨e0, h0, -, h5⟩ | ⟨h4, -, -⟩
+            · exact .inr (.inl ⟨e0, h0, h5⟩)
+            · exact .inr (.inr ⟨h4, by have := (hI1 e hm).1; omega⟩)
+          · exact .inr (.inr ⟨by omega, h.2⟩)
+      · rw [lb_append]
+        rcases List.mem_cons.1 hx with rfl | hx
+        · refine hu1 _ (fun a' ha' => ?_) x List.mem_cons_self
+          simp only [List.mem_singleton] at ha'; subst ha'
+          have hL' := hL a' List.mem_cons_self
+          refine fresh_keep hf2 hL' ?_
+          rcases ho1 a' List.mem_cons_self with h | ⟨e, hm, rfl⟩ | h
+          · omega
+          · have := (hI e hm).1; omega
+          · exact h.2
+        · exact rl_back hI hf1 he1 (Nat.lt_of_lt_of_le (hargs x (List.mem_cons_of_mem _ hx)) hn)
+            (hu2 _ (fun a' ha' => hL a' (List.mem_cons_of_mem _ ha')) x hx)
+
 end CompCert4Lean.Allocator.LiveDestProof
