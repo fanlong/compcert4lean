@@ -120,6 +120,7 @@ import CompCert4Lean.Allocator.LocalCompetitors
 import CompCert4Lean.Allocator.WindowCounts
 import CompCert4Lean.Allocator.FixedRanges
 import CompCert4Lean.Allocator.D1Kinds
+import CompCert4Lean.Allocator.SegShapes
 import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
 import CompCert4Lean.Allocator.SpillDefs
@@ -491,6 +492,10 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.D1Kinds.d1_of_kinds
 #print axioms CompCert4Lean.Allocator.D1Kinds.d1_of_cover
 #print axioms CompCert4Lean.Allocator.D1Kinds.competes_cases
+#print axioms CompCert4Lean.Allocator.SegShapes.reloads_rls
+#print axioms CompCert4Lean.Allocator.SegShapes.rls_sum
+#print axioms CompCert4Lean.Allocator.SegShapes.reloadBuiltins_rbs
+#print axioms CompCert4Lean.Allocator.SegShapes.saveBuiltin_sb
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_older_prefix
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_length_le
 #print axioms CompCert4Lean.Allocator.SpillExpansion.spillInstruction_ft
