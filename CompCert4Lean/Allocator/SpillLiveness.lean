@@ -828,7 +828,9 @@ theorem forM_spill_track (spilled : IndexSet) (maxAge : Nat) :
 
 /-- When an instruction counts as live in `liveBefore`. -/
 def LiveCond (f : XFunction) (A : IndexSet) : XInstruction → Prop
-  | .move s d | .reload s d | .spill s d => (A.contains d || fixedStack f s) = true
+  | .move s d | .reload s d => (A.contains d || fixedStack f s) = true
+  -- A spill always reads its source (`liveBefore`).
+  | .spill _ _ => True
   | .op _ _ d | .load _ _ _ d => A.contains d = true
   | _ => True
 
@@ -863,7 +865,11 @@ theorem liveCond_of_elim (f : XFunction) (i : XInstruction) (A : IndexSet) (ins 
 theorem live_exact (f : XFunction) (A : IndexSet) (ins : XInstruction) (hc : LiveCond f A ins)
     (x : Nat) (h : (x ∈ A ∧ ¬ LKill ins x) ∨ LUse ins x) : x ∈ liveBefore f ins A := by
   cases ins with
-  | move s d | reload s d | spill s d =>
+  | spill s d =>
+      simp only [liveBefore, Bool.or_true, ↓reduceIte]
+      simp only [mem_insert', mem_erase', LKill, LUse, instructionUses, List.mem_singleton] at h ⊢
+      grind
+  | move s d | reload s d =>
       simp only [liveBefore, LiveCond] at hc ⊢
       simp only [hc, ↓reduceIte]
       simp only [mem_insert', mem_erase', LKill, LUse, instructionUses, List.mem_singleton] at h ⊢
