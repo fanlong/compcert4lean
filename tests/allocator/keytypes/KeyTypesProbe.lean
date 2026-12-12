@@ -48,6 +48,9 @@ def checkFn (cfg : Config.CompilerConfig) (ctx : AllocationContext) (f : RTL.fun
         let xs := b.instructions
         let slotVar := fun z => match t.coloring.locations[z]? with | some (.S ..) => true | _ => false
         let vt := valueTypes env X slotVar ins xs
+        for z in (t.liveness.after[i]?.getD {}).toList do
+          unless subtype (vt xs.length z) (variableInfo X z).type do
+            out := out ++ [s!"ENDTYPED block {i} z={z} vt={repr (vt xs.length z)} own={repr (variableInfo X z).type} slot={slotVar z} fixed={(variableInfo X z).fixed.isSome}"]
         for p in [:xs.length + 1] do
           for z in (liveAt t i xs p).toList do
             if let some l := t.coloring.locations[z]? then

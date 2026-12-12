@@ -49,9 +49,14 @@ structure KeyTypePremises (env : RTLtyping.regenv) (t : Trace) (origin : Array (
   /-- A live variable's location holds its value type. -/
   loc : ∀ p ≤ xs.length, ∀ z ∈ liveAt t i xs p, ∀ l, t.coloring.locations[z]? = some l →
     subtype (vt p z) (Loc.type l) = true
-  /-- The keys the annotation's holds give a variable at the block start fit its value type. -/
-  start : ∀ z, ∀ k ∈ holdsOf origin ((holdsAtBlocks t origin).1[i]?.getD {}) z,
+  /-- The keys the annotation's holds give a live variable at the block start fit its value
+  type. -/
+  start : ∀ z ∈ liveAt t i xs 0, ∀ k ∈ holdsOf origin ((holdsAtBlocks t origin).1[i]?.getD {}) z,
     subtype (env (PArith.BinPos.Pos.of_nat k)) (vt 0 z) = true
+  /-- A variable live after an instruction, other than the one receiving the RTL result, takes
+  its keys from a variable live before it. -/
+  live : ∀ p (hp : p < xs.length), ∀ z ∈ liveAt t i xs (p + 1), keyDest xs[p] ≠ some z →
+    flowSrc xs[p] z ∈ liveAt t i xs p ∨ vt (p + 1) z = .Tany64
   /-- Value types flow along moves and are kept by other instructions (except at the variable
   receiving the RTL result). -/
   flow : ∀ p (hp : p < xs.length), ∀ z, keyDest xs[p] ≠ some z →
@@ -63,14 +68,15 @@ structure KeyTypePremises (env : RTLtyping.regenv) (t : Trace) (origin : Array (
 section
 variable {cfg : CompilerConfig} {env : RTLtyping.regenv} {t : Trace} {ins : RTL.instruction}
 
-/-- Every key of every variable fits the variable's value type. -/
-def Fit (env : RTLtyping.regenv) (vt : Nat → typ) (K : Nat → List Nat) : Prop :=
-  ∀ z, ∀ k ∈ K z, subtype (env (PArith.BinPos.Pos.of_nat k)) (vt z) = true
+/-- Every key of every variable of `A` fits the variable's value type. -/
+def Fit (env : RTLtyping.regenv) (vt : Nat → typ) (K : Nat → List Nat) (A : IndexSet) : Prop :=
+  ∀ z ∈ A, ∀ k ∈ K z, subtype (env (PArith.BinPos.Pos.of_nat k)) (vt z) = true
 
 theorem fit_define {vt vt' : Nat → typ} {K : Nat → List Nat} {key : Option reg} {d : Nat}
-    (hK : Fit env vt K) (hd : ∀ r, key = some r → subtype (env r) (vt' d) = true)
-    (ho : ∀ z, z ≠ d → subtype (vt z) (vt' z) = true) : Fit env vt' (defineKeys key d K) := by
-  intro z k hk
+    {A A' : IndexSet} (hK : Fit env vt K A) (hd : ∀ r, key = some r → subtype (env r) (vt' d) = true)
+    (ho : ∀ z ∈ A', z ≠ d → (z ∈ A ∧ subtype (vt z) (vt' z) = true) ∨ vt' z = .Tany64) :
+    Fit env vt' (defineKeys key d K) A' := by
+  intro z hz k hk
   unfold defineKeys at hk
   split at hk
   · rename_i hz; subst hz
@@ -80,36 +86,50 @@ theorem fit_define {vt vt' : Nat → typ} {K : Nat → List Nat} {key : Option r
         simp only [hkey, Option.map_some, Option.toList_some, List.mem_singleton] at hk
         subst hk
         rw [of_nat_regKey]; exact hd r hkey
-  · rename_i hz
-    split at hk
-    · exact subtype_trans (hK z k (List.mem_filter.1 hk).1) (ho z hz)
-    · exact subtype_trans (hK z k hk) (ho z hz)
+  · rename_i hzd
+    rcases ho z hz hzd with ⟨hzA, hsub⟩ | hany
+    · split at hk
+      · exact subtype_trans (hK z hzA k (List.mem_filter.1 hk).1) hsub
+      · exact subtype_trans (hK z hzA k hk) hsub
+    · rw [hany]; cases env (PArith.BinPos.Pos.of_nat k) <;> rfl
 
 theorem fit_clear {vt : Nat → typ} {K : Nat → List Nat} {cleared : Nat → Bool} {keep : Option Nat}
-    (hK : Fit env vt K) : Fit env vt (clearKeys cleared keep K) := by
-  intro z k hk
+    {A : IndexSet} (hK : Fit env vt K A) : Fit env vt (clearKeys cleared keep K) A := by
+  intro z hz k hk
   unfold clearKeys at hk
   split at hk
   · cases hk
-  · exact hK z k hk
+  · exact hK z hz k hk
 
-theorem fit_step {vt vt' : Nat → typ} {K : Nat → List Nat} {x : XInstruction} (hK : Fit env vt K)
+theorem fit_step {vt vt' : Nat → typ} {K : Nat → List Nat} {x : XInstruction} {A A' : IndexSet}
+    (hK : Fit env vt K A)
+    (hlive : ∀ z ∈ A', keyDest x ≠ some z → flowSrc x z ∈ A ∨ vt' z = .Tany64)
     (hflow : ∀ z, keyDest x ≠ some z → subtype (vt (flowSrc x z)) (vt' z) = true)
     (hres : ∀ d r, keyDest x = some d → resKey ins = some r → subtype (env r) (vt' d) = true) :
-    Fit env vt' (keyStep cfg t ins K x) := by
+    Fit env vt' (keyStep cfg t ins K x) A' := by
   -- instructions other than moves keep each variable's source
-  have hself : (∀ z, flowSrc x z = z) → ∀ z, keyDest x ≠ some z → subtype (vt z) (vt' z) = true :=
-    fun h z hz => by have := hflow z hz; rwa [h z] at this
+  have hself : (∀ z, flowSrc x z = z) → ∀ z ∈ A', keyDest x ≠ some z →
+      (z ∈ A ∧ subtype (vt z) (vt' z) = true) ∨ vt' z = .Tany64 :=
+    fun h z hz hd => by
+      have h1 := hflow z hd; have h2 := hlive z hz hd
+      rw [h z] at h1 h2
+      rcases h2 with h2 | h2
+      · exact .inl ⟨h2, h1⟩
+      · exact .inr h2
   have hdef : (∀ z, flowSrc x z = z) → ∀ d, keyDest x = some d →
-      Fit env vt' (defineKeys (resKey ins) d K) :=
-    fun h d hd => fit_define hK (fun r hr => hres d r hd hr) fun z hz =>
-      hself h z (by rw [hd]; exact fun e => hz (Option.some.inj e).symm)
-  have hkeep : (∀ z, flowSrc x z = z) → keyDest x = none → Fit env vt' K := fun h hn z k hk =>
-    subtype_trans (hK z k hk) (hself h z (by rw [hn]; exact fun e => by cases e))
+      Fit env vt' (defineKeys (resKey ins) d K) A' :=
+    fun h d hd => fit_define hK (fun r hr => hres d r hd hr) fun z hz hzd =>
+      hself h z hz (by rw [hd]; exact fun e => hzd (Option.some.inj e).symm)
+  have hkeep : (∀ z, flowSrc x z = z) → keyDest x = none → Fit env vt' K A' := fun h hn z hz k hk =>
+    match hself h z hz (by rw [hn]; exact fun e => by cases e) with
+    | .inl ⟨hzA, hsub⟩ => subtype_trans (hK z hzA k hk) hsub
+    | .inr hany => by rw [hany]; cases env (PArith.BinPos.Pos.of_nat k) <;> rfl
   cases x with
   | move s d | reload s d | spill s d | parmove ss ds t1 t2 =>
-      intro z k hk
-      exact subtype_trans (hK _ k hk) (hflow z (by simp [keyDest]))
+      intro z hz k hk
+      rcases hlive z hz (by simp [keyDest]) with hl | hany
+      · exact subtype_trans (hK _ hl k hk) (hflow z (by simp [keyDest]))
+      · rw [hany]; cases env (PArith.BinPos.Pos.of_nat k) <;> rfl
   | op op as d => exact hdef (fun _ => rfl) d rfl
   | load ch a as d => exact hdef (fun _ => rfl) d rfl
   | call sg tg as rs =>
@@ -125,19 +145,21 @@ theorem fit_step {vt vt' : Nat → typ} {K : Nat → List Nat} {x : XInstruction
   | _ => exact hkeep (fun _ => rfl) rfl
 
 theorem fit_rawKeys {K0 : Nat → List Nat} {xs : List XInstruction} {vt : Nat → Nat → typ}
-    (h0 : Fit env (vt 0) K0)
+    {A : Nat → IndexSet} (h0 : Fit env (vt 0) K0 (A 0))
+    (hlive : ∀ p (hp : p < xs.length), ∀ z ∈ A (p + 1), keyDest xs[p] ≠ some z →
+      flowSrc xs[p] z ∈ A p ∨ vt (p + 1) z = .Tany64)
     (hflow : ∀ p (hp : p < xs.length), ∀ z, keyDest xs[p] ≠ some z →
       subtype (vt p (flowSrc xs[p] z)) (vt (p + 1) z) = true)
     (hres : ∀ p (hp : p < xs.length), ∀ d r, keyDest xs[p] = some d → resKey ins = some r →
       subtype (env r) (vt (p + 1) d) = true) :
-    ∀ p ≤ xs.length, Fit env (vt p) (rawKeys cfg t ins K0 xs p) := by
+    ∀ p ≤ xs.length, Fit env (vt p) (rawKeys cfg t ins K0 xs p) (A p) := by
   intro p hp
   induction p with
   | zero => simpa [rawKeys] using h0
   | succ p ih =>
       have hp' : p < xs.length := by omega
       rw [rawKeys_succ _ _ _ _ _ _ hp']
-      exact fit_step (ih (by omega)) (hflow p hp') (hres p hp')
+      exact fit_step (ih (by omega)) (hlive p hp') (hflow p hp') (hres p hp')
 
 end
 
@@ -147,7 +169,7 @@ theorem keys_types_block (cfg : CompilerConfig) (env : RTLtyping.regenv) (t : Tr
     (vt : Nat → Nat → typ) (P : KeyTypePremises env t origin ins i xs vt) :
     ∀ p ≤ xs.length, TypeFit env t (keys cfg t origin ins i xs p) (liveAt t i xs p) := by
   intro p hp z hz l hl k hk
-  have hraw := fit_rawKeys (cfg := cfg) (t := t) P.start P.flow P.res p hp
+  have hraw := fit_rawKeys (cfg := cfg) (t := t) (A := liveAt t i xs) P.start P.live P.flow P.res p hp
   have hk' : k ∈ rawKeys cfg t ins (holdsOf origin ((holdsAtBlocks t origin).1[i]?.getD {})) xs p z := by
     unfold keys at hk
     have hC : ∀ k, k ∈ (if p = xs.length ∧ xs ≠ [] then
@@ -162,7 +184,7 @@ theorem keys_types_block (cfg : CompilerConfig) (env : RTLtyping.regenv) (t : Tr
     split at hk
     · exact hC k (dropKey_sub _ _ _ k hk)
     · exact hC k hk
-  exact subtype_trans (hraw z k hk') (P.loc p hp z hz l hl)
+  exact subtype_trans (hraw z hz k hk') (P.loc p hp z hz l hl)
 
 /-! ## The value types
 
@@ -170,6 +192,16 @@ A variable's value type starts as its own type, follows its move source along mo
 the RTL result's type where it receives that result. (Variables fixed to machine registers carry
 values of different types along a block, and a two-address operation's destination first
 receives its first argument, of the argument's type.) -/
+
+/-- A move-like instruction: its definitions take their keys along `flowSrc`. -/
+def moveLike : XInstruction → Bool
+  | .move .. | .reload .. | .spill .. | .parmove .. => true
+  | _ => false
+
+/-- `z` is defined by `x` without receiving keys (a split-long builtin half, extra call results):
+its value type is unknown, `Tany64`. -/
+def otherDef (x : XInstruction) (z : Nat) : Bool :=
+  !moveLike x && (xtlDefs x).contains z
 
 /-- One step of the value types. -/
 def vtStep (env : RTLtyping.regenv) (X : XFunction) (slotVar : Nat → Bool) (ins : RTL.instruction)
@@ -179,6 +211,7 @@ def vtStep (env : RTLtyping.regenv) (X : XFunction) (slotVar : Nat → Bool) (in
     match resKey ins with
     | some r => env r
     | none => (variableInfo X z).type
+  else if otherDef x z then .Tany64
   else T (flowSrc x z)
 
 /-- The value types before position `p` of the block `xs`. -/
@@ -212,9 +245,13 @@ structure SlotTypePremises (env : RTLtyping.regenv) (t : Trace) (origin : Array 
   loc : ∀ p ≤ xs.length, ∀ z ∈ liveAt t i xs p, ∀ sl o ty,
     t.coloring.locations[z]? = some (.S sl o ty) →
     subtype (variableInfo t.function z).type ty = true
-  /-- The keys the annotation's holds give a variable at the block start fit its type. -/
-  start : ∀ z, ∀ k ∈ holdsOf origin ((holdsAtBlocks t origin).1[i]?.getD {}) z,
+  /-- The keys the annotation's holds give a live variable at the block start fit its type. -/
+  start : ∀ z ∈ liveAt t i xs 0, ∀ k ∈ holdsOf origin ((holdsAtBlocks t origin).1[i]?.getD {}) z,
     subtype (env (PArith.BinPos.Pos.of_nat k)) (variableInfo t.function z).type = true
+  /-- A variable live after an instruction, other than the one receiving the RTL result, takes
+  its keys from a variable live before it. -/
+  live : ∀ p (hp : p < xs.length), ∀ z ∈ liveAt t i xs (p + 1), keyDest xs[p] ≠ some z →
+    flowSrc xs[p] z ∈ liveAt t i xs p ∨ (slotVar t z = false ∧ otherDef xs[p] z = true)
   /-- A move into a slot-coloured variable carries a value its type holds. -/
   flow : ∀ p (hp : p < xs.length), ∀ z, slotVar t z = true → keyDest xs[p] ≠ some z →
     subtype (valueTypes env t.function (slotVar t) ins xs p (flowSrc xs[p] z))
@@ -244,13 +281,23 @@ theorem keyTypePremises_of {env : RTLtyping.regenv} {t : Trace} {origin : Array 
             simp only [vtStep, hs, ite_true]
             exact P.loc _ hp z hz sl o ty hl
   start := P.start
+  live := by
+    intro p hp z hz hd
+    rcases P.live p hp z hz hd with h | ⟨hs, ho⟩
+    · exact .inl h
+    · right
+      rw [valueTypes_succ _ _ _ _ _ _ hp]
+      simp only [vtStep, hs, Bool.false_eq_true, ite_false, hd, ho, ite_true]
   flow := by
     intro p hp z hz
     rw [valueTypes_succ _ _ _ _ _ _ hp]
     simp only [vtStep]
     by_cases hs : slotVar t z = true
     · simp only [hs, ite_true]; exact P.flow p hp z hs hz
-    · simp only [hs, Bool.false_eq_true, ite_false, hz]; exact subtype_refl _
+    · simp only [hs, Bool.false_eq_true, ite_false, hz]
+      split
+      · exact subtype_any64 _
+      · exact subtype_refl _
   res := by
     intro p hp d r hd hr
     rw [valueTypes_succ _ _ _ _ _ _ hp]

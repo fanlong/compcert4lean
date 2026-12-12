@@ -556,6 +556,7 @@ import CompCert4Lean.Allocator.KeyTypesFacts
 #print axioms CompCert4Lean.Allocator.KeyTypesProof.keyTypePremises_of
 #print axioms CompCert4Lean.Allocator.KeyTypesFacts.keyDest_not_slot
 #print axioms CompCert4Lean.Allocator.KeyTypesFacts.trace_slotType
+#print axioms CompCert4Lean.Allocator.KeyTypesFacts.slot_live
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
 #print axioms CompCert4Lean.Allocator.SplitStable.splitRanges_stable
 #print axioms CompCert4Lean.Allocator.EntryLiveRoots.live_roots

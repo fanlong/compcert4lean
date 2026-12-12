@@ -2,6 +2,7 @@ import CompCert4Lean.Allocator.KeyTypesProof
 import CompCert4Lean.Allocator.ShapeProof
 import CompCert4Lean.Allocator.ColourTypes
 import CompCert4Lean.Allocator.FixedTypes
+import CompCert4Lean.Allocator.KeyFinish
 
 set_option autoImplicit false
 
@@ -306,5 +307,109 @@ theorem trace_slotType {cfg : CompilerConfig} {context : AllocationContext}
   · rw [trace_fixedType h z sl o ty hf]; exact subtype_refl _
   · rw [← he]; exact subtype_refl _
   · rw [he]; exact subtype_any64 _
+
+/-! ## The `live` field -/
+
+theorem builtinResult_reg {c : Coloring} :
+    ∀ {res : builtin_res Nat} {br}, allocatedBuiltinResult c res = .ok br →
+      ∀ z ∈ params_of_builtin_res res, ∃ m, c.locations[z]? = some (.R m)
+  | .BR v, br, h, z, hz => by
+      simp only [params_of_builtin_res, List.mem_singleton] at hz; subst hz
+      simp only [allocatedBuiltinResult, bind, Except.bind, pure, Except.pure] at h
+      split at h
+      · cases h
+      rename_i m hm
+      exact ⟨m, allocatedRegister_reg hm⟩
+  | .BR_none, _, _, z, hz => by simp [params_of_builtin_res] at hz
+  | .BR_splitlong hi lo, br, h, z, hz => by
+      simp only [allocatedBuiltinResult, bind, Except.bind, pure, Except.pure] at h
+      split at h
+      · cases h
+      rename_i bh hh
+      split at h
+      · cases h
+      rename_i bl hl
+      simp only [params_of_builtin_res, List.mem_append] at hz
+      rcases hz with hz | hz
+      · exact builtinResult_reg hh z hz
+      · exact builtinResult_reg hl z hz
+
+theorem emit_builtin_reg {c : Coloring} {ef as} {res : builtin_res Nat} {n : Nat} {r}
+    (h : emitInstruction c (.builtin ef as res) n = .ok r) :
+    ∀ z ∈ params_of_builtin_res res, ∃ m, c.locations[z]? = some (.R m) := by
+  simp only [emitInstruction, bind, Except.bind, pure, Except.pure] at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  rename_i br hbr
+  exact builtinResult_reg hbr
+
+/-- **`live` holds**: a variable live after an instruction, other than the RTL result's, takes its
+keys from a variable live before it, or is a register defined without keys. -/
+theorem slot_live {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
+    {t : Trace} (ht : allocateTrace cfg context f = .ok t) {i : Nat} {b : XBlock}
+    (hb : t.function.blocks[i]? = some b)
+    (hterm : ∀ pre x post, b.instructions = pre ++ x :: post →
+      ((∃ a, x = .ret a) ∨ ∃ sg tg a, x = .tailcall sg tg a) →
+      ∀ z, z ∉ liveAt t i b.instructions (pre.length + 1)) :
+    ∀ p (hp : p < b.instructions.length), ∀ z ∈ liveAt t i b.instructions (p + 1),
+      keyDest b.instructions[p] ≠ some z →
+      flowSrc b.instructions[p] z ∈ liveAt t i b.instructions p ∨
+        (slotVar t z = false ∧ otherDef b.instructions[p] z = true) := by
+  intro p hp z hz hd
+  have hx : b.instructions[p] ∈ b.instructions := List.getElem_mem hp
+  have hbm : b ∈ t.function.blocks.toList := by
+    obtain ⟨hlt, he⟩ := Array.getElem?_eq_some_iff.1 hb
+    rw [Array.mem_toList_iff, ← he]; exact Array.getElem_mem hlt
+  have hpw : LivenessSound.ParmoveWF b.instructions[p] :=
+    SpillLiveness.parmoveWF_of_wf (((TraceConflicts.trace_wf ht).2 b hbm).2 _ hx)
+  obtain ⟨hsplit, hlen⟩ := KeyFinish.split_at (xs := b.instructions) p hp
+  rw [KeyFinish.liveAt_succ (t := t) (i := i) p hp]
+  have hnt : (∀ a, b.instructions[p] ≠ .ret a) ∧ (∀ sg tg a, b.instructions[p] ≠ .tailcall sg tg a) := by
+    refine ⟨fun a he => ?_, fun sg tg a he => ?_⟩
+    · exact hterm _ _ _ hsplit (.inl ⟨a, he⟩) z (by rw [hlen]; exact hz)
+    · exact hterm _ _ _ hsplit (.inr ⟨sg, tg, a, he⟩) z (by rw [hlen]; exact hz)
+  have hkeep : z ∉ xtlDefs b.instructions[p] →
+      z ∈ liveBefore t.function b.instructions[p] (liveAt t i b.instructions (p + 1)) :=
+    fun hnd => KeyFinish.live_keep _ _ _ z hz hnd hnt.1 hnt.2
+  obtain ⟨-, -, -, a, a', hem⟩ := TraceConflicts.trace_final ht
+  obtain ⟨slot, codeB, slot', -, hall, -⟩ :=
+    ShapeProof.emitLTL_block hem (ShapeProof.trace_sources_unique ht) hb
+  generalize hxe : b.instructions[p] = x at hd hpw hnt hkeep ⊢
+  have hxm : x ∈ b.instructions := hxe ▸ hx
+  cases x with
+  | move s d | reload s d | spill s d =>
+      left
+      by_cases hzd : z = d
+      · subst hzd
+        simp only [flowSrc, ite_true]
+        exact KeyFinish.live_src _ s z _ hz _ (by simp)
+      · simp only [flowSrc, hzd, ite_false]
+        exact hkeep (by simp [xtlDefs, hzd])
+  | parmove ss ds a b' =>
+      left
+      rw [KeyFinish.flowSrc_parmove]
+      cases hps : KeyFinish.parSrc ss ds z with
+      | some s => exact KeyFinish.live_parmove_src _ _ _ _ _ _ _ (KeyFinish.parSrc_mem hps)
+      | none => exact KeyFinish.live_parmove_keep _ _ _ _ _ _ _ hz (KeyFinish.parSrc_none hpw hps)
+  | op op as d =>
+      left; exact hkeep (by simp only [xtlDefs, List.mem_singleton]; exact fun e => hd (by simp [keyDest, e]))
+  | load ch ad as d =>
+      left; exact hkeep (by simp only [xtlDefs, List.mem_singleton]; exact fun e => hd (by simp [keyDest, e]))
+  | call sg tg as rs =>
+      left
+      have hfix := CallSitesProof.callSites cfg context f t ht b hbm _ hxm
+      obtain ⟨⟨m, -, hrs⟩, -⟩ := hfix
+      subst hrs
+      exact hkeep (by simp only [xtlDefs, List.mem_singleton]; exact fun e => hd (by simp [keyDest, e]))
+  | builtin ef as res =>
+      by_cases hzr : z ∈ params_of_builtin_res res
+      · right
+        obtain ⟨n, r, he⟩ := emitsAll_mem hall _ hxm
+        obtain ⟨m, hm⟩ := emit_builtin_reg he z hzr
+        exact ⟨slotVar_of_reg hm, by simp [otherDef, moveLike, xtlDefs, hzr]⟩
+      · left; exact hkeep (by simpa [xtlDefs] using hzr)
+  | _ => left; exact hkeep (by simp [xtlDefs])
 
 end CompCert4Lean.Allocator.KeyTypesFacts
