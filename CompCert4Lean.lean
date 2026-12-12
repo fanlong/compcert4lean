@@ -77,6 +77,7 @@ import CompCert4Lean.Allocator.LocalCompetitors
 import CompCert4Lean.Allocator.WindowCounts
 import CompCert4Lean.Allocator.FixedRanges
 import CompCert4Lean.Allocator.D1Kinds
+import CompCert4Lean.Allocator.D1VarsPrefix
 import CompCert4Lean.Allocator.SegShapes
 import CompCert4Lean.Allocator.D1Simple
 import CompCert4Lean.Allocator.D1Temps
