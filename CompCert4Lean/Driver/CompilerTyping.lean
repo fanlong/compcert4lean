@@ -4,6 +4,7 @@ import CompCert4Lean.Backend.RTLruntimeCalls
 import CompCert4Lean.Backend.Inliningtyping
 import CompCert4Lean.Backend.RTLtypingConstprop
 import CompCert4Lean.Backend.RTLtypingDeadcode
+import CompCert4Lean.Backend.Selectiontyping
 
 /-!
 # Well-typedness of the RTL program reaching register allocation
@@ -219,10 +220,12 @@ def InliningPreservesAgree (cfg : CompilerConfig) (inlineCfg : Inlining.Inlining
   ∀ p p', Inlining.transf_program inlineCfg p = .OK p' →
     wt_program cfg p → RuntimeCallsAgree p → RuntimeCallsAgree p'
 
+omit binary64_certificate binary32_certificate in
 theorem inlining_preserves_wt (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig) :
     InliningPreservesWT cfg inlineCfg :=
   fun p p' h hp => Backend.Inliningtyping.transf_program_wt cfg inlineCfg p p' h hp
 
+omit binary64_certificate binary32_certificate in
 theorem inlining_preserves_agree (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig) :
     InliningPreservesAgree cfg inlineCfg :=
   fun p p' h hp ha => Backend.Inliningtyping.transf_program_agree cfg inlineCfg p p' h hp ha
@@ -301,6 +304,21 @@ theorem rtlPrefix_wt_of_agree_discharged (cfg : CompilerConfig)
     (h : rtlPrefix cfg inlineCfg f = .OK q) : wt_program cfg q :=
   rtlPrefix_wt_of_agree cfg inlineCfg (constprop_preserves_wt cfg)
     (deadcode_preserves_wt cfg) (constprop_preserves_agree cfg) f q hf hfa h
+
+/-- From Cminor: Selection and RTLgen produce a well-typed RTL program with
+agreeing runtime calls, so the program reaching register allocation is well
+typed. -/
+theorem cminorPrefix_wt
+    [i64 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate (zOfNat 53) (zOfNat 1024)]
+    [i32 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate (zOfNat 24) (zOfNat 128)]
+    (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig)
+    (oracle : Selection.SelectionOracle)
+    {p : Cminor.program} {ps : CminorSel.program} {pr q : RTL.program}
+    (hpre : Selectiontyping.SelectionPremises oracle p)
+    (hs : Selection.sel_program cfg oracle p = .OK ps) (hr : RTLgen.transl_program ps = .OK pr)
+    (h : rtlPrefix cfg inlineCfg pr = .OK q) : wt_program cfg q :=
+  let hpr := Selectiontyping.selection_rtlgen_wt cfg hpre hs hr
+  rtlPrefix_wt_of_agree_discharged cfg inlineCfg pr q hpr.1 hpr.2 h
 
 end
 

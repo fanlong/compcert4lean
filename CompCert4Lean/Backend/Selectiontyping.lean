@@ -3,6 +3,7 @@ import CompCert4Lean.Backend.Selection
 import CompCert4Lean.Backend.Cminortyping
 import CompCert4Lean.Backend.RTLgentyping
 import CompCert4Lean.Backend.Selectionproof
+import CompCert4Lean.Backend.Inliningtyping
 
 /-!
 # Selection produces well-typed CminorSel
@@ -13,8 +14,14 @@ CminorSel judgement of `CminorSeltyping`. RTLgen then preserves typing
 
 The smart constructors of SelectOp, SelectLong and SelectDiv match on the
 shapes of their arguments. A type checker `ck` for CminorSel lets `simp`
-discharge each shape case. `ck_sound` turns a successful check, together
-with the agreement predicate `agr`, into the judgement.
+discharge each shape case. `ck_sound` turns a successful check into the
+judgement.
+
+Cminor typing does not give everything the judgement needs. `SelPrem` adds
+the rest: no helper's address is taken, no `Stailcall`, and a call that
+Selection turns into a builtin uses the builtin's signature. `SwitchOk`
+bounds the switch oracle's jumptables. `selection_rtlgen_wt` composes
+Selection with RTLgen into RTL well-typedness and runtime-call agreement.
 -/
 
 set_option linter.unusedSectionVars false
@@ -1354,5 +1361,166 @@ theorem sel_program_wt {oracle : SelectionOracle} (hsw : SwitchOk oracle) {p : C
                 exact sel_function_wt hok hext cfg hsw (hx hf hgh) (hp i f hin) hf'
 
 end SelProg
+
+
+/-! ## The RTL program reaching the RTL passes
+
+Selection followed by RTLgen yields a well-typed RTL program whose runtime
+calls agree with their declarations (`RuntimeCalls.RuntimeCallsAgree`), the
+input `CompilerTyping.rtlPrefix_wt_of_agree` expects. -/
+
+section Entry
+
+open CompCert4Lean.Backend.Selection
+open CompCert4Lean.Backend.SplitLong (helper_functions sig_f_l sig_l_f sig_l_s)
+open CompCert4Lean.Common.Errors (res OK)
+
+/-- `id` is declared in the Cminor program as a runtime helper with `sg`. -/
+def CIsHelper (p : Cminor.program) (id : ident) (sg : signature) : Prop :=
+  ∃ name, (id, Gfun (External (EF_runtime name sg))) ∈ p.prog_defs
+
+open Classical in
+/-- The globals that are not runtime helpers. -/
+noncomputable def notHelper (p : Cminor.program) (id : ident) : Bool :=
+  decide (∀ sg, ¬ CIsHelper p id sg)
+
+open Classical in
+/-- The external calls whose signature is every one declared for the callee. -/
+noncomputable def agreesExt (p : Cminor.program) (id : ident) (sg : signature) : Bool :=
+  decide (SigAgrees (CIsHelper p) id sg)
+
+/-- What the Cminor program must satisfy for Selection and RTLgen to produce
+a well-typed RTL program with agreeing runtime calls.
+
+`helper_unique`, `funs` (its helper-address part) and `vars` hold of
+CompCert's frontend output: C2C declares the helpers first, so a user
+declaration of a helper name shadows it in `prog_defmap` and `get_helpers`
+fails; user code cannot otherwise name a helper. `funs` also asks for no
+`Stailcall` (Cshmgen emits none) and for builtin calls through a function
+pointer to use the builtin's signature, which the frontend does not
+guarantee (a call through a cast of a builtin's address). `switch` bounds
+the jumptables of the external switch compiler. -/
+structure SelectionPremises (oracle : SelectionOracle) (p : Cminor.program) : Prop where
+  helper_unique : ∀ id name sg, (id, Gfun (External (EF_runtime name sg))) ∈ p.prog_defs →
+    CompCert4Lean.Lib.Maps.PTree.get id (prog_defmap p) =
+      some (Gfun (External (EF_runtime name sg)))
+  funs : ∀ i f, (i, Gfun (Internal f)) ∈ p.prog_defs →
+    SelPrem (notHelper p) (prog_defmap p) f.fn_body
+  vars : ∀ i v, (i, Gvar v) ∈ p.prog_defs →
+    ∀ id ofs, Init_addrof id ofs ∈ v.gvar_init → ∀ sg, ¬ CIsHelper p id sg
+  switch : SwitchOk oracle
+
+theorem ext_of_transf {A B V : Type} {tf : A → res B}
+    {defs : List (ident × globdef (fundef A) V)} {defs' : List (ident × globdef (fundef B) V)}
+    (hd : transf_globdefs (fun _ f => transf_partial_fundef tf f)
+      (fun _ v => (OK v : res V)) defs = OK defs')
+    {i : ident} {ef : external_function} (hm : (i, Gfun (External ef)) ∈ defs') :
+    (i, Gfun (External ef)) ∈ defs := by
+  obtain ⟨fd, hin, hfd⟩ := RTLtyping.transf_globdefs_mem _ _ _ _ hd i _ hm
+  cases fd with
+  | Internal f =>
+      simp only [transf_partial_fundef] at hfd
+      split at hfd <;> cases hfd
+  | External ef' =>
+      simp only [transf_partial_fundef] at hfd
+      cases hfd
+      exact hin
+
+theorem transform_partial_ext {A B V : Type} {tf : A → res B} {p : program (fundef A) V}
+    {p' : program (fundef B) V} (h : transform_partial_program (transf_partial_fundef tf) p = OK p')
+    {i : ident} {ef : external_function} (hm : (i, Gfun (External ef)) ∈ p'.prog_defs) :
+    (i, Gfun (External ef)) ∈ p.prog_defs := by
+  unfold transform_partial_program transform_partial_program2 at h
+  cases hd : transf_globdefs (fun _ f => transf_partial_fundef tf f)
+      (fun _ v => (OK v : res V)) p.prog_defs with
+  | Error _ => simp [hd] at h
+  | OK defs =>
+      simp [hd] at h
+      cases h
+      exact ext_of_transf hd hm
+
+theorem transform_partial_var {A B V : Type} {tf : A → res B} {p : program (fundef A) V}
+    {p' : program (fundef B) V} (h : transform_partial_program (transf_partial_fundef tf) p = OK p')
+    {i : ident} {w : globvar V} (hm : (i, Gvar w) ∈ p'.prog_defs) :
+    ∃ v, (i, Gvar v) ∈ p.prog_defs ∧ w.gvar_init = v.gvar_init := by
+  unfold transform_partial_program transform_partial_program2 at h
+  cases hd : transf_globdefs (fun _ f => transf_partial_fundef tf f)
+      (fun _ v => (OK v : res V)) p.prog_defs with
+  | Error _ => simp [hd] at h
+  | OK defs =>
+      simp [hd] at h
+      cases h
+      exact Inliningtyping.transf_globdefs_var_mem _ _ _ _ hd i w hm
+
+variable
+  [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
+    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
+  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
+    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
+  [i64 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
+    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
+  [i32 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
+    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
+  (cfg : CompCert4Lean.Config.CompilerConfig)
+
+/-- Selection then RTLgen yield a well-typed RTL program whose runtime calls
+agree with their declarations. -/
+theorem selection_rtlgen_wt {oracle : SelectionOracle} {p : Cminor.program}
+    {ps : CminorSel.program} {pr : RTL.program} (hpre : SelectionPremises oracle p)
+    (hs : sel_program cfg oracle p = .OK ps) (hr : RTLgen.transl_program ps = .OK pr) :
+    RTLtyping.wt_program cfg pr ∧ RuntimeCalls.RuntimeCallsAgree pr := by
+  -- Helpers of the RTL program are helpers of the Cminor program.
+  have hps : ∀ id ef, (id, Gfun (External ef)) ∈ ps.prog_defs →
+      (id, Gfun (External ef)) ∈ p.prog_defs := by
+    intro id ef hm
+    unfold sel_program at hs
+    dsimp only at hs
+    split at hs
+    · cases hs
+    · exact transform_partial_ext hs hm
+  have htr : ∀ id sg, RuntimeCalls.IsHelper pr id sg → CIsHelper p id sg := by
+    rintro id sg ⟨name, hm⟩
+    exact ⟨name, hps _ _ (transform_partial_ext hr hm)⟩
+  have hok : ∀ id, notHelper p id = true → ∀ sg, ¬ RuntimeCalls.IsHelper pr id sg := by
+    intro id h sg hH
+    simp only [notHelper, decide_eq_true_eq] at h
+    exact h sg (htr id sg hH)
+  have hext : ∀ id sg, agreesExt p id sg = true → SigAgrees (RuntimeCalls.IsHelper pr) id sg := by
+    intro id sg h sg' hH
+    simp only [agreesExt, decide_eq_true_eq] at h
+    exact h sg' (htr id sg' hH)
+  have hagree : ∀ id name sg, CompCert4Lean.Backend.SplitLongproof.helper_declared p id name sg →
+      agreesExt p id sg = true := by
+    intro id name sg hd
+    simp only [agreesExt, decide_eq_true_eq]
+    rintro sg' ⟨name', hm⟩
+    have h1 := hpre.helper_unique _ _ _ hm
+    unfold CompCert4Lean.Backend.SplitLongproof.helper_declared at hd
+    have h2 := hd.symm.trans h1
+    cases h2
+    rfl
+  have hx : ∀ hf, get_helpers (prog_defmap p) = .OK hf → HelpersOk (hf := hf) (agreesExt p) := by
+    intro hf h
+    have hd : CompCert4Lean.Backend.SplitLongproof.helper_functions_declared p hf :=
+      Selectionproof.get_helpers_correct p hf h
+    unfold CompCert4Lean.Backend.SplitLongproof.helper_functions_declared at hd
+    obtain ⟨_, h2, _, h4, _, h6, _⟩ := hd
+    exact ⟨hagree _ _ _ h2, hagree _ _ _ h4, hagree _ _ _ h6⟩
+  have hsel := sel_program_wt hok hext cfg hpre.switch hx hpre.funs hs
+  obtain ⟨hwt, hfa⟩ := RTLgentyping.transl_program_wt (cfg := cfg) hsel hr
+  refine ⟨hwt, ⟨hfa, ?_⟩⟩
+  intro i w hm id ofs hin sg hH
+  obtain ⟨v1, hm1, he1⟩ := transform_partial_var hr hm
+  have hm0 : ∃ v, (i, Gvar v) ∈ p.prog_defs ∧ w.gvar_init = v.gvar_init := by
+    unfold sel_program at hs
+    dsimp only at hs
+    split at hs
+    · cases hs
+    · obtain ⟨v0, hm0, he0⟩ := transform_partial_var hs hm1
+      exact ⟨v0, hm0, he1.trans he0⟩
+  obtain ⟨v0, hm0, he0⟩ := hm0
+  exact hpre.vars i v0 hm0 id ofs (he0 ▸ hin) sg (htr id sg hH)
+
+end Entry
 
 end CompCert4Lean.Backend.Selectiontyping
