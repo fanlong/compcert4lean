@@ -157,6 +157,8 @@ import CompCert4Lean.Allocator.KeyFinishField
 import CompCert4Lean.Allocator.KeyStep
 import CompCert4Lean.Allocator.CoreFactsProof
 import CompCert4Lean.Allocator.LiveDestProof
+import CompCert4Lean.Allocator.DebugLiveProof
+import CompCert4Lean.Allocator.DebugKeysProof
 import CompCert4Lean.Allocator.MoveRootsProof
 import CompCert4Lean.Allocator.KeyAssembly
 import CompCert4Lean.Allocator.CallKeysProof
@@ -183,6 +185,8 @@ import CompCert4Lean.Allocator.KeyTypesStart
 import CompCert4Lean.Allocator.KeyTypesMovesProof
 import CompCert4Lean.Allocator.KeyTypesShapes
 import CompCert4Lean.Allocator.KeyTypesEnd
+import CompCert4Lean.Allocator.SlotFlowProof
+import CompCert4Lean.Allocator.SlotFlowBuild
 import CompCert4Lean.Allocator.MoveKeysProof
 import CompCert4Lean.Allocator.MoveChainProof
 import CompCert4Lean.Allocator.OperandChainsProof
@@ -578,7 +582,7 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.ShapeProof.builtin_field
 #print axioms CompCert4Lean.Allocator.CallSitesProof.callSites
 #print axioms CompCert4Lean.Allocator.TailTargetsProof.tailTargets
-#print axioms CompCert4Lean.Allocator.BudgetAssembly.budget_of_open
+#print axioms CompCert4Lean.Allocator.BudgetAssembly.budget_obligation
 #print axioms CompCert4Lean.Allocator.KeyFinish.finish_field
 #print axioms CompCert4Lean.Allocator.KeyFinish.dead_field
 #print axioms CompCert4Lean.Allocator.KeyFinish.step_field
@@ -727,6 +731,8 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.LiveDestProof.liveDest
 #print axioms CompCert4Lean.Allocator.LiveDestProof.transfer_at
 #print axioms CompCert4Lean.Allocator.LiveDestProof.gap
+#print axioms CompCert4Lean.Allocator.DebugLiveProof.debugLive
+#print axioms CompCert4Lean.Allocator.DebugKeysProof.debugKeys
 #print axioms CompCert4Lean.Allocator.MoveRootsProof.moveRoots
 #print axioms CompCert4Lean.Allocator.KeyFinishLive.clobberDead
 #print axioms CompCert4Lean.Allocator.MoveKeysProof.moveKeys_of
@@ -736,4 +742,9 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.MoveChainProof.moveKeys_of
 #print axioms CompCert4Lean.Allocator.KeyTypesMovesProof.movesTyped
 #print axioms CompCert4Lean.Allocator.KeyTypesEnd.endTypedAll
+#print axioms CompCert4Lean.Allocator.SlotFlowProof.spillBlock_st
+#print axioms CompCert4Lean.Allocator.SlotFlowProof.spillBlock_eo
+#print axioms CompCert4Lean.Allocator.SlotFlowBuild.makeBlock_bshape
+#print axioms CompCert4Lean.Allocator.SlotFlowBuild.dce_typedL
+#print axioms CompCert4Lean.Allocator.SlotFlowBuild.slotFlow
 #print axioms CompCert4Lean.Allocator.KilledDeadProof.killedDead
