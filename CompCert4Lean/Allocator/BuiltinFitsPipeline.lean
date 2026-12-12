@@ -63,6 +63,33 @@ theorem clobbered_le (context : AllocationContext) (c : Nat) (hc : c ≠ 2) (d :
   rw [(Colorability.regEqual_iff r y).mp hry]
   exact hy
 
+theorem unpinned_pinned_length :
+    ∀ (regs : List Registers.reg) (cs : List (Option mreg)),
+      (unpinnedRegisters regs cs).length + (pinnedRegisters regs cs).length ≤ regs.length
+  | [], [] => by simp [unpinnedRegisters, pinnedRegisters]
+  | [], _ :: _ => by simp [unpinnedRegisters, pinnedRegisters]
+  | _ :: _, [] => by simp [unpinnedRegisters, pinnedRegisters]
+  | _ :: rs, none :: cs => by
+      have := unpinned_pinned_length rs cs
+      simp only [unpinnedRegisters, pinnedRegisters, Option.toList_none, List.nil_append,
+        List.length_cons]
+      omega
+  | _ :: rs, some _ :: cs => by
+      have := unpinned_pinned_length rs cs
+      simp only [unpinnedRegisters, pinnedRegisters, Option.toList_some, List.cons_append,
+        List.nil_append, List.length_cons]
+      omega
+
+/-- A class's operand demand is at most the number of operands. -/
+theorem operandDemand_le (context : AllocationContext) (types : RTLtyping.regenv) (c : Nat)
+    (hc : c ≠ 2) (regs : List Registers.reg) (cs : List (Option mreg)) :
+    operandDemand context types c regs cs ≤ regs.length := by
+  have h1 := classDemand_le types c (unpinnedRegisters regs cs)
+  have h2 := clobbered_le context c hc (pinnedRegisters regs cs)
+  have h3 := unpinned_pinned_length regs cs
+  unfold operandDemand
+  omega
+
 theorem pool_length (context : AllocationContext) (hres : reservedAdmissible context) (c : Nat)
     (hc : c = 0 ∨ c = 1) : 9 ≤ (registerPool context c).length := by
   have h := Colorability.registerPool_length_of_reservedWellFormed context hres
@@ -165,6 +192,7 @@ def inlineAsmFits (context : AllocationContext) (types : RTLtyping.regenv)
     | (_, .Ibuiltin (.EF_inline_asm t sg cl) arguments result _) =>
         [0, 1].all fun classId =>
           let d := builtinDemand context types classId arguments result
+            (builtinConstraints (.EF_inline_asm t sg cl))
             (destroyed_by_builtin (.EF_inline_asm t sg cl))
           decide (d.1 ≤ d.2)
     | _ => true
@@ -187,10 +215,13 @@ theorem builtinFits_of_ready (context : AllocationContext) (hres : reservedAdmis
         intro c hc
         have hc' : c = 0 ∨ c = 1 := by simpa using hc
         try dsimp only
-        suffices hle : (builtinDemand context types c args res (destroyed_by_builtin ef)).1 ≤
-            (builtinDemand context types c args res (destroyed_by_builtin ef)).2 by
+        suffices hle : (builtinDemand context types c args res (builtinConstraints ef)
+            (destroyed_by_builtin ef)).1 ≤
+            (builtinDemand context types c args res (builtinConstraints ef)
+            (destroyed_by_builtin ef)).2 by
           revert hle
-          generalize builtinDemand context types c args res (destroyed_by_builtin ef) = d
+          generalize builtinDemand context types c args res (builtinConstraints ef)
+            (destroyed_by_builtin ef) = d
           obtain ⟨n, a⟩ := d
           intro hle
           simp only at hle ⊢
@@ -211,8 +242,10 @@ theorem builtinFits_of_ready (context : AllocationContext) (hres : reservedAdmis
           have hcne : c ≠ 2 := by omega
           have hpool := pool_length context hres c hc'
           have hcl := clobbered_le context c hcne (destroyed_by_builtin ef)
-          have h1 := classDemand_le types c (params_of_builtin_args args)
-          have h2 := classDemand_le types c (params_of_builtin_res res)
+          have h1 := operandDemand_le context types c hcne (params_of_builtin_args args)
+            (builtinConstraints ef).1
+          have h2 := operandDemand_le context types c hcne (params_of_builtin_res res)
+            (builtinConstraints ef).2
           simp only [builtinDemand]
           omega
       · rfl
