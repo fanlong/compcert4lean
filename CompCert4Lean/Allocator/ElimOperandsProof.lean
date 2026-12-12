@@ -771,6 +771,70 @@ theorem constrainT_AB (vs : List Nat) (cs : List (Option mreg)) (t : Nat)
             · exact hr v List.mem_cons_self (hsub.subset (by simpa [he] using h))
             · exact hr' q.1 (List.of_mem_zip hq).1 (he ▸ h)
 
+theorem constrain_append : ∀ (L1 L2 : List Nat) (cs : List (Option mreg)),
+    constrainRegisters (L1 ++ L2) cs =
+      constrainRegisters L1 cs ++ constrainRegisters L2 (cs.drop L1.length)
+  | [], L2, cs => by simp [constrainRegisters]
+  | v :: L1, L2, [] => by simp [constrain_nil]
+  | v :: L1, L2, c :: cs => by
+      simp only [List.cons_append, constrainRegisters, List.length_cons, List.drop_succ_cons,
+        constrain_append L1 L2 cs]
+
+theorem params_constrainBuiltinArg : ∀ (a : Common.AST.builtin_arg Nat) (cs : List (Option mreg)),
+    Common.AST.params_of_builtin_arg (constrainBuiltinArg a cs).1 =
+      constrainRegisters (Common.AST.params_of_builtin_arg a) cs ∧
+    (constrainBuiltinArg a cs).2 = cs.drop (Common.AST.params_of_builtin_arg a).length
+  | .BA v, [] => by simp [constrainBuiltinArg, Common.AST.params_of_builtin_arg, constrainRegisters]
+  | .BA v, c :: cs => by
+      simp [constrainBuiltinArg, Common.AST.params_of_builtin_arg, constrainRegisters]
+  | .BA_splitlong hi lo, cs => by
+      obtain ⟨h1, h2⟩ := params_constrainBuiltinArg hi cs
+      obtain ⟨h3, h4⟩ := params_constrainBuiltinArg lo (constrainBuiltinArg hi cs).2
+      simp only [constrainBuiltinArg, Common.AST.params_of_builtin_arg]
+      refine ⟨by rw [h1, h3, h2, constrain_append], ?_⟩
+      rw [h4, h2, List.drop_drop, List.length_append]
+  | .BA_addptr hi lo, cs => by
+      obtain ⟨h1, h2⟩ := params_constrainBuiltinArg hi cs
+      obtain ⟨h3, h4⟩ := params_constrainBuiltinArg lo (constrainBuiltinArg hi cs).2
+      simp only [constrainBuiltinArg, Common.AST.params_of_builtin_arg]
+      refine ⟨by rw [h1, h3, h2, constrain_append], ?_⟩
+      rw [h4, h2, List.drop_drop, List.length_append]
+  | .BA_int _, cs | .BA_long _, cs | .BA_float _, cs | .BA_single _, cs | .BA_loadstack _ _, cs
+  | .BA_addrstack _, cs | .BA_loadglobal _ _ _, cs | .BA_addrglobal _ _, cs => by
+      simp [constrainBuiltinArg, Common.AST.params_of_builtin_arg, constrainRegisters]
+
+theorem params_cons {α : Type} (a : Common.AST.builtin_arg α) (l : List (Common.AST.builtin_arg α)) :
+    Common.AST.params_of_builtin_args (a :: l) =
+      Common.AST.params_of_builtin_arg a ++ Common.AST.params_of_builtin_args l := rfl
+
+theorem params_constrainBuiltinArgs : ∀ (A : List (Common.AST.builtin_arg Nat))
+    (cs : List (Option mreg)),
+    Common.AST.params_of_builtin_args (constrainBuiltinArgs A cs).1 =
+      constrainRegisters (Common.AST.params_of_builtin_args A) cs
+  | [], cs => by simp [constrainBuiltinArgs, Common.AST.params_of_builtin_args, constrainRegisters]
+  | a :: A, cs => by
+      obtain ⟨h1, h2⟩ := params_constrainBuiltinArg a cs
+      simp only [constrainBuiltinArgs, params_cons]
+      rw [h1, params_constrainBuiltinArgs A, h2, constrain_append]
+
+theorem params_map {β : Type} (g : β → Nat) : ∀ (A : List (Common.AST.builtin_arg β)),
+    Common.AST.params_of_builtin_args (A.map (Common.AST.map_builtin_arg g)) =
+      (Common.AST.params_of_builtin_args A).map g
+  | [] => rfl
+  | a :: A => by
+      rw [List.map_cons, params_cons, params_cons, params_map g A, List.map_append]
+      congr 1
+      clear A
+      induction a with
+      | BA v => rfl
+      | BA_splitlong hi lo ih1 ih2 =>
+          simp only [Common.AST.map_builtin_arg, Common.AST.params_of_builtin_arg, ih1, ih2,
+            List.map_append]
+      | BA_addptr hi lo ih1 ih2 =>
+          simp only [Common.AST.map_builtin_arg, Common.AST.params_of_builtin_arg, ih1, ih2,
+            List.map_append]
+      | _ => rfl
+
 theorem operationConstraints_nodup (op : X86.Op.operation) :
     (mis (operationConstraints op).1).Nodup := by
   have key : (operationConstraints op).1 = [some .AX, none] ∨
@@ -890,6 +954,25 @@ theorem call_core {ins : Backend.RTL.instruction} {U : reg → Nat} {args : List
     rcases List.mem_append.1 hp with hp | hp
     · exact .inl (mem_zip_map U args locs p hp)
     · exact .inr (hTP p hp).2
+
+theorem operandPairs_builtin {ef ef' : Common.AST.external_function}
+    {args : List (Common.AST.builtin_arg reg)} {res : Common.AST.builtin_res reg}
+    {succ : Backend.RTL.node} {xargs : List (Common.AST.builtin_arg Nat)}
+    {xres : Common.AST.builtin_res Nat} (hnd : ¬ DebugIns (.Ibuiltin ef args res succ)) :
+    operandPairs (.Ibuiltin ef args res succ) (.builtin ef' xargs xres) =
+      (Common.AST.params_of_builtin_args args).zip (Common.AST.params_of_builtin_args xargs) := by
+  cases ef
+  case EF_debug => exact absurd trivial hnd
+  all_goals rfl
+
+theorem notDebug_builtin {ef : Common.AST.external_function}
+    {args : List (Common.AST.builtin_arg reg)} {res : Common.AST.builtin_res reg}
+    {succ : Backend.RTL.node} {xargs : List (Common.AST.builtin_arg Nat)}
+    {xres : Common.AST.builtin_res Nat} (hnd : ¬ DebugIns (.Ibuiltin ef args res succ)) :
+    ¬ IsDebug (.builtin ef xargs xres) := by
+  cases ef
+  case EF_debug => exact absurd trivial hnd
+  all_goals exact id
 
 theorem makeBlock_core {cfg : Config.CompilerConfig} {sg : Common.AST.signature}
     {types : RTLtyping.regenv} {R : RangeState} {info : RangeInfo} {ins : Backend.RTL.instruction}
@@ -1107,7 +1190,57 @@ theorem makeBlock_core {cfg : Config.CompilerConfig} {sg : Common.AST.signature}
           (constrain_A _ _ hrm (operationConstraints_nodup op))
           (constrain_B _ _ hrm)
     all_goals (rename_i heq; cases heq)
-  all_goals sorry
+  case Ibuiltin ef args res succ _ =>
+    dsimp only at h
+    have hu : (fun register => rangeRoot R.parents ((info.before[regKey register]?).getD 0)) =
+      useV R info := rfl
+    rw [hu] at h
+    generalize hA : moveList (Common.AST.params_of_builtin_args _) _ = e1 at h
+    generalize hB : moveList (Common.AST.params_of_builtin_res _) _ = e2 at h
+    cases e1 with
+    | error e => simp [StateT.run, bind, StateT.bind, liftM, monadLift, MonadLift.monadLift,
+        StateT.lift, Except.bind] at h
+    | ok c1 =>
+    cases e2 with
+    | error e => simp [StateT.run, bind, StateT.bind, liftM, monadLift, MonadLift.monadLift,
+        StateT.lift, Except.bind, pure, Except.pure, StateT.pure] at h
+    | ok c2 =>
+    simp only [StateT.run, bind, StateT.bind, liftM, monadLift, MonadLift.monadLift,
+        StateT.lift, Except.bind, pure, Except.pure, StateT.pure, Except.ok.injEq,
+        Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    have hm1 := hA
+    have hm2 := hB
+    have e1 := params_constrainBuiltinArgs (args.map (Common.AST.map_builtin_arg (useV R info)))
+      (builtinConstraints ef).1
+    rw [params_map] at e1
+    rw [e1, params_map] at hm1
+    have hmv := (moveList_ok hm1).2
+    have hmv2 := (moveList_ok hm2).2
+    obtain ⟨-, hc1⟩ := moveList_eq hm1
+    have hrm : ∀ v ∈ (Common.AST.params_of_builtin_args args).map (useV R info),
+        v ∉ mis (builtinConstraints ef).1 := by
+      intro v hv hm
+      obtain ⟨r, hr, rfl⟩ := List.mem_map.1 hv
+      obtain ⟨m, -, hm'⟩ := List.mem_map.1 hm
+      have h1 := hroot r (by simpa [Backend.RTL.instr_uses] using hr)
+      rw [← hm', hG _ (Gs.machine hs hP m)] at h1
+      cases h1
+    refine ⟨c1, .builtin ef _ _, c2 ++ [.branch succ],
+      (by simp only [List.append_assoc, List.singleton_append]; rfl), by simp [xtok],
+      notDebug_builtin hnd, ?_, ?_, .inl ⟨fun y hy => ?_, fun p hp => ?_⟩⟩
+    · intro y hy
+      rcases List.mem_append.1 hy with hy | hy
+      · obtain ⟨a, b, rfl, -⟩ := hmv2 y hy; exact .inl rfl
+      · exact branch_tail succ y hy
+    · intro p hp
+      rw [operandPairs_builtin hnd] at hp
+      simpa [instructionUses] using (List.of_mem_zip hp).2
+    · obtain ⟨a, b, rfl, -⟩ := hmv y hy; exact ⟨a, b, rfl⟩
+    · rw [operandPairs_builtin hnd, e1] at hp
+      rw [hc1]
+      exact chain_movesOf _ (constrain_A _ _ hrm (builtinConstraints_nodup ef))
+        (constrain_B _ _ hrm) _ (mem_zip_map (useV R info) _ _ p hp)
 
 end MakeBlock
 
