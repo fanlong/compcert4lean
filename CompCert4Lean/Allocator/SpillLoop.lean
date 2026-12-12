@@ -380,8 +380,20 @@ theorem spillInstruction_clean (maxAge : Nat) (ins : XInstruction) :
         (Hoare.pure _ fun s h => ⟨h, by simp [targetUses]⟩) fun t => Hoare.intro fun ht => ?_
       exact Hoare.seq (emit_spec spilled _ (clean_of_requires spilled ht (by intro _ _ h; cases h)))
         (clear_spec spilled)
-  · exact emit_spec spilled _ (nomove (by intro _ _ h; cases h) rfl)
-  · exact emit_spec spilled _ (nomove (by intro _ _ h; cases h) rfl)
+  · refine Hoare.bind (saveBuiltin_unsp spilled hsp _) fun r => Hoare.intro fun hr => ?_
+    obtain ⟨r, after⟩ := r
+    refine Hoare.seq (emit_spec spilled _ (clean_of_requires spilled ?_ (by intro _ _ h; cases h)))
+      (emits_spec spilled after hr.2)
+    intro x hx
+    simp only [requiresRegister] at hx
+    exact hr.1 x hx
+  · refine Hoare.bind (saveBuiltin_unsp spilled hsp _) fun r => Hoare.intro fun hr => ?_
+    obtain ⟨r, after⟩ := r
+    refine Hoare.seq (emit_spec spilled _ (clean_of_requires spilled ?_ (by intro _ _ h; cases h)))
+      (emits_spec spilled after hr.2)
+    intro x hx
+    simp only [requiresRegister] at hx
+    exact hr.1 x hx
   · -- builtin
     next external arguments result _ _ =>
     refine Hoare.bind (reloadBuiltins_unsp spilled hsp _) fun rs => Hoare.intro fun hrs => ?_

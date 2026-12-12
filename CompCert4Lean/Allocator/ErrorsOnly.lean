@@ -222,7 +222,7 @@ theorem allocate_errors_only (configuration : Config.CompilerConfig) (context : 
   rw [hliveness]
   obtain ⟨hwf, hno, -⟩ := eliminateDeadCode_wf initial liveness hinitial.1 hinitial.2.1
   exact allocationRounds_outcome configuration context _ _ hwf hno
-    (eliminateDeadCode_spillReady initial liveness hinitial.2.2.2) 0 ∅
+    (eliminateDeadCode_spillReady initial liveness hinitial.2.2.2.1) 0 ∅
     (SpillLoop.roundInv_start _)
 
 end CompCert4Lean.Allocator

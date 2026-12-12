@@ -399,4 +399,72 @@ theorem eliminateDeadCode_spillReady (function : XFunction) (liveness : Liveness
     exact ⟨fun x hx => (hgood x).mpr (h block hblock instruction hi |>.1 x hx),
       fun op args res hres htwo => (hgood res).mpr (h block hblock instruction hi |>.2 op args res hres htwo)⟩
 
+namespace LTLReady
+
+/-- Shape facts the LTL emitter's semantic checks rely on, relative to a variable table: the
+parallel-move temporaries are unfixed variables of the integer and float classes that are not
+operands, and a two-address result is its first operand or absent from the rest. -/
+def InsShapeIn (vars : Array Variable) : XInstruction → Prop
+  | .parmove sources destinations integerTemp floatTemp =>
+      integerTemp < vars.size ∧ floatTemp < vars.size ∧
+        integerTemp ∉ sources ++ destinations ∧ floatTemp ∉ sources ++ destinations ∧
+        (vars[integerTemp]?.getD { type := .Tint }).fixed = none ∧
+        registerClass (vars[integerTemp]?.getD { type := .Tint }).type = 0 ∧
+        (vars[floatTemp]?.getD { type := .Tint }).fixed = none ∧
+        registerClass (vars[floatTemp]?.getD { type := .Tint }).type = 1
+  | .op operation (source :: rest) result =>
+      twoAddress operation = true → source = result ∨ result ∉ rest
+  | _ => True
+
+def EmitShape (f : XFunction) : Prop :=
+  ∀ block ∈ f.blocks.toList, ∀ instruction ∈ block.instructions, InsShapeIn f.variables instruction
+
+theorem mem_zip_filter_fst {α β : Type} {p : α × β → Bool} {xs : List α} {ys : List β} {x : α}
+    (h : x ∈ ((xs.zip ys).filter p).map Prod.fst) : x ∈ xs := by
+  obtain ⟨⟨a, b⟩, hab, rfl⟩ := List.mem_map.1 h
+  exact (List.of_mem_zip (List.mem_filter.1 hab).1).1
+
+theorem mem_zip_filter_snd {α β : Type} {p : α × β → Bool} {xs : List α} {ys : List β} {y : β}
+    (h : y ∈ ((xs.zip ys).filter p).map Prod.snd) : y ∈ ys := by
+  obtain ⟨⟨a, b⟩, hab, rfl⟩ := List.mem_map.1 h
+  exact (List.of_mem_zip (List.mem_filter.1 hab).1).2
+
+/-- Dead-code elimination keeps the emitter's shape facts. -/
+theorem eliminateDeadCode_emitShape (function : XFunction) (liveness : Liveness)
+    (h : EmitShape function) : EmitShape (eliminateDeadCode function liveness).1 := by
+  have hvars : (eliminateDeadCode function liveness).1.variables = function.variables := rfl
+  intro block hblock instruction hi
+  rw [hvars]
+  refine eliminateDeadCode_preserves function liveness (InsShapeIn function.variables)
+    ?_ h block hblock instruction hi
+  intro original after hshape result hresult
+  cases original with
+  | parmove sources destinations integerTemp floatTemp =>
+      simp only [eliminateInstruction] at hresult
+      split at hresult
+      · simp at hresult
+      · simp only [List.mem_singleton] at hresult; subst hresult; trivial
+      · simp only [List.mem_singleton] at hresult; subst hresult
+        obtain ⟨h1, h2, h3, h4, h5⟩ := hshape
+        refine ⟨h1, h2, fun hmem => h3 ?_, fun hmem => h4 ?_, h5⟩
+        · rcases List.mem_append.1 hmem with hmem | hmem
+          · exact List.mem_append_left _ (mem_zip_filter_fst hmem)
+          · exact List.mem_append_right _ (mem_zip_filter_snd hmem)
+        · rcases List.mem_append.1 hmem with hmem | hmem
+          · exact List.mem_append_left _ (mem_zip_filter_fst hmem)
+          · exact List.mem_append_right _ (mem_zip_filter_snd hmem)
+  | builtin external =>
+      cases external <;> simp only [eliminateInstruction, List.mem_singleton] at hresult <;>
+        subst hresult <;> trivial
+  | move | op | load =>
+      simp only [eliminateInstruction] at hresult
+      split at hresult
+      · simp only [List.mem_singleton] at hresult; subst hresult; exact hshape
+      · simp at hresult
+  | _ =>
+      simp only [eliminateInstruction, List.mem_singleton] at hresult
+      subst hresult; exact hshape
+
+end LTLReady
+
 end CompCert4Lean.Allocator
