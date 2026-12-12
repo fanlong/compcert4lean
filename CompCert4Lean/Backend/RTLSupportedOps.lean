@@ -23,15 +23,24 @@ open CompCert4Lean.Lib.Maps
 open CompCert4Lean.Backend.RTL
 open CompCert4Lean.X86.Op
 
-/-- An operation x86-64 Asmgen has code for. -/
+/-- An operation x86-64 Asmgen has code for. A conditional move is on `Tint` or
+`Tlong`, the types Selection's `select_supported` admits. -/
 def opOK : operation → Bool
   | .Omakelong | .Ohighlong => false
   | .Osel c ty =>
       !CompCert4Lean.X86.SelectOp.select_swap c &&
       match ty with
-      | .Tfloat | .Tsingle => false
-      | _ => true
+      | .Tint | .Tlong => true
+      | _ => false
   | _ => true
+
+/-- `t` is not `Xany32`, which C never produces. -/
+def xtypeNA : xtype → Bool
+  | .Xany32 => false
+  | _ => true
+
+/-- No argument or result of `sg` is `Xany32`. -/
+def sigNA (sg : signature) : Bool := sg.sig_args.all xtypeNA && xtypeNA sg.sig_res
 
 /-- Negating a condition `SelectOp.select_swap` flags gives one it does not
 flag. -/

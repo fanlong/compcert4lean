@@ -5,6 +5,7 @@ import CompCert4Lean.Allocator.BuiltinShapesPipeline
 import CompCert4Lean.Allocator.SupportedOpsPipeline
 import CompCert4Lean.Allocator.FunctionChecks
 import CompCert4Lean.Allocator.AsmgenFinal
+import CompCert4Lean.Allocator.NoAny32Pipeline
 
 /-!
 # The Asmgen obligation of the allocator (plan §5.11)
@@ -138,13 +139,6 @@ structure ReadyPremises (cfg : CompilerConfig) (context : AllocationContext) (f 
   supported : AsmgenReady.RTLSupported f = true
   noAny32 : AsmgenNoAny32.NoAny32 cfg f
 
-/-- The open part of `ReadyPremises` on the `pipeline_complete_csyntax` path, where
-`RTLSupported` is proved (`rtlSupported_of_csyntax`). -/
-structure OpenReady (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) :
-    Prop where
-  /-- No `Tany32` reaches allocation. Owner: a06153c (`AsmgenNoAny32`). -/
-  noAny32 : AsmgenNoAny32.NoAny32 cfg f
-
 /-- **`AsmgenObligation`** from the builtin-readiness chain and the per-function premises. -/
 theorem asmgenObligation_of (cfg : CompilerConfig) (context : AllocationContext)
     (service : Linearize.EnumerationService) (q : RTL.program)
@@ -202,14 +196,15 @@ theorem rtlSupported_of_csyntax (cfg : CompilerConfig) (selOracle : Selection.Se
 and the RTL passes before allocation succeed (`q`), then `transf_c_program` succeeds with the
 allocator and the bridge accepts its output, given:
 
-* `CsyntaxReadyProgram p` (checker `csyntaxReadyB`);
+* `CsyntaxReadyProgram p` (checker `csyntaxReadyB`), and the Csyntax checks `programOk`,
+  `programTy` and `FreshIdents`, from which `ReadyPremises` follows (`rtlSupported_of_csyntax`,
+  `NoAny32Pipeline.pipeline_noAny32`);
 * `VariadicNoinline inlineCfg src` (checker `variadicNoinlineB`);
 * `SelectionPremises selOracle p3` on the Cminor program, from which
   `selection_rtlgen_wt` gives a well-typed RTL program with agreeing runtime calls;
 * `basesReadyB` on each function reaching allocation, under its inferred typing;
 * the allocator premises of `pipeline_complete`: the System V profile, an admissible
   reservation context, `builtinFits`, and `Obligations`;
-* `OpenReady` of each function reaching allocation (`RTLSupported` is `rtlSupported_of_csyntax`);
 * `FunctionPremises` of each allocated function. -/
 theorem pipeline_complete_csyntax (cfg : CompilerConfig) (selOracle : Selection.SelectionOracle)
     (inlineCfg : Inlining.InliningConfig) (context : AllocationContext)
@@ -225,6 +220,8 @@ theorem pipeline_complete_csyntax (cfg : CompilerConfig) (selOracle : Selection.
     (h5 : RTLgen.transl_program p4 = .OK src)
     (hq : rtlPrefix cfg inlineCfg src = .OK q)
     (hready : BuiltinShapesSimplExpr.CsyntaxReadyProgram p)
+    (hok : Cfrontend.CsyntaxOk.programOk p = true) (hty : Cfrontend.CsyntaxTy.programTy p = true)
+    (hfi : Cfrontend.FrontendFresh.FreshIdents ctx p)
     (hvar : BuiltinShapesInlining.VariadicNoinline inlineCfg src)
     (hsel : Selectiontyping.SelectionPremises selOracle p3)
     (hbases : ∀ f env, InternalIn q f → RTLtyping.type_function cfg f = .OK env →
@@ -233,7 +230,6 @@ theorem pipeline_complete_csyntax (cfg : CompilerConfig) (selOracle : Selection.
     (hasm : ∀ f, InternalIn q f →
       ∀ env, RTLtyping.type_function cfg f = .OK env → builtinFits context env f = true)
     (O : ∀ f, InternalIn q f → Obligations cfg context f)
-    (hrp : ∀ f, InternalIn q f → OpenReady cfg context f)
     (hfun : ∀ f tf, InternalIn q f → regalloc cfg context f = .OK tf →
       FunctionPremises cfg service tf) :
     ∃ asm, transf_c_program cfg selOracle inlineCfg (regalloc cfg context) service ctx p =
@@ -247,7 +243,8 @@ theorem pipeline_complete_csyntax (cfg : CompilerConfig) (selOracle : Selection.
   obtain ⟨asm, hrun, hcompat⟩ := pipeline_complete cfg inlineCfg context service src q hwin hres
     hwt hagree hq hasm O (asmgenObligation_of cfg context service q hsq hbases
       (fun f hf => ⟨rtlSupported_of_csyntax cfg selOracle inlineCfg p1 p2 p3 p4 src q h2 h3 h4 h5 hq
-        f hf, (hrp f hf).noAny32⟩) hfun)
+        f hf, NoAny32Pipeline.pipeline_noAny32 cfg selOracle inlineCfg ctx hok hty hfi hready h0 h1 h2
+        h3 h4 h5 hvar hq f hf⟩) hfun)
   refine ⟨asm, ?_, hcompat⟩
   simp only [transf_c_program, transf_clight_program, transf_cminor_program, apply_partial,
     apply_total, time, print, h0, h1, h2, h3, h4, h5, hrun]

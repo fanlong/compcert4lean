@@ -49,6 +49,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     BuiltinEmission.lean, KeyTraceProof.lean, SpillShape.lean, LTLReady.lean, ClassRespect.lean,
     EmitEdges.lean, EmitReady.lean, CSECondOrSel.lean, SupportedOpsPipeline.lean,
     FunctionChecks.lean, ShapeWebsProof.lean, MoveBlockProof.lean, OperandChains.lean,
+    NoAny32Pipeline.lean,
     the allocator README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
     step; the solver it iterates keeps the INRIA terms), AllocationBounds.lean
@@ -70,8 +71,12 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     RTLSupportedOpsPreserve.lean and InliningSupportedOps.lean (Selection and
     RTLgen establish them, and the remaining RTL passes keep them), and
     DebugvarWF.lean and DebugvarTermination.lean (the fuel-free iteration of
-    Debugvar's analysis and its termination proof);
+    Debugvar's analysis and its termination proof), RTLtypingNoAny32.lean
+    (RTL type inference avoids `Tany32`), RTLSigsNAPasses.lean,
+    RTLgenSigsNA.lean and SelectionSigsNA.lean (signatures stay free of
+    `Xany32`);
   - Cfrontend/CminorgenSupportedOps.lean (Cminorgen adds no unsupported chunk);
+  - Cfrontend/CminorSigsNA.lean (Cminor signatures from C types avoid `Xany32`);
   - Cfrontend/CshmgenSupportedOps.lean (Cshmgen emits no unsupported chunk);
   - Cfrontend/CminorgenPremises.lean (Selection premises established by
     Cminorgen), Cfrontend/ClightOk.lean (a Clight checker under which
