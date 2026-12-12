@@ -575,6 +575,12 @@ earlier passes' success or typing; (iii) needs a premise.
 | builtin calls use the builtin's signature | removed: `sel_stmt` makes a builtin call only when `ef_sig ef = sg`, and otherwise keeps the ordinary call |
 | `SwitchOk` | proved for the prototype oracle: `Prototype.selectionFor_switchOk` (the jumptable guard is `span < 2^30 - 1`, so `4 * length ≤ Int.max_unsigned`) |
 
+Builtin premise of `pipeline_complete_csyntax`:
+
+| Premise | Status |
+| --- | --- |
+| `CsyntaxReadyProgram` (`hready`) | (i) a genuine source check, not implied by `programOk`/`programTy`: it asks that each builtin and inlined external call match the x86 builtin table (operand shapes against `builtin_constraints`, simple results, signature classes of named builtins, arities), which C typing does not see. Checker `csyntaxReadyB` (`csyntaxReady_of_check`), run by the frontend corpus test (113/113) and by `AllocationReport` |
+
 ## Integration 4 (2026-12-12)
 
 Branch `integration-4` merges the track tips alloc-termination `ffce4a2`,
