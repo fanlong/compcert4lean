@@ -3,6 +3,7 @@ import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.SlotBuild
 import CompCert4Lean.Allocator.EntryBlockProof
+import CompCert4Lean.Allocator.ClassRespect
 
 /-!
 # The per-shape budget fields from key traces (completeness plan §5.7)
@@ -436,5 +437,60 @@ theorem moves_segment {cfg : CompilerConfig} {context : AllocationContext} {f : 
       refine ⟨e2, ?_, by rw [hl0]; exact hb2⟩
       rw [track_moves_append, he1]
       exact he2
+
+/-! ## The annotation is present at every non-entry block -/
+
+/-- `annotation` records start and end equations at the source of every non-entry block. -/
+theorem annotation_present {t : Trace} {ann : PTree.t eqs × PTree.t eqs}
+    (h : annotation t = .ok ann) {origin : Array (List Nat)} (ho : rangeOrigins t = .ok origin)
+    {idx : Nat} {b : XBlock} (hb : t.function.blocks[idx]? = some b)
+    (hne : idx ≠ t.function.entry) :
+    (PTree.get b.source ann.1).isSome = true ∧ (PTree.get b.source ann.2).isSome = true := by
+  let I : Nat → PTree.t eqs × PTree.t eqs → Prop := fun k st =>
+    ∀ j < k, ∀ c : XBlock, t.function.blocks[j]? = some c → j ≠ t.function.entry →
+      (PTree.get c.source st.1).isSome = true ∧ (PTree.get c.source st.2).isSome = true
+  have hO : Outcome [] (I t.function.blocks.size) (annotation t) := by
+    unfold annotation
+    rw [ho]
+    refine Outcome.bind (P := fun o => o = origin) rfl fun o hoo => ?_
+    subst o
+    split
+    next start finish hsf =>
+    refine Outcome.bind (P := I t.function.blocks.size) ?_ fun v hv => Outcome.pure hv
+    rw [Std.Legacy.Range.forIn_eq_forIn_range']
+    refine (LTLReady.Outcome.forIn_range' (allowed := []) I _ _ 0 _ (fun j hj => by omega) ?_).mono
+      (fun _ h => h) (fun a ha => by simpa [Std.Legacy.Range.size] using ha)
+    intro index st _ hlt hst
+    have hlt' : index < t.function.blocks.size := by
+      simpa [Std.Legacy.Range.size] using hlt
+    split
+    · next heq =>
+      refine ⟨st, rfl, fun j hj c hc hjne => ?_⟩
+      rcases Nat.lt_succ_iff_lt_or_eq.1 hj with hj | rfl
+      · exact hst j hj c hc hjne
+      · exact absurd (by simpa using heq) hjne
+    · next hne' =>
+      split
+      · next block hblock =>
+        have hok : ∀ (H : Holds) (live : IndexSet) (w : String), Outcome [] (fun _ => True)
+            (equationsOf t origin H live w) := fun H live w => by
+          obtain ⟨v, hv⟩ := AnnotationEdges.equationsOf_ok t origin H live w
+          rw [hv]; trivial
+        refine Outcome.bind (hok _ _ _) fun e1 _ => ?_
+        refine Outcome.bind (hok _ _ _) fun e2 _ => ?_
+        refine Outcome.pure ⟨_, rfl, fun j hj c hc hjne => ?_⟩
+        have keep : ∀ (m : PTree.t eqs) (e : eqs) (s : RTL.node),
+            (PTree.get s m).isSome = true → (PTree.get s (PTree.set block.source e m)).isSome = true := by
+          intro m e s hs
+          by_cases hss : s = block.source
+          · subst hss; erw [PTree.gss]; rfl
+          · erw [PTree.gso _ _ hss]; exact hs
+        rcases Nat.lt_succ_iff_lt_or_eq.1 hj with hj | rfl
+        · obtain ⟨h1, h2⟩ := hst j hj c hc hjne
+          exact ⟨keep _ _ _ h1, keep _ _ _ h2⟩
+        · rw [hblock] at hc; cases hc
+          constructor <;> (erw [PTree.gss]; rfl)
+      · next hnone => exact absurd (Array.getElem?_eq_getElem hlt') (hnone _)
+  exact hO.of_ok h idx (Array.getElem?_eq_some_iff.1 hb).1 b hb hne
 
 end CompCert4Lean.Allocator.ShapeProof
