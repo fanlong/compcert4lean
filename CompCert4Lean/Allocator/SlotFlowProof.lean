@@ -481,6 +481,11 @@ theorem St.congr {M : Nat → typ} {s s' : SpillState} (hI : St env X sv ins sp 
   exact ⟨by rw [hc]; exact a, by rw [he]; exact b, c, by rw [hv]; exact d, e,
     by rw [hv]; exact f, by rw [he, hv]; exact g⟩
 
+theorem St.shrink {M : Nat → typ} {s s' : SpillState} (hI : St env X sv ins sp V M s)
+    (hc : s'.code = s.code) (hv : s'.variables = s.variables)
+    (he : ∀ e ∈ s'.equations, e ∈ s.equations) : St env X sv ins sp V M s' :=
+  (hI.sub s'.equations fun e h => ⟨e, he e h, rfl, rfl⟩).congr hc rfl hv
+
 /-- **Reloading** keeps the invariant; a spilled value is replaced by a variable whose bound fits
 it. -/
 theorem reload_st {M : Nat → typ} {v u : Nat} {s s' : SpillState}
@@ -1473,6 +1478,12 @@ theorem spill_st (C : Ctx X sv sp V) {Mo : Nat → typ} {age : Nat} {s s' : Spil
              (fun e he => eo_of_fe he) hE1
            exact tail hI2 hE2 h3 h4 h5 hG)
         | (obtain ⟨_, s1', h1', h⟩ := run_bind h
+           obtain ⟨hc', hv', hk'⟩ := run_forM_kill _ h1'
+           obtain ⟨q, s3, h3, h⟩ := run_bind h
+           obtain ⟨_, s4, h4, h⟩ := run_bind h
+           exact tail (hI1.shrink hc' hv' fun e he => (hk' e he).1)
+             (fun e he => hE1 e (hk' e he).1) h3 h4 h hG)
+        | (obtain ⟨_, s1', h1', h⟩ := run_bind h
            have hs := run_modify h1'
            subst hs
            obtain ⟨us, s2, h2, h⟩ := run_bind h
@@ -1973,6 +1984,11 @@ theorem spill_eo {age : Nat} {s s' : SpillState} {y : XInstruction}
            exact tl (Nat.le_trans hV1 r2.1.size)
              (eo_step hE1 fun e he => (r2.2 e he).imp id And.left) h3 h4 h5 hP)
         | (obtain ⟨_, s1', h1', h⟩ := run_bind h
+           obtain ⟨hc', hv', hk'⟩ := run_forM_kill _ h1'
+           obtain ⟨q, s3, h3, h⟩ := run_bind h
+           obtain ⟨_, s4, h4, h⟩ := run_bind h
+           exact tl (by rw [hv']; exact hV1) (fun e he => hE1 e (hk' e he).1) h3 h4 h hP)
+        | (obtain ⟨_, s1', h1', h⟩ := run_bind h
            have hs := run_modify h1'
            subst hs
            obtain ⟨us, s2, h2, h⟩ := run_bind h
@@ -1986,41 +2002,69 @@ end EqsOnly
 
 /-! ### Blocks -/
 
-theorem forM_ext {age : Nat} : ∀ (L : List XInstruction) {s s' : SpillState} {u : PUnit},
-    (L.forM (spillInstruction sp age)).run s = .ok (u, s') → Ext s s'
+open CompCert4Lean.Allocator.SpillStep (spillStep_run clearIf clearIf_code clearIf_variables
+  mem_clearIf)
+
+theorem ext_clear (b : Bool) (s : SpillState) : Ext s (clearIf b s) :=
+  Ext.of_code (clearIf_variables b s) [] (by simp)
+
+theorem ext_clear' (b : Bool) (s : SpillState) : Ext (clearIf b s) s :=
+  Ext.of_code (clearIf_variables b s).symm [] (by simp)
+
+theorem ext_step {age : Nat} {b : Bool} {y : XInstruction} {s s' : SpillState} {u : Unit}
+    (h : (spillStep sp age b y).run s = .ok (u, s')) : Ext s s' := by
+  obtain ⟨s1, h1, rfl⟩ := spillStep_run h
+  exact ((ext_clear b s).trans (ext_spill h1)).trans (ext_clear b s1)
+
+theorem forM_ext {age : Nat} {b : Bool} : ∀ (L : List XInstruction) {s s' : SpillState} {u : PUnit},
+    (L.forM (spillStep sp age b)).run s = .ok (u, s') → Ext s s'
   | [], s, s', u, h => by obtain ⟨-, rfl⟩ := run_pure h; exact Ext.refl _
   | y :: L, s, s', u, h => by
       obtain ⟨s1, h1, h⟩ := forM_run_cons h
-      exact (ext_spill h1).trans (forM_ext L h)
+      exact (ext_step h1).trans (forM_ext L h)
 
-theorem spillBlock_eo {age : Nat} : ∀ (L : List XInstruction) {s s' : SpillState} {u : PUnit},
+theorem eo_clear {b : Bool} {s : SpillState} (hE : ∀ e ∈ s.equations, EO X V e) :
+    ∀ e ∈ (clearIf b s).equations, EO X V e := fun e he => hE e (mem_clearIf he)
+
+theorem St.clearIf {M : Nat → typ} {s : SpillState} (hI : St env X sv ins sp V M s) (b : Bool) :
+    St env X sv ins sp V M (clearIf b s) := by
+  cases b
+  · exact hI
+  · exact hI.clear
+
+theorem spillBlock_eo {age : Nat} {b : Bool} : ∀ (L : List XInstruction) {s s' : SpillState} {u : PUnit},
     V ≤ s.variables.size → (∀ e ∈ s.equations, EO X V e) → (∀ y ∈ L, MT X sp y) →
     CompCert4Lean.Allocator.EntryBlockProof.Prefix s'.variables X.variables →
-    (L.forM (spillInstruction sp age)).run s = .ok (u, s') → ∀ e ∈ s'.equations, EO X V e
+    (L.forM (spillStep sp age b)).run s = .ok (u, s') → ∀ e ∈ s'.equations, EO X V e
   | [], s, s', u, _, hE, _, _, h => by obtain ⟨-, rfl⟩ := run_pure h; exact hE
   | y :: L, s, s', u, hV, hE, hL, hP, h => by
       obtain ⟨s1, h1, h⟩ := forM_run_cons h
-      have e1 := ext_spill h1
+      have e1 := ext_step h1
       have e2 := forM_ext L h
+      obtain ⟨s2, h2, rfl⟩ := spillStep_run h1
+      have e3 := (ext_clear b s2).trans e2
       exact spillBlock_eo L (Nat.le_trans hV e1.size)
-        (spill_eo hV hE (hL y List.mem_cons_self) (e2.1.trans hP) h1)
+        (eo_clear (spill_eo (by simpa using hV) (eo_clear hE) (hL y List.mem_cons_self)
+          (e3.1.trans hP) h2))
         (fun z hz => hL z (List.mem_cons_of_mem _ hz)) hP h
 
-theorem spillBlock_st (C : Ctx X sv sp V) {age : Nat} :
+theorem spillBlock_st (C : Ctx X sv sp V) {age : Nat} {b : Bool} :
     ∀ (L : List XInstruction) {Mo : Nat → typ} {s s' : SpillState} {u : PUnit},
       St env X sv ins sp V Mo s → MOwn X Mo → (∀ e ∈ s.equations, EO X V e) →
       TypedL env X ins Mo L → (∀ y ∈ L, ∀ w ∈ xtlDefs y, w < V) →
       (∀ y ∈ L, ∀ e a r, y = .builtin e a r → SimpleR r) →
-      (L.forM (spillInstruction sp age)).run s = .ok (u, s') → Guard X sv s' →
+      (L.forM (spillStep sp age b)).run s = .ok (u, s') → Guard X sv s' →
       ∃ M, St env X sv ins sp V M s'
   | [], Mo, s, s', u, hI, _, _, _, _, _, h, _ => by
       obtain ⟨-, rfl⟩ := run_pure h; exact ⟨Mo, hI⟩
   | y :: L, Mo, s, s', u, hI, hMo, hE, ⟨hty, hno, hL⟩, hdV, hres, h, hG => by
       obtain ⟨s1, h1, h⟩ := forM_run_cons h
       have hG1 := (forM_ext L h).guard hG
-      obtain ⟨hI1, hE1⟩ := spill_st C hI hMo hE hty hno (hdV y List.mem_cons_self)
-        (hres y List.mem_cons_self) h1 hG1
-      exact spillBlock_st C L hI1 (mOwn_mStep hMo y) hE1 hL
+      obtain ⟨s2, h2, rfl⟩ := spillStep_run h1
+      have hG2 := (ext_clear b s2).guard hG1
+      obtain ⟨hI2, hE2⟩ := spill_st C (hI.clearIf b) hMo (eo_clear hE) hty hno
+        (hdV y List.mem_cons_self) (hres y List.mem_cons_self) h2 hG2
+      exact spillBlock_st C L (hI2.clearIf b) (mOwn_mStep hMo y) (eo_clear hE2) hL
         (fun z hz => hdV z (List.mem_cons_of_mem _ hz))
         (fun z hz => hres z (List.mem_cons_of_mem _ hz)) h hG
 
