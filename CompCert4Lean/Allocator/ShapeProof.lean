@@ -1,4 +1,5 @@
 import CompCert4Lean.Allocator.ShapeKeys
+import CompCert4Lean.Allocator.CallPremises
 import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.SlotBuild
@@ -28,6 +29,7 @@ open CompCert4Lean.Backend.Registers CompCert4Lean.Backend.Locations
 open CompCert4Lean.Lib.Maps CompCert4Lean.Common.AST CompCert4Lean.X86.Machregs
 open CompCert4Lean.Allocator.BudgetAnnotation CompCert4Lean.Allocator.AnnotationEdges
 open CompCert4Lean.Allocator.ShapeKeys CompCert4Lean.Allocator.LivenessSound
+open CompCert4Lean.Allocator.CallPremises (Trail)
 open CompCert4Lean.Allocator.EntryPremises (EmitsAll)
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Backend.RTLtyping (regenv)
@@ -391,9 +393,9 @@ open EntryPremises in
 for them track to below the key map before it. -/
 theorem moves_segment {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
     (hms : MoveStepFacts cfg context f) (hside : MoveSideFacts cfg context f) {t : Trace} (ht : allocateTrace cfg context f = .ok t)
-    (env : regenv) {origin : Array (List Nat)} {ins : RTL.instruction} {i : Nat} {b : XBlock}
+    (env : regenv) {origin : Array (List Nat)} {i : Nat} {b : XBlock}
     (hb : t.function.blocks[i]? = some b) (hne : i ≠ t.function.entry)
-    {K : Nat → Nat → List Nat} (hK : KeyTrace env t origin f.fn_sig ins i b.instructions K) :
+    {K : Nat → Nat → List Nat} (hK : Trail env t origin i b.instructions K) :
     ∀ (seg pre post : List XInstruction), b.instructions = pre ++ seg ++ post →
       (∀ x ∈ seg, ShapeMatching.xtok x = .mv) →
       ∀ slot c slot', allocatedStackWords t.coloring ≤ slot → EmitsAll t.coloring seg slot c slot' →
@@ -423,11 +425,9 @@ theorem moves_segment {cfg : CompilerConfig} {context : AllocationContext} {f : 
       rw [← hsplit'] at hl0 hl1
       have hp : pre.length < b.instructions.length := by rw [hsplit']; simp
       have hxp : b.instructions[pre.length] = x := by simp [hsplit']
-      have hloc := hK.step pre.length hp
-      rw [hxp] at hloc
       have hflow : KeyFlow x (K pre.length) (K (pre.length + 1)) (liveAt t i b.instructions (pre.length + 1)) := by
-        have := hmv x List.mem_cons_self
-        cases x <;> simp_all [ShapeMatching.xtok, LocalKeys]
+        have := hK.flow pre.length hp (by rw [hxp]; exact hmv x List.mem_cons_self)
+        rwa [hxp] at this
       have hty1 := hK.types (pre.length + 1) (by omega)
       have hty0 := hK.types pre.length (by omega)
       rw [hl1] at hflow hty1
@@ -570,14 +570,14 @@ theorem liveAt_length (t : Trace) (i : Nat) (xs : List XInstruction) :
   simp [liveAt]
 
 theorem end_below (N : NodeBlock A n sh)
-    (hK : KeyTrace env A.trace A.origin f.fn_sig N.ins N.idx N.block.instructions K) :
+    (hK : Trail env A.trace A.origin N.idx N.block.instructions K) :
     Below A.trace (K N.block.instructions.length)
       (liveAt A.trace N.idx N.block.instructions N.block.instructions.length) (A.after n) := by
   rw [liveAt_length]
   exact below_of_equationsOf N.after hK.finish
 
 theorem start_le (N : NodeBlock A n sh)
-    (hK : KeyTrace env A.trace A.origin f.fn_sig N.ins N.idx N.block.instructions K) {e : eqs}
+    (hK : Trail env A.trace A.origin N.idx N.block.instructions K) {e : eqs}
     (hb : Below A.trace (K 0) (liveAt A.trace N.idx N.block.instructions 0) e) :
     EqsLe e (A.before n) := by
   have hpost := (trace_liveness cfg context f A.trace A.trace_ok
@@ -671,7 +671,7 @@ theorem nop_ok (P : Premises cfg context f env) {mv : moves} {s : RTL.node}
   rw [hsplit] at hem
   obtain ⟨mid, ca, cb, hea, heb, hcode⟩ := EntryBlockProof.emitsAll_append hem
   rw [emits_branch heb] at hcode
-  obtain ⟨mv0, hex, htr⟩ := moves_segment P.moves P.side A.trace_ok env N.block_get N.not_entry hK
+  obtain ⟨mv0, hex, htr⟩ := moves_segment P.moves P.side A.trace_ok env N.block_get N.not_entry hK.trail
     xa [] [.branch s] (by simp [hsplit]) (allMv_of_map ha hms) N.slot ca mid N.slot_above hea
   have hpair := N.pair
   rw [hins, hcode] at hpair
@@ -689,7 +689,7 @@ theorem nop_ok (P : Premises cfg context f env) {mv : moves} {s : RTL.node}
   obtain ⟨hl0, hl1⟩ := liveAt_split (t := A.trace) (i := N.idx) (pre := xa) (x := .branch s)
     (rest := [])
   rw [← hsplit] at hl0 hl1
-  have hend := end_below N hK
+  have hend := end_below N hK.trail
   have hlenxs : N.block.instructions.length = xa.length + 1 := by rw [hsplit]; simp
   rw [hlenxs, hl1] at hend
   have hbr : Below A.trace (K xa.length) (liveAt A.trace N.idx N.block.instructions xa.length)
@@ -699,13 +699,13 @@ theorem nop_ok (P : Premises cfg context f env) {mv : moves} {s : RTL.node}
     rw [hl1] at hstep
     exact below_pass hstep (fun z hz => by simpa [liveBefore] using hz) hend
   obtain ⟨e', he', hb'⟩ := htr (A.after n) (by simpa using hbr)
-  exact ⟨e', he', start_le N hK (by simpa using hb')⟩
+  exact ⟨e', he', start_le N hK.trail (by simpa using hb')⟩
 
 /-- A block that starts with moves: the moves track from the bound before the rest of the block to
 below the start annotation, and `extract_moves` reads them off the front of the code. -/
 theorem prefix_moves (P : Premises cfg context f env) (N : NodeBlock A n sh)
     {K : Nat → Nat → List Nat}
-    (hK : KeyTrace env A.trace A.origin f.fn_sig N.ins N.idx N.block.instructions K)
+    (hK : Trail env A.trace A.origin N.idx N.block.instructions K)
     {ms Q : List ShapeMatching.Tok} (hms : ShapeMatching.AllMv ms)
     (htok : N.block.instructions.map ShapeMatching.xtok = ms ++ Q) :
     ∃ (xa xb : List XInstruction) (mid : Nat) (cb : List LTL.instruction) (mv0 : List move),
@@ -760,7 +760,7 @@ theorem return_ok (P : Premises cfg context f env) {arg : Option reg} {mv : move
   have ht := block_tshaped N
   rw [hins] at ht
   obtain ⟨ms, hms, htok⟩ := ht
-  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, htr⟩ := prefix_moves P N hK hms htok
+  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, htr⟩ := prefix_moves P N hK.trail hms htok
   obtain ⟨y, rfl, hy⟩ := single_of_map hbtok
   obtain ⟨rs, rfl⟩ := xtok_ret hy
   rw [emits_ret heb] at hext
@@ -856,7 +856,7 @@ theorem last_setup (N : NodeBlock A n sh) {K : Nat → Nat → List Nat}
   obtain ⟨hl0, hl1⟩ := liveAt_split (t := A.trace) (i := N.idx) (pre := xa) (x := y) (rest := [])
   rw [← hsplit] at hl0 hl1
   simp only [List.foldr_nil] at hl0 hl1
-  have hend := end_below N hK
+  have hend := end_below N hK.trail
   have hlenxs : N.block.instructions.length = xa.length + 1 := by rw [hsplit]; simp
   rw [hlenxs] at hend
   rw [hl0, hl1] at hstep
@@ -892,7 +892,7 @@ theorem cond_ok (P : Premises cfg context f env) {cond : X86.Op.condition} {args
   have ht := block_tshaped N
   rw [hins] at ht
   obtain ⟨ms, hms, htok⟩ := ht
-  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, htr⟩ := prefix_moves P N hK hms htok
+  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, htr⟩ := prefix_moves P N hK.trail hms htok
   obtain ⟨y, rfl, hy⟩ := single_of_map hbtok
   obtain ⟨xargs, rfl⟩ := xtok_cond hy
   have he := emits_one heb
@@ -948,7 +948,7 @@ theorem jumptable_ok (P : Premises cfg context f env) {arg : reg} {mv : moves} {
   have ht := block_tshaped N
   rw [hins] at ht
   obtain ⟨ms, hms, htok⟩ := ht
-  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, htr⟩ := prefix_moves P N hK hms htok
+  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, htr⟩ := prefix_moves P N hK.trail hms htok
   obtain ⟨y, rfl, hy⟩ := single_of_map hbtok
   obtain ⟨xr, rfl⟩ := xtok_jumptable hy
   have he := emits_one heb
@@ -1042,7 +1042,7 @@ theorem store_ok (P : Premises cfg context f env) {chunk : memory_chunk} {addr :
   have ht := block_tshaped N
   rw [hins] at ht
   obtain ⟨ms, hms, htok⟩ := ht
-  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, htr⟩ := prefix_moves P N hK hms htok
+  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, htr⟩ := prefix_moves P N hK.trail hms htok
   obtain ⟨y, z, rfl, hy, hz⟩ := pair_of_map hbtok
   obtain ⟨xargs, xv, rfl⟩ := xtok_store hy
   have hz' := xtok_branch hz
@@ -1367,7 +1367,7 @@ theorem def_tail (P : Premises cfg context f env) (N : NodeBlock A n sh) {K : Na
     ∃ mvc : List move, ExtractsAs cc mvc ∧ ∃ e1, track_moves env mvc (A.after n) = some e1 ∧
       Below A.trace (K (xa.length + 1)) (liveAt A.trace N.idx N.block.instructions (xa.length + 1)) e1 := by
   have hs2 : N.block.instructions = (xa ++ [core]) ++ xc ++ [.branch s] := by simpa using hsplit
-  obtain ⟨mvc, hex, htr⟩ := moves_segment P.moves P.side A.trace_ok env N.block_get N.not_entry hK
+  obtain ⟨mvc, hex, htr⟩ := moves_segment P.moves P.side A.trace_ok env N.block_get N.not_entry hK.trail
     xc (xa ++ [core]) [.branch s] hs2 hxc m2 cc m3 hm2 hcc
   have hs3 : N.block.instructions = (xa ++ core :: xc) ++ [.branch s] := by simpa using hsplit
   obtain ⟨hend, hlb, hbr⟩ := last_setup N hK hs3
@@ -1450,7 +1450,7 @@ theorem op_live (P : Premises cfg context f env) (N : NodeBlock A n sh) {op : X8
       ShapeObligations.TransferOK cfg f env sh (A.after n) (A.before n) := by
   have hpair := N.pair
   rw [hins, pair_Iop_eq hcov] at hpair
-  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, hmid, heb, hext, htr⟩ := prefix_moves P N hK hms
+  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, hmid, heb, hext, htr⟩ := prefix_moves P N hK.trail hms
     (Q := .op op args.length :: (ms' ++ [.branch s])) (by simpa using htok)
   obtain ⟨core, xr, rfl, hcore, hxr⟩ : ∃ core xr, xb = core :: xr ∧
       ShapeMatching.xtok core = .op op args.length ∧ xr.map ShapeMatching.xtok = ms' ++ [.branch s] := by
@@ -1513,7 +1513,7 @@ theorem op_dead (P : Premises cfg context f env) (N : NodeBlock A n sh) {op : X8
     (htok : N.block.instructions.map ShapeMatching.xtok = ms ++ [.branch s]) :
     ∃ mv, sh = .BSopdead op args res mv s ∧
       ShapeObligations.TransferOK cfg f env sh (A.after n) (A.before n) := by
-  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, htr⟩ := prefix_moves P N hK hms htok
+  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, htr⟩ := prefix_moves P N hK.trail hms htok
   obtain ⟨y, rfl, hy⟩ := single_of_map hbtok
   rw [xtok_branch hy] at heb hsplit
   rw [emits_branch heb] at hext
@@ -1603,7 +1603,7 @@ theorem load_live (P : Premises cfg context f env) (N : NodeBlock A n sh) {chunk
       ShapeObligations.TransferOK cfg f env sh (A.after n) (A.before n) := by
   have hpair := N.pair
   rw [hins] at hpair
-  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, hmid, heb, hext, htr⟩ := prefix_moves P N hK hms
+  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, hmid, heb, hext, htr⟩ := prefix_moves P N hK.trail hms
     (Q := .load chunk addr :: (ms' ++ [.branch s])) (by simpa using htok)
   obtain ⟨core, xr, rfl, hcore, hxr⟩ : ∃ core xr, xb = core :: xr ∧
       ShapeMatching.xtok core = .load chunk addr ∧ xr.map ShapeMatching.xtok = ms' ++ [.branch s] := by
@@ -1670,7 +1670,7 @@ theorem load_dead (P : Premises cfg context f env) (N : NodeBlock A n sh) {chunk
     (htok : N.block.instructions.map ShapeMatching.xtok = ms ++ [.branch s]) :
     ∃ mv, sh = .BSloaddead chunk addr args dst mv s ∧
       ShapeObligations.TransferOK cfg f env sh (A.after n) (A.before n) := by
-  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, htr⟩ := prefix_moves P N hK hms htok
+  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, htr⟩ := prefix_moves P N hK.trail hms htok
   obtain ⟨y, rfl, hy⟩ := single_of_map hbtok
   rw [xtok_branch hy] at heb hsplit
   rw [emits_branch heb] at hext
