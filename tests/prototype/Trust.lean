@@ -4,6 +4,8 @@ import CompCert4Lean.Allocator.ElimOperandsProof
 import CompCert4Lean.Allocator.SpillReuse
 import CompCert4Lean.Allocator.SpillReuseTrace
 import CompCert4Lean.Allocator.StartCurrentProof
+import CompCert4Lean.Allocator.StartChainsProof
+import CompCert4Lean.Allocator.MoveReuseProof
 import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.EntryBlockProof
 import CompCert4Lean.Allocator.EntryLayoutProof
@@ -602,3 +604,6 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.StartCurrentProof.edgeCurrent
 #print axioms CompCert4Lean.Allocator.MoveKeysProof.moveKeys_of
 #print axioms CompCert4Lean.Allocator.MoveKeysProof.moveShape
+#print axioms CompCert4Lean.Allocator.StartChainsProof.startChains
+#print axioms CompCert4Lean.Allocator.StartChainsProof.startArgs
+#print axioms CompCert4Lean.Allocator.MoveReuseProof.moveReuse
