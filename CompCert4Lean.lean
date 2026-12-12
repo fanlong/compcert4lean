@@ -54,6 +54,7 @@ import CompCert4Lean.Allocator.Degenerate
 import CompCert4Lean.Allocator.SpillPickProof
 import CompCert4Lean.Allocator.InterferenceFootprint
 import CompCert4Lean.Allocator.UnspillableOrigin
+import CompCert4Lean.Allocator.BoundaryRegisters
 import CompCert4Lean.Allocator.SpillProvenance
 import CompCert4Lean.Allocator.SpillLoop
 import CompCert4Lean.Allocator.Errors
