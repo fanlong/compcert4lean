@@ -7,10 +7,17 @@ import CompCert4Lean.Allocator.XTLFixed
 Two statements the entry obligation (`BudgetObligation.entry`) is reduced to, about the final
 round of a successful allocation trace:
 
-* `EntryBlockFacts` (E1): the XTL entry block is the parameter moves followed by a branch to the
-  RTL entry; each move copies a parameter's location into the parameter's live-range root; every
-  parameter root live after the block keeps its move; the LTL entry block is the emitted moves
-  followed by that branch; and block sources are unique.
+* `EntryBlockFacts` (E1): the XTL entry block is the final spill round's rewriting of the
+  parameter moves followed by a branch to the RTL entry; each move copies a parameter's location
+  into the parameter's live-range root; every parameter root live after the block keeps its
+  move; the LTL entry block is the rewritten moves' emitted code followed by that branch; and
+  block sources are unique.
+
+A spill round can rewrite the entry moves: a single move between two spilled variables (a
+stack-passed parameter whose root is coloured to the stack) becomes a reload into a fresh
+temporary followed by a spill (`[reload s t, spill t d]`). Probes with 1–10 integer parameters,
+stack- and register-passed, used early or late under pressure, produce only the unrewritten
+shapes and that one; `SpillRewrite` states the general form.
 * `EntryLiveRootsFacts` (E4): a variable live at the start of the RTL entry block that is a range
   of a parameter is that parameter's root.
 -/
@@ -28,6 +35,23 @@ def entryCode (pairs : List (Nat × Nat)) (integerTemp floatTemp : Nat) : List X
   | [(source, destination)] => [.move source destination]
   | _ => [.parmove (pairs.map Prod.fst) (pairs.map Prod.snd) integerTemp floatTemp]
 
+/-- `rewritten` is what a spill round emits for `code` at the start of the entry block, which
+`insertSpills` visits first from a state with no equations and no code. With nothing spilled
+the code is unchanged. -/
+def SpillRewrite (code rewritten : List XInstruction) : Prop :=
+  ∃ (spilled : IndexSet) (maxAge : Nat) (variables : Array Variable) (state : SpillState),
+    (code.forM (spillInstruction spilled maxAge)).run { variables } = .ok ((), state) ∧
+      rewritten = state.code.toList
+
+/-- `code` (with the slot counter going from `slot` to `slot'`) is the concatenation of
+`emitInstruction`'s outputs for `instructions`, as `emitLTL` threads them. -/
+inductive EmitsAll (c : Coloring) : List XInstruction → Nat → List LTL.instruction → Nat → Prop
+  | nil (slot : Nat) : EmitsAll c [] slot [] slot
+  | cons (ins : XInstruction) (rest : List XInstruction) (slot middle slot' : Nat)
+      (first others : List LTL.instruction) :
+      emitInstruction c ins slot = .ok (first, middle) → EmitsAll c rest middle others slot' →
+      EmitsAll c (ins :: rest) slot (first ++ others) slot'
+
 /-- The live-range root of parameter `r` (`splitRanges`' `parameters` map). -/
 def paramRoot (t : Trace) (r : reg) : Nat :=
   rangeRoot t.ranges.parents ((t.parameters[regKey r]?).getD 0)
@@ -38,13 +62,16 @@ structure EntryBlock (cfg : Config.CompilerConfig) (f : RTL.function) (t : Trace
   pairs : List (Nat × Nat)
   integerTemp : Nat
   floatTemp : Nat
+  /-- The entry moves as the final spill round rewrote them. -/
+  moves : List XInstruction
   successor : Nat
   successorBlock : XBlock
   code : List LTL.instruction
   slot : Nat
   slot' : Nat
   block_get : t.function.blocks[t.function.entry]? = some block
-  block_code : block.instructions = entryCode pairs integerTemp floatTemp ++ [.branch f.fn_entrypoint]
+  moves_rewrite : SpillRewrite (entryCode pairs integerTemp floatTemp) moves
+  block_code : block.instructions = moves ++ [.branch f.fn_entrypoint]
   block_successors : block.successors = [successor]
   successor_get : t.function.blocks[successor]? = some successorBlock
   successor_source : successorBlock.source = f.fn_entrypoint
@@ -57,13 +84,11 @@ structure EntryBlock (cfg : Config.CompilerConfig) (f : RTL.function) (t : Trace
   pairs_live : ∀ i (hi : i < f.fn_params.length),
     paramRoot t f.fn_params[i] ∈ t.liveness.after[t.function.entry]?.getD {} →
       ∃ s, (s, paramRoot t f.fn_params[i]) ∈ pairs
-  /-- The LTL entry block is the emitted moves followed by the branch. -/
+  /-- The LTL entry block is the rewritten moves' emitted code followed by the branch. -/
   target_code : Lib.Maps.PTree.get t.target.fn_entrypoint t.target.fn_code =
     some (code ++ [.Lbranch f.fn_entrypoint])
   slot_above : allocatedStackWords t.coloring ≤ slot
-  emitted : (entryCode pairs integerTemp floatTemp = [] ∧ code = []) ∨
-    ∃ ins, entryCode pairs integerTemp floatTemp = [ins] ∧
-      emitInstruction t.coloring ins slot = .ok (code, slot')
+  emitted : EmitsAll t.coloring moves slot code slot'
   /-- Distinct blocks have distinct sources. -/
   sources_unique : ∀ (i i' : Nat) (b b' : XBlock), t.function.blocks[i]? = some b → t.function.blocks[i']? = some b' →
     b.source = b'.source → i = i'
