@@ -2,6 +2,7 @@ import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.BuiltinEmission
 import CompCert4Lean.Allocator.BuiltinShapesSimplExpr
 import CompCert4Lean.Allocator.BuiltinShapesPipeline
+import CompCert4Lean.Allocator.AsmgenFinal
 
 /-!
 # The Asmgen obligation of the allocator (plan §5.11)
@@ -16,8 +17,10 @@ import CompCert4Lean.Allocator.BuiltinShapesPipeline
   (`ltlBuiltinsOK_of_allocate`, `bridgeAccepts_of_builtinsOK`). The `BA_addptr` base
   registers are integers under the inferred typing: this is `basesReadyB`, an executable
   check on the RTL reaching allocation.
-* `functionHyps`: `AsmgenReady.FunctionHyps` of each allocated function. Its parts are the
-  named premises of `FunctionPremises`, each an executable check on the allocator's output.
+* `functionHyps`: `AsmgenReady.FunctionHyps` of each allocated function. Its `ready` part is
+  `AsmgenFinal.regalloc_asmgenReady`, from `RTLSupported`, `NoAny32` and the parallel-move
+  premise `ParmovesShared` of the source; the other parts are the named premises of
+  `FunctionPremises`, each an executable check on the allocator's output.
 
 `pipeline_complete_csyntax` is the end-to-end statement. From a Csyntax program, if the
 frontend succeeds and the listed premises hold, `Compiler.transf_c_program` succeeds and the
@@ -100,12 +103,9 @@ theorem bridge_of_ready (cfg : CompilerConfig) (context : AllocationContext)
 /-! ## The function field -/
 
 /-- The parts of `FunctionHyps` not derived here, each an executable check on the allocated
-function `tf`. -/
+function `tf`. (`ready` is derived: `AsmgenFinal.regalloc_asmgenReady`.) -/
 structure FunctionPremises (cfg : CompilerConfig) (service : Linearize.EnumerationService)
     (tf : LTL.function) : Prop where
-  /-- Every emitted instruction is ready for Asmgen (checker `AsmgenReady`). Open: the
-  allocator's register choices from `RTLSupported` of the source (`allocate_asmgenReady`). -/
-  ready : AsmgenReady cfg tf = true
   /-- The enumeration service orders the tunnelled CFG (checker: run it). -/
   enumerate : Succeeds (Linearize.enumerate service (Tunneling.tunnel_function tf))
   /-- The frame fits (`FrameFits`, checked on the Linear function reaching Stacking). -/
@@ -115,8 +115,17 @@ structure FunctionPremises (cfg : CompilerConfig) (service : Linearize.Enumerati
     Stacking.transf_function cfg lf' = .OK mf → CodeFits mf
 
 theorem functionHyps_of {cfg : CompilerConfig} {service : Linearize.EnumerationService}
-    {tf : LTL.function} (h : FunctionPremises cfg service tf) : FunctionHyps cfg service tf :=
-  ⟨h.ready, h.enumerate, h.frame, h.code⟩
+    {tf : LTL.function} (hr : AsmgenReady cfg tf = true) (h : FunctionPremises cfg service tf) :
+    FunctionHyps cfg service tf :=
+  ⟨hr, h.enumerate, h.frame, h.code⟩
+
+/-- The allocator-input premises `regalloc_asmgenReady` needs of a function reaching allocation:
+`RTLSupported`, `NoAny32`, and the parallel-move premise `ParmovesShared` of its emitting round. -/
+structure ReadyPremises (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) :
+    Prop where
+  supported : AsmgenReady.RTLSupported f = true
+  noAny32 : AsmgenNoAny32.NoAny32 cfg f
+  shared : ∀ X L col, findColoring cfg context X L = .ok col → AsmgenFinal.ParmovesShared X col
 
 /-- **`AsmgenObligation`** from the builtin-readiness chain and the per-function premises. -/
 theorem asmgenObligation_of (cfg : CompilerConfig) (context : AllocationContext)
@@ -124,10 +133,17 @@ theorem asmgenObligation_of (cfg : CompilerConfig) (context : AllocationContext)
     (hs : BuiltinShapesPasses.ShapesReadyProgram q)
     (hb : ∀ f env, InternalIn q f → RTLtyping.type_function cfg f = .OK env →
       BuiltinReadiness.basesReadyB f env = true)
+    (hrp : ∀ f, InternalIn q f → ReadyPremises cfg context f)
     (hfun : ∀ f tf, InternalIn q f → regalloc cfg context f = .OK tf →
       FunctionPremises cfg service tf) :
-    AsmgenObligation cfg context service q :=
-  ⟨fun f tf hf h => functionHyps_of (hfun f tf hf h), bridge_of_ready cfg context service q hs hb⟩
+    AsmgenObligation cfg context service q := by
+  refine ⟨fun f tf hf h => functionHyps_of ?_ (hfun f tf hf h), bridge_of_ready cfg context service q hs hb⟩
+  obtain ⟨i, hin⟩ := hf
+  have P := hrp f ⟨i, hin⟩
+  exact AsmgenFinal.regalloc_asmgenReady h P.supported (fun env henv =>
+    BuiltinReadiness.rtlBuiltinsReady_of (RTLtyping.type_function_correct cfg f env henv)
+      (hs i f hin) (BuiltinReadiness.basesReady_of_check f env (hb f env ⟨i, hin⟩ henv)))
+    P.noAny32 P.shared
 
 /-! ## From C abstract syntax -/
 
@@ -159,6 +175,7 @@ allocator and the bridge accepts its output, given:
 * `basesReadyB` on each function reaching allocation, under its inferred typing;
 * the allocator premises of `pipeline_complete`: the System V profile, an admissible
   reservation context, `asmFits`, and `Obligations`;
+* `ReadyPremises` of each function reaching allocation;
 * `FunctionPremises` of each allocated function. -/
 theorem pipeline_complete_csyntax (cfg : CompilerConfig) (selOracle : Selection.SelectionOracle)
     (inlineCfg : Inlining.InliningConfig) (context : AllocationContext)
@@ -182,6 +199,7 @@ theorem pipeline_complete_csyntax (cfg : CompilerConfig) (selOracle : Selection.
     (hasm : ∀ f, InternalIn q f →
       ∀ env, RTLtyping.type_function cfg f = .OK env → asmFits context env f = true)
     (O : ∀ f, InternalIn q f → Obligations cfg context f)
+    (hrp : ∀ f, InternalIn q f → ReadyPremises cfg context f)
     (hfun : ∀ f tf, InternalIn q f → regalloc cfg context f = .OK tf →
       FunctionPremises cfg service tf) :
     ∃ asm, transf_c_program cfg selOracle inlineCfg (regalloc cfg context) service ctx p =
@@ -193,7 +211,7 @@ theorem pipeline_complete_csyntax (cfg : CompilerConfig) (selOracle : Selection.
   have hsq := BuiltinShapesPipeline.rtlPrefix_ready cfg inlineCfg src q hsrc hvar hq
   obtain ⟨hwt, hagree⟩ := Selectiontyping.selection_rtlgen_wt cfg hsel h4 h5
   obtain ⟨asm, hrun, hcompat⟩ := pipeline_complete cfg inlineCfg context service src q hwin hres
-    hwt hagree hq hasm O (asmgenObligation_of cfg context service q hsq hbases hfun)
+    hwt hagree hq hasm O (asmgenObligation_of cfg context service q hsq hbases hrp hfun)
   refine ⟨asm, ?_, hcompat⟩
   simp only [transf_c_program, transf_clight_program, transf_cminor_program, apply_partial,
     apply_total, time, print, h0, h1, h2, h3, h4, h5, hrun]
