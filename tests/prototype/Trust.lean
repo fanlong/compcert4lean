@@ -424,6 +424,7 @@ import CompCert4Lean.Allocator.EmissionObligations
 #print axioms CompCert4Lean.Prototype.SwitchValid.sel_switch_ok
 #print axioms CompCert4Lean.Prototype.SwitchValid.frontend_switches_valid
 #print axioms CompCert4Lean.Cfrontend.FrontendComplete.extSigs_of_programOk
+#print axioms CompCert4Lean.Cfrontend.FrontendComplete.sourceForm_of_programOk
 #print axioms CompCert4Lean.Allocator.ParMoves.parallelMoves_ok
 #print axioms CompCert4Lean.Allocator.ParMoves.parmoveTrack
 #print axioms CompCert4Lean.Allocator.EmissionObligations.pairs
