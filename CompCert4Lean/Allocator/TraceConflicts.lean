@@ -45,30 +45,16 @@ theorem roundsTrace_final {cfg : Config.CompilerConfig} {context : AllocationCon
       analyzeLiveness g = .ok L ∧ findColoring cfg context g L = .ok c ∧
       ∃ a b, emitLTL g c = .ok (tg, a, b)
   | round, spilled, g, L, c, tg, h => by
-      rw [roundsTrace] at h
+      unfold roundsTrace at h
       dsimp only at h
       split at h
-      · obtain ⟨⟨g', n⟩, hg, h⟩ := ex_bind_eq_ok h
-        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hg
-        obtain ⟨rfl, _⟩ := hg
-        have hg' : original = original ∨ ∃ sp rd n, insertSpills original sp rd = .ok (original, n) :=
-          .inl rfl
-        obtain ⟨L', hL', h⟩ := ex_bind_eq_ok h
-        obtain ⟨c', hc', h⟩ := ex_bind_eq_ok h
-        obtain ⟨needed, _, h⟩ := ex_bind_eq_ok h
-        split at h
-        · obtain ⟨⟨x, a, b⟩, hx, h⟩ := ex_bind_eq_ok h
-          simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-          exact ⟨hg', hL', hc', a, b, hx⟩
-        · split at h
-          · obtain ⟨_, h, _⟩ := ex_bind_eq_ok h; cases h
-          · split at h
-            · exact roundsTrace_final _ _ g L c tg h
-            · cases h
-      · obtain ⟨⟨g', n⟩, hg, h⟩ := ex_bind_eq_ok h
-        have hg' : g' = original ∨ ∃ sp rd n, insertSpills original sp rd = .ok (g', n) :=
-          .inr ⟨_, _, _, hg⟩
+      all_goals
+        obtain ⟨⟨g', n⟩, hg, h⟩ := ex_bind_eq_ok h
+        have hg' : g' = original ∨ ∃ sp rd n, insertSpills original sp rd = .ok (g', n) := by
+          first
+          | (simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hg
+             exact .inl hg.1.symm)
+          | exact .inr ⟨_, _, _, hg⟩
         obtain ⟨L', hL', h⟩ := ex_bind_eq_ok h
         obtain ⟨c', hc', h⟩ := ex_bind_eq_ok h
         obtain ⟨needed, _, h⟩ := ex_bind_eq_ok h

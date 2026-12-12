@@ -717,7 +717,7 @@ theorem roundsTrace_fixedV {cfg : Config.CompilerConfig} {context : AllocationCo
     ∀ round spilled r, BudgetAnnotation.roundsTrace cfg context original round spilled = .ok r →
       FixedV r.1.variables
   | round, spilled, r, h => by
-      rw [BudgetAnnotation.roundsTrace] at h
+      unfold BudgetAnnotation.roundsTrace at h
       dsimp only at h
       split at h
       · obtain ⟨⟨g, n⟩, hg, h⟩ := ex_bind_eq_ok h
