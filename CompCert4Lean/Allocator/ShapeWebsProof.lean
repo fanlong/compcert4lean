@@ -388,6 +388,73 @@ theorem run_spill_op (spilled : IndexSet) (maxAge : Nat) (op : X86.Op.operation)
       congrArg (bind _) (funext fun x => by cases x; rfl)
     rw [e]; exact h
 
+/-! ### Moves and branches -/
+
+theorem mem_trim {e : Equation} : ∀ (n maxAge : Nat) (eqs : List Equation),
+    e ∈ trimEquations n maxAge eqs → ∃ e' ∈ eqs, e'.value = e.value ∧ e'.temporary = e.temporary
+  | 0, _, _, h => by simp [trimEquations] at h
+  | _ + 1, _, [], h => by simp [trimEquations] at h
+  | n + 1, maxAge, e0 :: rest, h => by
+      simp only [trimEquations] at h
+      split at h
+      · rcases List.mem_cons.1 h with rfl | h
+        · exact ⟨e0, List.mem_cons_self .., rfl, rfl⟩
+        · obtain ⟨e', he', h1, h2⟩ := mem_trim n maxAge rest h
+          exact ⟨e', List.mem_cons_of_mem _ he', h1, h2⟩
+      · simp at h
+
+/-- What rewriting `move a d` emits. -/
+def MoveO (a d : Nat) (s : SpillState) (o : List XInstruction) : Prop :=
+  o = [.move a d] ∨
+    (∃ r, o = [.spill r d] ∧ (r = a ∨ ∃ e ∈ s.equations, e.value = a ∧ e.temporary = r)) ∨
+    (∃ r, o = [.reload a r, .spill r d] ∧ r = s.variables.size)
+
+theorem run_spill_move (spilled : IndexSet) (maxAge : Nat) (a d : Nat) :
+    Run (spillInstruction spilled maxAge (.move a d)) (fun s _ s' =>
+      s.variables.size ≤ s'.variables.size ∧
+        ∃ o, s'.code.toList = s.code.toList ++ o ∧ MoveO a d s o) := by
+  unfold spillInstruction
+  refine (Run.bind (R' := fun _ s1 _ s' => s1.variables.size ≤ s'.variables.size ∧
+      ∃ o, s'.code.toList = s1.code.toList ++ o ∧
+        (o = [.move a d] ∨ (∃ r, o = [.spill r d] ∧ (r = a ∨ ∃ e ∈ s1.equations, e.value = a ∧
+          e.temporary = r)) ∨ (∃ r, o = [.reload a r, .spill r d] ∧ r = s1.variables.size)))
+      (run_trim maxAge) fun _ => ?_).mono fun s _ s' ⟨_, s1, h1, h⟩ => by
+    subst h1
+    obtain ⟨hs, o, hc, ho⟩ := h
+    refine ⟨hs, o, hc, ?_⟩
+    rcases ho with ho | ⟨r, ho, hr⟩ | ho
+    · exact .inl ho
+    · refine .inr (.inl ⟨r, ho, ?_⟩)
+      rcases hr with hr | ⟨e, he, h1, h2⟩
+      · exact .inl hr
+      · obtain ⟨e', he', h1', h2'⟩ := mem_trim _ _ _ he
+        exact .inr ⟨e', he', h1'.trans h1, h2'.trans h2⟩
+    · exact .inr (.inr ho)
+  dsimp only
+  split
+  · refine (Run.bind (run_reloadValue spilled a) fun r => Run.bind (run_emitSpill _) fun _ =>
+      Run.bind (run_killValue d) fun _ => run_rememberValue d r).mono
+      fun s _ s' ⟨r, s1, h1, _, s2, h2, _, s3, h3, h4⟩ => ?_
+    subst h2 h3 h4
+    obtain ⟨hs, ⟨hc, -, hr⟩ | ⟨hc, rfl, -⟩⟩ := h1
+    · exact ⟨by simpa using hs, [.spill r d], by simp [hc], .inr (.inl ⟨r, rfl, hr⟩)⟩
+    · exact ⟨by simpa using hs, [.reload a s.variables.size, .spill s.variables.size d],
+        by simp [hc], .inr (.inr ⟨_, rfl, rfl⟩)⟩
+  · refine (Run.bind (run_emitSpill _) fun _ => run_killValue d).mono
+      fun s _ s' ⟨_, s1, h1, h2⟩ => ?_
+    subst h1 h2
+    exact ⟨Nat.le_refl _, [.move a d], by simp, .inl rfl⟩
+
+theorem run_spill_branch (spilled : IndexSet) (maxAge : Nat) (n : Backend.RTL.node) :
+    Run (spillInstruction spilled maxAge (.branch n)) (fun s _ s' =>
+      s.variables.size ≤ s'.variables.size ∧ s'.code.toList = s.code.toList ++ [.branch n]) := by
+  unfold spillInstruction
+  refine (Run.bind (run_trim maxAge) fun _ => run_emitSpill _).mono
+    fun s _ s' ⟨_, s1, h1, h2⟩ => ?_
+  subst h1 h2
+  exact ⟨Nat.le_refl _, by simp⟩
+
+
 /-! ## Holds through one block
 
 `origin` labels each range root with (at most) one RTL key. A variable is a non-root when its
