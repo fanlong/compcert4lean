@@ -519,7 +519,8 @@ the operation, or the operation and the move of its result into the root `v`. -/
 def TForm (v : Nat) (T : List XInstruction) : Prop :=
   ∃ n, T = [.branch n] ∨ ∃ x0 a0, ShapeKeys.isDefInstr x0 = true ∧
     SlotSeparation.instrDefs x0 = [a0] ∧
-    ((T = [x0, .branch n] ∧ (a0 = v ∨ NR a0)) ∨ (T = [x0, .move a0 v, .branch n] ∧ NR a0))
+    ((T = [x0, .branch n] ∧ (a0 = v ∨ NR a0)) ∨
+      (T = [x0, .move a0 v, .branch n] ∧ NR a0 ∧ a0 ≠ v))
 
 /-- Spills into `v` copy a source defined earlier in the list. -/
 def SpillSrc (v : Nat) (L : List XInstruction) : Prop :=
@@ -582,7 +583,7 @@ theorem noSpill_move {v t a d : Nat} {n : Backend.RTL.node} {p q : List XInstruc
 /-- **Spilling a covered operation or load block** gives `DefShapeV`, and keeps a definition
 of `v`. -/
 theorem spill_block (spilled : IndexSet) (maxAge : Nat) (hN : ∀ z, N ≤ z → NR z) {v : Nat}
-    (hv : ¬ NR v) {A T : List XInstruction} (hA : ∀ y ∈ A, ∃ a d, y = .move a d ∧ NR d)
+    {A T : List XInstruction} (hA : ∀ y ∈ A, ∃ a d, y = .move a d ∧ NR d)
     (hT : TForm (NR := NR) v T) {s0 s1 : SpillState} (hs0 : N ≤ s0.variables.size) (hc : s0.code = #[])
     (h : ((A ++ T).forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1)) :
     DefShapeV (NR := NR) v s1.code.toList ∧
@@ -595,7 +596,7 @@ theorem spill_block (spilled : IndexSet) (maxAge : Nat) (hN : ∀ z, N ≤ z →
   rw [hc] at hcA
   simp only [Array.toList_empty, List.nil_append] at hcA
   have hNA : N ≤ sA.variables.size := by omega
-  obtain ⟨n, hT | ⟨x0, a0, hx0, hd0, ⟨rfl, ha0⟩ | ⟨rfl, ha0⟩⟩⟩ := hT
+  obtain ⟨n, hT | ⟨x0, a0, hx0, hd0, ⟨rfl, ha0⟩ | ⟨rfl, ha0, hav⟩⟩⟩ := hT
   · subst hT
     rw [forM_cons', forM_nil'] at hTrun
     obtain ⟨_, s2, ⟨-, hc2⟩, _, -, rfl⟩ := Run.bind (run_spill_branch spilled maxAge n)
@@ -613,8 +614,10 @@ theorem spill_block (spilled : IndexSet) (maxAge : Nat) (hN : ∀ z, N ≤ z →
       · exact .inr (List.mem_singleton.1 h)
       · exact .inl (hN _ (by omega))
     rw [hc2, hcx, hcA]
-    rcases ha0 with rfl | ha0
-    · obtain ⟨pre', w, hw, hwd, ⟨rfl, rfl⟩ | rfl⟩ := hend
+    by_cases hav : a0 = v
+    · subst hav
+      clear ha0
+      obtain ⟨pre', w, hw, hwd, ⟨rfl, rfl⟩ | rfl⟩ := hend
       · refine ⟨.inr ⟨oA ++ pre', w, [.branch n], by simp, hw, fun y hy z hz => ?_,
           ⟨w, by simp, by simp [hwd]⟩, fun y hy z hz => ?_, ?_⟩, fun _ => ⟨w, by simp, by simp [hwd]⟩⟩
         · rcases List.mem_append.1 hy with hy | hy
@@ -642,7 +645,8 @@ theorem spill_block (spilled : IndexSet) (maxAge : Nat) (hN : ∀ z, N ≤ z →
         · refine spillSrc_append (L1 := [w]) (not_mem_spill_of_isDef hw _) fun p t q h => ?_
           obtain ⟨rfl, rfl⟩ := oneSpill h
           exact ⟨w, by simp, by simp [hwd]⟩
-    · refine ⟨.inl (allNR_append NR (allNR_append NR hoA fun y hy z hz => ?_) fun y hy z hz => ?_),
+    · have ha0 : NR a0 := ha0.resolve_left hav
+      refine ⟨.inl (allNR_append NR (allNR_append NR hoA fun y hy z hz => ?_) fun y hy z hz => ?_),
         fun ⟨y, hy, hvy⟩ => ?_⟩
       · rcases hox y hy z hz with h | rfl
         · exact h
@@ -650,7 +654,7 @@ theorem spill_block (spilled : IndexSet) (maxAge : Nat) (hN : ∀ z, N ≤ z →
       · simp at hy; subst hy; simp [SlotSeparation.instrDefs] at hz
       · simp at hy
         rcases hy with rfl | rfl
-        · rw [hd0, List.mem_singleton] at hvy; subst hvy; exact absurd ha0 hv
+        · rw [hd0, List.mem_singleton] at hvy; subst hvy; exact absurd rfl hav
         · simp [SlotSeparation.instrDefs] at hvy
   · rw [forM_cons', forM_cons', forM_cons', forM_nil'] at hTrun
     obtain ⟨_, sx, hOp, _, sm, ⟨-, om, hcm, hom⟩, _, s2, ⟨-, hc2⟩, _, -, rfl⟩ :=
@@ -662,7 +666,6 @@ theorem spill_block (spilled : IndexSet) (maxAge : Nat) (hN : ∀ z, N ≤ z →
       rcases hdx y hy z hz with h | h
       · rw [List.mem_singleton.1 h]; exact ha0
       · exact hN _ (by omega)
-    have hav : a0 ≠ v := fun e => hv (e ▸ ha0)
     -- the move's code defines `v`, and fresh reload temporaries
     have hom1 : ∀ y ∈ om, ∀ z ∈ SlotSeparation.instrDefs y, NR z ∨ z = v := fun y hy z hz => by
       rcases hom with rfl | ⟨r, rfl, -⟩ | ⟨r, rfl, rfl⟩ <;> simp at hy <;>
@@ -782,7 +785,7 @@ theorem dce_tail (fn : XFunction) {v : Nat} {x0 : XInstruction} {a0 : Nat} {n : 
     simp only [dceStep, eliminateInstruction, liveBefore]
     by_cases hkeep : (L.contains v || fixedStack fn a0) = true
     · simp only [hkeep, ite_true, Std.TreeSet.contains_insert, Std.compare_self]
-      refine ⟨⟨n, .inr ⟨x0, a0, hx, hd, .inr ⟨by simp, ha0⟩⟩⟩,
+      refine ⟨⟨n, .inr ⟨x0, a0, hx, hd, .inr ⟨by simp, ha0, hav⟩⟩⟩,
         fun _ => ⟨.move a0 v, by simp, by simp [SlotSeparation.instrDefs]⟩⟩
     · have hv : L.contains v = false := by
         simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hkeep; exact hkeep.1
