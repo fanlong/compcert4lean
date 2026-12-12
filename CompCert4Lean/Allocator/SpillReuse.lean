@@ -819,6 +819,10 @@ theorem spillInstruction_inv (hroot : ∀ x, V ≤ x → NonRoot origin x) (spil
       cases external
       all_goals dsimp only
       case EF_annot | EF_debug =>
+          try refine SOutcome.bind (SOutcome.mono
+            (SOutcome.forM _ _ fun v _ => kill_inv' (origin := origin) (V := V) (H := H) (m := m)
+              (Pend := []) v (fun _ _ => True))
+            (fun _ h => ⟨h, trivial⟩) (fun _ h => h) fun _ _ h => h.1) fun _ => ?_
           refine SOutcome.bind (saveBuiltin_inv spilled result hres []) fun r => ?_
           obtain ⟨r, after⟩ := r
           refine SOutcome.of_forall fun s ⟨P', hs, hc, hn, hp⟩ => ?_
@@ -835,6 +839,9 @@ theorem spillInstruction_inv (hroot : ∀ x, V ≤ x → NonRoot origin x) (spil
           refine SOutcome.bind (SOutcome.mono (clear_inv (fun _ _ => True)) (fun _ h => ⟨h, trivial⟩)
             (fun _ h => h) fun _ _ h => h.1) fun _ => ?_
       all_goals
+          -- inline assembly first clears the equations
+          try refine SOutcome.bind (SOutcome.mono (clear_inv (fun _ _ => True))
+            (fun _ h => ⟨h, trivial⟩) (fun _ h => h) fun _ _ h => h.1) fun _ => ?_
           refine SOutcome.bind (reloadBuiltins_inv hroot spilled arguments) fun arguments' => ?_
           refine SOutcome.bind (saveBuiltin_inv spilled result hres []) fun r => ?_
           obtain ⟨r, after⟩ := r

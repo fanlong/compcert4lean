@@ -681,7 +681,7 @@ theorem parallelMoves_slot {allowed : List String} (integerTemp floatTemp : X86.
         cases h.symm.trans hc
         exact ih
     · rename_i h; rw [hready] at h; cases h
-  case case7 moves nextSlot code hsafe h0 hready source sd hpick temporary hused fresh type saved
+  case case7 moves nextSlot code hsafe h0 hready source sd hpick hany temporary hused fresh type saved
       message hm =>
     rw [parallelMoves, dite_eq_right h0]
     split
@@ -691,11 +691,12 @@ theorem parallelMoves_slot {allowed : List String} (integerTemp floatTemp : X86.
       · rename_i s' d' hpick'
         rw [hpick] at hpick'; cases hpick'
         dsimp only
+        rw [dif_pos hany]
         rw [dite_eq_left (by exact hused)]
         split
         · (rename_i h; exact (hleft _ _).of_error h)
         · rename_i h; cases h.symm.trans hm
-  case case8 moves nextSlot code hsafe h0 hready source sd hpick temporary hused fresh type saved
+  case case8 moves nextSlot code hsafe h0 hready source sd hpick hany temporary hused fresh type saved
       spill hs message hc =>
     rw [parallelMoves, dite_eq_right h0]
     split
@@ -705,13 +706,14 @@ theorem parallelMoves_slot {allowed : List String} (integerTemp floatTemp : X86.
       · rename_i s' d' hpick'
         rw [hpick] at hpick'; cases hpick'
         dsimp only
+        rw [dif_pos hany]
         rw [dite_eq_left (by exact hused)]
         split
         · rename_i h; cases h.symm.trans hs
         · split
           · (rename_i h; exact (hright _ _).of_error h)
           · rename_i h; cases h.symm.trans hc
-  case case9 moves nextSlot code hsafe h0 hready source sd hpick temporary hused fresh type saved
+  case case9 moves nextSlot code hsafe h0 hready source sd hpick hany temporary hused fresh type saved
       spill hs saving copy hc ih =>
     rw [parallelMoves, dite_eq_right h0]
     split
@@ -721,6 +723,7 @@ theorem parallelMoves_slot {allowed : List String} (integerTemp floatTemp : X86.
       · rename_i s' d' hpick'
         rw [hpick] at hpick'; cases hpick'
         dsimp only
+        rw [dif_pos hany]
         rw [dite_eq_left (by exact hused)]
         split
         · rename_i h; cases h.symm.trans hs
@@ -731,7 +734,7 @@ theorem parallelMoves_slot {allowed : List String} (integerTemp floatTemp : X86.
           · rename_i copy' h
             cases h.symm.trans hc
             exact ih.mono (fun _ h => h) fun _ h => Nat.le_trans (by have := (freshSlot_ge moves nextSlot).1; omega) h
-  case case10 moves nextSlot code hsafe h0 hready source sd hpick temporary hused message hc =>
+  case case10 moves nextSlot code hsafe h0 hready source sd hpick hany temporary hused message hc =>
     rw [parallelMoves, dite_eq_right h0]
     split
     · rename_i h; rw [hready] at h; cases h
@@ -740,11 +743,12 @@ theorem parallelMoves_slot {allowed : List String} (integerTemp floatTemp : X86.
       · rename_i s' d' hpick'
         rw [hpick] at hpick'; cases hpick'
         dsimp only
+        rw [dif_pos hany]
         rw [dite_eq_right (by exact hused)]
         split
         · (rename_i h; exact (hright _ _).of_error h)
         · rename_i h; cases h.symm.trans hc
-  case case11 moves nextSlot code hsafe h0 hready source sd hpick temporary hused copy hc ih =>
+  case case11 moves nextSlot code hsafe h0 hready source sd hpick hany temporary hused copy hc ih =>
     rw [parallelMoves, dite_eq_right h0]
     split
     · rename_i h; rw [hready] at h; cases h
@@ -753,12 +757,25 @@ theorem parallelMoves_slot {allowed : List String} (integerTemp floatTemp : X86.
       · rename_i s' d' hpick'
         rw [hpick] at hpick'; cases hpick'
         dsimp only
+        rw [dif_pos hany]
         rw [dite_eq_right (by exact hused)]
         split
         · rename_i h; cases h.symm.trans hc
         · rename_i copy' h
           cases h.symm.trans hc
           exact ih
+  case case12 moves nextSlot code hsafe h0 hready source sd hpick hany ih =>
+    rw [parallelMoves, dite_eq_right h0]
+    split
+    · rename_i h; rw [hready] at h; cases h
+    · split
+      · rename_i h; rw [hpick] at h; cases h
+      · rename_i s' d' hpick'
+        rw [hpick] at hpick'; cases hpick'
+        dsimp only
+        rw [dif_neg hany]
+        exact ih.mono (fun _ h => h) fun _ h => Nat.le_trans (by
+          have := (freshSlot_ge moves nextSlot).1; unfold anyNext anySlot; omega) h
 
 /-- A postcondition of every successful result. -/
 def OkP {α : Type} (Q : α → Prop) (x : Except String α) : Prop := ∀ a, x = .ok a → Q a

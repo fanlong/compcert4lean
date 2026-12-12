@@ -129,9 +129,9 @@ theorem q_dtemp {Q : loc → Prop} {t1 t2 : mreg} (h1 : Q (.R t1)) (h2 : Q (.R t
     [Decidable p] : Q (.R (if _ : p then t1 else t2)) := by
   split <;> assumption
 
-theorem q_cycle {Q : loc → Prop} {t1 t2 : mreg} (h1 : Q (.R t1)) (h2 : Q (.R t2)) (s : loc)
-    (m : List (loc × loc)) : Q (.R (cycleTemp s m t1 t2)) := by
-  rcases cycleTemp_cases s m t1 t2 with h | h <;> rw [h] <;> assumption
+theorem q_cycle {Q : loc → Prop} {t1 t2 : mreg} (h1 : Q (.R t1)) (h2 : Q (.R t2)) (s : loc) :
+    Q (.R (cycleTemp s t1 t2)) := by
+  rcases cycleTemp_cases s t1 t2 with h | h <;> rw [h] <;> assumption
 
 theorem emitMove_locs' (Q : loc → Prop) {a b : loc} {c : List LTL.instruction}
     (h : emitMove a b = .ok c) (ha : Q a) (hb : Q b) : ∀ i ∈ c, LocsQ Q i :=
@@ -141,6 +141,38 @@ theorem emitParallelCopy_locs' (Q : loc → Prop) {a b : loc} {t1 t2 : mreg} {c 
     (h : emitParallelCopy a b t1 t2 = .ok c) (ha : Q a) (hb : Q b) (h1 : Q (.R t1)) (h2 : Q (.R t2)) :
     ∀ i ∈ c, LocsQ Q i :=
   emitParallelCopy_locs Q ha hb h1 h2 h
+
+theorem movesQ_anyPending {Q : loc → Prop} (hS : ∀ ofs ty, Q (S Local ofs ty)) {t : mreg}
+    {s : loc} {moves : List (loc × loc)} {n : Nat} (hm : MovesQ Q moves) :
+    MovesQ Q (anyPending t s moves n) := by
+  unfold anyPending
+  refine movesQ_replace ?_ (hS _ _)
+  split
+  · exact movesQ_replace hm (hS _ _)
+  · exact hm
+
+theorem anySaveCode_locs {Q : loc → Prop} (hS : ∀ ofs ty, Q (S Local ofs ty)) {t : mreg}
+    {s : loc} {moves : List (loc × loc)} {n : Nat} (ht : Q (.R t)) (hs : Q s) :
+    ∀ i ∈ anySaveCode t s moves n, LocsQ Q i := by
+  intro i hi
+  unfold anySaveCode at hi
+  simp only [List.mem_append] at hi
+  rcases hi with hi | hi
+  · split at hi
+    · simp only [List.mem_singleton] at hi; subst hi
+      intro l hl; simp [emittedLocations] at hl; rcases hl with rfl | rfl
+      · exact ht
+      · exact hS _ _
+    · cases hi
+  · split at hi
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hi
+      rcases hi with rfl | rfl <;> intro l hl <;> simp [emittedLocations] at hl <;>
+        rcases hl with rfl | rfl
+      · exact ht
+      · exact hs
+      · exact ht
+      · exact hS _ _
+    · cases hi
 
 theorem parallelMoves_locs (Q : loc → Prop) (hS : ∀ ofs ty, Q (S Local ofs ty)) (t1 t2 : mreg)
     (h1 : Q (.R t1)) (h2 : Q (.R t2)) (moves : List (loc × loc)) (n : Nat)
@@ -176,22 +208,31 @@ theorem parallelMoves_locs (Q : loc → Prop) (hS : ∀ ofs ty, Q (S Local ofs t
   case case9 =>
     rename_i ih
     have hsrc := (hm _ (List.mem_of_find?_eq_some ‹List.find? _ _ = some _›)).1
-    refine ih r (movesQ_replace (movesQ_replace hm (hS _ _)) (q_cycle h1 h2 _ _)) ?_ h
+    refine ih r (movesQ_replace (movesQ_replace hm (hS _ _)) (q_cycle h1 h2 _)) ?_ h
     intro i hi
     simp only [List.mem_append] at hi
     rcases hi with (hi | hi) | hi
     · exact hc i hi
-    · exact emitMove_locs' Q (by assumption) (q_cycle h1 h2 _ _) (hS _ _) i hi
-    · exact emitMove_locs' Q (by assumption) hsrc (q_cycle h1 h2 _ _) i hi
+    · exact emitMove_locs' Q (by assumption) (q_cycle h1 h2 _) (hS _ _) i hi
+    · exact emitMove_locs' Q (by assumption) hsrc (q_cycle h1 h2 _) i hi
   case case11 =>
     rename_i ih
     have hsrc := (hm _ (List.mem_of_find?_eq_some ‹List.find? _ _ = some _›)).1
-    refine ih r (movesQ_replace hm (q_cycle h1 h2 _ _)) ?_ h
+    refine ih r (movesQ_replace hm (q_cycle h1 h2 _)) ?_ h
     intro i hi
     simp only [List.mem_append] at hi
     rcases hi with hi | hi
     · exact hc i hi
-    · exact emitMove_locs' Q (by assumption) hsrc (q_cycle h1 h2 _ _) i hi
+    · exact emitMove_locs' Q (by assumption) hsrc (q_cycle h1 h2 _) i hi
+  case case12 =>
+    rename_i ih
+    have hsrc := (hm _ (List.mem_of_find?_eq_some ‹List.find? _ _ = some _›)).1
+    refine ih r (movesQ_anyPending hS hm) ?_ h
+    intro i hi
+    simp only [List.mem_append] at hi
+    rcases hi with hi | hi
+    · exact hc i hi
+    · exact anySaveCode_locs hS h1 hsrc i hi
 
 theorem resolveParallelMoves_locs (Q : loc → Prop) (hS : ∀ ofs ty, Q (S Local ofs ty))
     {ss ds : List loc} {t1 t2 : mreg} {n : Nat} {r}

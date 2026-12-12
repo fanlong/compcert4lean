@@ -195,7 +195,8 @@ theorem memcpy_ready (v : Bool) (sz al : CompCert4Lean.Foundation.Numbers.Rocq.C
     (hsz : 0 ≤ CompCert4Lean.Foundation.Numbers.Rocq.Coq.intOfZ sz) :
     FrontReady v (.EF_memcpy sz al) 2 none = true := by
   simp [FrontReady, BuiltinShapesSelection.lowered, BuiltinShapesSelection.DefaultReady,
-    BuiltinReadiness.ShapeReady, BuiltinReadiness.SigReady, hsz,
+    BuiltinReadiness.ShapeReady, BuiltinReadiness.SigReady, BuiltinReadiness.SigClassReady,
+    CompCert4Lean.Backend.RTLSupportedOps.xtypeNA, xtype_of_chunk, hsz,
     BuiltinShapesRTLgen.resShape, ef_sig, CompCert4Lean.X86.Machregs.builtin_constraints,
     BuiltinReadiness.shapesOK, BuiltinReadiness.shapeOK, BuiltinReadiness.addrShape0,
     BuiltinReadiness.needsShapes, BuiltinReadiness.isNone, BridgeAllocation.simpleRes,

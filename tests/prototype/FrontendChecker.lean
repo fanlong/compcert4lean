@@ -6,6 +6,8 @@ import CompCert4Lean.Cfrontend.FrontendForms
 import CompCert4Lean.Cfrontend.FrontendHelpers
 import CompCert4Lean.Backend.SelectionReady
 import CompCert4Lean.Allocator.BuiltinShapesSimplExpr
+import CompCert4Lean.Cfrontend.SimplExprReady
+import CompCert4Lean.Cfrontend.GlobalsDeclared
 
 /-!
 Runs `CsyntaxOk.programOk` and `CsyntaxTy.programTy` on CompCert C
@@ -13,8 +15,11 @@ interchange files (`csyntax.json`). For each rejected function it prints the
 innermost subexpressions that are neither a well-typed rvalue nor a well-typed
 lvalue. On accepted files it checks `FrontendFresh.FreshIdents`,
 `FrontendForms.SourceForm`, `FrontendForms.StackFits`,
-`FrontendHelpers.HelpersDeclared`, `FrontendHelpers.HelperUnique` and the builtin premise
-`BuiltinShapesSimplExpr.CsyntaxReadyProgram`, runs SimplExpr and checks
+`FrontendHelpers.HelpersDeclared`, `FrontendHelpers.HelperUnique`,
+`FrontendHelpers.NoHelperRefs` and the builtin premise
+`BuiltinShapesSimplExpr.CsyntaxReadyProgram` and the control check
+`SimplExprReady.cxProgramReady` and `GlobalsDeclared.globalsDeclaredB` (the
+Unusedglob hypothesis, stated on the source), runs SimplExpr and checks
 `SimplLocalsTy.functionPre` and the freshness hypothesis
 `CsyntaxTy.TempsFreshE` on its output, then SimplLocals and checks `ClightTy.programTy` on the result,
 then Cshmgen and Cminorgen and checks `SelectionReady.CmFunReady` on every Cminor function,
@@ -151,9 +156,18 @@ def main (args : List String) : IO UInt32 := do
       unless FrontendHelpers.helperUniqueB p do
         rejected := rejected + 1
         IO.println "  HelperUnique rejected"
+      unless FrontendHelpers.noHelperRefsB p do
+        rejected := rejected + 1
+        IO.println "  NoHelperRefs rejected"
       unless Allocator.BuiltinShapesSimplExpr.csyntaxReadyB p do
         rejected := rejected + 1
         IO.println "  CsyntaxReadyProgram rejected"
+      unless Cfrontend.SimplExprReady.cxProgramReady p do
+        rejected := rejected + 1
+        IO.println "  cxProgramReady rejected"
+      unless Cfrontend.GlobalsDeclared.globalsDeclaredB p do
+        rejected := rejected + 1
+        IO.println "  globalsDeclared rejected"
       match SimplExpr.transl_program fresh p with
       | .Error _ =>
         rejected := rejected + 1

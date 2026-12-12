@@ -58,9 +58,33 @@ termination_by original.variables.size - spilled.size
 decreasing_by omega
 
 /-- Distinct registers of one class among `registers`. -/
-private def classDemand (types : RTLtyping.regenv) (classId : Nat)
+def classDemand (types : RTLtyping.regenv) (classId : Nat)
     (registers : List Registers.reg) : Nat :=
   (registers.filter fun register => registerClass (types register) == classId).eraseDups.length
+
+/-- The registers among `registers` at positions `constraints` leaves unpinned (`none` or past
+its end). `buildXTL` pins builtin operands positionally (`constrainBuiltinArgs`). -/
+def unpinnedRegisters : List Registers.reg → List (Option X86.Machregs.mreg) → List Registers.reg
+  | registers, [] => registers
+  | [], _ :: _ => []
+  | register :: rest, none :: constraints => register :: unpinnedRegisters rest constraints
+  | _ :: rest, some _ :: constraints => unpinnedRegisters rest constraints
+
+/-- The machine registers `constraints` pins among the positions of `registers`. -/
+def pinnedRegisters : List Registers.reg → List (Option X86.Machregs.mreg) → List X86.Machregs.mreg
+  | [], _ => []
+  | _ :: _, [] => []
+  | _ :: rest, constraint :: constraints => constraint.toList ++ pinnedRegisters rest constraints
+
+/-- Register demand of the operands `registers` in one class, with `constraints` pinning
+positions: distinct unpinned registers of the class, by their type, plus the distinct pool
+registers of the class pinned. A pinned operand occupies its pinned register whatever its RTL
+type. -/
+def operandDemand (context : AllocationContext) (types : RTLtyping.regenv) (classId : Nat)
+    (registers : List Registers.reg) (constraints : List (Option X86.Machregs.mreg)) : Nat :=
+  classDemand types classId (unpinnedRegisters registers constraints) +
+    ((registerPool context classId).filter fun register =>
+      (pinnedRegisters registers constraints).any (regEqual register)).length
 
 /-- Register demand of one builtin in one class, as `(needed, available)`.
 
@@ -70,6 +94,9 @@ receive a register, and it is exact up to sharing between arguments and results:
 * Every register parameter of a builtin's arguments and result (other than annotation and debug
   builtins, which may use stack locations) must be a machine register (`requiresRegister`).
   Spilled operands become unspillable reload/spill temporaries (`reloadBuiltin`, `saveBuiltin`).
+* Positions `pins` (`builtinConstraints`) pins hold their pinned register, which competes in that
+  register's class whatever the RTL register's type; they are counted by register
+  (`operandDemand`).
 * All uses of one RTL register at one instruction denote one XTL variable, and a spilled value is
   reloaded at most once per instruction (`reloadValue` reuses its equation), so registers are
   counted without duplicates.
@@ -85,11 +112,12 @@ Inline assembly additionally clears reload equations before and after (`spillIns
 no earlier reload temporary is live across it. -/
 def builtinDemand (context : AllocationContext) (types : RTLtyping.regenv)
     (classId : Nat) (arguments : List (builtin_arg Registers.reg)) (result : builtin_res Registers.reg)
+    (pins : List (Option X86.Machregs.mreg) × List (Option X86.Machregs.mreg))
     (destroyed : List X86.Machregs.mreg) : Nat × Nat :=
   let pool := registerPool context classId
   let clobbered := (pool.filter fun register => destroyed.any (regEqual register)).length
-  (max (classDemand types classId (params_of_builtin_args arguments))
-      (classDemand types classId (params_of_builtin_res result)) + clobbered,
+  (max (operandDemand context types classId (params_of_builtin_args arguments) pins.1)
+      (operandDemand context types classId (params_of_builtin_res result) pins.2) + clobbered,
     pool.length)
 
 /-- Does the builtin keep its operands in registers? Annotation and debug builtins do not. -/
@@ -107,7 +135,7 @@ def builtinOverflow (context : AllocationContext) (types : RTLtyping.regenv)
         if builtinNeedsRegisters external then
           [0, 1].findSome? fun classId =>
             let (needed, available) := builtinDemand context types classId arguments result
-              (X86.Machregs.destroyed_by_builtin external)
+              (builtinConstraints external) (X86.Machregs.destroyed_by_builtin external)
             if needed > available then some (node, classId, needed, available) else none
         else none
     | _ => none

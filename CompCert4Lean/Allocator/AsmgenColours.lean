@@ -320,17 +320,14 @@ theorem move_of {s d : Nat} {a b : loc} (hx : MV X s d) (ha : allocatedLocation 
   · exact Or.inr (Or.inl c1)
 
 include hmach in
-/-- **`XL` from `XC`** under the colouring facts, given that the parallel moves' locations
-are `Shared` (moves from one location carry one class of value). -/
-theorem xl_of_xc (x : XInstruction) (hx : XC cfg X x)
-    (hsh : ∀ ss ds t1 t2 ls ld, x = .parmove ss ds t1 t2 → ss.mapM (allocatedLocation col) = .ok ls →
-      ds.mapM (allocatedLocation col) = .ok ld → Shared (ls.zip ld)) : XL cfg sig col x := by
+/-- **`XL` from `XC`** under the colouring facts. -/
+theorem xl_of_xc (x : XInstruction) (hx : XC cfg X x) : XL cfg sig col x := by
   cases x with
   | move s d | reload s d | spill s d => exact fun a b ha hb => move_of hcf hx ha hb
   | parmove ss ds t1 t2 =>
       intro ls ld r1 r2 hls hld h1 h2
       obtain ⟨hp, g1, g2⟩ := hx
-      refine ⟨fun p hpm => ?_, hsh _ _ _ _ _ _ rfl hls hld, (reg_of hcf g1 h1).1, (reg_of hcf g2 h2).1⟩
+      refine ⟨fun p hpm => ?_, (reg_of hcf g1 h1).1, (reg_of hcf g2 h2).1⟩
       obtain ⟨q, hq, ha, hb⟩ := forall2_zip (mapM_forall2 hls) (mapM_forall2 hld) p hpm
       exact move_of hcf (hp q hq) ha hb
   | op op as d => exact fun ras rd hras hrd => opX_of hcf hmach hx hras hrd

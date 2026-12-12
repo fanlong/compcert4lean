@@ -5,6 +5,7 @@ import CompCert4Lean.Allocator.AsmgenReady
 import CompCert4Lean.Allocator.BridgeCompat
 import CompCert4Lean.Allocator.BridgeLTL
 import CompCert4Lean.Allocator.Demand
+import CompCert4Lean.Allocator.ShapeKeys
 
 namespace AllocatorTests
 
@@ -362,6 +363,57 @@ def asmBranches : RTL.function :=
     fn_entrypoint := positiveOf 1
     fn_code := code.foldl (fun code (node, instruction) => PTree.set (positiveOf node) instruction code)
       (PTree.empty RTL.instruction) }
+
+/-- RTL self-moves `x := x` in a loop, under pressure: splitting gives each definition its use's
+range, so `makeBlock` drops the move, and reload temporaries of spilled `x` reach the next block
+through it. The annotation must not treat the self-move as a lost definition. -/
+def selfMoves : RTL.function :=
+  let count := 20
+  let header := count + 1
+  let constants : List (Nat × RTL.instruction) := (List.range count).map fun index =>
+    (index + 1, .Iop (.Ointconst (Lib.Integers.Int.repr (number (index + 1)))) []
+      (positiveOf (index + 1)) (positiveOf (index + 2)))
+  let body : List (Nat × RTL.instruction) := (List.range count).flatMap fun index =>
+    let base := header + 3 * index
+    let x := positiveOf (index + 1)
+    [(base + 1, .Iop .Osub [positiveOf 50, x] (positiveOf 50) (positiveOf (base + 2))),
+     (base + 2, .Iop .Omove [x] x (positiveOf (base + 3))),
+     (base + 3, .Iop .Omul [positiveOf 50, x] (positiveOf 50) (positiveOf (base + 4)))]
+  let exit := header + 3 * count + 1
+  let code : List (Nat × RTL.instruction) :=
+    [(200, .Iop (.Ointconst (Lib.Integers.Int.repr (number 7))) [] (positiveOf 50) (positiveOf 1))] ++
+    constants ++ [(header, .Inop (positiveOf (header + 1)))] ++ body ++
+    [(exit, .Icond (.Ccompimm .Cne Int.zero) [positiveOf 50] (positiveOf header)
+        (positiveOf (exit + 1))),
+     (exit + 1, .Ireturn (some (positiveOf 50)))]
+  { fn_sig := sign [] .Xint, fn_params := [], fn_stacksize := number 0
+    fn_entrypoint := positiveOf 200
+    fn_code := code.foldl (fun code (node, instruction) => PTree.set (positiveOf node) instruction code)
+      (PTree.empty RTL.instruction) }
+
+def testSelfMoves : Except String Unit := do
+  let _ ← validate "self-moves under pressure in a loop" selfMoves
+
+/-- A well-typed RTL builtin with a `BR_splitlong` result (selection never emits one). The
+allocator accepts it, but the validator rejects every RTL `BR_splitlong` result
+(`remove_equations_builtin_res`, as upstream), so `regalloc_complete` assumes `SimpleBuiltins`. -/
+def splitlongResult : RTL.function :=
+  { fn_sig := sign [.Xlong] .Xint, fn_params := [positiveOf 1], fn_stacksize := number 0
+    fn_entrypoint := positiveOf 1
+    fn_code := PTree.set (positiveOf 2) (.Ireturn (some (positiveOf 2)))
+      (PTree.set (positiveOf 1) (.Ibuiltin (.EF_vload .Mint32) [.BA (positiveOf 1)]
+          (.BR_splitlong (.BR (positiveOf 2)) (.BR (positiveOf 3))) (positiveOf 2))
+        (PTree.empty RTL.instruction)) }
+
+def testSplitlongResult : Except String Unit := do
+  let name := "builtin with a BR_splitlong result"
+  let types ← match RTLtyping.type_function Prototype.cfg splitlongResult with
+    | .OK types => pure types
+    | .Error errors => throw (name ++ ": typing: " ++ Prototype.errorText errors)
+  let (target, _) ← (allocate Prototype.cfg {} splitlongResult).mapError (name ++ ": " ++ ·)
+  match Allocation.check_function Prototype.cfg splitlongResult target types with
+  | .OK () => throw s!"{name}: the validator now accepts it; revisit SimpleBuiltins"
+  | .Error _ => pure ()
 
 def testAsmBranches : Except String Unit := do
   let _ ← validate "inline asm in both arms of a branch" asmBranches
@@ -729,6 +781,32 @@ def testDebugArguments : Except String Unit := do
     require (debugArgumentCounts target == expected)
       s!"{name}: retained debug operands {debugArgumentCounts target}, expected {expected}"
 
+/-- Regression for `DebugKeys` ("last use"): twenty live values; for each `pk`, `t = t' - pk`,
+`debug [pk]`, `t = t - pk`, the last use of `pk`. Before spilling killed a debug annotation's
+argument equations, the use after the annotation reused the reload temporary from before it, so a
+spilled `pk` was dead at its annotation in the final liveness. Every kept operand must be live. -/
+def debugLastUse : RTL.function :=
+  let sub := fun a b d => operation .Osub [a, b] d
+  let debug := fun r => (RTL.instruction.Ibuiltin (.EF_debug (positiveOf 1) (positiveOf 7) [.Tint])
+    [.BA (positiveOf r)] .BR_none : RTL.node → RTL.instruction)
+  linear (sign (List.replicate 20 .Xint)) ((List.range 20).map (· + 1))
+    ((List.range 20).flatMap (fun m =>
+        [sub (if m = 0 then 1 else 99 + m) (m + 1) (100 + m), debug (m + 1), sub (100 + m) (m + 1) (100 + m)]) ++
+      [ret 119])
+
+def testDebugLastUse : Except String Unit := do
+  let (target, _) ← validate "debug last use" debugLastUse
+  require (debugArgumentCounts target == List.replicate 20 1)
+    s!"debug last use: retained debug operands {debugArgumentCounts target}"
+  let trace ← (BudgetAnnotation.allocateTrace Prototype.cfg {} debugLastUse).mapError
+    ("debug last use: " ++ ·)
+  for (block, i) in trace.function.blocks.toList.zipIdx do
+    for (x, p) in block.instructions.zipIdx do
+      if let XInstruction.builtin (.EF_debug ..) xargs _ := x then
+        for v in params_of_builtin_args xargs do
+          require ((ShapeKeys.liveAt trace i block.instructions p).contains v)
+            s!"debug last use: operand v{v} dead at its annotation (block {i}, position {p})"
+
 /-- Clobber-model audit (§1.4): the allocator's interference graph omits three
 validator kill sets because no allocated location can occupy them: `FP0`
 (`destroyed_by_setstack` for floats), outgoing slots across calls
@@ -950,6 +1028,30 @@ def testParallelCycleAnyClass : Except String Unit := do
           "parallel move cycle copies a float through the integer temporary"
     | _ => pure ()
 
+/-- A `Tany64` colour slot (two coalesced copy sources of different classes share it) feeding a
+float and an integer register while in a cycle: no single register temporary suits both, so
+the cycle break saves the slot to a fresh `Tany64` save slot instead, and every load out of it
+targets its destination register directly. -/
+def testParallelCycleAnyMixed : Except String Unit := do
+  let any0 := loc.S .Local (number 0) .Tany64
+  let sources := [any0, any0, .R .X0]
+  let destinations := [loc.R .X0, .R .AX, any0]
+  let (code, next) ← resolveParallelMoves sources destinations .R11 .X15 4
+  checkParallel sources destinations
+  require (next ≥ 6) "Tany64 cycle break did not take a save slot"
+  require (code.any fun
+      | .Lsetstack .R11 .Local offset .Tany64 => offset != number 0
+      | _ => false) "Tany64 cycle break no longer saves the slot through the integer temporary"
+  for instruction in code do
+    match instruction with
+    | .Lop .Omove [source] destination =>
+        require (machineClass source == machineClass destination)
+          "parallel move copies between register classes"
+    | .Lgetstack _ _ type register | .Lsetstack register _ _ type =>
+        require (type == .Tany64 || machineClass register == registerClass type)
+          "parallel move copies a stack value through a register of the wrong class"
+    | _ => pure ()
+
 /-- `count` live `Olowlong` pairs. A two-address preference coalesces each `Tlong` source with its
 `Tint` result, so under register pressure a type-mixed class lands on a stack slot (in an
 intermediate round), which `classTypes` widens to `Tany64`. -/
@@ -968,18 +1070,6 @@ def testMixedSlots : Except String Unit := do
       let (target, _) ← validate s!"type-mixed coalescing {count}" (linear (sign []) [] (mixedBody count)) context
       if count == 24 then
         require (stackOperations target > 0) s!"type-mixed coalescing {count} did not spill"
-
-def testCycleTempAnyFanout : Except String Unit := do
-  -- A `Tany64` slot breaking a cycle with a `Tany64`-slot and a float-register destination: the
-  -- temporary takes the float register's class, whichever pending move is listed first.
-  let any0 := loc.S .Local (number 0) .Tany64
-  let any2 := loc.S .Local (number 2) .Tany64
-  require (cycleTemp any0 [(any0, any2), (any0, .R .X0)] .R11 .X15 == .X15)
-    "cycle temporary follows a Tany64 destination instead of the float one"
-  require (cycleTemp any0 [(any0, any2)] .R11 .X15 == .R11)
-    "cycle temporary between Tany64 slots is not the integer one"
-  require (cycleTemp (.R .X0) [(.R .X0, any2)] .R11 .X15 == .X15)
-    "cycle temporary of a float register is not the float one"
 
 /-- `count` volatile stores whose `BR` results (well-typed, never produced by the pipeline) are
 live across a call. Upstream marks these results unspillable; with all callee-saved registers
@@ -1036,6 +1126,37 @@ def testBuiltinFits : Except String Unit := do
     | .error message =>
         require ((message.splitOn expected).length > 1)
           s!"builtin {name}: unexpected error: {message}"
+
+/-- `__builtin_addl` pins its first four argument positions to `DX`, `AX`, `CX` and `BX`
+(`builtinConstraints`), whatever the signature types them as. Here four float registers sit at
+the pinned positions, followed by `count` integer registers. The pinned positions occupy four
+integer registers, so `builtinDemand` counts them in the integer class by register: by RTL type
+they would count as floats, and 15 spilled integer arguments plus the four pinned registers would
+compete for 15 integer registers (the D1 counterexample). -/
+def pinnedFloatBuiltin (count : Nat) : RTL.function :=
+  let types := [xtype.Xfloat, .Xfloat, .Xfloat, .Xfloat] ++ (List.range count).map fun _ => xtype.Xint
+  linear (sign [] .Xint) [] ((List.range 4).map (fun index => floating (index + 1)) ++
+    (List.range count).map (fun index => integer index (index + 5)) ++
+    [.Ibuiltin (.EF_builtin (text "__builtin_addl") (sign types .Xvoid))
+      ((List.range (count + 4)).map fun index => .BA (positiveOf (index + 1))) .BR_none,
+     ret 5])
+
+def testPinnedDemand : Except String Unit := do
+  for (count, needed) in [(11, 15), (15, 19)] do
+    let source := pinnedFloatBuiltin count
+    let types ← match RTLtyping.type_function Prototype.cfg source with
+      | .OK types => pure types
+      | .Error errors => throw ("pinned builtin: typing: " ++ Prototype.errorText errors)
+    let found := (Lib.Maps.PTree.elements source.fn_code).filterMap fun
+      | (_, .Ibuiltin ef args res _) =>
+          some (builtinDemand {} types 0 args res (builtinConstraints ef) (destroyed_by_builtin ef)).1
+      | _ => none
+    require (found == [needed]) s!"pinned builtin {count}: integer demand {found}, expected {needed}"
+  match allocate Prototype.cfg {} (pinnedFloatBuiltin 15) with
+  | .ok _ => throw "pinned builtin 15: accepted beyond the register file"
+  | .error message =>
+      require ((message.splitOn "needs 19 integer registers but only 15").length > 1)
+        s!"pinned builtin 15: unexpected error: {message}"
 
 /-- Allocate and validate `source`, and require an empty unspillable core in every round's
 initial interference graph (`Degenerate`), with no spill pick of an unspillable node. -/
@@ -1217,11 +1338,12 @@ def tests : Except String (List (String × AllocationStats)) := do
   testBuiltinCross
   testFreshCallTargets
   testBuiltinFits
+  testPinnedDemand
   testVstoreResults
   testParallelSaveType
   testParallelSaveCopyClass
   testParallelCycleAnyClass
-  testCycleTempAnyFanout
+  testParallelCycleAnyMixed
   testMixedSlots
   testAnnotationResults
   testAsmgenReadyRejects
@@ -1231,11 +1353,14 @@ def tests : Except String (List (String × AllocationStats)) := do
   testFixedLocationLookup
   testBasic
   testDebugArguments
+  testDebugLastUse
   let results ← testPressure
   testCallsAndConstraints
   testBuiltins
   testInlineAsmFits
   testAsmBranches
+  testSelfMoves
+  testSplitlongResult
   testClobberModel
   testReloadReuse
   testMoveActivation
