@@ -40,7 +40,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     ShapeProof.lean, ShapeWebs.lean, CallPremises.lean, CallSitesProof.lean, SpillIncoming.lean,
     SpillOrder.lean, SpillDefs.lean, CrossingCount.lean, SpillWindows.lean, MemberOrigin.lean,
     SpillChains.lean, DegenerateGlue.lean, LiveReadersProof.lean, LiveReadersBuild.lean,
-    MemberClass.lean, DegenerateBuild.lean,
+    MemberClass.lean, DegenerateBuild.lean, OpFirstArg.lean,
     SpillStep.lean, TailTargetsProof.lean, EmissionObligations.lean, MoveStep.lean, SpillLiveness.lean,
     CrossingRegisters.lean,
     EntryBlockProof.lean, ColourTypes.lean, FixedKinds.lean, EntryLayoutProof.lean,
