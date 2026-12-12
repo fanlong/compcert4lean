@@ -84,6 +84,7 @@ import CompCert4Lean.Allocator.EntryMoves
 import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.EntryConflicts
+import CompCert4Lean.Allocator.EmitReady
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -362,6 +363,10 @@ import CompCert4Lean.Allocator.EntryConflicts
 #print axioms CompCert4Lean.Allocator.LTLReady.neededSpills_ready
 #print axioms CompCert4Lean.Allocator.LTLReady.emitLTL_ready
 #print axioms CompCert4Lean.Allocator.LTLReady.allocate_errors_ready
+#print axioms CompCert4Lean.Allocator.EmitReady.coloringFacts
+#print axioms CompCert4Lean.Allocator.EmitReady.allocate_errors_colour
+#print axioms CompCert4Lean.Allocator.EmitReady.emissionObligation
+#print axioms CompCert4Lean.Allocator.EmitReady.obligations_of
 #print axioms CompCert4Lean.Allocator.LTLReady.findColoring_classRespecting
 #print axioms CompCert4Lean.Allocator.LTLReady.buildInterference_emitEdges
 #print axioms CompCert4Lean.Allocator.RegallocComplete.rounds_ok

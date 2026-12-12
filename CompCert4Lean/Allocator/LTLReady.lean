@@ -587,7 +587,8 @@ theorem allocate_errors_ready (configuration : Config.CompilerConfig) (context :
     (hwt : RTLtyping.wt_function configuration source env)
     (hasm : ∀ types, RTLtyping.type_function configuration source = .OK types →
       asmFits context types source = true)
-    (facts : ∀ types initial liveness, buildXTL configuration source types = .ok initial →
+    (facts : ∀ types initial liveness, RTLtyping.wt_function configuration source types →
+      buildXTL configuration source types = .ok initial →
       analyzeLiveness initial = .ok liveness →
       ColoringFacts configuration (eliminateDeadCode initial liveness).1) :
     Outcome readyMessages (fun _ => True) (allocate configuration context source) := by
@@ -607,7 +608,7 @@ theorem allocate_errors_ready (configuration : Config.CompilerConfig) (context :
     (hinitial.1.2 b hb).1 p hp
   rw [hliveness]
   obtain ⟨hwf, hno, -⟩ := eliminateDeadCode_wf initial liveness hinitial.1 hinitial.2.1
-  exact allocationRounds_ready configuration context _ (facts t initial liveness hbuild hliveness)
+  exact allocationRounds_ready configuration context _ (facts t initial liveness hwt' hbuild hliveness)
     _ hwf hno (by rw [XTLFixed.eliminateDeadCode_vars]; exact XTLFixed.buildXTL_binv hbuild)
     (eliminateDeadCode_spillReady initial liveness hinitial.2.2.2.1)
     (eliminateDeadCode_emitShape initial liveness hinitial.2.2.2.2) 0 ∅
