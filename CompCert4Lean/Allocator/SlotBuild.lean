@@ -843,12 +843,18 @@ end CompCert4Lean.Allocator.SlotBuild
 namespace CompCert4Lean.Allocator.SlotSeparation
 open CompCert4Lean.Allocator ColoringProper InterferenceSound BudgetAnnotation
 
+/-- Every block of the final round's XTL satisfies `SlotBlocks`. -/
+theorem trace_slotBlocks {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {source : Backend.RTL.function} {t : Trace} (h : allocateTrace cfg context source = .ok t) :
+    SlotBlocks t.function :=
+  slotBlocks_of _ fun _ b hb =>
+    SlotBuild.trace_slotList h b (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hb))
+
 /-- Interfering stack-fixed variables of the final round have disjoint slots. -/
 theorem trace_slotEdgesSeparated {cfg : Config.CompilerConfig} {context : AllocationContext}
     {source : Backend.RTL.function} {t : Trace} (h : allocateTrace cfg context source = .ok t) :
     SlotEdgesSeparated (buildInterference cfg t.function t.liveness) t.function :=
-  trace_slotEdgesSeparated_of h (slotBlocks_of _ fun _ b hb =>
-    SlotBuild.trace_slotList h b (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hb)))
+  trace_slotEdgesSeparated_of h (trace_slotBlocks h)
 
 end CompCert4Lean.Allocator.SlotSeparation
 

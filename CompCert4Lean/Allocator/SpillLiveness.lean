@@ -1007,7 +1007,8 @@ open BudgetAnnotation XTLFixed in
 theorem trace_initial {cfg : Config.CompilerConfig} {context : AllocationContext}
     {source : Backend.RTL.function} {t : Trace} (h : allocateTrace cfg context source = .ok t) :
     ∃ types, Backend.RTLtyping.type_function cfg source = .OK types ∧
-      buildXTL cfg source types = .ok t.initial ∧ analyzeLiveness t.initial = .ok t.initialLiveness := by
+      buildXTL cfg source types = .ok t.initial ∧ analyzeLiveness t.initial = .ok t.initialLiveness ∧
+      ∃ instrs, splitLiveRanges source types = .ok (t.ranges, t.parameters, instrs) := by
   unfold allocateTrace at h
   dsimp only at h
   split at h
@@ -1015,13 +1016,13 @@ theorem trace_initial {cfg : Config.CompilerConfig} {context : AllocationContext
     obtain ⟨_, hty, h⟩ := ex_bind_eq_ok h
     simp only [pure, Except.pure, Except.ok.injEq] at hty
     subst hty
-    obtain ⟨_, _, h⟩ := ex_bind_eq_ok h
+    obtain ⟨⟨R, P, I⟩, hsplit, h⟩ := ex_bind_eq_ok h
     obtain ⟨initial, hinit, h⟩ := ex_bind_eq_ok h
     obtain ⟨L0, hL0, h⟩ := ex_bind_eq_ok h
     obtain ⟨r, hr, h⟩ := ex_bind_eq_ok h
     simp only [pure, Except.pure, Except.ok.injEq] at h
     subst h
-    exact ⟨types, htypes, hinit, hL0⟩
+    exact ⟨types, htypes, hinit, hL0, I, hsplit⟩
   · obtain ⟨_, h, _⟩ := ex_bind_eq_ok h; cases h
 
 theorem parmoveWF_of_wf {n : Nat} {i : XInstruction} (h : InstrWF n i) : ParmoveWF i := by
@@ -1067,7 +1068,7 @@ theorem trace_live_original {cfg : Config.CompilerConfig} {context : AllocationC
     (i x : Nat) (hx : x < t.initial.variables.size) :
     (x ∈ t.liveness.before[i]?.getD {} → x ∈ t.initialLiveness.before[i]?.getD {}) ∧
       (x ∈ t.liveness.after[i]?.getD {} → x ∈ t.initialLiveness.after[i]?.getD {}) := by
-  obtain ⟨types, htypes, hinit, hL0⟩ := trace_initial h
+  obtain ⟨types, htypes, hinit, hL0, -⟩ := trace_initial h
   have hwt := Backend.RTLtyping.type_function_correct cfg source _ htypes
   obtain ⟨hwf0, hno0, hpred0, -⟩ := Outcome.of_ok (buildXTL_spec cfg source _ hwt) hinit
   obtain ⟨-, -, hvars1, -⟩ := eliminateDeadCode_wf t.initial t.initialLiveness hwf0 hno0
