@@ -465,4 +465,315 @@ theorem saveBuiltin_track (spilled : IndexSet) :
           · exact .inl (.inr h)
           · exact .inr ⟨t, .inr ht⟩
 
+
+theorem saved_kill {res res' : builtin_res Nat} {after : List XInstruction} {e : external_function}
+    {a a' : List (builtin_arg Nat)} {D : Nat → Prop} (hsv : Saved V res res' after) (x : Nat) (hV : x < V)
+    (hx : LKill (.builtin e a res) x) :
+    (D x ∨ LKill (.builtin e a' res') x) ∨ ∃ ins ∈ after, LKill ins x := by
+  simp only [LKill] at hx ⊢
+  rcases hsv.2.2 x hx hV with h | ⟨t, ht⟩
+  · exact .inl (.inr h)
+  · exact .inr ⟨_, ht, rfl⟩
+
+theorem saved_use {res res' : builtin_res Nat} {after : List XInstruction} {e : external_function}
+    {a a' : List (builtin_arg Nat)} {D U : Nat → Prop} (hsv : Saved V res res' after) (x : Nat)
+    (hV : x < V)
+    (hx : (U x ∨ (LUse (.builtin e a' res') x ∧ ¬ D x)) ∨ ∃ ins ∈ after, LUse ins x)
+    (hU : U x ∨ LUse (.builtin e a' res') x → LUse (.builtin e a res) x) :
+    LUse (.builtin e a res) x := by
+  rcases hx with (hx | ⟨hx, _⟩) | ⟨ins, hins, hu⟩
+  · exact hU (.inl hx)
+  · exact hU (.inr hx)
+  · obtain ⟨t, v, rfl, ht⟩ := hsv.2.1 ins hins
+    simp only [LUse, instructionUses, List.mem_singleton] at hu
+    omega
+
+macro "fin_gk" : tactic =>
+  `(tactic| first
+    | (simp only [LKill, LUse, instructionUses, targetUses, List.mem_singleton,
+        List.mem_cons, List.mem_append, false_or, or_false, not_false_eq_true, and_true, true_and,
+        RelP] at * <;> grind)
+    | grind)
+
+theorem reloaded_fresh {spilled : IndexSet} {value result : Nat}
+    (h : Reloaded V NoAllow spilled value result) (hs : spilled.contains value = true) :
+    V ≤ result := reloaded_spilled h hs
+
+/-- One spilled instruction reads at most what the original reads and kills at least what it
+kills, below `V`. -/
+theorem spillInstruction_track (spilled : IndexSet) (maxAge : Nat) (ins : XInstruction) :
+    SOutcome spillErrors (Track V NoAllow C (fun _ => False) (fun _ => False))
+      (fun _ => Track V NoAllow C (LKill ins) (LUse ins)) (spillInstruction spilled maxAge ins) := by
+  unfold spillInstruction
+  refine SOutcome.bind (trim_track maxAge) fun _ => ?_
+  cases ins with
+  | move source destination =>
+      refine SOutcome.ite (fun hboth => ?_) fun _ => ?_
+      · simp only [Bool.and_eq_true] at hboth
+        refine SOutcome.bind (reloadValue_track spilled source) fun temporary => ?_
+        refine SOutcome.of_forall fun s ⟨hs, ht⟩ => ?_
+        refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+          fun _ _ h => h
+        refine SOutcome.bind (emit_track _) fun _ => ?_
+        refine SOutcome.bind (kill_track' destination) fun _ => ?_
+        refine SOutcome.mono (remember_track destination temporary
+          (Or.inl (reloaded_fresh ht hboth.1))) (fun _ h => h) (fun _ h => h) fun _ _ h => ?_
+        refine h.mono (fun _ h => h) (fun x _ hx => ?_) (fun x hV hx => ?_)
+        · simp only [LKill] at hx ⊢; exact .inr hx
+        · have := reloaded_fresh ht hboth.1
+          simp only [LUse, LKill, instructionUses, List.mem_singleton] at hx ⊢
+          grind
+      · refine SOutcome.bind (emit_track _) fun _ => ?_
+        refine SOutcome.mono (kill_track' destination) (fun _ h => h) (fun _ h => h) fun _ _ h => ?_
+        refine h.mono (fun _ h => h) (fun x _ hx => .inr hx) (fun x hV hx => ?_)
+        rcases hx with hx | ⟨hx, _⟩
+        · exact hx.elim
+        · exact hx
+  | reload | spill => exact SOutcome.throw (by simp [spillErrors])
+  | parmove sources destinations integerTemp floatTemp =>
+      refine SOutcome.bind (emit_track _) fun _ => ?_
+      refine SOutcome.mono (SOutcome.forM _ _ fun value _ => kill_track' value) (fun _ h => h)
+        (fun _ h => h) fun _ _ h => h.mono (fun _ h => h) (fun x hV hx => ?_) (fun x hV hx => ?_)
+      · fin_gk
+      · fin_gk
+  | op operation arguments result =>
+      dsimp only
+      split
+      · rename_i first rest htwo
+        split
+        · refine SOutcome.bind (reloadValues_track spilled rest) fun rest' => ?_
+          refine SOutcome.of_forall fun s ⟨hs, hr⟩ => ?_
+          have hr' := relP_of_pointwise hr
+          refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+            fun _ _ h => h
+          refine SOutcome.bind (emit_track _) fun _ => ?_
+          refine SOutcome.mono (kill_track' result) (fun _ h => h) (fun _ h => h)
+            fun _ _ h => h.mono (fun _ h => h) (fun x hV hx => ?_) (fun x hV hx => ?_)
+          · fin_gk
+          · fin_gk
+        · refine SOutcome.bind (spillTemporary_track result) fun temporary => ?_
+          refine SOutcome.of_forall fun s ⟨hs, ht⟩ => ?_
+          refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+            fun _ _ h => h
+          refine SOutcome.bind (reloadValues_track spilled rest) fun rest' => ?_
+          refine SOutcome.of_forall fun s ⟨hs, hr⟩ => ?_
+          have hr' := relP_of_pointwise hr
+          refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+            fun _ _ h => h
+          refine SOutcome.bind (emit_track _) fun _ => ?_
+          refine SOutcome.bind (emit_track _) fun _ => ?_
+          refine SOutcome.bind (emit_track _) fun _ => ?_
+          refine SOutcome.bind (kill_track' result) fun _ => ?_
+          refine SOutcome.mono (remember_track result temporary (Or.inl ht)) (fun _ h => h)
+            (fun _ h => h) fun _ _ h => h.mono (fun _ h => h) (fun x hV hx => ?_) (fun x hV hx => ?_)
+          · fin_gk
+          · fin_gk
+        · refine SOutcome.bind (SOutcome.mono (kill_track result) (fun _ h => h) (fun _ h => h)
+            fun _ _ h => h.mono (allow' := fun t => t = result) (fun _ h => h.1.elim)
+              (fun _ _ h => h) (fun _ _ h => h)) fun _ => ?_
+          refine SOutcome.bind (remember_track first result (Or.inr rfl)) fun _ => ?_
+          refine SOutcome.bind (emit_track _) fun _ => ?_
+          refine SOutcome.bind (reloadValues_track spilled rest) fun rest' => ?_
+          refine SOutcome.of_forall fun s ⟨hs, hr⟩ => ?_
+          have hr' := relP_of_pointwise hr
+          refine SOutcome.mono (P := Track V (fun t => t = result) C _ _) ?_ (fun _ h => h ▸ hs)
+            (fun _ h => h) fun _ _ h => h
+          refine SOutcome.bind (emit_track _) fun _ => ?_
+          refine SOutcome.mono (kill_track result) (fun _ h => h) (fun _ h => h)
+            fun _ _ h => h.mono (fun _ h => h.2 h.1) (fun x hV hx => ?_) (fun x hV hx => ?_)
+          · fin_gk
+          · fin_gk
+        · refine SOutcome.bind (spillTemporary_track result) fun temporary => ?_
+          refine SOutcome.of_forall fun s ⟨hs, ht⟩ => ?_
+          refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+            fun _ _ h => h
+          refine SOutcome.bind (remember_track first temporary (Or.inl ht)) fun _ => ?_
+          refine SOutcome.bind (emit_track _) fun _ => ?_
+          refine SOutcome.bind (reloadValues_track spilled rest) fun rest' => ?_
+          refine SOutcome.of_forall fun s ⟨hs, hr⟩ => ?_
+          have hr' := relP_of_pointwise hr
+          refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+            fun _ _ h => h
+          refine SOutcome.bind (emit_track _) fun _ => ?_
+          refine SOutcome.bind (emit_track _) fun _ => ?_
+          refine SOutcome.bind (kill_track' result) fun _ => ?_
+          refine SOutcome.bind (kill_track' temporary) fun _ => ?_
+          refine SOutcome.mono (remember_track result temporary (Or.inl ht)) (fun _ h => h)
+            (fun _ h => h) fun _ _ h => h.mono (fun _ h => h) (fun x hV hx => ?_) (fun x hV hx => ?_)
+          · fin_gk
+          · fin_gk
+      · refine SOutcome.bind (reloadValues_track spilled _) fun arguments' => ?_
+        refine SOutcome.of_forall fun s ⟨hs, hr⟩ => ?_
+        have hr' := relP_of_pointwise hr
+        refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+          fun _ _ h => h
+        refine SOutcome.bind (saveValue_track spilled result) fun r => ?_
+        obtain ⟨r, after⟩ := r
+        refine SOutcome.of_forall fun s ⟨hs, hsv⟩ => ?_
+        refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+          fun _ _ h => h
+        refine SOutcome.bind (emit_track _) fun _ => ?_
+        refine SOutcome.mono (save_after_track hsv) (fun _ h => h) (fun _ h => h)
+          fun _ _ h => h.mono (fun _ h => h) (fun x hV hx => ?_) (fun x hV hx => ?_)
+        · simp only at hsv; fin_gk
+        · simp only at hsv; fin_gk
+  | load chunk address arguments destination =>
+      refine SOutcome.bind (reloadValues_track spilled arguments) fun arguments' => ?_
+      refine SOutcome.of_forall fun s ⟨hs, hr⟩ => ?_
+      have hr' := relP_of_pointwise hr
+      refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+        fun _ _ h => h
+      refine SOutcome.bind (saveValue_track spilled destination) fun r => ?_
+      obtain ⟨r, after⟩ := r
+      refine SOutcome.of_forall fun s ⟨hs, hsv⟩ => ?_
+      refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+        fun _ _ h => h
+      refine SOutcome.bind (emit_track _) fun _ => ?_
+      refine SOutcome.mono (save_after_track hsv) (fun _ h => h) (fun _ h => h)
+        fun _ _ h => h.mono (fun _ h => h) (fun x hV hx => ?_) (fun x hV hx => ?_)
+      · simp only at hsv; fin_gk
+      · simp only at hsv; fin_gk
+  | store chunk address arguments source =>
+      refine SOutcome.bind (reloadValues_track spilled arguments) fun arguments' => ?_
+      refine SOutcome.of_forall fun s ⟨hs, hr⟩ => ?_
+      have hr' := relP_of_pointwise hr
+      refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+        fun _ _ h => h
+      refine SOutcome.bind (reloadValue_track spilled source) fun source' => ?_
+      refine SOutcome.of_forall fun s ⟨hs, hr2⟩ => ?_
+      have hr2' := relP_of_reloaded hr2
+      refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+        fun _ _ h => h
+      refine SOutcome.mono (emit_track _) (fun _ h => h) (fun _ h => h)
+        fun _ _ h => h.mono (fun _ h => h) (fun x hV hx => ?_) (fun x hV hx => ?_)
+      all_goals fin_gk
+  | call sign target arguments results =>
+      cases target with
+      | inl value =>
+          refine SOutcome.bind (SOutcome.map (reloadValue_track spilled value)
+            (Q := fun t s => Track V NoAllow C _ _ s ∧ ∃ a, t = Sum.inl a ∧ Reloaded V NoAllow spilled value a)
+            fun a s h => ⟨h.1, a, rfl, h.2⟩) fun t => ?_
+          refine SOutcome.of_forall fun s ⟨hs, a, hta, hr⟩ => ?_
+          subst hta
+          have hr' := relP_of_reloaded hr
+          refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+            fun _ _ h => h
+          refine SOutcome.bind (emit_track _) fun _ => ?_
+          refine SOutcome.mono clear_track (fun _ h => h) (fun _ h => h)
+            fun _ _ h => h.mono (fun _ h => h) (fun x hV hx => ?_) (fun x hV hx => ?_)
+          all_goals fin_gk
+      | inr symbol =>
+          refine SOutcome.bind (SOutcome.pure (Q := fun t s => Track V NoAllow C _ _ s ∧ t = Sum.inr symbol)
+            fun s h => ⟨h, rfl⟩) fun t => ?_
+          refine SOutcome.of_forall fun s ⟨hs, hta⟩ => ?_
+          subst hta
+          refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+            fun _ _ h => h
+          refine SOutcome.bind (emit_track _) fun _ => ?_
+          refine SOutcome.mono clear_track (fun _ h => h) (fun _ h => h)
+            fun _ _ h => h.mono (fun _ h => h) (fun x hV hx => ?_) (fun x hV hx => ?_)
+          all_goals fin_gk
+  | tailcall sign target arguments =>
+      cases target with
+      | inl value =>
+          refine SOutcome.bind (SOutcome.map (reloadValue_track spilled value)
+            (Q := fun t s => Track V NoAllow C _ _ s ∧ ∃ a, t = Sum.inl a ∧ Reloaded V NoAllow spilled value a)
+            fun a s h => ⟨h.1, a, rfl, h.2⟩) fun t => ?_
+          refine SOutcome.of_forall fun s ⟨hs, a, hta, hr⟩ => ?_
+          subst hta
+          have hr' := relP_of_reloaded hr
+          refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+            fun _ _ h => h
+          refine SOutcome.bind (emit_track _) fun _ => ?_
+          refine SOutcome.mono clear_track (fun _ h => h) (fun _ h => h)
+            fun _ _ h => h.mono (fun _ h => h) (fun x hV hx => ?_) (fun x hV hx => ?_)
+          all_goals fin_gk
+      | inr symbol =>
+          refine SOutcome.bind (SOutcome.pure (Q := fun t s => Track V NoAllow C _ _ s ∧ t = Sum.inr symbol)
+            fun s h => ⟨h, rfl⟩) fun t => ?_
+          refine SOutcome.of_forall fun s ⟨hs, hta⟩ => ?_
+          subst hta
+          refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+            fun _ _ h => h
+          refine SOutcome.bind (emit_track _) fun _ => ?_
+          refine SOutcome.mono clear_track (fun _ h => h) (fun _ h => h)
+            fun _ _ h => h.mono (fun _ h => h) (fun x hV hx => ?_) (fun x hV hx => ?_)
+          all_goals fin_gk
+  | cond condition arguments ifTrue ifFalse =>
+      refine SOutcome.bind (reloadValues_track spilled arguments) fun arguments' => ?_
+      refine SOutcome.of_forall fun s ⟨hs, hr⟩ => ?_
+      have hr' := relP_of_pointwise hr
+      refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+        fun _ _ h => h
+      refine SOutcome.mono (emit_track _) (fun _ h => h) (fun _ h => h)
+        fun _ _ h => h.mono (fun _ h => h) (fun x hV hx => ?_) (fun x hV hx => ?_)
+      all_goals fin_gk
+  | jumptable argument targets =>
+      refine SOutcome.bind (reloadValue_track spilled argument) fun argument' => ?_
+      refine SOutcome.of_forall fun s ⟨hs, hr⟩ => ?_
+      have hr' := relP_of_reloaded hr
+      refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+        fun _ _ h => h
+      refine SOutcome.mono (emit_track _) (fun _ h => h) (fun _ h => h)
+        fun _ _ h => h.mono (fun _ h => h) (fun x hV hx => ?_) (fun x hV hx => ?_)
+      all_goals fin_gk
+  | ret arguments =>
+      refine SOutcome.bind (emit_track _) fun _ => ?_
+      refine SOutcome.mono clear_track (fun _ h => h) (fun _ h => h)
+        fun _ _ h => h.mono (fun _ h => h) (fun x hV hx => ?_) (fun x hV hx => ?_)
+      all_goals fin_gk
+  | branch node =>
+      refine SOutcome.mono (emit_track _) (fun _ h => h) (fun _ h => h)
+        fun _ _ h => h.mono (fun _ h => h) (fun x hV hx => ?_) (fun x hV hx => ?_)
+      all_goals fin_gk
+  | builtin external arguments result =>
+      obtain ⟨e, he⟩ : ∃ e, e = external := ⟨_, rfl⟩
+      cases external
+      all_goals dsimp only
+      case EF_annot | EF_debug =>
+          refine SOutcome.bind (saveBuiltin_track spilled result) fun r => ?_
+          obtain ⟨r, after⟩ := r
+          refine SOutcome.of_forall fun s ⟨hs, hsv⟩ => ?_
+          dsimp only at hsv ⊢
+          refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+            fun _ _ h => h
+          refine SOutcome.bind (emit_track _) fun _ => ?_
+          refine SOutcome.mono (forM_emit_track after) (fun _ h => h) (fun _ h => h)
+            fun _ _ h => h.mono (fun _ h => h) (fun x hV hx => ?_) (fun x hV hx => ?_)
+          · exact saved_kill (D := fun _ => False) (a' := arguments) hsv x hV hx
+          · exact saved_use (U := fun _ => False) (D := fun _ => False) (a' := arguments) hsv x hV hx
+              (fun h => h.elim False.elim fun h' => by
+                first
+                  | exact h'
+                  | (simp only [LUse, instructionUses] at h' ⊢)
+                  | (simp only [LUse, instructionUses] at h' ⊢; exact h'))
+      all_goals
+          refine SOutcome.bind (reloadBuiltins_track spilled arguments) fun arguments' => ?_
+          refine SOutcome.of_forall fun s ⟨hs, hr⟩ => ?_
+          refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+            fun _ _ h => h
+          refine SOutcome.bind (saveBuiltin_track spilled result) fun r => ?_
+          obtain ⟨r, after⟩ := r
+          refine SOutcome.of_forall fun s ⟨hs, hsv⟩ => ?_
+          dsimp only at hsv ⊢
+          refine SOutcome.mono (P := Track V NoAllow C _ _) ?_ (fun _ h => h ▸ hs) (fun _ h => h)
+            fun _ _ h => h
+          refine SOutcome.bind (emit_track _) fun _ => ?_
+          refine SOutcome.bind (forM_emit_track after) fun _ => ?_
+          refine SOutcome.of_forall fun s hs => ?_
+          have hfinal : Track V NoAllow C (LKill (.builtin e arguments result))
+              (LUse (.builtin e arguments result)) s := by
+            subst he
+            refine hs.mono (fun _ h => h) (fun x hV hx => saved_kill (D := fun _ => False) (a' := arguments') hsv x hV hx) (fun x hV hx => ?_)
+            refine saved_use (U := fun x => False ∨ x ∈ params_of_builtin_args arguments) (D := fun _ => False) (a' := arguments') hsv x hV hx fun h => ?_
+            simp only [LUse, instructionUses] at h ⊢
+            rcases h with (h | h) | h
+            · exact h.elim
+            · exact h
+            · exact (hr x h hV).elim id False.elim
+          subst he
+          first
+            | exact SOutcome.pure fun _ h => h ▸ hfinal
+            | exact SOutcome.mono clear_track (fun _ h => h ▸ hfinal) (fun _ h => h) fun _ _ h => h
+
 end CompCert4Lean.Allocator.SpillLiveness
