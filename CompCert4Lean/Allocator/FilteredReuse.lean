@@ -1179,6 +1179,10 @@ theorem spillInstruction_invF (hroot : ∀ x, V ≤ x → NonRoot origin x) (spi
       cases external
       all_goals dsimp only
       case EF_annot | EF_debug =>
+          try refine SOutcome.bind (SOutcome.mono
+            (SOutcome.forM _ _ fun v _ => killF' (origin := origin) (V := V) (H := H) (B := B) (D := D)
+              (m := m) (Pend := []) (PK := []) (Low := []) v (fun _ _ => True))
+            (fun _ h => ⟨h, trivial⟩) (fun _ h => h) fun _ _ h => h.1) fun _ => ?_
           refine SOutcome.of_forall fun s1 hs1 => ?_
           refine SOutcome.bind (SOutcome.mono (saveBuiltinF spilled result hres [] s1.equations)
             (fun _ h => by subst h; exact ⟨hs1, rfl⟩) (fun _ h => h) fun _ _ h => h) fun r => ?_

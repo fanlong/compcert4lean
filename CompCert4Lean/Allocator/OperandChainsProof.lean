@@ -1179,6 +1179,19 @@ theorem core_step {sp : IndexSet} {age : Nat} (hNV : N ≤ V0) {s s' : SpillStat
                 obtain ⟨hc5, -⟩ := run_forM_emit after h5
                 exact finish (xC := .builtin _ us r') i2 (hc1.trans (hc1'.trans e2))
                   (pairRel_builtin pw2) (by show s5.code.toList = _; rw [hc5]; simp [hc3]) hm3))
+        | (obtain ⟨_, s1', h1', h⟩ := run_bind h
+           obtain ⟨hk1, hk2, hk3⟩ := run_forM_kill _ h1'
+           have hI1' : Inv N V0 E0 _ O s1' :=
+             ⟨by rw [hk2]; exact hI1.size, fun v hv hx => by rw [hk1]; exact hI1.vars v hv hx,
+              fun e he => by rw [hk1, hk2]; exact hI1.eqs e (hk3 e he).1,
+              by rw [hk1]; exact hI1.defs⟩
+           have hpw1' : Pw (TP N V0 E0 O s1') (params_of_builtin_args args)
+               (params_of_builtin_args args) :=
+             Pw.self fun w hw => tp_var hNV hI1' (hargs w hw) id
+           obtain ⟨⟨r', after⟩, s2, h2, h⟩ := run_bind h
+           obtain ⟨hc2, -, hm2⟩ := run_saveBuiltin r h2
+           exact finish (xC := .builtin _ args r') hI1' (hc1.trans (Ext.of_code hk1))
+             (pairRel_builtin hpw1') (by rw [emit_tail h, hc2]) hm2)
   | move _ _ => simp [xtok] at hy
   | reload _ _ => simp [xtok] at hy
   | spill _ _ => simp [xtok] at hy

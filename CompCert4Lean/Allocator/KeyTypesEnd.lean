@@ -678,6 +678,21 @@ theorem builtin_annot {s1 s' : SpillState} {ext : external_function} {args : Lis
     · trivial
     · exact fits_spills sp3 y hy
 
+/-- A debug annotation first kills its arguments' equations. -/
+theorem builtin_debug {s1 s' : SpillState} {ext : external_function} {args : List (builtin_arg Nat)}
+    {r : builtin_res Nat} (hE1 : EqT sp X N s1)
+    (h : ((do
+      (params_of_builtin_args args).forM killValue
+      let x ← saveBuiltin sp r
+      emitSpill (.builtin ext args x.1)
+      x.2.forM emitSpill : SpillM Unit)).run s1 = .ok ((), s'))
+    (hX : Prefix s'.variables X.variables) : Res origin sp X N s1 s' := by
+  obtain ⟨_, s2, h2, h⟩ := run_bind h
+  obtain ⟨hc, hv, he⟩ := run_forM_kill _ h2
+  have hE2 : EqT sp X N s2 := ⟨by rw [hv]; exact hE1.1, fun e h => by rw [hv]; exact hE1.2 e (he e h).1⟩
+  obtain ⟨p, ⟨c, hc', hch⟩, hE⟩ := builtin_annot (origin := origin) hE2 h hX
+  exact ⟨by rw [← hv]; exact p, ⟨c, by rw [hc', hc], hch⟩, hE⟩
+
 theorem builtin_rest {s0 s' : SpillState} {ext : external_function} {args : List (builtin_arg Nat)}
     {r : builtin_res Nat} {c : Bool} (hE0 : EqT sp X N s0)
     (h : ((do
@@ -1045,6 +1060,7 @@ theorem spill_t (C : Ctx origin sp X N) {age : Nat} {x : XInstruction}
       all_goals first
         | exact builtin_gen hE1 h hX
         | exact builtin_annot hE1 h hX
+        | exact builtin_debug hE1 h hX
 
 
 end Call

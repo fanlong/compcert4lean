@@ -5,6 +5,7 @@ import CompCert4Lean.Allocator.AsmgenReady
 import CompCert4Lean.Allocator.BridgeCompat
 import CompCert4Lean.Allocator.BridgeLTL
 import CompCert4Lean.Allocator.Demand
+import CompCert4Lean.Allocator.ShapeKeys
 
 namespace AllocatorTests
 
@@ -780,6 +781,32 @@ def testDebugArguments : Except String Unit := do
     require (debugArgumentCounts target == expected)
       s!"{name}: retained debug operands {debugArgumentCounts target}, expected {expected}"
 
+/-- Regression for `DebugKeys` ("last use"): twenty live values; for each `pk`, `t = t' - pk`,
+`debug [pk]`, `t = t - pk`, the last use of `pk`. Before spilling killed a debug annotation's
+argument equations, the use after the annotation reused the reload temporary from before it, so a
+spilled `pk` was dead at its annotation in the final liveness. Every kept operand must be live. -/
+def debugLastUse : RTL.function :=
+  let sub := fun a b d => operation .Osub [a, b] d
+  let debug := fun r => (RTL.instruction.Ibuiltin (.EF_debug (positiveOf 1) (positiveOf 7) [.Tint])
+    [.BA (positiveOf r)] .BR_none : RTL.node → RTL.instruction)
+  linear (sign (List.replicate 20 .Xint)) ((List.range 20).map (· + 1))
+    ((List.range 20).flatMap (fun m =>
+        [sub (if m = 0 then 1 else 99 + m) (m + 1) (100 + m), debug (m + 1), sub (100 + m) (m + 1) (100 + m)]) ++
+      [ret 119])
+
+def testDebugLastUse : Except String Unit := do
+  let (target, _) ← validate "debug last use" debugLastUse
+  require (debugArgumentCounts target == List.replicate 20 1)
+    s!"debug last use: retained debug operands {debugArgumentCounts target}"
+  let trace ← (BudgetAnnotation.allocateTrace Prototype.cfg {} debugLastUse).mapError
+    ("debug last use: " ++ ·)
+  for (block, i) in trace.function.blocks.toList.zipIdx do
+    for (x, p) in block.instructions.zipIdx do
+      if let XInstruction.builtin (.EF_debug ..) xargs _ := x then
+        for v in params_of_builtin_args xargs do
+          require ((ShapeKeys.liveAt trace i block.instructions p).contains v)
+            s!"debug last use: operand v{v} dead at its annotation (block {i}, position {p})"
+
 /-- Clobber-model audit (§1.4): the allocator's interference graph omits three
 validator kill sets because no allocated location can occupy them: `FP0`
 (`destroyed_by_setstack` for floats), outgoing slots across calls
@@ -1294,6 +1321,7 @@ def tests : Except String (List (String × AllocationStats)) := do
   testFixedLocationLookup
   testBasic
   testDebugArguments
+  testDebugLastUse
   let results ← testPressure
   testCallsAndConstraints
   testBuiltins
