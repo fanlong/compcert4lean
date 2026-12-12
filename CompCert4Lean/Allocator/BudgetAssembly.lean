@@ -11,6 +11,9 @@ import CompCert4Lean.Allocator.KeyFinishProof
 import CompCert4Lean.Allocator.StartChainsProof
 import CompCert4Lean.Allocator.KeyFinishLive
 import CompCert4Lean.Allocator.MoveKeysProof
+import CompCert4Lean.Allocator.CoreFactsProof
+import CompCert4Lean.Allocator.MoveRootsProof
+import CompCert4Lean.Allocator.MoveChainProof
 
 /-!
 # `BudgetObligation` from the proved fields and the remaining premises
@@ -21,7 +24,8 @@ import CompCert4Lean.Allocator.MoveKeysProof
 * `MoveBlock.move_ok` for `BSmove` and the thirteen `ShapeProof` `_field` theorems, with
   `MoveStepFacts` from `MoveStep`, and
   `MoveSideFacts` from `MoveSideProof` (`TempsDead` for I-c, `DstsNodup` for I-d);
-* `MoveKeysProof.moveKeys_of` for the `Omove` key trace;
+* `MoveKeysProof.moveKeys_of` for the `Omove` key trace, with `MoveRootsProof.moveRoots` and
+  `MoveChainProof.moveChain`;
 * the open premises collected in `OpenBudget`.
 -/
 
@@ -37,8 +41,11 @@ structure OpenBudget (cfg : CompilerConfig) (context : AllocationContext) (f : R
     (env : regenv) : Prop where
   /-- Killed keys are dead (`KeyFinish.KilledDead`). Owner: af511b. -/
   killedDead : KeyFinish.KilledDead cfg context f
-  /-- Core-instruction step facts (`KeyFinish.CoreFacts`). Owner: aa078b6. -/
-  coreFacts : KeyFinish.CoreFacts cfg context f
+  /-- An operation's or load's destination is live after it in the final liveness
+  (`CoreFactsProof.LiveDest`, the open part of `KeyFinish.CoreFacts`; the rest is
+  `CoreFactsProof.coreArgs`). Owner: aa078b6, pending the coordinator's choice between a
+  lower-bound proof and an allocator change. -/
+  liveDest : CoreFactsProof.LiveDest cfg context f
   /-- Keys fit their variable types (`KeyFinish.KeysFit`), shared by `shapeKeys`, `callKeys` and
   `MoveKeysProof.moveKeys_of`. Owner: ac1c75 (alloc-keytypes). -/
   keysFit : KeyFinish.KeysFit cfg context f env
@@ -47,11 +54,6 @@ structure OpenBudget (cfg : CompilerConfig) (context : AllocationContext) (f : R
   /-- Debug-annotation operands keep their keys (`KeyFinish.DebugKeys`). Owner: alloc-shapes
   (aad2534). -/
   debugKeys : KeyFinish.DebugKeys cfg context f env
-  /-- `Omove` blocks define only `dst`'s roots (`MoveKeysProof.MoveRoots`). Owner: aa078b6. -/
-  moveRoots : MoveKeysProof.MoveRoots cfg context f
-  /-- `Omove` blocks carry `src`'s key along their moves (`MoveKeysProof.MoveChain`). Owner:
-  a9dfb18. -/
-  moveChain : MoveKeysProof.MoveChain cfg context f
 
 /-- `ShapeKeys` from the open premises (`KeyFinish.shapeKeys_of`) and the proved ones:
 `KeyFinishProof.rootDefs`, `defChains`, `ShapeWebsProof.defWebs`,
@@ -65,7 +67,7 @@ theorem shapeKeys {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.
     (KeyFinishProof.defChains cfg context f) (KeyFinishLive.clobberDead cfg context f)
     (KeyFinishLive.terminal cfg context f)
     (ShapeWebsProof.defWebs cfg context f) (OperandChainsProof.writtenOperands' cfg context f)
-    (StartChainsProof.startChains cfg context f) O.killedDead O.coreFacts O.keysFit
+    (StartChainsProof.startChains cfg context f) O.killedDead (CoreFactsProof.coreFacts_of O.liveDest) O.keysFit
 
 /-- `CallKeys` from the open premises (`KeyFinish.callKeys_of`) and the proved ones. -/
 theorem callKeys {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
@@ -96,7 +98,8 @@ theorem budget_of_open {cfg : CompilerConfig} {context : AllocationContext} {f :
       xtl_edge := XTLEdge.xtl_edge
       nop := ShapeProof.nop_field P
       move := MoveBlock.move_ok P.moves P.side
-        (MoveKeysProof.moveKeys_of htype O.moveRoots O.moveChain O.keysFit)
+        (MoveKeysProof.moveKeys_of htype (MoveRootsProof.moveRoots cfg context f)
+          (MoveChainProof.moveChain cfg context f) O.keysFit)
       op := ShapeProof.op_field P
       opdead := ShapeProof.opdead_field P
       load := ShapeProof.load_field P

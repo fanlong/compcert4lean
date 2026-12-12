@@ -961,10 +961,16 @@ theorem final_defs {N : Nat} {E : List XInstruction} {b : XBlock}
     rw [hins] at hx
     exact h1.2 x hx z hz
 
-/-- **`RootDefs`**: every range root a block defines originates from its RTL result. -/
-theorem rootDefs (cfg : Config.CompilerConfig) (context : AllocationContext) (f : RTL.function) :
-    KeyFinish.RootDefs cfg context f := by
-  intro t origin ht hor i b hb hi ins hget _ hsimple x hx z hz k hk
+/-- The definitions of a non-entry final block carry only its RTL result's key. -/
+theorem rootDefs_at {cfg : Config.CompilerConfig} {context : AllocationContext} {f : RTL.function}
+    {t : Trace} {origin : Array (List Nat)} (ht : allocateTrace cfg context f = .ok t)
+    (hor : rangeOrigins t = .ok origin) {i : Nat} {b : XBlock}
+    (hb : t.function.blocks[i]? = some b) (hi : i ≠ t.function.entry) {ins : RTL.instruction}
+    (hget : PTree.get b.source f.fn_code = some ins)
+    (hsimple : ∀ ef args res s, ins = .Ibuiltin ef args res s → KeyFinish.SimpleRes res) :
+    ∀ x ∈ b.instructions, ∀ z ∈ xtlDefs x, ∀ k ∈ origin[z]?.getD [],
+      some k = (KeyTraceProof.resKey ins).map regKey := by
+  intro x hx z hz k hk
   obtain ⟨types, I, tk, tk', code, htypes, hsplit, hX, hL0, -, -, hBI, hpre1, hmk, -, -, -, hrel⟩ :=
     final_block ht hb hi hget
   obtain ⟨owner, ho, hg⟩ := RangeOrigins.splitLiveRanges_owned hsplit
@@ -994,6 +1000,12 @@ theorem rootDefs (cfg : Config.CompilerConfig) (context : AllocationContext) (f 
       | none => rw [hd] at hr'; cases hr'
       | some r' => rw [hd] at hr'; simp at hr'; subst hr'; rfl
   · rw [ho.fresh z hfresh] at hown; cases hown
+
+/-- **`RootDefs`**: every range root a block defines originates from its RTL result. -/
+theorem rootDefs (cfg : Config.CompilerConfig) (context : AllocationContext) (f : RTL.function) :
+    KeyFinish.RootDefs cfg context f := by
+  intro t origin ht hor i b hb hi ins hget _ hsimple
+  exact rootDefs_at ht hor hb hi hget hsimple
 
 end Roots
 

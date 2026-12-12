@@ -9,6 +9,7 @@ import CompCert4Lean.Allocator.SpillReuse
 import CompCert4Lean.Allocator.SpillReuseTrace
 import CompCert4Lean.Allocator.StartCurrentProof
 import CompCert4Lean.Allocator.StartChainsProof
+import CompCert4Lean.Allocator.MoveReuseProof
 import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.EntryBlockProof
 import CompCert4Lean.Allocator.EntryLayoutProof
@@ -151,6 +152,8 @@ import CompCert4Lean.Allocator.ShapeObligations
 import CompCert4Lean.Allocator.ShapeProof
 import CompCert4Lean.Allocator.KeyFinishField
 import CompCert4Lean.Allocator.KeyStep
+import CompCert4Lean.Allocator.CoreFactsProof
+import CompCert4Lean.Allocator.MoveRootsProof
 import CompCert4Lean.Allocator.KeyAssembly
 import CompCert4Lean.Allocator.CallKeysProof
 import CompCert4Lean.Allocator.ParMoves
@@ -170,6 +173,7 @@ import CompCert4Lean.Allocator.StartArgsProof
 import CompCert4Lean.Allocator.DstsNodupProof
 import CompCert4Lean.Allocator.MoveBlockProof
 import CompCert4Lean.Allocator.MoveKeysProof
+import CompCert4Lean.Allocator.MoveChainProof
 import CompCert4Lean.Allocator.OperandChainsProof
 
 #print axioms CompCert4Lean.Prototype.compileJson
@@ -676,7 +680,13 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.StartChainsProof.startArgs
 #print axioms CompCert4Lean.Allocator.KeyFinishProof.rootDefs
 #print axioms CompCert4Lean.Allocator.KeyFinishProof.defChains
+#print axioms CompCert4Lean.Allocator.CoreFactsProof.coreArgs
+#print axioms CompCert4Lean.Allocator.CoreFactsProof.coreFacts_of
+#print axioms CompCert4Lean.Allocator.MoveRootsProof.moveRoots
 #print axioms CompCert4Lean.Allocator.KeyFinishLive.terminal
 #print axioms CompCert4Lean.Allocator.KeyFinishLive.clobberDead
 #print axioms CompCert4Lean.Allocator.MoveKeysProof.moveKeys_of
 #print axioms CompCert4Lean.Allocator.MoveKeysProof.moveShape
+#print axioms CompCert4Lean.Allocator.MoveReuseProof.moveReuse
+#print axioms CompCert4Lean.Allocator.MoveChainProof.moveChain
+#print axioms CompCert4Lean.Allocator.MoveChainProof.moveKeys_of
