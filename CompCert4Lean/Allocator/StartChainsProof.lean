@@ -143,6 +143,120 @@ end Edge
 
 
 
+section Appear
+
+open ShapeWebsProof
+
+/-- `m` only appends code. -/
+def Ext {α : Type} (m : SpillM α) : Prop :=
+  Run m (fun s _ s' => ∃ o, s'.code.toList = s.code.toList ++ o)
+
+theorem ext_bind {α β : Type} {m : SpillM α} {f : α → SpillM β} (h1 : Ext m)
+    (h2 : ∀ a, Ext (f a)) : Ext (m >>= f) :=
+  (Run.bind h1 h2).mono fun _ _ _ ⟨_, _, ⟨o1, h1⟩, ⟨o2, h2⟩⟩ => ⟨o1 ++ o2, by rw [h2, h1]; simp⟩
+
+theorem ext_pure {α : Type} (a : α) : Ext (Pure.pure a : SpillM α) :=
+  (Run.pure a).mono fun _ _ _ ⟨_, h⟩ => by subst h; exact ⟨[], by simp⟩
+
+theorem ext_modify (f : SpillState → SpillState) (hf : ∀ s, (f s).code = s.code) :
+    Ext (modify f : SpillM Unit) :=
+  (Run.modify f).mono fun s _ s' h => by subst h; exact ⟨[], by rw [hf]; simp⟩
+
+theorem ext_throw {α : Type} (e : String) : Ext (throw e : SpillM α) := Run.throw e _
+
+theorem ext_emit (x : XInstruction) : Ext (emitSpill x) :=
+  (run_emitSpill x).mono fun s _ s' h => by subst h; exact ⟨[x], by simp⟩
+theorem ext_kill (v : Nat) : Ext (killValue v) := ext_modify _ fun _ => rfl
+theorem ext_remember (v t : Nat) : Ext (rememberValue v t) := ext_modify _ fun _ => rfl
+
+theorem ext_map {α β : Type} (g : α → β) {m : SpillM α} (h : Ext m) : Ext (g <$> m) := by
+  rw [← bind_pure_comp]; exact ext_bind h fun _ => ext_pure _
+
+theorem ext_reload (spilled : IndexSet) (v : Nat) : Ext (reloadValue spilled v) :=
+  (run_reloadValue spilled v).mono fun _ r _ h => by
+    rcases h.2 with ⟨hc, -⟩ | ⟨hc, -⟩
+    · exact ⟨[], by rw [hc]; simp⟩
+    · exact ⟨[.reload v r], by rw [hc]; simp⟩
+
+theorem ext_save (spilled : IndexSet) (v : Nat) : Ext (saveValue spilled v) :=
+  (run_saveValue spilled v).mono fun _ _ _ h => ⟨[], by rw [h.1]; simp⟩
+
+theorem ext_spillTemporary (v : Nat) : Ext (spillTemporary v) :=
+  (run_spillTemporary v).mono fun _ _ _ h => by rw [h.2.choose_spec]; exact ⟨[], by simp⟩
+
+theorem ext_mapM {α β : Type} {f : α → SpillM β} (hf : ∀ a, Ext (f a)) :
+    ∀ l : List α, Ext (l.mapM f)
+  | [] => by rw [List.mapM_nil]; exact ext_pure _
+  | a :: l => by
+      simp only [List.mapM_cons]
+      exact ext_bind (hf a) fun b => ext_bind (ext_mapM hf l) fun bs => ext_pure _
+
+theorem ext_forM {α : Type} {f : α → SpillM PUnit} (hf : ∀ a, Ext (f a)) :
+    ∀ l : List α, Ext (l.forM f)
+  | [] => ext_pure _
+  | a :: l => by
+      unfold List.forM
+      exact ext_bind (hf a) fun _ => ext_forM hf l
+
+theorem ext_reloadBuiltin (spilled : IndexSet) :
+    ∀ a : Common.AST.builtin_arg Nat, Ext (reloadBuiltin spilled a)
+  | .BA v => by
+      unfold reloadBuiltin
+      exact ext_bind (ext_reload spilled v) fun _ => ext_pure _
+  | .BA_splitlong h l => by
+      unfold reloadBuiltin
+      exact ext_bind (ext_reloadBuiltin spilled h) fun _ =>
+        ext_bind (ext_reloadBuiltin spilled l) fun _ => ext_pure _
+  | .BA_addptr h l => by
+      unfold reloadBuiltin
+      exact ext_bind (ext_reloadBuiltin spilled h) fun _ =>
+        ext_bind (ext_reloadBuiltin spilled l) fun _ => ext_pure _
+  | .BA_int _ | .BA_long _ | .BA_float _ | .BA_single _ | .BA_loadstack _ _ | .BA_addrstack _
+  | .BA_loadglobal _ _ _ | .BA_addrglobal _ _ => by unfold reloadBuiltin; exact ext_pure _
+
+theorem ext_saveBuiltin (spilled : IndexSet) :
+    ∀ r : Common.AST.builtin_res Nat, Ext (saveBuiltin spilled r)
+  | .BR v => by
+      unfold saveBuiltin
+      exact ext_bind (ext_save spilled v) fun _ => ext_pure _
+  | .BR_none => by unfold saveBuiltin; exact ext_pure _
+  | .BR_splitlong h l => by
+      unfold saveBuiltin
+      exact ext_bind (ext_saveBuiltin spilled h) fun _ =>
+        ext_bind (ext_saveBuiltin spilled l) fun _ => ext_pure _
+
+theorem ext_spillInstruction (spilled : IndexSet) (maxAge : Nat) (x : XInstruction) :
+    Ext (spillInstruction spilled maxAge x) := by
+  unfold spillInstruction
+  refine ext_bind (ext_modify _ fun _ => rfl) fun _ => ?_
+  split
+  all_goals repeat' first
+    | exact ext_pure _
+    | exact ext_throw _
+    | exact ext_emit _
+    | exact ext_kill _
+    | exact ext_remember _ _
+    | exact ext_reload _ _
+    | exact ext_save _ _
+    | exact ext_modify _ fun _ => rfl
+    | exact ext_mapM (ext_reload _) _
+    | exact ext_mapM (ext_reloadBuiltin _) _
+    | exact ext_saveBuiltin _ _
+    | exact ext_forM ext_kill _
+    | exact ext_forM ext_emit _
+    | exact ext_spillTemporary _
+    | refine ext_bind ?_ fun _ => ?_
+    | refine ext_map _ ?_
+    | split
+
+theorem ext_mem {α : Type} {m : SpillM α} (h : Ext m) {s s' : SpillState} {a : α}
+    (hr : m.run s = .ok (a, s')) {y : XInstruction} (hy : y ∈ s.code.toList) :
+    y ∈ s'.code.toList := by
+  obtain ⟨o, ho⟩ := h s a s' hr
+  rw [ho]; exact List.mem_append_left _ hy
+
+end Appear
+
 section Assembly
 
 open OperandChains OperandChainsProof TraceConflicts SpillLiveness LivenessSound
