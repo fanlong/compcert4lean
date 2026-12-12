@@ -1772,6 +1772,89 @@ theorem bnd {rec : Nat → SpillState × SpillState} (hr : Runs O F sp round rec
     rw [he] at h
     exact Good.mono (fun e he => ⟨e, he, rfl, rfl⟩) hsub h
 
+theorem liveB_block {f : XFunction} {j w : Nat} (h : LiveLeast.LiveB f j w) :
+    ∃ b, f.blocks[j]? = some b := by
+  cases h with
+  | step _ b hb => exact ⟨b, hb⟩
+
+/-- **Transfer.** What is live at the start of a block of the original (inductively) is `Good`
+at the start of its rewriting: live, or spilled with a live temporary of an incoming equation. -/
+theorem transfer {rec : Nat → SpillState × SpillState} (hr : Runs O F sp round rec)
+    (hpred : PredWF O) (hwf : XWellFormed O) (hsh : LTLReady.EmitShape O)
+    (hfs : ∀ a < O.variables.size, fixedStack F a = fixedStack O a) (hpf : PostFixpoint F LF)
+    (hcfg : SameCFG F.blocks O.blocks) :
+    ∀ j w, LiveLeast.LiveB O j w → Good sp (rec j).1.equations (LF.before[j]?.getD {}) w := by
+  intro j w h
+  induction h with
+  | step i b hb S succ hsucc hS v hv ih =>
+      have hiO : i < O.blocks.size := (Array.getElem?_eq_some_iff.1 hb).1
+      obtain ⟨⟨b0, bF, hb0, hbF, hc0, hrun, hins, hs0, -, -⟩, -, hP⟩ := hr i hiO
+      rw [hb] at hb0; cases hb0
+      have hmem : b ∈ O.blocks.toList := Array.mem_toList_iff.mpr (Array.mem_of_getElem? hb)
+      obtain ⟨-, -, c, hc, hg⟩ := bl sp O F O.variables.size _ hfs b.instructions
+        (fun x hx => ((hwf.2 b hmem).2 x hx).1)
+        (fun x hx op first rest r hxe ht => by
+          have := hsh b hmem x hx
+          subst hxe
+          exact this ht) (rec i).1 () (rec i).2 hrun hP hs0
+      rw [hc0] at hc
+      simp only [Array.toList_empty, List.nil_append] at hc
+      have hg' := hg (LF.after[i]?.getD {}) S (fun u hu => liveB_lt hwf (hS u hu))
+        (fun u hu => bnd hr hpred hpf hcfg hb (hsucc u hu) hbF (liveB_block (hS u hu)) (ih u hu)) v hv
+      rw [← hc, ← hins] at hg'
+      exact Good.mono (fun e he => ⟨e, he, rfl, rfl⟩) (hpf i bF hbF).2 hg'
+
+/-- **Transfer at a point**, the general form: in the rewriting of block `i` of the original,
+cut after `pre`, a value live after `pre` in the original (towards live-out values `S`) is
+`Good` at the cut, with the equations of the spill state there. -/
+theorem transfer_at {rec : Nat → SpillState × SpillState} (hr : Runs O F sp round rec)
+    (hpred : PredWF O) (hwf : XWellFormed O) (hsh : LTLReady.EmitShape O)
+    (hfs : ∀ a < O.variables.size, fixedStack F a = fixedStack O a) (hpf : PostFixpoint F LF)
+    (hcfg : SameCFG F.blocks O.blocks) {i : Nat} {b : XBlock} (hb : O.blocks[i]? = some b)
+    {pre suf : List XInstruction} (hsplit : b.instructions = pre ++ suf) :
+    ∃ s1 bF, F.blocks[i]? = some bF ∧
+      (pre.forM (spillInstruction sp (SpillTraversal.roundAge round))).run (rec i).1 = .ok ((), s1) ∧
+      (suf.forM (spillInstruction sp (SpillTraversal.roundAge round))).run s1 = .ok ((), (rec i).2) ∧
+      Inv sp s1 ∧ ∃ c, bF.instructions = s1.code.toList ++ c ∧
+      ∀ S : IndexSet, (∀ v ∈ S, LiveLeast.LiveA O i v) →
+        ∀ w ∈ LB O suf S, Good sp s1.equations (LB F c (LF.after[i]?.getD {})) w := by
+  have hiO : i < O.blocks.size := (Array.getElem?_eq_some_iff.1 hb).1
+  obtain ⟨⟨b0, bF, hb0, hbF, hc0, hrun, hins, hs0, -, -⟩, -, hP⟩ := hr i hiO
+  rw [hb] at hb0; cases hb0
+  have hmem : b ∈ O.blocks.toList := Array.mem_toList_iff.mpr (Array.mem_of_getElem? hb)
+  have hv : ∀ x ∈ b.instructions, ∀ v ∈ instrVars x, v < O.variables.size :=
+    fun x hx => ((hwf.2 b hmem).2 x hx).1
+  have hs : ∀ x ∈ b.instructions, ∀ op first rest r, x = .op op (first :: rest) r →
+      twoAddress op = true → first = r ∨ r ∉ rest := fun x hx op first rest r hxe ht => by
+    have := hsh b hmem x hx
+    subst hxe
+    exact this ht
+  rw [hsplit] at hrun hv hs
+  obtain ⟨s1, h1, h2⟩ := OperandChainsProof.forM_run_append pre hrun
+  obtain ⟨hI1, hs1, -⟩ := bl sp O F O.variables.size _ hfs pre
+    (fun x hx => hv x (List.mem_append_left _ hx)) (fun x hx => hs x (List.mem_append_left _ hx))
+    (rec i).1 () s1 h1 hP hs0
+  obtain ⟨-, -, c, hc, hg⟩ := bl sp O F O.variables.size _ hfs suf
+    (fun x hx => hv x (List.mem_append_right _ hx)) (fun x hx => hs x (List.mem_append_right _ hx))
+    s1 () (rec i).2 h2 hI1 (by omega)
+  refine ⟨s1, bF, hbF, h1, h2, hI1, c, by rw [hins, hc], fun S hS w hw => ?_⟩
+  refine hg _ S (fun u hu => ?_) (fun u hu => ?_) w hw
+  · obtain ⟨b', hb', k, hk, hl⟩ := hS u hu
+    exact liveB_lt hwf hl
+  · obtain ⟨b', hb', k, hk, hl⟩ := hS u hu
+    rw [hb] at hb'; cases hb'
+    exact bnd hr hpred hpf hcfg hb hk hbF (liveB_block hl)
+      (transfer hr hpred hwf hsh hfs hpf hcfg k u hl)
+
+/-- A `Good` value that is unspilled, or has no equation, is live. -/
+theorem good_direct {E : List Equation} {L : IndexSet} {w : Nat} (h : Good sp E L w)
+    (hd : sp.contains w = false ∨ ∀ e ∈ E, e.value ≠ w) : w ∈ L := by
+  rcases h with h | ⟨hs, e, he, hv, -⟩
+  · exact h
+  · rcases hd with hd | hd
+    · rw [hs] at hd; cases hd
+    · exact absurd hv (hd e he)
+
 end Transfer
 
 end CompCert4Lean.Allocator.LiveDestProof
