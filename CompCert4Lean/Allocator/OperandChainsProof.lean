@@ -2,6 +2,7 @@ import CompCert4Lean.Allocator.OperandChains
 import CompCert4Lean.Allocator.SpillTraversal
 import CompCert4Lean.Allocator.SpillShape
 import CompCert4Lean.Allocator.ShapeProof
+import CompCert4Lean.Allocator.ElimOperandsProof
 
 set_option autoImplicit false
 
@@ -1564,5 +1565,10 @@ theorem writtenOperands {cfg : CompilerConfig} {context : AllocationContext} {f 
     obtain ⟨hG, hch | ⟨-, hun⟩⟩ := this
     · exact .inl (by rw [hch]; exact hG)
     · exact .inr hun
+
+/-- `WrittenOperands` without premises: `ElimOperands` is `ElimOperandsProof.elimOperands`. -/
+theorem writtenOperands' (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) :
+    WrittenOperands cfg context f :=
+  writtenOperands (ElimOperandsProof.elimOperands cfg context f)
 
 end CompCert4Lean.Allocator.OperandChainsProof
