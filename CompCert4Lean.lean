@@ -61,6 +61,8 @@ import CompCert4Lean.Allocator.EntryBlockProof
 import CompCert4Lean.Allocator.ColourTypes
 import CompCert4Lean.Allocator.FixedKinds
 import CompCert4Lean.Allocator.EntryLayoutProof
+import CompCert4Lean.Allocator.SplitStable
+import CompCert4Lean.Allocator.EntryLiveRoots
 import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.EntryLayout
 import CompCert4Lean.Allocator.EntryShapes
