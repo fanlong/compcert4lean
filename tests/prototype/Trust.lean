@@ -156,6 +156,7 @@ import CompCert4Lean.Allocator.TempsDeadProof
 import CompCert4Lean.Allocator.StartArgsProof
 import CompCert4Lean.Allocator.DstsNodupProof
 import CompCert4Lean.Allocator.MoveBlockProof
+import CompCert4Lean.Allocator.MoveKeysProof
 import CompCert4Lean.Allocator.OperandChainsProof
 
 #print axioms CompCert4Lean.Prototype.compileJson
@@ -636,3 +637,5 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.KeyFinishProof.defChains
 #print axioms CompCert4Lean.Allocator.KeyFinishLive.terminal
 #print axioms CompCert4Lean.Allocator.KeyFinishLive.clobberDead
+#print axioms CompCert4Lean.Allocator.MoveKeysProof.moveKeys_of
+#print axioms CompCert4Lean.Allocator.MoveKeysProof.moveShape
