@@ -1429,4 +1429,56 @@ theorem step (maxAge : Nat) (J : XInstruction) :
 
 end Step
 
+/-! ## A block -/
+
+section Block
+variable {F : XFunction} {spilled : IndexSet} {V0 : Nat}
+
+theorem append_cut {seg D P Q : List XInstruction} {y : XInstruction} (h : seg ++ D = P ++ y :: Q) :
+    (∃ Q', seg = P ++ y :: Q' ∧ Q = Q' ++ D) ∨ (∃ P', D = P' ++ y :: Q) := by
+  rcases List.append_eq_append_iff.1 h with ⟨a', rfl, h2⟩ | ⟨c', rfl, h2⟩
+  · exact .inr ⟨a', h2⟩
+  · rcases c' with _ | ⟨c0, c''⟩
+    · exact .inr ⟨[], by simpa using h2.symm⟩
+    · simp only [List.cons_append, List.cons.injEq] at h2
+      obtain ⟨rfl, rfl⟩ := h2
+      exact .inl ⟨c'', rfl, rfl⟩
+
+/-- **A block of windows.** Running the original code `c` appends `D`. Original variables live
+before `c` (against `S`) are represented before `D` (against `A`) when those of `S` are at the
+end. If every instruction of `c` is live, the fresh readers of `D` are live. -/
+theorem block (maxAge : Nat) : ∀ (c : List XInstruction) (s s' : SpillState),
+    (c.forM (spillInstruction spilled maxAge)).run s = .ok ((), s') → ET s →
+    V0 ≤ s.variables.size → (∀ J ∈ c, (∀ x ∈ instrVars J, x < V0) ∧ TwoOK J) →
+    ET s' ∧ s.variables.size ≤ s'.variables.size ∧
+    ∃ D, s'.code.toList = s.code.toList ++ D ∧ ∀ S A : IndexSet,
+      (∀ v < V0, v ∈ S → Sem spilled s'.equations A v) →
+      (∀ v < V0, v ∈ c.foldr (liveBefore F) S →
+        Sem spilled s.equations (D.foldr (liveBefore F) A) v) ∧
+      ((∀ c1 J c2, c = c1 ++ J :: c2 → LiveCond F (c2.foldr (liveBefore F) S) J) →
+        ∀ P y Q, D = P ++ y :: Q → ∀ x, V0 ≤ x → LUse y x →
+          LiveCond F (Q.foldr (liveBefore F) A) y)
+  | [], s, s', h, hE, hV, _ => by
+      obtain ⟨-, rfl⟩ := (Run.pure () : Run (Pure.pure () : SpillM Unit) _) s () s' h
+      refine ⟨hE, Nat.le_refl _, [], by simp, fun S A hS => ⟨fun v hv h => hS v hv h, ?_⟩⟩
+      intro _ P y Q hc; simp at hc
+  | J :: c, s, s', h, hE, hV, hc => by
+      obtain ⟨sm, h1, h2⟩ := SpillWindows.run_forM_cons h
+      obtain ⟨hEm, hsm, seg, hseg, hwin⟩ := step (F := F) (V0 := V0) maxAge J s () sm h1 hE hV
+        (hc J (by simp)).1 (hc J (by simp)).2
+      obtain ⟨hE', hs', D, hD, hblk⟩ := block maxAge c sm s' h2 hEm (Nat.le_trans hV hsm)
+        fun J' hJ' => hc J' (by simp [hJ'])
+      refine ⟨hE', Nat.le_trans hsm hs', seg ++ D, by rw [hD, hseg, List.append_assoc], ?_⟩
+      intro S A hS
+      obtain ⟨hb1, hb2⟩ := hblk S A hS
+      obtain ⟨hw1, hw2⟩ := hwin (c.foldr (liveBefore F) S) (D.foldr (liveBefore F) A) hb1
+      refine ⟨fun v hv hl => by rw [List.foldr_append]; exact hw1 v hv hl, fun hDS P y Q hcut => ?_⟩
+      rcases append_cut hcut with ⟨Q', rfl, rfl⟩ | ⟨P', rfl⟩
+      · intro x hx hu
+        have := hw2 (hDS [] J c rfl) P y Q' rfl x hx hu
+        rwa [List.foldr_append]
+      · exact hb2 (fun c1 J' c2 h => hDS (J :: c1) J' c2 (by simp [h])) P' y Q rfl
+
+end Block
+
 end CompCert4Lean.Allocator.LiveReadersProof
