@@ -23,6 +23,15 @@ import CompCert4Lean.Backend.CSEproof
 import CompCert4Lean.Backend.RTLruntimeCalls
 import CompCert4Lean.Backend.Inliningtyping
 import CompCert4Lean.Backend.RTLgentyping
+import CompCert4Lean.Backend.Selectiontyping
+import CompCert4Lean.Cfrontend.CminorgenPremises
+import CompCert4Lean.Cfrontend.ClightOk
+import CompCert4Lean.Cfrontend.SimplLocalsOk
+import CompCert4Lean.Cfrontend.CsyntaxOk
+import CompCert4Lean.Cfrontend.FrontendOk
+import CompCert4Lean.Backend.CminortypingComplete
+import CompCert4Lean.Cfrontend.ClightTy
+import CompCert4Lean.Prototype.SwitchBound
 import CompCert4Lean.Driver.CompilerTyping
 import CompCert4Lean.Backend.RTLtypingDeadcode
 import CompCert4Lean.Backend.RTLtypingConstprop
@@ -138,6 +147,11 @@ import CompCert4Lean.Allocator.EntryConflicts
 #print axioms CompCert4Lean.Backend.RTLgentyping.transl_program_wt
 #print axioms CompCert4Lean.Driver.CompilerTyping.rtlPrefix_wt_of_agree_discharged
 #print axioms CompCert4Lean.Backend.Constpropproof.transf_program_correct
+#print axioms CompCert4Lean.Backend.Selectiontyping.sel_stmt_wt
+#print axioms CompCert4Lean.Backend.Selectiontyping.sel_program_wt
+#print axioms CompCert4Lean.Backend.Selectiontyping.selection_rtlgen_wt
+#print axioms CompCert4Lean.Driver.CompilerTyping.cminorPrefix_wt
+#print axioms CompCert4Lean.Cfrontend.CminorgenPremises.transl_program_noTailcall
 #print axioms CompCert4Lean.Driver.CompilerTyping.transf_rtl_program_prefix
 #print axioms CompCert4Lean.Backend.RTLtyping.deadcode_transf_function_wt
 #print axioms CompCert4Lean.Backend.RTLtyping.deadcode_transf_program_wt
@@ -354,3 +368,10 @@ import CompCert4Lean.Allocator.EntryConflicts
 #print axioms CompCert4Lean.Allocator.EntryObligation.can_undef_of
 #print axioms CompCert4Lean.Allocator.EntryConflicts.trace_extra
 #print axioms CompCert4Lean.Allocator.EntryObligation.holdsAtBlocks_finish
+#print axioms CompCert4Lean.Prototype.selectionFor_switchOk
+#print axioms CompCert4Lean.Cfrontend.ClightOk.transl_program_ok
+#print axioms CompCert4Lean.Cfrontend.SimplLocalsOk.transf_program_ok
+#print axioms CompCert4Lean.Cfrontend.CsyntaxOk.transl_program_ok
+#print axioms CompCert4Lean.Cfrontend.FrontendOk.cshmgen_ok
+#print axioms CompCert4Lean.Backend.Cminortyping.type_function_complete
+#print axioms CompCert4Lean.Cfrontend.ClightTy.cminor_type_function

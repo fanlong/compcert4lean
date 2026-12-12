@@ -475,7 +475,7 @@ allocator premises:
 | Premise | Source | Status |
 | --- | --- | --- |
 | `CfgClosed` | `cfgClosed_of_wt` from `wt_function` | discharged by §3 |
-| RTL well-typedness at allocation | §3.2: CSE (`CSEtyping.transf_program_wt`, under `RuntimeCallsAgree`), Inlining (`Inliningtyping.transf_program_wt`, `transf_program_agree`), Constprop (guarded; `constprop_transf_program_wt`, `constprop_transf_program_agree`), Deadcode, Tailcall, Renumber, Unusedglob proved; composition `rtlPrefix_wt_of_agree_discharged` proved with every pass hypothesis discharged | RTLgen from a CminorSel typing judgement proved (`RTLgentyping.transl_program_wt`, also yielding `FunAgrees`); open: Selection into that judgement (from Selection's Cminor typing witness), agreement at Selection |
+| RTL well-typedness at allocation | §3.2: CSE (`CSEtyping.transf_program_wt`, under `RuntimeCallsAgree`), Inlining (`Inliningtyping.transf_program_wt`, `transf_program_agree`), Constprop (guarded; `constprop_transf_program_wt`, `constprop_transf_program_agree`), Deadcode, Tailcall, Renumber, Unusedglob proved; composition `rtlPrefix_wt_of_agree_discharged` proved with every pass hypothesis discharged | Selection + RTLgen proved (`Selectiontyping.selection_rtlgen_wt`: RTL `wt_program` ∧ `RuntimeCallsAgree`; `CompilerTyping.cminorPrefix_wt` composes with the prefix) under `SelectionPremises` on the Cminor program (helpers neither address-taken nor redeclared, no `Stailcall`, builtin calls use the builtin's signature, bounded switch jumptables) |
 | `RTLSupported` (no `Omakelong`/`Ohighlong`, float `Osel`, `Many32`/`Many64`, `Cond_or` `Osel`) | §5.11 | open; `Cond_or` case is decision 1 (CSE guard) |
 | `DebugvarConverges` (`-g` only) | §5.11 `debugvar_preserves` | open (needs fuel-free Debugvar analysis) |
 | `BridgeAccepts` (OCaml `check_builtin`, restated as `asmProgramCompatible`) | §5.11 | open |
@@ -494,8 +494,58 @@ Findings:
   folding (no C-visible change). Constprop also turns indirect calls direct;
   a second guard will refuse direct calls to runtime helpers, avoiding a
   value-analysis soundness proof.
+- Selection turns a call whose callee is a builtin's address into the builtin
+  without checking the call's signature, so a call through a cast of a
+  builtin's address yields an ill-typed builtin. The frontend does not exclude
+  this (the call is undefined behaviour, but typing is static). Carried as a
+  premise (`SelPrem`); a guard in `sel_stmt` would remove it.
 - CSE folds `c == 0` on a float comparison into an `Osel` on `Cnotcompf`,
   which Asmgen cannot emit: CompCert 3.17 fails at `-O2` with
   `Asmgen.mk_sel` (decision 1).
 - `Backend/Debugvar.lean`: `join`'s second pattern changed from `_, []` to
   `_ :: _, []` (equivalent) so Lean can generate its equation lemmas.
+
+## §7 Frontend census (2026-12-12): error branches from Csyntax to CminorSel
+
+Every `.Error`/`error` site reachable from `SimplExpr.transl_program`,
+`SimplLocals.transf_program`, `Cshmgen.transl_program`,
+`Cminorgen.transl_program` and `Selection.sel_program`. Pure propagation
+(`| .Error m => .Error m`) is omitted. Classes: (i) a documented rejection,
+decidable from the Csyntax program (predicate given); (ii) unreachable given
+earlier passes' success or typing; (iii) needs a premise.
+
+| Pass | Site | Trigger | Class | Predicate / argument |
+| --- | --- | --- | --- | --- |
+| SimplExpr | `transl_expr` `Eloc` | runtime-only form | (i) | `SourceForm p`: no `Eloc`, `Eparen`, or non-numeric `Eval` in any function body (syntactic) |
+| SimplExpr | `transl_expr` `Eval` (`Vundef`/`Vptr`) | runtime-only form | (i) | `SourceForm p` |
+| SimplExpr | `transl_expr` `Eparen` | runtime-only form | (i) | `SourceForm p` |
+| SimplExpr | `is_bitfield_access` unknown composite / field, non-composite `Efield` | assignment or `++`/`--` through a bad field | (i) | `CWellTyped p` (§7.1): `Efield r f` has `r : Tstruct/Tunion id`, `id ∈ prog_comp_env`, `f` a member |
+| SimplLocals | `transf_function` `assertion_failed` | a parameter name is also a temporary | (i) | `FreshIdents ctx p`: every identifier of `p` is below `first_unused_ident ctx`, so SimplExpr's temporaries (`gensym`) are fresh |
+| SimplLocals | `check_temp` (`Sset`, `Scall`, `Sbuiltin` result) | temporary collides with a lifted local | (i) | `FreshIdents ctx p` |
+| Cshmgen | `sizeof`/`alignof` "incomplete type" (`Esizeof`, `Ealignof`, pointer `+`/`-`, struct copy, local variable) | incomplete type | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
+| Cshmgen | `make_cast` default | cast between non-scalar types | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
+| Cshmgen | `make_notbool`/`make_neg`/`make_absfloat`/`make_notint` default | operator on a bad operand type | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
+| Cshmgen | `make_binarith`, `make_binarith_int`, `make_shl`, `make_shr` default | bad operand types | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
+| Cshmgen | `make_extract_bitfield`, `make_store_bitfield` | bitfield position/width out of carrier | (ii) | composite layout (`Ctypes.field_offset` yields in-range `Bits`) |
+| Cshmgen | `make_load` `By_nothing` | load at `void` type | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
+| Cshmgen | `make_store` non-`By_value`/`By_copy` | assignment to array/function/void | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
+| Cshmgen | `make_field_access` undefined struct/union, missing field, non-composite | bad field access | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
+| Cshmgen | `transl_expr` addrof bitfield | `&bitfield` | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
+| Cshmgen | `transl_lvalue` other | address/assignment of a non-lvalue | (ii)/(i) | SimplExpr emits lvalue forms where `CWellTyped p` has lvalues |
+| Cshmgen | `transl_arglist` arity | fewer arguments than parameters | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
+| Cshmgen | `transl_statement` call of non-function | callee type not `Tfunction`/pointer to it | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
+| Cshmgen | `transl_statement` switch on non-integer | | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
+| Cshmgen | `transl_fundef` "wrong external signature" | `ef_sig ef ≠ signature_of_type args res cc` | (i) | `ExtSigs p`: decidable on Csyntax `External` definitions |
+| Cminorgen | `transl_function` "stack size exceeded" | addressable locals exceed `Ptrofs.max_unsigned` | (i) | `StackFits p`: aligned sum of all local variable sizes ≤ `Ptrofs.max_unsigned` (sufficient; lifting only removes variables) |
+| Selection | `type_function` (unification/arity failure) | inconsistent Cminor variable types | (ii) | Cshmgen/Cminorgen produce Cminor consistent with Clight types, from `CWellTyped p` (§7.4); the unifier half is proved (`Cminortyping.type_function_complete`: succeeds whenever some environment makes the function `wt_stmt` with parameters at signature types), the Cminorgen typing half is proved from the Clight check `ClightTy.programTy` (`ClightTy.cminor_type_function`); deriving that check from CompCert C is open |
+| Selection | `sel_stmt` `validate_switch` false (int, long) | switch oracle output rejected | (iii) | oracle premise; that the prototype `compileSwitch` always validates is unproved |
+| Selection | `get_helpers` (15 `lookup_helper`s) | missing or shadowed `__compcert_i64_*` declaration | (i) | `HelpersDeclared p`: decidable on Csyntax externals (defmap entries are preserved by the four passes) |
+
+`SelectionPremises` pushed back:
+
+| Premise | Status |
+| --- | --- |
+| no `Stailcall` | proved: Csharpminor has none, `CminorgenPremises.transl_program_noTailcall` |
+| helpers not address-taken; `helper_unique`; `vars` | to reduce to decidable Csyntax predicates (§7.5) |
+| builtin calls use the builtin's signature | premise, decision pending (guard vs premise). Under `CWellTyped p`, a mismatch needs a cast of a builtin's address or extra variadic arguments |
+| `SwitchOk` | proved for the prototype oracle: `Prototype.selectionFor_switchOk` (the jumptable guard is `span < 2^30 - 1`, so `4 * length ≤ Int.max_unsigned`) |

@@ -134,6 +134,15 @@ import CompCert4Lean.Backend.CSEtyping
 import CompCert4Lean.Backend.RTLruntimeCalls
 import CompCert4Lean.Backend.Inliningtyping
 import CompCert4Lean.Backend.CminorSeltyping
+import CompCert4Lean.Backend.Selectiontyping
+import CompCert4Lean.Cfrontend.CminorgenPremises
+import CompCert4Lean.Cfrontend.ClightOk
+import CompCert4Lean.Cfrontend.SimplLocalsOk
+import CompCert4Lean.Cfrontend.CsyntaxOk
+import CompCert4Lean.Cfrontend.FrontendOk
+import CompCert4Lean.Backend.CminortypingComplete
+import CompCert4Lean.Cfrontend.ClightTy
+import CompCert4Lean.Prototype.SwitchBound
 import CompCert4Lean.Backend.RTLgentyping
 import CompCert4Lean.Backend.RTLSupportedOps
 import CompCert4Lean.Backend.RTLSupportedOpsPasses

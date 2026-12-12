@@ -47,11 +47,13 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     and AllocationMonotone.lean (the allocation checker's acceptance
     specification and monotonicity), and RTLtypingPreserve.lean,
     RTLtypingDeadcode.lean, RTLtypingConstprop.lean, CSEtyping.lean,
-    Inliningtyping.lean, CminorSeltyping.lean, RTLgentyping.lean and
-    RTLruntimeCalls.lean (well-typedness and runtime-call agreement
-    preservation, with no upstream counterpart), RTLSupportedOps.lean (the
-    operations and chunks Asmgen supports), RTLSupportedOpsPasses.lean
-    (their preservation by Constprop, CSE and Deadcode),
+    Inliningtyping.lean, CminorSeltyping.lean, Selectiontyping.lean,
+    RTLgentyping.lean and RTLruntimeCalls.lean (well-typedness and
+    runtime-call agreement preservation, with no upstream counterpart),
+    RTLSupportedOps.lean (the operations and chunks Asmgen supports),
+    RTLSupportedOpsPasses.lean (their preservation by Constprop, CSE and
+    Deadcode), CminortypingComplete.lean (completeness of Cminor type
+    inference),
     SelectionSupportedOps.lean, RTLgenSupportedOps.lean,
     RTLSupportedOpsPreserve.lean and InliningSupportedOps.lean (Selection and
     RTLgen establish them, and the remaining RTL passes keep them), and
@@ -59,6 +61,13 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     Debugvar's analysis and its termination proof);
   - Cfrontend/CminorgenSupportedOps.lean (Cminorgen adds no unsupported chunk);
   - Cfrontend/CshmgenSupportedOps.lean (Cshmgen emits no unsupported chunk);
+  - Cfrontend/CminorgenPremises.lean (Selection premises established by
+    Cminorgen), Cfrontend/ClightOk.lean (a Clight checker under which
+    Cshmgen succeeds) and Cfrontend/SimplLocalsOk.lean (its preservation by
+    SimplLocals), Cfrontend/CsyntaxOk.lean (a CompCert C checker carried to
+    it by SimplExpr), Cfrontend/FrontendOk.lean (their composition) and
+    Cfrontend/ClightTy.lean (a Clight typing check under which Cminorgen
+    output is well typed);
   - Driver/CompilerTyping.lean, which composes those proofs along the RTL
     pipeline.
   The short round loops replaying the allocator's spill rounds in Demand.lean
