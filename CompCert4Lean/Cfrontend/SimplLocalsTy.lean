@@ -164,19 +164,27 @@ theorem exprTy_simpl
       simp only [simpl_expr]
       rw [exprTy_addrof]
       simp only [Bool.and_eq_true]
-      refine ⟨h.1, ?_⟩
-      cases b with
-      | Ederef c _ =>
-          simp only [lvTy, Bool.and_eq_true, exprVars] at h hv ⊢
-          simp only [simpl_expr, Bool.and_eq_true, typeof_simpl]
-          exact ⟨exprTy_simpl H1 H2 c h.2.1 hv, h.2.2⟩
-      | Efield c _ _ =>
-          simp only [lvTy, Bool.and_eq_true, exprVars] at h hv ⊢
-          simp only [simpl_expr, Bool.and_eq_true, typeof_simpl]
-          exact ⟨exprTy_simpl H1 H2 c h.2.1 hv, h.2.2⟩
-      | Evar x _ =>
-          simp only [simpl_expr]; split <;> rfl
-      | _ => simp only [simpl_expr, lvTy]
+      refine ⟨⟨h.1.1, ?_⟩, ?_⟩
+      · cases b with
+        | Ederef c _ =>
+            simp only [lvTy, Bool.and_eq_true, exprVars] at h hv ⊢
+            simp only [simpl_expr, Bool.and_eq_true, typeof_simpl]
+            exact ⟨exprTy_simpl H1 H2 c h.1.2.1 hv, h.1.2.2⟩
+        | Efield c _ _ =>
+            simp only [lvTy, Bool.and_eq_true, exprVars] at h hv ⊢
+            simp only [simpl_expr, Bool.and_eq_true, typeof_simpl]
+            exact ⟨exprTy_simpl H1 H2 c h.1.2.1 hv, h.1.2.2⟩
+        | Evar x _ =>
+            simp only [simpl_expr]; split <;> rfl
+        | _ => simp only [simpl_expr, lvTy]
+      · cases b with
+        | Efield c _ _ =>
+            simp only [bfOkTy] at h ⊢
+            simp only [simpl_expr, typeof_simpl]
+            exact h.2
+        | Evar x _ =>
+            simp only [simpl_expr]; split <;> rfl
+        | _ => simp only [simpl_expr, bfOkTy]
   | .Eunop op b ty, h, hv => by
       simp only [exprTy, exprVars, Bool.and_eq_true] at h hv
       simp only [simpl_expr, exprTy, Bool.and_eq_true, typeof_simpl]

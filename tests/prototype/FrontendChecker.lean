@@ -1,13 +1,14 @@
 import CompCert4Lean.Prototype.Main
 import CompCert4Lean.Cfrontend.CsyntaxOk
-import CompCert4Lean.Cfrontend.SimplLocalsTy
+import CompCert4Lean.Cfrontend.CsyntaxTy
 
 /-!
-Runs `CsyntaxOk.programOk` on CompCert C interchange files (`csyntax.json`).
-For each rejected function it prints the innermost subexpressions that are
-neither a well-typed rvalue nor a well-typed lvalue. On accepted files it runs
-SimplExpr and checks `SimplLocalsTy.functionPre` and fresh temporaries on its
-output, then SimplLocals and checks `ClightTy.programTy` on the result,
+Runs `CsyntaxOk.programOk` and `CsyntaxTy.programTy` on CompCert C
+interchange files (`csyntax.json`). For each rejected function it prints the
+innermost subexpressions that are neither a well-typed rvalue nor a well-typed
+lvalue. On accepted files it runs SimplExpr and checks
+`SimplLocalsTy.functionPre` and the freshness hypothesis
+`CsyntaxTy.TempsFreshE` on its output, then SimplLocals and checks `ClightTy.programTy` on the result,
 printing the statements it rejects. The exit code is the number of rejected
 files.
 -/
@@ -41,6 +42,12 @@ partial def bad (ce : Ctypes.composite_env) (e : Csyntax.expr) : Option String :
   match (kids e).findSome? (bad ce) with
   | some s => some s
   | none => if CsyntaxOk.rOk ce e || CsyntaxOk.lOk ce e then none else some (tag e)
+
+partial def tyBad (ce : Ctypes.composite_env) (vty : Common.AST.ident → Ctypes.type → Bool)
+    (v : Bool) (e : Csyntax.expr) : Option String :=
+  match (kids e).findSome? (tyBad ce vty true) with
+  | some s => some s
+  | none => if CsyntaxTy.rTy ce vty v e || CsyntaxTy.lTy ce vty e then none else some (tag e)
 
 partial def stmtExprs : Csyntax.statement → List Csyntax.expr
   | .Sdo e | .Sreturn (some e) => [e]
@@ -103,6 +110,19 @@ def main (args : List String) : IO UInt32 := do
     let ce := p.prog_comp_env
     if CsyntaxOk.programOk p then
       IO.println s!"accepted {path}"
+      unless CsyntaxTy.programTy p do
+        rejected := rejected + 1
+        IO.println "  CompCert C typing rejected"
+        for (i, d) in p.prog_defs do
+          match d with
+          | .Gfun (.Internal f) =>
+              unless CsyntaxTy.functionTy ce f do
+                let vty := CsyntaxTy.localTyC f
+                let found := (stmtExprs f.fn_body).filter (fun e => !CsyntaxTy.rTy ce vty true e)
+                IO.println s!"  function {Foundation.Numbers.Rocq.Coq.posToNat i}: \
+                  body {CsyntaxTy.sTy ce vty f.fn_return f.fn_body} \
+                  {(found.filterMap (tyBad ce vty true)).eraseDups.take 6}"
+          | _ => pure ()
       let configuration ← IO.ofExcept (decodeConfiguration value)
       let (_, fresh) ← IO.ofExcept (decodeSource value)
       match SimplExpr.transl_program fresh p with
@@ -111,7 +131,9 @@ def main (args : List String) : IO UInt32 := do
         for (i, d) in p1.prog_defs do
           match d with
           | .Gfun (.Internal f) =>
-              let fresh := f.fn_temps.all fun t => !(f.fn_vars.map Prod.fst).contains t.1
+              let tn := f.fn_temps.map Prod.fst
+              let fresh := tn.Nodup && tn.all fun t =>
+                !((f.fn_params ++ f.fn_vars).map Prod.fst).contains t
               unless SimplLocalsTy.functionPre p1.prog_comp_env f && fresh do
                 rejected := rejected + 1
                 IO.println s!"  SimplLocals input check rejected function \

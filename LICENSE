@@ -55,7 +55,8 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     it by SimplExpr), Cfrontend/FrontendOk.lean (their composition) and
     Cfrontend/ClightTy.lean (a Clight typing check under which Cminorgen
     output is well typed) and Cfrontend/SimplLocalsTy.lean (SimplLocals
-    establishes it);
+    establishes it) and Cfrontend/CsyntaxTy.lean (a CompCert C typing check
+    SimplExpr carries to it);
   - Driver/CompilerTyping.lean, which composes those proofs along the RTL
     pipeline.
   The short round loops replaying the allocator's spill rounds in Demand.lean

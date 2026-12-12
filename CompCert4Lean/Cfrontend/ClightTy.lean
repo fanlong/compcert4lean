@@ -177,7 +177,7 @@ def exprTy : expr → Bool
       tEq (T ty) Tptr &&
         match b with
         | .Ederef c _ => exprTy c && tEq (T (typeof c)) Tptr
-        | .Efield c _ _ => exprTy c && tEq (T (typeof c)) Tptr
+        | .Efield c f ty' => exprTy c && tEq (T (typeof c)) Tptr && bfTy ce (typeof c) f ty'
         | _ => true
   | .Eunop op b ty => exprTy b && unopTy op (typeof b) == some (T ty)
   | .Ebinop op b c ty =>
@@ -782,8 +782,8 @@ theorem make_field_access_ty {t f a a' bf} (h : make_field_access ce t f a = .OK
     · cases hoff
 
 theorem exprTy_addrof {b ty} :
-    exprTy ce te (.Eaddrof b ty) = (tEq (T ty) Tptr && lvTy ce te b) := by
-  cases b <;> rfl
+    exprTy ce te (.Eaddrof b ty) = (tEq (T ty) Tptr && lvTy ce te b && bfOkTy ce b) := by
+  cases b <;> simp [exprTy, lvTy, bfOkTy, Bool.and_assoc]
 
 mutual
   theorem transl_expr_ty :
@@ -818,8 +818,8 @@ mutual
         split at h
         · cases h
         · rename_i tb hb; cases h
-          simp only [typeof, hy.1]
-          exact (transl_lvalue_ty b hb hy.2).1
+          simp only [typeof, hy.1.1]
+          exact (transl_lvalue_ty b hb hy.1.2).1
         · cases h
     | .Eunop op b ty, c, h, hy => by
         simp only [exprTy, Bool.and_eq_true, beq_iff_eq] at hy
