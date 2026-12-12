@@ -324,3 +324,5 @@ import CompCert4Lean.Allocator.ParMoves
 #print axioms CompCert4Lean.Allocator.LTLReady.buildInterference_emitEdges
 #print axioms CompCert4Lean.Allocator.ParMoves.subst_loc_ok
 #print axioms CompCert4Lean.Allocator.ParMoves.track_ok
+#print axioms CompCert4Lean.Allocator.ParMoves.parallelMoves_ok
+#print axioms CompCert4Lean.Allocator.ParMoves.parmoveTrack
