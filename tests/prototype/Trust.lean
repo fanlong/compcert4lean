@@ -199,3 +199,4 @@ import CompCert4Lean.Allocator.XTLBuildWF
 #print axioms CompCert4Lean.Allocator.insertSpills_spec
 #print axioms CompCert4Lean.Allocator.splitRanges_spec
 #print axioms CompCert4Lean.Allocator.parallel_spec
+#print axioms CompCert4Lean.Allocator.buildXTL_spec

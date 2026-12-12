@@ -784,4 +784,237 @@ theorem makeBlock_spec (configuration : Config.CompilerConfig) (source : RTL.fun
       | (cases heq; done)
       | (cases heq; exact absurd rfl hop)
 
+/-! ## `buildXTL` -/
+
+theorem splitLiveRanges_eq (source : RTL.function) (types : RTLtyping.regenv) (hclosed : CfgClosed source) :
+    ∃ entry, splitLiveRanges source types =
+      .ok ((splitRanges source types (PTree.elements source.fn_code).toArray
+          (compactIndices (PTree.elements source.fn_code).toArray) entry).1,
+        (splitRanges source types (PTree.elements source.fn_code).toArray
+          (compactIndices (PTree.elements source.fn_code).toArray) entry).2,
+        (PTree.elements source.fn_code).toArray) := by
+  unfold splitLiveRanges
+  have hresolved := successorsResolved_of_closed source hclosed
+  obtain ⟨entry, hentry⟩ := Option.isSome_iff_exists.mp (entry_resolved source hclosed)
+  simp only [hresolved, hentry]
+  exact ⟨entry, rfl⟩
+
+/-- The block-building loop of `buildXTL` after `index` iterations. -/
+def LoopInv (ranges : RangeState) (index : Nat) (blocks : Array XBlock) (state : BuildState) : Prop :=
+  BuildAt ranges.variables state ∧ blocks.size = index ∧ ∀ k (hk : k < blocks.size),
+    blocks[k].successors = (entryOf ranges k).successors ∧
+    blocks[k].predecessors = (entryOf ranges k).predecessors ∧
+    CodeWF state.variables blocks[k].instructions
+
+theorem fixedMachineLocations_bound :
+    ∀ pair ∈ fixedMachineLocations.toList, pair.2 < X86.Machregs.all_mregs.length := by
+  intro pair hpair
+  simp only [fixedMachineLocations, List.toList_toArray, List.mem_map] at hpair
+  obtain ⟨⟨register, index⟩, hmem, rfl⟩ := hpair
+  have := (List.mem_zipIdx hmem).2.1; simpa using this
+
+theorem instruction_wt (configuration : Config.CompilerConfig) (source : RTL.function)
+    (types : RTLtyping.regenv) (hwt : RTLtyping.wt_function configuration source types)
+    (index : Nat) (hindex : index < (PTree.elements source.fn_code).toArray.size) :
+    RTLtyping.wt_instr configuration source types (PTree.elements source.fn_code).toArray[index].2 := by
+  have hmem := Array.getElem_mem_toList hindex
+  revert hmem; generalize (PTree.elements source.fn_code).toArray[index] = pair; intro hmem
+  rw [List.toList_toArray] at hmem
+  exact hwt.wt_instrs _ _ (PTree.elements_complete_proof source.fn_code pair.1 pair.2 hmem)
+
+open Provenance LivenessSound in
+/-- `buildXTL` succeeds on every well-typed function and produces well-formed, spill-free,
+spill-ready XTL whose predecessor lists mirror its successor lists. -/
+theorem buildXTL_spec (configuration : Config.CompilerConfig) (source : RTL.function)
+    (types : RTLtyping.regenv) (hwt : RTLtyping.wt_function configuration source types) :
+    Outcome [] (fun function => XWellFormed function ∧ NoSpillCode function ∧ PredWF function ∧
+        SpillReady function)
+      (buildXTL configuration source types) := by
+  have hclosed := cfgClosed_of_wt configuration source types hwt
+  obtain ⟨entryIndex, hsplit⟩ := splitLiveRanges_eq source types hclosed
+  have hfacts := splitRanges_spec source types (PTree.elements source.fn_code).toArray
+    (compactIndices (PTree.elements source.fn_code).toArray) entryIndex
+  unfold buildXTL
+  rw [hsplit]
+  have hwtI := instruction_wt configuration source types hwt
+  have hsuccI := fun ranges => successor_lt source hclosed _ rfl ranges
+  have hentryI := entry_findIdx_isSome source hclosed
+  generalize hI : (PTree.elements source.fn_code).toArray = instructions at hfacts hwtI hsuccI hentryI
+  generalize hR : (splitRanges source types instructions (compactIndices instructions) entryIndex) = split
+    at hfacts
+  obtain ⟨ranges, parameters⟩ := split
+  simp only at hfacts
+  refine Outcome.bind (P := fun r => r = (ranges, parameters, instructions)) rfl fun r hr => ?_
+  subst hr
+  dsimp only
+  simp only [Std.Legacy.Range.forIn'_eq_forIn'_range']
+  obtain ⟨entry, hentry⟩ := Option.isSome_iff_exists.mp hentryI
+  have hentry_lt : entry < instructions.size := by
+    obtain ⟨h, _⟩ := List.findIdx?_eq_some_iff_getElem.mp hentry
+    simpa using h
+  have hsize : [:instructions.size].size = instructions.size := by
+    simp [Std.Legacy.Range.size]
+  have hs0 : BuildAt ranges.variables
+      { variables := ranges.variables, fixedLocations := some fixedMachineLocations } :=
+    ⟨⟨fun locations h pair hpair => by
+      cases h; exact Nat.lt_of_lt_of_le (fixedMachineLocations_bound pair hpair) hfacts.ok.machine,
+      hfacts.ok.machine⟩, Extends.refl _⟩
+  -- The final shape of the block array.
+  let FinalOK (blocks : Array XBlock) (state : BuildState) : Prop :=
+    blocks.size = instructions.size + 1 ∧
+    (∀ k (hk : k < instructions.size), ∃ hk' : k < blocks.size,
+      blocks[k].successors = (entryOf ranges k).successors ∧
+      (∀ p ∈ (entryOf ranges k).predecessors, p ∈ blocks[k].predecessors) ∧
+      (∀ p ∈ blocks[k].predecessors, p ∈ (entryOf ranges k).predecessors ∨ p = instructions.size)) ∧
+    (∃ hn : instructions.size < blocks.size, blocks[instructions.size].successors = [entry] ∧
+      blocks[instructions.size].predecessors = []) ∧
+    (∃ he : entry < blocks.size, instructions.size ∈ blocks[entry].predecessors) ∧
+    ∀ block ∈ blocks.toList, CodeWF state.variables block.instructions
+  have haction : SOutcome [] (fun s => s = BuildState.mk ranges.variables (some fixedMachineLocations))
+      (fun blocks state => FinalOK blocks state) (do
+            let __s ←
+              forIn' (List.range' 0 [:instructions.size].size) #[] fun a h __s => do
+                  let code ←
+                    makeBlock configuration source.fn_sig types ranges (ranges.entries[a]?.getD { })
+                      (instructions[a]'(by
+                        simp only [List.mem_range'] at h; simp [Std.Legacy.Range.size] at h; omega)).snd
+                  pure
+                      (ForInStep.yield
+                        (__s.push
+                          { source := (instructions[a]'(by
+                              simp only [List.mem_range'] at h; simp [Std.Legacy.Range.size] at h; omega)).fst,
+                            instructions := code,
+                            successors := (ranges.entries[a]?.getD { }).successors,
+                            predecessors := (ranges.entries[a]?.getD { }).predecessors }))
+            match List.findIdx? (fun pair => regKey pair.fst == regKey source.fn_entrypoint) instructions.toList with
+              | some entry => do
+                let locations ← fixedPairs (Conventions.loc_parameters configuration source.fn_sig)
+                let code ←
+                  parallel locations
+                      (List.map (fun register => rangeRoot ranges.parents (parameters[regKey register]?.getD 0))
+                        source.fn_params)
+                pure
+                    ((__s.modify entry fun first =>
+                          { source := first.source, instructions := first.instructions, successors := first.successors,
+                            predecessors := __s.size :: first.predecessors }).push
+                      {
+                        source :=
+                          Foundation.Numbers.Rocq.Coq.PArith.BinPos.Pos.of_nat
+                            (1 + Array.foldl (fun highest pair => max highest (regKey pair.fst)) 0 instructions),
+                        instructions := code ++ [XInstruction.branch source.fn_entrypoint], successors := [entry] })
+              | _ => throw "missing RTL entry point" : BuildM (Array XBlock)) := by
+    refine SOutcome.bind (R := fun blocks s => LoopInv ranges instructions.size blocks s) ?_ fun blocks => ?_
+    · refine SOutcome.mono (SOutcome.forIn'_range' (LoopInv ranges) [:instructions.size].size 0 #[] _ ?_)
+        (fun s h => h ▸ ⟨hs0, rfl, by simp⟩) (fun _ h => h) (fun _ _ h => by
+          rw [Nat.zero_add, hsize] at h; exact h)
+      intro i hi b
+      have hi' : i < instructions.size := by
+        simp only [List.mem_range'] at hi; simp [Std.Legacy.Range.size] at hi; omega
+      refine SOutcome.of_forall fun s hs => ?_
+      have hfact := hfacts.facts i hi'
+      refine SOutcome.bind (SOutcome.mono (makeBlock_spec configuration source types ranges (entryOf ranges i)
+        instructions[i].2 hfacts.ok (hfacts.ok.entryOf i)
+        (fun r hr => hfacts.uses i _ (hfact.1 r hr)) (fun r hr => hfact.2.1 r hr) (hwtI i hi')
+        s.variables hs.1.2) (fun _ h => h ▸ hs.1.self) (fun _ h => h) fun _ _ h => h) fun code => ?_
+      refine SOutcome.pure fun s' h => ⟨_, rfl, h.1.mono hs.1.2, by simp [hs.2.1], fun k hk => ?_⟩
+      rw [Array.getElem_push]
+      split
+      · rename_i hk'
+        obtain ⟨h1, h2, h3⟩ := hs.2.2 k hk'
+        exact ⟨h1, h2, h3.mono h.1.2⟩
+      · rename_i hk'
+        have := hs.2.1
+        have : k = i := by simp at hk; omega
+        subst this
+        exact ⟨rfl, rfl, h.2⟩
+    · rw [hentry]
+      dsimp only
+      refine SOutcome.of_forall fun s1 hs1 => ?_
+      obtain ⟨hb1, hb2, hb3⟩ := hs1
+      have hparams := loc_parameters_allOne configuration source.fn_sig
+      refine SOutcome.bind (SOutcome.mono (fixedPairs_spec _ s1.variables hparams.1)
+        (fun _ h => h ▸ hb1.self) (fun _ h => h) fun _ _ h => h) fun locations => ?_
+      refine SOutcome.of_forall fun s2 hs2 => ?_
+      obtain ⟨hc1, hc2, hc3⟩ := hs2
+      have hlen : locations.length = (source.fn_params.map fun register =>
+          rangeRoot ranges.parents ((parameters[regKey register]?).getD 0)).length := by
+        rw [hc2, hparams.2, ← hwt.wt_params, List.length_map]
+        exact List.length_map (f := fun r => types r) (as := source.fn_params)
+      refine SOutcome.bind (SOutcome.mono (parallel_spec locations _ s2.variables hlen hc3 fun v hv => ?_)
+        (fun _ h => h ▸ hc1.self) (fun _ h => h) fun _ _ h => h) fun code => ?_
+      · obtain ⟨register, _, rfl⟩ := List.mem_map.mp hv
+        exact Nat.lt_of_lt_of_le (hfacts.ok.root_good hfacts.params_bound _).1 (hb1.2.trans hc1.2).1
+      refine SOutcome.pure fun s3 h => ?_
+      obtain ⟨hd1, hd2⟩ := h
+      have e13 : Extends s1.variables s3.variables := hc1.2.trans hd1.2
+      have hbranch : CodeWF s3.variables [.branch source.fn_entrypoint] :=
+        CodeWF.singleton ⟨by simp [instrVars], trivial⟩ rfl
+          (Ready.plain rfl fun _ _ _ h => XInstruction.noConfusion h)
+      refine ⟨by simp [hb2], fun k hk => ⟨by simp [hb2]; omega, ?_⟩, ⟨by simp [hb2], ?_⟩,
+        ⟨by simp [hb2]; omega, ?_⟩, fun block hblock => ?_⟩
+      · have hkb : k < blocks.size := by omega
+        obtain ⟨g1, g2, _⟩ := hb3 k hkb
+        rw [Array.getElem_push_lt (by simpa using hkb), Array.getElem_modify]
+        split
+        · simp only
+          refine ⟨g1, fun p hp => List.mem_cons_of_mem _ (g2 ▸ hp), fun p hp => ?_⟩
+          rcases List.mem_cons.mp hp with rfl | hp
+          · exact Or.inr hb2
+          · exact Or.inl (g2 ▸ hp)
+        · exact ⟨g1, fun p hp => g2 ▸ hp, fun p hp => Or.inl (g2 ▸ hp)⟩
+      · rw [Array.getElem_push]
+        simp [hb2]
+      · rw [Array.getElem_push_lt (by simpa [hb2] using hentry_lt), Array.getElem_modify]
+        simp [hb2]
+      · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hblock
+        simp only [Array.length_toList] at hk
+        simp only [Array.getElem_toList]
+        rw [Array.getElem_push]
+        split
+        · rename_i hk'
+          rw [Array.getElem_modify]
+          have hkb : k < blocks.size := by simpa using hk'
+          have := (hb3 k hkb).2.2
+          split <;> exact this.mono e13
+        · exact hd2.append hbranch
+  refine Outcome.bind (haction _ rfl) fun result hresult => ?_
+  obtain ⟨blocks, st⟩ := result
+  simp only [FinalOK] at hresult
+  obtain ⟨hsz, hold, ⟨hn, hns, hnp⟩, ⟨he, hep⟩, hcode⟩ := hresult
+  have hsz' : blocks.size = instructions.size + 1 := hsz
+  have hpreds : ∀ k (hk : k < blocks.size), ∀ p ∈ blocks[k].predecessors, p < blocks.size := by
+    intro k hk p hp
+    by_cases hkn : k < instructions.size
+    · obtain ⟨_, _, _, h3⟩ := hold k hkn
+      rcases h3 p hp with h | h
+      · have := hfacts.pred_lt k p h; rw [hsz']; exact Nat.lt_succ_of_lt this
+      · omega
+    · have : k = instructions.size := by omega
+      subst this; rw [hnp] at hp; simp at hp
+  refine ⟨⟨by show blocks.size - 1 < blocks.size; omega, fun block hblock => ?_⟩,
+    fun block hblock i hi => (hcode block hblock i hi).2.1, ?_, ?_⟩
+  · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hblock
+    simp only [Array.length_toList] at hk
+    simp only [Array.getElem_toList]
+    exact ⟨hpreds k hk, fun i hi => (hcode _ hblock i hi).1⟩
+  · intro j b hb successor hsuccessor bs hbs
+    show j ∈ bs.predecessors
+    obtain ⟨hj, rfl⟩ := Array.getElem?_eq_some_iff.mp hb
+    obtain ⟨hs, rfl⟩ := Array.getElem?_eq_some_iff.mp hbs
+    have hj' : j < blocks.size := hj
+    by_cases hjn : j < instructions.size
+    · obtain ⟨_, h1, _, _⟩ := hold j hjn
+      rw [h1] at hsuccessor
+      have hslt := hsuccI ranges j hjn (hfacts.facts j hjn) successor hsuccessor
+      obtain ⟨_, _, h2, _⟩ := hold successor hslt
+      exact h2 j (hfacts.pred_of_succ j hjn successor hsuccessor hslt)
+    · have : j = instructions.size := by omega
+      subst this
+      rw [hns, List.mem_singleton] at hsuccessor
+      subst hsuccessor
+      exact hep
+  · intro block hblock i hi
+    obtain ⟨_, _, hready⟩ := hcode block hblock i hi
+    exact ⟨fun x hx => hready.1 x hx, fun op args r h ht => hready.2 op args r h ht⟩
+
 end CompCert4Lean.Allocator

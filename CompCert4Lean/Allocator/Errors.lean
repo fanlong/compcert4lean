@@ -257,6 +257,36 @@ theorem map {P : σ → Prop} {R : α → σ → Prop} {Q : β → σ → Prop}
   | ok result => rw [hrun] at h; exact hf _ _ h
   | error message => rw [hrun] at h; exact h
 
+theorem forIn'_range'_aux {β : Type u} (invariant : Nat → β → σ → Prop) :
+    ∀ (count start : Nat) (values : List Nat), values = List.range' start count → ∀ (init : β)
+      (f : (i : Nat) → i ∈ values → β → StateT σ (Except String) (ForInStep β)),
+      (∀ i (hi : i ∈ values) b, SOutcome allowed (invariant i b)
+        (fun step s => ∃ next, step = .yield next ∧ invariant (i + 1) next s) (f i hi b)) →
+      SOutcome allowed (invariant start init) (invariant (start + count)) (forIn' values init f)
+  | 0, start, values, hv, init, f, _ => by
+      subst hv; exact fun s hs => hs
+  | count + 1, start, [], hv, _, _, _ => by simp [List.range'_succ] at hv
+  | count + 1, start, value :: rest, hv, init, f, h => by
+      simp only [List.range'_succ, List.cons.injEq] at hv
+      obtain ⟨rfl, hrest⟩ := hv
+      rw [List.forIn'_cons]
+      refine bind (h value List.mem_cons_self init) fun step => ?_
+      intro s ⟨next, hstep, hnext⟩
+      subst hstep
+      have := forIn'_range'_aux invariant count (value + 1) rest hrest next _ (fun i hi b =>
+        h i (List.mem_cons_of_mem _ hi) b) s hnext
+      rw [show value + 1 + count = value + (count + 1) by omega] at this
+      exact this
+
+/-- A loop over `[start, start + count)` that always yields, with an index-dependent invariant. -/
+theorem forIn'_range' {β : Type u} (invariant : Nat → β → σ → Prop) (count start : Nat) (init : β)
+    (f : (i : Nat) → i ∈ List.range' start count → β → StateT σ (Except String) (ForInStep β))
+    (h : ∀ i (hi : i ∈ List.range' start count) b, SOutcome allowed (invariant i b)
+      (fun step s => ∃ next, step = .yield next ∧ invariant (i + 1) next s) (f i hi b)) :
+    SOutcome allowed (invariant start init) (invariant (start + count))
+      (forIn' (List.range' start count) init f) :=
+  forIn'_range'_aux invariant count start _ rfl init f h
+
 end SOutcome
 
 end CompCert4Lean.Allocator
