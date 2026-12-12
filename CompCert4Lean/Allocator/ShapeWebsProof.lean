@@ -10,7 +10,16 @@ set_option autoImplicit false
 /-!
 # Web disjointness at definitions (proof of `ShapeWebs.DefWebs`)
 
-Work in progress.
+`defWebs` proves `ShapeWebs.DefWebs` with no premises.
+
+* A non-root holding the key of the defined register `res` at the end of a covered operation or
+  load block: either no instruction of the block defines a root labelled with that key (then
+  `holdsClose` filters it, `lostDefs`), or past the last such definition every non-root holding
+  the key was defined there or after, or is the source of the spill making it (`holds_block`,
+  `nonRoot_end`). The block shape (`final_shape`: `makeBlock_shape`, `dce_block`, `spill_block`)
+  puts that last definition at or after the block's operation or load.
+* A root labelled with the key and live at the end is the defined root (`EntryLiveRoots.live_roots`
+  and `SplitStable.splitRanges_stable`), which the block then defines after its operation.
 
 ## Spill rounds: what one rewritten instruction emits
 
@@ -1794,5 +1803,99 @@ theorem final_shape {cfg : Config.CompilerConfig} {context : AllocationContext}
     exact ⟨this.1, fun h => this.2 (hlive h), hroot⟩
 
 end Final
+
+/-! ## Web disjointness at definitions -/
+
+section Main
+
+open BudgetAnnotation XTLFixed
+
+/-- The labels of a trace's origins: empty, or one register key. -/
+theorem trace_labels {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : Backend.RTL.function} {t : Trace} {origin : Array (List Nat)}
+    (ht : allocateTrace cfg context f = .ok t) (hor : rangeOrigins t = .ok origin) :
+    ∀ (r : Nat) (l : List Nat), origin[r]? = some l → l = [] ∨ ∃ reg, l = [regKey reg] := by
+  obtain ⟨types, I, -, hsplit, -⟩ := trace_parts ht
+  obtain ⟨owner, ho, hg⟩ := RangeOrigins.splitLiveRanges_owned hsplit
+  intro r l hl
+  rcases rangeOrigins_labels ho hg hor (trace_keys ht) r l hl with h | ⟨k, rfl, -, reg, rfl⟩
+  · exact .inl h
+  · exact .inr ⟨reg, rfl⟩
+
+theorem trace_parmovesOK {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : Backend.RTL.function} {t : Trace} (ht : allocateTrace cfg context f = .ok t)
+    {i : Nat} {b : XBlock} (hb : t.function.blocks[i]? = some b) : ParmovesOK b.instructions := by
+  have hwf := (TraceConflicts.trace_wf ht).2 b (Array.mem_toList_iff.2 (Array.mem_of_getElem? hb))
+  intro y hy s d a c hyp
+  subst hyp
+  exact ((hwf.2 _ hy).2 : s.length = d.length).symm
+
+/-- **Web disjointness at definitions.** -/
+theorem defWebs (cfg : Config.CompilerConfig) (context : AllocationContext)
+    (f : Backend.RTL.function) : ShapeWebs.DefWebs cfg context f := by
+  intro t origin ht hor i b hb hi ins res hget hcov hres z hz k hk hkres
+  obtain ⟨hshape, hlive, hroot⟩ := final_shape ht hor hb hi hget hcov hres
+  have labels := trace_labels ht hor
+  have hs : Single origin := fun r l hl => (labels r l hl).imp id fun ⟨reg, h⟩ => ⟨_, h⟩
+  -- `k` is the key of `res`
+  have hkey : ∀ w : Nat, k ∈ origin[w]?.getD [] → k = regKey res := fun w hw => by
+    cases how : origin[w]? with
+    | none => rw [how] at hw; simp at hw
+    | some l =>
+        rw [how] at hw
+        rcases labels w l how with rfl | ⟨reg, rfl⟩
+        · simp at hw
+        · simp only [Option.getD_some, List.mem_singleton] at hw
+          subst hw
+          have e : Foundation.Numbers.Rocq.Coq.PArith.BinPos.Pos.of_nat (regKey reg) = reg :=
+            Foundation.Numbers.Rocq.Coq.posOfNat_posToNat reg
+          rw [e] at hkres
+          rw [hkres]
+  have toDef : ∀ {x : XInstruction}, ShapeKeys.isDefInstr x = true → ShapeWebs.defVar x ≠ none :=
+    fun {x} hx => by cases x <;> simp_all [ShapeKeys.isDefInstr, ShapeWebs.defVar]
+  unfold holdsOf at hk
+  split at hk
+  · -- a range root: it is the defined root, which the block defines after its operation
+    rename_i key rest hoz
+    have hk' := hkey z (by rw [hoz]; exact hk)
+    subst hk'
+    have hoz' : origin[z]? = some [regKey res] := by
+      rcases labels z _ hoz with h | ⟨reg, h⟩
+      · cases h
+      · rw [h, List.mem_singleton] at hk
+        rw [hoz, h, hk]
+    obtain ⟨rfl, hz0⟩ := hroot z hz hoz'
+    rcases hshape with hall | ⟨pre, x, post, ho, hx, -, ⟨y, hy, hvy⟩, -⟩
+    · obtain ⟨y, hy, hvy⟩ := hlive hz0
+      exact absurd hoz' (fun e => by cases hall y hy _ hvy _ e)
+    · exact ⟨pre, x, post, ho, toDef hx, y, hy, hvy⟩
+  · -- a non-root
+    rename_i hnr
+    have hz' : NonRoot origin z := fun l hl => by
+      cases l with
+      | nil => rfl
+      | cons a l => exact absurd hl (hnr a l)
+    obtain ⟨w, hw⟩ := EntryObligation.holdsAtBlocks_keys t origin i z k (.inr hk)
+    have hk' := hkey w hw
+    subst hk'
+    have hpred : LivenessSound.PredWF t.function := LivenessSound.predWF_of_sameCFG
+      (LivenessSound.trace_liveness cfg context f t ht (SlotSeparation.trace_predWF ht)).2.2
+      (SlotSeparation.trace_predWF ht)
+    obtain ⟨-, -, -, -, -, -, hsrc⟩ := trace_parts ht
+    have hget' : Lib.Maps.PTree.get b.source t.source.fn_code = some ins := by rw [hsrc]; exact hget
+    have hdefs : regKey res ∈ (Backend.RTL.instr_defs ins).toList.map regKey :=
+      List.mem_map_of_mem (defResult_mem hres)
+    have hshape' := defShape_of (origin := origin) (k := regKey res) (fun z h => h) hshape
+    have hpm := trace_parmovesOK ht hb
+    rcases AnnotationEdges.holdsAtBlocks_close t origin hpred i b hb with he | he | he
+    · rw [he] at hk; simp at hk
+    · rw [he] at hk
+      obtain ⟨pre, x, post, ho, hx, y, hy, hzy⟩ := nonRoot_end hs hget' hdefs hshape' hpm _ hz' hk
+      exact ⟨pre, x, post, ho, toDef hx, y, hy, hzy⟩
+    · rw [he] at hk
+      obtain ⟨pre, x, post, ho, hx, y, hy, hzy⟩ := nonRoot_end hs hget' hdefs hshape' hpm _ hz' hk
+      exact ⟨pre, x, post, ho, toDef hx, y, hy, hzy⟩
+
+end Main
 
 end CompCert4Lean.Allocator.ShapeWebsProof

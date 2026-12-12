@@ -355,7 +355,7 @@ import CompCert4Lean.Allocator.MoveStep
 #print axioms CompCert4Lean.Allocator.MoveStep.moveStepFacts
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
 #print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs
-#print axioms CompCert4Lean.Allocator.ShapeWebsProof.run_spill_op
+#print axioms CompCert4Lean.Allocator.ShapeWebsProof.defWebs
 #print axioms CompCert4Lean.Allocator.SplitStable.splitRanges_stable
 #print axioms CompCert4Lean.Allocator.EntryLiveRoots.live_roots
 #print axioms CompCert4Lean.Allocator.EntryLiveRoots.entryLiveRootsFacts
