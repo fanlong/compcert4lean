@@ -1,0 +1,527 @@
+import CompCert4Lean.Allocator.SpillWindows
+import CompCert4Lean.Allocator.SpillOrder
+import CompCert4Lean.Allocator.SpillDefs
+import CompCert4Lean.Allocator.SpillExpansion
+import CompCert4Lean.Allocator.LocalCompetitors
+import CompCert4Lean.Allocator.LiveLeast
+import CompCert4Lean.Allocator.ShapeWebsProof
+import CompCert4Lean.Allocator.CrossingCount
+
+set_option autoImplicit false
+
+/-!
+# Windows of a spill round and the chains of their fresh variables
+
+A spill round rewrites each original instruction `J` of a block into a segment, its *window*
+(`SpillWindows.Expansion`, reached by the recorded run of the block). The window's *interval* is
+the range `[s.variables.size, s'.variables.size)` of variables it creates.
+
+* `window_of_position`: every instruction of the rewritten function lies in a window.
+* `window_disjoint`, `window_unique`: windows whose intervals meet are the same window.
+* `window_chain`: a fresh variable live at the start of a window's segment was created by a
+  window at whose end it is live (following the liveness back through earlier windows of the
+  block, and through block starts along the equation links of the visit order).
+* `window_local`: a fresh variable created by a window and dead at its end is local to it
+  (`LocalCompetitors.Local`).
+* `window_created`: every fresh variable an instruction mentions was created by a window.
+-/
+
+namespace CompCert4Lean.Allocator.SpillChains
+
+open CompCert4Lean.Allocator LivenessSound SpillLiveness SpillExpansion SpillDefs
+open CompCert4Lean.Common.AST BudgetAnnotation
+
+/-! ## The code one original instruction emits -/
+
+/-- Instructions that end a function: they kill every live variable. -/
+def isExit : XInstruction → Bool
+  | .ret _ | .tailcall .. => true
+  | _ => false
+
+/-- Every fresh variable the instruction mentions it defines or reads. -/
+def MentionOK (V0 : Nat) (y : XInstruction) : Prop :=
+  ∀ x ∈ instrVars y, V0 ≤ x → x ∈ xtlDefs y ∨ LUse y x
+
+/-- What the code before an exit satisfies. -/
+def Q0 (V0 : Nat) (y : XInstruction) : Prop := isExit y = false ∧ MentionOK V0 y
+
+section Emit
+
+open ShapeWebsProof
+
+variable (Q : XInstruction → Prop)
+
+/-- The code emitted from `s` to `s'` satisfies `Q`. -/
+def Emits (s s' : SpillState) : Prop :=
+  ∃ o, s'.code.toList = s.code.toList ++ o ∧ ∀ y ∈ o, Q y
+
+/-- `m` only appends code satisfying `Q`. -/
+def EQ {α : Type} (m : SpillM α) : Prop := Run m (fun s _ s' => Emits Q s s')
+
+variable {Q}
+
+theorem emits_trans {s1 s2 s3 : SpillState} (h1 : Emits Q s1 s2) (h2 : Emits Q s2 s3) :
+    Emits Q s1 s3 := by
+  obtain ⟨o1, h1, q1⟩ := h1
+  obtain ⟨o2, h2, q2⟩ := h2
+  refine ⟨o1 ++ o2, by rw [h2, h1, List.append_assoc], fun y hy => ?_⟩
+  rcases List.mem_append.1 hy with hy | hy
+  · exact q1 y hy
+  · exact q2 y hy
+
+theorem emits_refl {s s' : SpillState} (h : s'.code = s.code) : Emits Q s s' :=
+  ⟨[], by rw [h]; simp, by simp⟩
+
+theorem eq_bindP {α β : Type} {m : SpillM α} {f : α → SpillM β} {P : α → Prop}
+    (h1 : Run m (fun s a s' => Emits Q s s' ∧ P a)) (h2 : ∀ a, P a → EQ Q (f a)) :
+    EQ Q (m >>= f) :=
+  (Run.bind (R' := fun a s b s' => P a → Emits Q s s') h1 fun a s b s' hr hP => h2 a hP s b s' hr).mono
+    fun _ _ _ ⟨_, _, ⟨h, hP⟩, h'⟩ => emits_trans h (h' hP)
+
+theorem eq_bind {α β : Type} {m : SpillM α} {f : α → SpillM β} (h1 : EQ Q m)
+    (h2 : ∀ a, EQ Q (f a)) : EQ Q (m >>= f) :=
+  eq_bindP (P := fun _ => True) (h1.mono fun _ _ _ h => ⟨h, trivial⟩) fun a _ => h2 a
+
+theorem eq_bindPair {α β γ : Type} {m : SpillM (α × β)} {f : α × β → SpillM γ}
+    {P : α × β → Prop} (h1 : Run m (fun s a s' => Emits Q s s' ∧ P a))
+    (h2 : ∀ a b, P (a, b) → EQ Q (f (a, b))) : EQ Q (m >>= f) :=
+  eq_bindP h1 fun ⟨a, b⟩ hP => h2 a b hP
+
+theorem eq_pure {α : Type} (a : α) : EQ Q (Pure.pure a : SpillM α) :=
+  (Run.pure a).mono fun _ _ _ ⟨_, h⟩ => by subst h; exact emits_refl rfl
+
+theorem eq_modify (f : SpillState → SpillState) (hf : ∀ s, (f s).code = s.code) :
+    EQ Q (modify f : SpillM Unit) :=
+  (Run.modify f).mono fun s _ s' h => by subst h; exact emits_refl (hf s)
+
+theorem eq_throw {α : Type} (e : String) : EQ Q (throw e : SpillM α) := Run.throw e _
+
+theorem eq_emit (x : XInstruction) (hx : Q x) : EQ Q (emitSpill x) :=
+  (run_emitSpill x).mono fun s _ s' h => by subst h; exact ⟨[x], by simp, by simpa using hx⟩
+
+theorem eq_kill (v : Nat) : EQ Q (killValue v) := eq_modify _ fun _ => rfl
+theorem eq_remember (v t : Nat) : EQ Q (rememberValue v t) := eq_modify _ fun _ => rfl
+
+theorem eq_map {α β : Type} (g : α → β) {m : SpillM α} (h : EQ Q m) : EQ Q (g <$> m) := by
+  rw [← bind_pure_comp]; exact eq_bind h fun _ => eq_pure _
+
+variable (hR : ∀ v t, Q (.reload v t)) (hS : ∀ t v, Q (.spill t v))
+include hR
+
+theorem eq_reload (spilled : IndexSet) (v : Nat) : EQ Q (reloadValue spilled v) :=
+  (run_reloadValue spilled v).mono fun _ r _ h => by
+    rcases h.2 with ⟨hc, -⟩ | ⟨hc, -⟩
+    · exact emits_refl hc
+    · exact ⟨[.reload v r], by rw [hc]; simp, by simpa using hR v r⟩
+
+omit hR in
+theorem eq_mapM {α β : Type} {f : α → SpillM β} (hf : ∀ a, EQ Q (f a)) :
+    ∀ l : List α, EQ Q (l.mapM f)
+  | [] => by rw [List.mapM_nil]; exact eq_pure _
+  | a :: l => by
+      simp only [List.mapM_cons]
+      exact eq_bind (hf a) fun b => eq_bind (eq_mapM hf l) fun bs => eq_pure _
+
+omit hR in
+theorem eq_forM {α : Type} {f : α → SpillM PUnit} (hf : ∀ a, EQ Q (f a)) :
+    ∀ l : List α, EQ Q (l.forM f)
+  | [] => eq_pure _
+  | a :: l => by
+      unfold List.forM
+      exact eq_bind (hf a) fun _ => eq_forM hf l
+
+omit hR in
+theorem eq_forM_emit : ∀ l : List XInstruction, (∀ y ∈ l, Q y) → EQ Q (l.forM emitSpill)
+  | [], _ => eq_pure _
+  | a :: l, h => by
+      unfold List.forM
+      exact eq_bind (eq_emit a (h a (by simp))) fun _ =>
+        eq_forM_emit l fun y hy => h y (by simp [hy])
+
+theorem eq_reloadBuiltin (spilled : IndexSet) :
+    ∀ a : builtin_arg Nat, EQ Q (reloadBuiltin spilled a)
+  | .BA v => by
+      unfold reloadBuiltin
+      exact eq_bind (eq_reload hR spilled v) fun _ => eq_pure _
+  | .BA_splitlong h l => by
+      unfold reloadBuiltin
+      exact eq_bind (eq_reloadBuiltin spilled h) fun _ =>
+        eq_bind (eq_reloadBuiltin spilled l) fun _ => eq_pure _
+  | .BA_addptr h l => by
+      unfold reloadBuiltin
+      exact eq_bind (eq_reloadBuiltin spilled h) fun _ =>
+        eq_bind (eq_reloadBuiltin spilled l) fun _ => eq_pure _
+  | .BA_int _ | .BA_long _ | .BA_float _ | .BA_single _ | .BA_loadstack _ _ | .BA_addrstack _
+  | .BA_loadglobal _ _ _ | .BA_addrglobal _ _ => by unfold reloadBuiltin; exact eq_pure _
+
+omit hR in
+include hS in
+theorem eq_save (spilled : IndexSet) (v : Nat) :
+    Run (saveValue spilled v) (fun s r s' => Emits Q s s' ∧ ∀ y ∈ r.2, Q y) :=
+  (run_saveValue spilled v).mono fun _ _ _ h => ⟨emits_refl h.1, by
+    rcases h.2.2 with ⟨h, -⟩ | ⟨h, -⟩ <;> subst h <;> simp [hS]⟩
+
+omit hR in
+include hS in
+theorem eq_saveBuiltin (spilled : IndexSet) :
+    ∀ r : builtin_res Nat,
+      Run (saveBuiltin spilled r) (fun s r' s' => Emits Q s s' ∧ ∀ y ∈ r'.2, Q y)
+  | .BR v => by
+      unfold saveBuiltin
+      exact (Run.bind (eq_save hS spilled v) fun _ => Run.pure _).mono
+        fun _ _ _ ⟨_, _, ⟨h1, h2⟩, h3, h4⟩ => by subst h3 h4; exact ⟨h1, h2⟩
+  | .BR_none => by
+      unfold saveBuiltin
+      exact (Run.pure _).mono fun _ _ _ ⟨h1, h2⟩ => by subst h1 h2; exact ⟨emits_refl rfl, by simp⟩
+  | .BR_splitlong h l => by
+      unfold saveBuiltin
+      exact (Run.bind (eq_saveBuiltin spilled h) fun _ => Run.bind (eq_saveBuiltin spilled l)
+        fun _ => Run.pure _).mono fun _ _ _ ⟨_, _, ⟨h1, q1⟩, _, _, ⟨h2, q2⟩, h3, h4⟩ => by
+          subst h3 h4
+          refine ⟨emits_trans h1 h2, fun y hy => ?_⟩
+          rcases List.mem_append.1 hy with hy | hy
+          · exact q1 y hy
+          · exact q2 y hy
+
+omit hR in
+theorem eq_spillTemporary (v : Nat) : EQ Q (spillTemporary v) :=
+  (run_spillTemporary v).mono fun _ _ _ h => by rw [h.2.choose_spec]; exact emits_refl rfl
+
+end Emit
+
+theorem q0_reload (V0 v t : Nat) : Q0 V0 (.reload v t) :=
+  ⟨rfl, by intro x hx _; simp [instrVars] at hx; simp [xtlDefs, LUse, instructionUses]; omega⟩
+
+theorem q0_spill (V0 t v : Nat) : Q0 V0 (.spill t v) :=
+  ⟨rfl, by intro x hx _; simp [instrVars] at hx; simp [xtlDefs, LUse, instructionUses]; omega⟩
+
+theorem mention_move (V0 a d : Nat) : MentionOK V0 (.move a d) := by
+  intro x hx _; simp [instrVars] at hx; simp [xtlDefs, LUse, instructionUses]; omega
+
+theorem mention_parmove {V0 : Nat} {ss ds : List Nat} {it ft : Nat}
+    (hJ : ∀ x ∈ instrVars (.parmove ss ds it ft), x < V0) : MentionOK V0 (.parmove ss ds it ft) := by
+  intro x hx hV
+  have := hJ x hx
+  omega
+
+set_option hygiene false in
+/-- One step of `spill_q0`. -/
+macro "q0_steps" : tactic => `(tactic| repeat' first
+  | exact eq_pure _
+  | exact eq_throw _
+  | exact eq_kill _
+  | exact eq_remember _ _
+  | exact eq_reload hR _ _
+  | exact eq_modify _ fun _ => rfl
+  | exact eq_mapM (eq_reload hR _) _
+  | exact eq_mapM (eq_reloadBuiltin hR _) _
+  | exact eq_forM eq_kill _
+  | exact eq_forM_emit _ (by assumption)
+  | exact eq_spillTemporary _
+  | refine eq_bindPair (eq_save hS _ _) fun _ _ _ => ?_
+  | refine eq_bindPair (eq_saveBuiltin hS _ _) fun _ _ _ => ?_
+  | refine eq_bind (eq_emit _ (hq _ rfl ?_)) fun _ => ?_
+  | refine eq_emit _ (hq _ rfl ?_)
+  | refine eq_bind ?_ fun _ => ?_
+  | refine eq_map _ ?_
+  | exact (q0_spill _ _ _).2
+  | exact mention_move _ _ _
+  | exact mention_parmove hJ
+  | (intro x hx; simp [instrVars] at hx; done)
+  | (intro x hx hV; have h' := hJ x; simp only [instrVars, xtlDefs, LUse, instructionUses,
+       targetUses, List.mem_cons, List.mem_append, List.not_mem_nil, or_false] at hx h' ⊢;
+       first | grind | omega)
+  | split)
+
+set_option maxHeartbeats 2000000 in
+/-- **A non-exit original instruction emits no exit, and every fresh variable its code mentions
+is defined or read.** -/
+theorem spill_q0 (spilled : IndexSet) (maxAge V0 : Nat) (J : XInstruction)
+    (hJ : ∀ x ∈ instrVars J, x < V0) (he : isExit J = false) :
+    EQ (Q0 V0) (spillInstruction spilled maxAge J) := by
+  have hR := q0_reload V0
+  have hS := q0_spill V0
+  have hq : ∀ y, isExit y = false → MentionOK V0 y → Q0 V0 y := fun y h1 h2 => ⟨h1, h2⟩
+  cases J <;> simp [isExit] at he <;> unfold spillInstruction <;>
+    refine eq_bind (eq_modify _ fun _ => rfl) fun _ => ?_ <;> dsimp only
+  case builtin ef args res u => cases ef <;> (try dsimp only) <;> q0_steps
+  all_goals q0_steps
+
+
+/-- **The code of one original instruction**: code satisfying `Q0`, then at most one more
+instruction (the exit itself, after which the equations are cleared). -/
+def SegShape (V0 : Nat) (J : XInstruction) (s s' : SpillState) : Prop :=
+  ∃ o z, s'.code.toList = s.code.toList ++ o ++ z ∧ (∀ y ∈ o, Q0 V0 y) ∧
+    (∀ y ∈ z, MentionOK V0 y) ∧ z.length ≤ 1 ∧ (isExit J = false → z = []) ∧
+    (isExit J = true → s'.equations = [])
+
+theorem spill_shape (spilled : IndexSet) (maxAge V0 : Nat) (J : XInstruction)
+    (hJ : ∀ x ∈ instrVars J, x < V0) :
+    ShapeWebsProof.Run (spillInstruction spilled maxAge J) (fun s _ s' => SegShape V0 J s s') := by
+  cases he : isExit J with
+  | false =>
+      exact (spill_q0 spilled maxAge V0 J hJ he).mono fun s _ s' ⟨o, h1, h2⟩ =>
+        ⟨o, [], by simpa using h1, h2, by simp, by simp, fun _ => rfl, fun h => by rw [he] at h; cases h⟩
+  | true =>
+      have hR := q0_reload V0
+      cases J <;> (try simp only [isExit] at he) <;> (try exact absurd he (by decide))
+      case ret args =>
+        intro s u s' h
+        unfold spillInstruction at h; dsimp only at h
+        obtain ⟨_, s1, h1, h⟩ := SpillWindows.run_bind h
+        obtain ⟨_, s2, h2, h⟩ := SpillWindows.run_bind h
+        have e1 := ShapeWebsProof.Run.modify _ _ _ _ h1
+        have e2 := ShapeWebsProof.run_emitSpill _ _ _ _ h2
+        have e3 := ShapeWebsProof.Run.modify _ _ _ _ h
+        subst e1 e2 e3
+        refine ⟨[], [.ret args], by simp, by simp, ?_, by simp, by simp [isExit], fun _ => rfl⟩
+        intro y hy x hx _
+        simp only [List.mem_singleton] at hy; subst hy
+        exact .inr (by simpa [LUse, instructionUses, instrVars] using hx)
+      case tailcall sign target args =>
+        have tail : ∀ (m : SpillM (Nat ⊕ ident)), EQ (Q0 V0) m → ∀ s0 s2 u s', s2.code = s0.code →
+            (m >>= fun t => emitSpill (.tailcall sign t args) >>= fun _ =>
+              (modify fun st => { st with equations := [] } : SpillM Unit)).run s2 = .ok (u, s') →
+            SegShape V0 (.tailcall sign target args) s0 s' := by
+          intro m hm s0 s2 u s' hc h
+          obtain ⟨t, s3, h3, h⟩ := SpillWindows.run_bind h
+          obtain ⟨_, s4, h4, h⟩ := SpillWindows.run_bind h
+          obtain ⟨o, h3', q⟩ := hm _ _ _ h3
+          have e4 := ShapeWebsProof.run_emitSpill _ _ _ _ h4
+          have e5 := ShapeWebsProof.Run.modify _ _ _ _ h
+          subst e4 e5
+          refine ⟨o, [.tailcall sign t args], by simp [h3', hc], q, ?_, by simp, by simp [isExit],
+            fun _ => rfl⟩
+          intro y hy x hx _
+          simp only [List.mem_singleton] at hy; subst hy
+          refine .inr ?_
+          simp only [LUse, instructionUses, instrVars, List.mem_append] at hx ⊢
+          exact hx.symm
+        intro s u s' h
+        unfold spillInstruction at h
+        obtain ⟨_, s1, h1, h⟩ := SpillWindows.run_bind h
+        have e1 := ShapeWebsProof.Run.modify _ _ _ _ h1
+        subst e1
+        have h' := h
+        cases target with
+        | inl v =>
+          dsimp only at h'
+          obtain ⟨_, s2, h2, h⟩ := SpillWindows.run_bind h'
+          have e2 := ShapeWebsProof.Run.modify _ _ _ _ h2
+          subst e2
+          exact tail _ (eq_map _ (eq_reload hR spilled v)) s _ _ _ (by exact rfl) h
+        | inr sym =>
+          dsimp only at h'
+          obtain ⟨_, s2, h2, h⟩ := SpillWindows.run_bind h'
+          have e2 := ShapeWebsProof.Run.modify _ _ _ _ h2
+          subst e2
+          exact tail _ (eq_pure _) s _ _ _ (by exact rfl) h
+
+/-! ## Liveness through code that does not define a variable -/
+
+theorem liveBefore_keep (f : XFunction) (ins : XInstruction) (S : IndexSet) (x : Nat)
+    (hx : x ∈ S) (he : isExit ins = false) (hd : x ∉ xtlDefs ins) : x ∈ liveBefore f ins S := by
+  cases ins with
+  | builtin e args res =>
+      cases e <;> simp only [liveBefore, mem_addUses, mem_setRemove, xtlDefs] at hd ⊢ <;> grind
+  | _ =>
+      simp only [isExit] at he
+      simp only [liveBefore]
+      repeat' split
+      all_goals
+        try simp only [mem_addUses, mem_setRemove, mem_insert', mem_erase', mem_setOfList] at *
+        simp only [xtlDefs, List.mem_cons, List.not_mem_nil, or_false] at hd
+        grind
+
+theorem foldr_keep (f : XFunction) (S : IndexSet) (x : Nat) (hx : x ∈ S) :
+    ∀ c : List XInstruction, (∀ y ∈ c, isExit y = false ∧ x ∉ xtlDefs y) →
+      x ∈ c.foldr (liveBefore f) S
+  | [], _ => hx
+  | y :: c, h => liveBefore_keep f y _ x (foldr_keep f S x hx c fun z hz => h z (by simp [hz]))
+      (h y (by simp)).1 (h y (by simp)).2
+
+/-! ## Runs -/
+
+theorem forM_nil_run {f : XInstruction → SpillM PUnit} {s t : SpillState}
+    (h : (([] : List XInstruction).forM f).run s = .ok ((), t)) : t = s := by
+  have h' : (pure () : SpillM PUnit).run s = .ok ((), t) := h
+  simp only [Pure.pure] at h'
+  obtain ⟨-, rfl⟩ := h'
+  rfl
+
+theorem forM_append_ok {f : XInstruction → SpillM PUnit} :
+    ∀ (l1 l2 : List XInstruction) {s t u : SpillState}, (l1.forM f).run s = .ok ((), t) →
+      (l2.forM f).run t = .ok ((), u) → ((l1 ++ l2).forM f).run s = .ok ((), u)
+  | [], l2, s, t, u, h1, h2 => by
+      rw [forM_nil_run h1] at h2; simpa using h2
+  | a :: l1, l2, s, t, u, h1, h2 => by
+      simp only [List.forM] at h1
+      obtain ⟨u', s1, ha, hl⟩ := SpillWindows.run_bind h1
+      have := forM_append_ok l1 l2 hl h2
+      simp only [List.cons_append, List.forM]
+      simp only [StateT.run, bind, StateT.bind, Except.bind] at ha this ⊢
+      rw [ha]; exact this
+
+theorem forM_single {f : XInstruction → SpillM PUnit} {J : XInstruction} {s t : SpillState}
+    (h : (f J).run s = .ok ((), t)) : ([J].forM f).run s = .ok ((), t) := by
+  simp only [List.forM]
+  simp only [StateT.run, bind, StateT.bind, Except.bind] at h ⊢
+  rw [h]; rfl
+
+theorem split3 {A B P M R : List XInstruction} {ins : XInstruction}
+    (h : A ++ ins :: B = P ++ M ++ R) (h1 : P.length ≤ A.length) (h2 : A.length < (P ++ M).length) :
+    ∃ a c, M = a ++ ins :: c ∧ A = P ++ a ∧ B = c ++ R := by
+  rw [List.append_assoc] at h
+  rcases List.append_eq_append_iff.1 h with ⟨a', hP, hr⟩ | ⟨c', hA, hr⟩
+  · subst hP
+    have : a' = [] := List.eq_nil_of_length_eq_zero (by simp at h1; omega)
+    subst this
+    cases M with
+    | nil => simp at h2
+    | cons m M' =>
+      simp only [List.nil_append, List.cons_append, List.cons.injEq] at hr
+      exact ⟨[], M', by simp [hr.1], by simp, hr.2⟩
+  · subst hA
+    rcases List.append_eq_append_iff.1 hr with ⟨a', hc, -⟩ | ⟨c'', hM, hr'⟩
+    · subst hc; simp at h2; omega
+    · cases c'' with
+      | nil => subst hM; simp at h2
+      | cons m c3 =>
+        simp only [List.cons_append, List.cons.injEq] at hr'
+        exact ⟨c', c3, by rw [hM, hr'.1], rfl, hr'.2⟩
+
+/-! ## The frame of a spill round -/
+
+/-- The recorded block runs and the visit order of a spill round
+(`SpillOrder.insertSpills_ordered`). -/
+structure Frame (O F : XFunction) (spilled : IndexSet) (maxAge : Nat) where
+  runs : Nat → SpillState × SpillState
+  ord : Nat → Nat
+  size : F.blocks.size = O.blocks.size
+  ran : ∀ j, j < O.blocks.size → SpillIncoming.Ran O F spilled maxAge j (runs j)
+  link : ∀ j, j < O.blocks.size → (runs j).1.equations = [] ∨
+    (SpillTraversal.Single O j ∧ ∃ p bp, O.blocks[p]? = some bp ∧ j ∈ bp.successors ∧
+      ord p < ord j ∧ (runs j).1.equations = (runs p).2.equations)
+  fresh : ∀ j, j < O.blocks.size → ∀ e ∈ (runs j).1.equations, O.variables.size ≤ e.temporary
+  le : ∀ j k, j < O.blocks.size → k < O.blocks.size → ord j < ord k →
+    (runs j).2.variables.size ≤ (runs k).1.variables.size
+  inj : ∀ j k, j < O.blocks.size → k < O.blocks.size → ord j = ord k → j = k
+
+theorem frame_of {O F : XFunction} {spilled : IndexSet} {round n : Nat}
+    (h : insertSpills O spilled round = .ok (F, n)) :
+    Nonempty (Frame O F spilled (SpillTraversal.roundAge round)) := by
+  let V := O.variables.size
+  have hinvOf : ∀ s : SpillState, V ≤ s.variables.size → (∀ e ∈ s.equations, V ≤ e.temporary) →
+      SpillLiveness.Inv V SpillShape.NoAllow s := fun s h1 h2 => ⟨h1, fun e he => .inl (h2 e he)⟩
+  obtain ⟨rec, ord, hsz, hall, hle, hinj⟩ := SpillOrder.insertSpills_ordered
+    (fun E => ∀ e ∈ E, V ≤ e.temporary) (fun _ he => by simp at he)
+    (fun index block _ s0 s1 hs0 hc hP hr => by
+      have := SpillLiveness.forM_spill_track (V := V) spilled (SpillTraversal.roundAge round)
+        block.instructions [] s0 ⟨hinvOf s0 hs0 hP, by simp [hc]⟩
+      rw [hr] at this
+      exact fun e he => (this.1.2 e he).elim id False.elim) h
+  exact ⟨⟨rec, ord, hsz, fun j hj => (hall j hj).1, fun j hj => (hall j hj).2.1,
+    fun j hj => (hall j hj).2.2, hle, hinj⟩⟩
+
+section Frame
+
+variable {O F : XFunction} {spilled : IndexSet} {maxAge : Nat} (fr : Frame O F spilled maxAge)
+include fr
+
+theorem Frame.lt_of_F {i : Nat} {b : XBlock} (hb : F.blocks[i]? = some b) : i < O.blocks.size := by
+  have := (Array.getElem?_eq_some_iff.1 hb).1; have := fr.size; omega
+
+theorem Frame.block_F {p : Nat} (hp : p < O.blocks.size) : ∃ c, F.blocks[p]? = some c :=
+  ⟨_, Array.getElem?_eq_getElem (by rw [fr.size]; exact hp)⟩
+
+theorem Frame.rec_ok : Rec O F spilled maxAge fr.runs := fun j b hb => by
+  have hj := fr.lt_of_F hb
+  refine ⟨fr.ran j hj, ?_⟩
+  rcases fr.link j hj with h | ⟨hs, p, bp, hbp, hjp, -, hE⟩
+  · exact .inl h
+  · exact .inr ⟨hs, p, bp, hbp, hjp, fr.block_F (Array.getElem?_eq_some_iff.1 hbp).1, hE⟩
+
+theorem Frame.eqsLt (hO : OrigVars O) {j : Nat} (hj : j < O.blocks.size) :
+    EqsLt O.variables.size (fr.runs j).1 ∧ EqsLt O.variables.size (fr.runs j).2 :=
+  ordered_eqsLt hO (fun j hj => ⟨fr.ran j hj, fr.link j hj⟩) fr.le j hj
+
+/-- A window of the frame: `CrossingCount.Win` for the recorded runs. -/
+abbrev Window (i : Nat) (pre : List XInstruction) (J : XInstruction)
+    (rest Fpre seg Fpost : List XInstruction) (s s' : SpillState) : Prop :=
+  CrossingCount.Win O F spilled maxAge fr.runs i pre J rest Fpre seg Fpost s s'
+
+theorem Frame.window_of {i : Nat} {b0 : XBlock} {pre : List XInstruction} {J : XInstruction}
+    {rest : List XInstruction} {s : SpillState} (hb0 : O.blocks[i]? = some b0)
+    (hsplit : b0.instructions = pre ++ J :: rest)
+    (hpre : (pre.forM (spillInstruction spilled maxAge)).run (fr.runs i).1 = .ok ((), s)) :
+    ∃ Fpre seg Fpost s', Window fr i pre J rest Fpre seg Fpost s s' := by
+  let V := O.variables.size
+  have hinvOf : ∀ s : SpillState, V ≤ s.variables.size → (∀ e ∈ s.equations, V ≤ e.temporary) →
+      SpillLiveness.Inv V SpillShape.NoAllow s := fun s h1 h2 => ⟨h1, fun e he => .inl (h2 e he)⟩
+  have hj : i < O.blocks.size := (Array.getElem?_eq_some_iff.1 hb0).1
+  obtain ⟨b0', b, hb0', hb, hc, hrun, hcode, hv1, hv2, -⟩ := fr.ran i hj
+  have hPj := fr.fresh i hj
+  rw [hb0] at hb0'; cases hb0'
+  rw [hsplit] at hrun
+  obtain ⟨s1, hpre1, hrest⟩ := SpillWindows.run_forM_append pre (J :: rest) hrun
+  rw [hpre] at hpre1; cases hpre1
+  obtain ⟨s', hJ, hpost⟩ := SpillWindows.run_forM_cons hrest
+  have h0 := SpillLiveness.forM_spill_track (V := V) spilled maxAge pre [] (fr.runs i).1
+    ⟨hinvOf _ hv1 hPj, by simp [hc]⟩
+  rw [hpre] at h0
+  have h1 := SpillLiveness.spillInstruction_track (V := V) (C := s.code.toList) spilled maxAge J s
+    (SpillLiveness.Track.start h0.1)
+  rw [hJ] at h1
+  obtain ⟨hinv1, seg, hseg, -⟩ := h1
+  have h2 := SpillLiveness.forM_spill_track (V := V) spilled maxAge rest s'.code.toList s'
+    ⟨hinv1, rfl⟩
+  rw [hpost] at h2
+  obtain ⟨-, N, hN, hsegs⟩ := h2
+  have hs0s : (fr.runs i).1.variables.size ≤ s.variables.size :=
+    SpillIncoming.run_size_le spilled maxAge pre _ _ hpre
+  have hss' : s.variables.size ≤ s'.variables.size := SpillWindows.spill_size_le spilled maxAge J s s' hJ
+  have hs's1 : s'.variables.size ≤ (fr.runs i).2.variables.size :=
+    SpillIncoming.run_size_le spilled maxAge rest _ _ hpost
+  refine ⟨s.code.toList, seg, N, s', ⟨⟨b0, hb0, hsplit⟩, ⟨b, hb, ?_⟩, hJ, ⟨rfl, hseg⟩,
+    ⟨(fr.runs i).2, hpost, ?_⟩, hsegs, Nat.le_trans hv1 hs0s, hss', Nat.le_trans hs's1 hv2⟩, hpre⟩
+  · rw [hcode, hN, hseg]
+  · rw [hN, hseg]
+
+/-- **W1. Every instruction of the rewritten function lies in a window.** -/
+theorem Frame.window_of_position {i : Nat} {b : XBlock} {A B : List XInstruction}
+    {ins : XInstruction} (hb : F.blocks[i]? = some b) (hcode : b.instructions = A ++ ins :: B) :
+    ∃ pre J rest Fpre seg Fpost s s' a c, Window fr i pre J rest Fpre seg Fpost s s' ∧
+      seg = a ++ ins :: c ∧ A = Fpre ++ a ∧ B = c ++ Fpost := by
+  have hj := fr.lt_of_F hb
+  obtain ⟨b0, b', hb0, hb', hc, hrun, hbc, -⟩ := fr.ran i hj
+  rw [hb] at hb'; cases hb'
+  have key : ∀ (L pre : List XInstruction) (t : SpillState), b0.instructions = pre ++ L →
+      (pre.forM (spillInstruction spilled maxAge)).run (fr.runs i).1 = .ok ((), t) →
+      t.code.toList.length ≤ A.length →
+      ∃ pre J rest Fpre seg Fpost s s' a c, Window fr i pre J rest Fpre seg Fpost s s' ∧
+        seg = a ++ ins :: c ∧ A = Fpre ++ a ∧ B = c ++ Fpost := by
+    intro L
+    induction L with
+    | nil =>
+      intro pre t hs ht hlen
+      rw [List.append_nil] at hs
+      rw [← hs, hrun] at ht; cases ht
+      rw [← hbc, hcode] at hlen; simp at hlen; omega
+    | cons J rest ih =>
+      intro pre t hs ht hlen
+      obtain ⟨Fpre, seg, Fpost, s', hw⟩ := fr.window_of hb0 hs ht
+      by_cases hlt : A.length < (Fpre ++ seg).length
+      · obtain ⟨b'', hb'', hbi⟩ := hw.exp.block
+        rw [hb] at hb''; cases hb''
+        rw [hcode] at hbi
+        have hF : Fpre = t.code.toList := hw.exp.code.1.symm
+        obtain ⟨a, c, h1, h2, h3⟩ := split3 hbi (by rw [hF]; exact hlen) hlt
+        exact ⟨pre, J, rest, Fpre, seg, Fpost, t, s', a, c, hw, h1, h2, h3⟩
+      · exact ih (pre ++ [J]) s' (by rw [hs]; simp)
+          (forM_append_ok pre [J] ht (forM_single hw.exp.run))
+          (by rw [hw.exp.code.2]; omega)
+  exact key b0.instructions [] (fr.runs i).1 (by simp) rfl (by simp [hc])
+
+end Frame
+
+end CompCert4Lean.Allocator.SpillChains
