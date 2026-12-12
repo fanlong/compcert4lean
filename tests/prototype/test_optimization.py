@@ -127,6 +127,28 @@ class OptimizationTests(unittest.TestCase):
             compile_source(parse_args([str(source), flag, "-o", str(executable)]), prepared=True, artifact_dir=folder)
             execute([executable], timeout=10)
 
+    def test_structret_not_tailcalled(self):
+        # Upstream CompCert db363e11 (AbsInt/CompCert#609): Tailcall must not turn a
+        # call into a tail call when caller and callee differ in cc_structret.
+        source = self.folder / "structret.c"
+        source.write_text("int printf(const char *, ...);\n"
+                          "struct S { int a, b, c; };\n"
+                          "int n;\n"
+                          "__attribute__((noinline)) void g(void) { n++; }\n"
+                          "struct S f(void) { g(); }\n"
+                          "int main(void) { int x = 5; f(); printf(\"%d %d\\n\", x, n); return 0; }\n")
+        reference = self.folder / "structret-gcc.exe"
+        execute(["gcc", "-O2", "-w", "-o", reference, source], timeout=60)
+        expected = execute([reference], timeout=10)
+        self.assertEqual(expected, b"5 1\n")
+        for flag in ["-O0", "-O2"]:
+            folder = self.folder / ("structret-" + flag[1:])
+            executable = self.folder / ("structret-" + flag[1:] + ".exe")
+            compile_source(parse_args([str(source), flag, "-fstruct-passing", "-o", str(executable)]),
+                           prepared=True, artifact_dir=folder)
+            self.assertEqual(execute([executable], timeout=10), expected)
+            self.assertNotRegex((folder / "output.s").read_text(), r"jmp\tg\b")
+
     def test_optimized_printer_snapshot(self):
         folder = self.folder / "printer-profile"
         folder.mkdir()
