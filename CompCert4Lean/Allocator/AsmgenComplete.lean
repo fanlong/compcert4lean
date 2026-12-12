@@ -154,7 +154,8 @@ allocator and the bridge accepts its output, given:
 
 * `CsyntaxReadyProgram p` (checker `csyntaxReadyB`);
 * `VariadicNoinline inlineCfg src` (checker `variadicNoinlineB`);
-* `wt_program cfg src` and `RuntimeCallsAgree src` (RTL typing of the frontend's output);
+* `SelectionPremises selOracle p3` on the Cminor program, from which
+  `selection_rtlgen_wt` gives a well-typed RTL program with agreeing runtime calls;
 * `basesReadyB` on each function reaching allocation, under its inferred typing;
 * the allocator premises of `pipeline_complete`: the System V profile, an admissible
   reservation context, `asmFits`, and `Obligations`;
@@ -174,7 +175,7 @@ theorem pipeline_complete_csyntax (cfg : CompilerConfig) (selOracle : Selection.
     (hq : rtlPrefix cfg inlineCfg src = .OK q)
     (hready : BuiltinShapesSimplExpr.CsyntaxReadyProgram p)
     (hvar : BuiltinShapesInlining.VariadicNoinline inlineCfg src)
-    (hwt : wt_program cfg src) (hagree : RuntimeCalls.RuntimeCallsAgree src)
+    (hsel : Selectiontyping.SelectionPremises selOracle p3)
     (hbases : ∀ f env, InternalIn q f → RTLtyping.type_function cfg f = .OK env →
       BuiltinReadiness.basesReadyB f env = true)
     (hwin : X86_64.Archi.win64 cfg = false) (hres : reservedAdmissible context)
@@ -190,6 +191,7 @@ theorem pipeline_complete_csyntax (cfg : CompilerConfig) (selOracle : Selection.
   have hsrc := BuiltinShapesSelection.sel_transl_program_ready cfg selOracle p3 p4 src hcok hcr
     h4 h5
   have hsq := BuiltinShapesPipeline.rtlPrefix_ready cfg inlineCfg src q hsrc hvar hq
+  obtain ⟨hwt, hagree⟩ := Selectiontyping.selection_rtlgen_wt cfg hsel h4 h5
   obtain ⟨asm, hrun, hcompat⟩ := pipeline_complete cfg inlineCfg context service src q hwin hres
     hwt hagree hq hasm O (asmgenObligation_of cfg context service q hsq hbases hfun)
   refine ⟨asm, ?_, hcompat⟩
