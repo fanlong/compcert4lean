@@ -85,6 +85,8 @@ import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.EmitReady
+import CompCert4Lean.Allocator.ShapeObligations
+import CompCert4Lean.Allocator.EmissionObligations
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -381,6 +383,7 @@ import CompCert4Lean.Allocator.EmitReady
 #print axioms CompCert4Lean.Allocator.BudgetObligations.shape_of_obligations
 #print axioms CompCert4Lean.Allocator.BudgetObligations.budget_of_obligations
 #print axioms CompCert4Lean.Allocator.BudgetObligations.entry_within
+#print axioms CompCert4Lean.Allocator.ShapeObligations.shapeObligation_of_transfer
 #print axioms CompCert4Lean.Allocator.RangeOrigins.splitLiveRanges_owned
 #print axioms CompCert4Lean.Allocator.RangeOrigins.rangeOrigins_ok
 #print axioms CompCert4Lean.Allocator.RangeOrigins.trace_annotation_ok
@@ -401,3 +404,7 @@ import CompCert4Lean.Allocator.EmitReady
 #print axioms CompCert4Lean.Backend.Cminortyping.type_function_complete
 #print axioms CompCert4Lean.Cfrontend.ClightTy.cminor_type_function
 #print axioms CompCert4Lean.Cfrontend.SimplLocalsTy.cminor_type_function
+#print axioms CompCert4Lean.Allocator.ParMoves.parallelMoves_ok
+#print axioms CompCert4Lean.Allocator.ParMoves.parmoveTrack
+#print axioms CompCert4Lean.Allocator.EmissionObligations.pairs
+#print axioms CompCert4Lean.Allocator.EmissionObligations.split_long
