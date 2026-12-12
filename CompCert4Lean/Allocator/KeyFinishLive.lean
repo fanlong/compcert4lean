@@ -1065,6 +1065,137 @@ theorem tail_live {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.
       rw [luse_move hu]; exact .inr ha
     · simp at hc; subst hc; simp [LUse, instructionUses] at hu
 
+theorem rest_ok {ms' : List Tok} (h : AllMv ms') (s : RTL.node) :
+    ∀ u ∈ ms' ++ [Tok.branch s], u = .mv ∨ u = .branch s := by
+  intro u hu
+  rcases List.mem_append.mp hu with hu | hu
+  · exact .inl (h u hu)
+  · simp at hu; exact .inr hu
+
+/-- **`KeyFinish.ClobberDead`.** Nothing a call or builtin clobbers is live after it, except its
+result. -/
+theorem clobberDead (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) :
+    ClobberDead cfg context f := by
+  intro t origin ht _ i b hb hi ins hget _ hsimple pre x post hx z hz
+  rw [hx, (ShapeProof.liveAt_split).2] at hz
+  obtain ⟨types, I, htypes, hsplit, hX, hL0, -⟩ := trace_parts ht
+  obtain ⟨R, P, I', hs', hsize, hblk⟩ := buildXTL_blocks hX
+  rw [hsplit] at hs'
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hs'
+  obtain ⟨rfl, -, rfl⟩ := hs'
+  obtain ⟨R0, P0, I0, entry, locs, code0, hs0, -, -, hentry, -⟩ := buildXTL_entry hX
+  rw [hsplit] at hs0
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hs0
+  obtain ⟨rfl, -, rfl⟩ := hs0
+  obtain ⟨owner, ho, -⟩ := RangeOrigins.splitLiveRanges_owned hsplit
+  obtain ⟨bX, hbX, -, hrel⟩ := final_block ht hb
+  obtain ⟨_, -, -, -, hent⟩ := XTLEdge.trace_build ht
+  have hk : i < I.size := by
+    have := (Array.getElem?_eq_some_iff.1 hbX).1
+    rw [hsize] at this
+    rw [hent, hentry] at hi
+    omega
+  obtain ⟨bX', tk, code, tk', hbX', hsrcX, hinsX, -, hBI, hpre1, hmk, hpost1⟩ := hblk i hk
+  rw [hbX] at hbX'; cases hbX'
+  have hins : ins = I[i].2 := by
+    obtain ⟨_, hI, -⟩ := splitLiveRanges_unfold hsplit
+    have hmem : I[i] ∈ Lib.Maps.PTree.elements f.fn_code := by
+      have h2 : I.toList = Lib.Maps.PTree.elements f.fn_code := by rw [hI]
+      rw [← h2]
+      exact Array.getElem_mem_toList hk
+    have := Lib.Maps.PTree.elements_complete_proof _ _ _ hmem
+    simp only [List.get_eq_getElem, Array.getElem_toList] at this
+    have hsrc : b.source = bX.source := by
+      obtain ⟨bX0, hbX0, hs, -⟩ := final_block ht hb
+      rw [hbX] at hbX0; cases hbX0; exact hs
+    rw [hsrc, hsrcX] at hget
+    rw [hget] at this
+    exact (Option.some.inj this)
+  rw [← hins] at hmk
+  have hPre : Prefix t.ranges.variables t.initial.variables := by
+    have := g_makeBlock tk.variables cfg f.fn_sig types t.ranges (entryOf t.ranges i) ins
+    unfold Pres at this
+    exact hpre1.trans ((this tk ⟨hBI, Prefix.refl _⟩ code tk' hmk).2.trans hpost1)
+  have hwt := RTLtyping.type_function_correct cfg f _ htypes
+  obtain ⟨-, -, hpred0, -⟩ := Outcome.of_ok (buildXTL_spec cfg f _ hwt) hX
+  obtain ⟨hpost0, -, -⟩ := trace_liveness cfg context f t ht hpred0
+  have hcl := cfgClosed_of_wt cfg f _ hwt
+  have freeA : ∀ y ∈ t.initialLiveness.after[i]?.getD {}, Free t y := fun y hy =>
+    free_of_owned ht ho hPre (initial_dead hX hsplit hL0 hpost0 hcl ho i hk y hy)
+  have hshape := (ShapeProof.trace_xshaped ht).shape b (Array.mem_toList_iff.mpr
+    (Array.mem_of_getElem? hb)) ins hget
+  have hsh := hshape
+  rw [hx, List.map_append, List.map_cons] at hsh
+  rw [hinsX] at hrel
+  refine ⟨fun sg tgt args rs hxc hzr => ?_, fun ef args res hxb hzr => ?_⟩
+  · subst hxc
+    obtain ⟨csg, ros, rargs, dst, succ, hI⟩ := tshaped_call hsh
+    rw [hI] at hmk hshape
+    obtain ⟨c1, tgt0, locs, m, c2, hcode, hmv⟩ := makeBlock_call hmk
+    rw [hcode] at hrel
+    obtain ⟨P', y, T, N2, hbi, hseg, ⟨tg', rfl⟩, rfl⟩ := final_core (Or.inl ⟨_, _, _, _, rfl⟩) hrel
+    obtain ⟨ms, ms', hms, hms', e⟩ := hshape
+    simp only [List.append_assoc, List.cons_append] at e
+    have p1 := tok_pos (by rw [← hx]; exact e) hms (rest_ok hms' succ) (by simp [xtok])
+      (by simp [xtok])
+    have p2 := tok_pos (by rw [← hbi]; exact e) hms (rest_ok hms' succ) (by simp [xtok])
+      (by simp [xtok])
+    obtain ⟨-, hxy, hpost⟩ := split_eq (hx.symm.trans hbi) (p1.trans p2.symm)
+    cases hxy
+    subst hpost
+    refine (clob_free ht ?_).1
+    rcases Nat.lt_or_ge z t.initial.variables.size with hV | hV
+    · rcases tail_live ht hmv hseg hV (by simpa using hz) with h | h
+      · exact freeA z h
+      · exact (hzr (by rw [h]; exact List.mem_singleton_self _)).elim
+    · exact free_of_fresh ht hV
+  · subst hxb
+    by_cases hd : X86.Machregs.destroyed_by_builtin ef = []
+    · unfold builtinClobbered; simp [hd]
+    obtain ⟨rargs, rres, succ, hI⟩ := tshaped_builtin hsh
+    rw [hI] at hmk hshape
+    have hsr := hsimple ef rargs rres succ hI
+    obtain ⟨c1, cargs, cres, c2, hcode, hmv, hBR, hnone⟩ := makeBlock_builtin hmk
+    rw [hcode] at hrel
+    obtain ⟨P', y, T, N2, hbi, hseg, a', r', n, rfl, hVn, hsv⟩ :=
+      final_core (Or.inr ⟨_, _, _, rfl, hd⟩) hrel
+    obtain ⟨ms, ms', hms, hms', e⟩ := hshape
+    simp only [List.append_assoc, List.cons_append] at e
+    have p1 := tok_pos (by rw [← hx]; exact e) hms (rest_ok hms' succ) (by simp [xtok])
+      (by simp [xtok])
+    have p2 := tok_pos (by rw [← hbi]; exact e) hms (rest_ok hms' succ) (by simp [xtok])
+      (by simp [xtok])
+    obtain ⟨-, hxy, hpost⟩ := split_eq (hx.symm.trans hbi) (p1.trans p2.symm)
+    cases hxy
+    subst hpost
+    refine (clob_free ht ?_).2 ef
+    rcases Nat.lt_or_ge z t.initial.variables.size with hV | hV
+    · rw [List.foldr_append] at hz
+      cases rres with
+      | BR d =>
+          obtain ⟨c, rfl⟩ := hBR d rfl
+          rcases hsv with ⟨rfl, rfl⟩ | ⟨tt, htt, rfl, rfl⟩
+          · rcases tail_live ht hmv hseg hV (by simpa using hz) with h | h
+            · exact freeA z h
+            · simp [params_of_builtin_res] at h
+              exact (hzr c rfl h).elim
+          · simp only [List.foldr_cons, List.foldr_nil] at hz
+            rcases liveBefore_upper _ _ _ z hz with ⟨hz, hk⟩ | hu
+            · rcases tail_live ht hmv hseg hV hz with h | h
+              · exact freeA z h
+              · simp [params_of_builtin_res] at h
+                exact (hk h).elim
+            · simp [LUse, instructionUses] at hu
+              omega
+      | BR_none =>
+          rw [hnone rfl] at hsv hmv
+          obtain ⟨rfl, rfl⟩ := hsv
+          rcases tail_live ht hmv hseg hV (by simpa using hz) with h | h
+          · exact freeA z h
+          · simp [params_of_builtin_res] at h
+      | BR_splitlong => exact hsr.elim
+    · exact free_of_fresh ht hV
+
 end Clobber
 
 end CompCert4Lean.Allocator.KeyFinishLive

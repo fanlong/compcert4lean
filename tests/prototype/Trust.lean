@@ -411,3 +411,4 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.SpillReuse.insertSpills_reuse
 #print axioms CompCert4Lean.Allocator.SpillReuseTrace.trace_reuse
 #print axioms CompCert4Lean.Allocator.KeyFinishLive.terminal
+#print axioms CompCert4Lean.Allocator.KeyFinishLive.clobberDead
