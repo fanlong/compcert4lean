@@ -345,4 +345,67 @@ theorem mentionAvoidFacts {cfg : CompilerConfig} {context : AllocationContext} {
   obtain ⟨h1, h2⟩ := var_avoids hcol hkind ht hlt hF
   exact ⟨h1, h2 (hinc t ht i b hb hi x hxb v hv)⟩
 
+/-! ### I-e: the final round has no needed spills, so every move has a register side. -/
+
+theorem roundsTrace_needed {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {original : XFunction} :
+    ∀ round spilled g L c tg, roundsTrace cfg context original round spilled = .ok (g, L, c, tg) →
+      ∃ needed, neededSpills g c = .ok needed ∧ needed.isEmpty = true
+  | round, spilled, g, L, c, tg, h => by
+      unfold roundsTrace at h
+      dsimp only at h
+      split at h
+      all_goals
+        obtain ⟨⟨g', n⟩, hg, h⟩ := ex_bind_eq_ok h
+        obtain ⟨L', hL', h⟩ := ex_bind_eq_ok h
+        obtain ⟨c', hc', h⟩ := ex_bind_eq_ok h
+        obtain ⟨needed, hn, h⟩ := ex_bind_eq_ok h
+        split at h
+        · rename_i he
+          obtain ⟨⟨x, a, b⟩, hx, h⟩ := ex_bind_eq_ok h
+          simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+          exact ⟨needed, hn, he⟩
+        · split at h
+          · obtain ⟨_, h, _⟩ := ex_bind_eq_ok h; cases h
+          · split at h
+            · exact roundsTrace_needed _ _ g L c tg h
+            · cases h
+termination_by _ spilled => original.variables.size - spilled.size
+
+theorem trace_ready {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {source : RTL.function} {t : Trace} (h : allocateTrace cfg context source = .ok t) :
+    ∀ block ∈ t.function.blocks.toList, ∀ instruction ∈ block.instructions,
+      LTLReady.InsReady t.coloring instruction := by
+  have hwf := TraceConflicts.trace_wf h
+  have hsz := (TraceConflicts.trace_coloring h).1
+  unfold allocateTrace at h
+  dsimp only at h
+  split at h
+  · obtain ⟨_, _, h⟩ := ex_bind_eq_ok h
+    obtain ⟨_, _, h⟩ := ex_bind_eq_ok h
+    obtain ⟨_, _, h⟩ := ex_bind_eq_ok h
+    obtain ⟨_, _, h⟩ := ex_bind_eq_ok h
+    obtain ⟨⟨g, L, c, tg⟩, hr, h⟩ := ex_bind_eq_ok h
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    obtain ⟨needed, hn, he⟩ := roundsTrace_needed _ _ _ _ _ _ hr
+    exact LTLReady.neededSpills_ready _ _ hwf hsz needed hn he
+  · obtain ⟨_, h, _⟩ := ex_bind_eq_ok h; cases h
+
+theorem moveRegFacts {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : RTL.function} : MoveRegFacts cfg context f := by
+  intro t ht i pre x post ⟨b, hb, _, hsplit, _⟩ s d hx
+  have hbm : b ∈ t.function.blocks.toList := by
+    obtain ⟨hlt, he⟩ := Array.getElem?_eq_some_iff.1 hb
+    rw [Array.mem_toList_iff, ← he]; exact Array.getElem_mem hlt
+  have hr := trace_ready ht b hbm x (by simp [hsplit])
+  rcases hx with rfl | rfl | rfl
+  · rcases hr with ⟨m, hm⟩ | ⟨m, hm⟩ | he
+    · exact .inl ⟨m, hm⟩
+    · exact .inr (.inl ⟨m, hm⟩)
+    · exact .inr (.inr (SlotBuild.locEqual_eq he))
+  · obtain ⟨m, hm⟩ := hr; exact .inr (.inl ⟨m, hm⟩)
+  · obtain ⟨m, hm⟩ := hr; exact .inl ⟨m, hm⟩
+
 end CompCert4Lean.Allocator.MoveSideProof
