@@ -16,19 +16,19 @@ Status values: **open**, **hypothesis** (becomes a theorem premise),
 | `Allocator.lean:49` | allocator requires the System V x86-64 profile | premise `¬ win64 cfg` | hypothesis |
 | `Allocator.lean` | inline assembly needs K registers but only M are available (`asmFits`) | premise `asmFits ctx f` | hypothesis |
 | `Allocator.lean:50` | invalid reserved-register allocation context | premise `reservedAdmissible ctx` (§2.2) | hypothesis |
-| `Allocator.lean:53` | register allocator received ill-typed RTL | premise `wt_function`; type-inference completeness (§3.1), discharged from Selection (§3.2) | open |
+| `Allocator.lean:53` | register allocator received ill-typed RTL | premise `wt_function`; `type_function_complete` (§3.1, proved) makes this unreachable under it; pipeline discharge (§3.2) open | proved unreachable (under `wt_function`) |
 
 ## (i) Termination / fuel
 
 | Site | Message | Plan | Status |
 | --- | --- | --- | --- |
 | `Allocator.lean:33` | did not converge within 40 rounds | WF on `original.variables.size - spilled.size`, invariant `needed \ spilled ≠ ∅` (§4.6) | open |
-| `Coloring.lean:266`, `:588` | coalescing exhausted its worklist bound | lex (active nodes, work∪active moves, work moves); rebuild csimp clones (§4.1) | open |
-| `SplitRanges.lean:81` | live-range splitting exhausted its worklist bound | finite-lattice monotone fixpoint (§4.2) | open |
-| `SplitRanges.lean:30` | *(silent)* union-find `search` returns current node on fuel-out | acyclicity invariant (§4.2) | open |
-| `Spilling.lean:218` | EBB spill traversal exhausted its bound | (unvisited blocks, pending length) (§4.3) | open |
-| `Analyses.lean:49` | liveness exhausted its worklist bound | finite-lattice monotone fixpoint (§4.4) | open |
-| `LTL.lean:37` | parallel move resolution exhausted its bound | Parmov-style measure (§4.4) | open |
+| `Coloring.lean:266`, `:588` | coalescing exhausted its worklist bound | WF recursion, measure (active nodes, work+active moves, work moves, frozen) (§4.1) | removed |
+| `SplitRanges.lean:81` | live-range splitting exhausted its worklist bound | WF recursion over use-key count (§4.2) | removed |
+| `SplitRanges.lean:30` | *(silent)* union-find `search` returns current node on fuel-out | search is total (structural); returning a root needs a forest invariant — moved to §5.4 | open |
+| `Spilling.lean:218` | EBB spill traversal exhausted its bound | (unvisited blocks, pending length) (§4.3) | removed |
+| `Analyses.lean:49` | liveness exhausted its worklist bound | WF recursion; live sets joined monotonically (§4.4) | removed |
+| `LTL.lean:37` | parallel move resolution exhausted its bound | WF recursion; cycle broken at first blocking move (§4.4) | removed |
 | `Backend/Allocation.lean:1990` | allocation analysis diverges (validator, `10^12` fuel) | fuel-free solver `Backend/KildallWF.lean`; `analyze_isSome` (§1.5, option b) | proved unreachable |
 
 `Spilling.lean:116` (`trimEquations`, count 0) is the intentional
@@ -39,21 +39,21 @@ three-equation limit, not fuel.
 | Site | Message | Status |
 | --- | --- | --- |
 | `Analyses.lean:52` | invalid liveness block index | open |
-| `SplitRanges.lean:113` | RTL successor has no instruction | open (from `wt_function`, §3.2) |
-| `SplitRanges.lean:125` | RTL entry point has no instruction | open (from `wt_function`) |
+| `SplitRanges.lean:113` | RTL successor has no instruction | hypothesis (`CfgClosed`, from `wt_function`; `splitLiveRanges_ok`) |
+| `SplitRanges.lean:125` | RTL entry point has no instruction | hypothesis (`CfgClosed`, from `wt_function`) |
 | `XTL.lean:78`, `:83` | mismatched XTL (parallel) move arity | open |
 | `XTL.lean:143` | incomplete live-range map for RTL instruction | open |
-| `XTL.lean:208` | invalid compact RTL index | open |
-| `XTL.lean:214` | missing RTL entry point | open (from `wt_function`) |
-| `XTL.lean:219` | missing compact entry block | open |
+| `XTL.lean:208` | invalid compact RTL index | removed |
+| `XTL.lean:214` | missing RTL entry point | open (lemma `entry_findIdx_isSome`; needs a `buildXTL` success theorem) |
+| `XTL.lean:219` | missing compact entry block | removed (in-range fact for `modify` argued, not proved) |
 | `Spilling.lean:10` | allocation references an invalid variable index | open |
 | `Spilling.lean:76` | spill references an invalid variable | open |
 | `Spilling.lean:223` | invalid block in spill traversal | open |
-| `LTL.lean:43` | invalid parallel move index | open |
-| `LTL.lean:59` | empty unresolved parallel move | open |
+| `LTL.lean:43` | invalid parallel move index | removed |
+| `LTL.lean:59` | empty unresolved parallel move | proved unreachable (`blocking_of_not_ready`) |
 | `LTL.lean:177` | invalid allocated function entry | open |
 | `Coloring.lean:367` | missing color for an interference node | open |
-| `Coloring.lean:370` | empty machine register class | open (from `reservedAdmissible`) |
+| `Coloring.lean:370` | empty machine register class | open (pools ≥ 9 int / 16 float under `reservedWellFormed`; lemma not yet connected) |
 
 Plan: invariants preserved by `buildXTL`, DCE and spill rounds, or
 bounds-carrying arrays (§4.5).
@@ -62,7 +62,7 @@ bounds-carrying arrays (§4.5).
 
 | Site | Message | Status |
 | --- | --- | --- |
-| `Coloring.lean:351` | unspillable temporary has no available machine register | open — may be false for current lowering; measure first (§1.2, §2.1) |
+| `Coloring.lean:351` | unspillable temporary has no available machine register | open — select phase proved (`assignColors_no_unspillable_error` under `selectBound`); worklist phase ⇒ `selectBound` open (§2.1) |
 | `Allocator.lean:44` | spill temporary could not be allocated | open (§2.3) |
 | `Spilling.lean:15` | machine register required for an allocated operand | open (§2.1/§2.3) |
 
@@ -75,7 +75,7 @@ bounds-carrying arrays (§4.5).
 | `LTL.lean:19` | unresolved stack-to-stack move | open (§5.7) |
 | `LTL.lean:76` | parallel move arity mismatch | open |
 | `LTL.lean:78` | parallel move temporary has the wrong register class | open (§5.7) |
-| `LTL.lean:81` | parallel move temporary aliases an operand | open (§5.7) |
+| `LTL.lean:81` | parallel move temporary aliases an operand | removed (duplicate check) |
 | `LTL.lean:120` | unhandled parallel move | open |
 | `LTL.lean:127` | two-address result overlaps a remaining operand | open (§5.7) |
 | `LTL.lean:129` | two-address operation has no source operand | open |
@@ -86,8 +86,6 @@ All validator rejection paths are §5 of the plan. They include the
 unmatched-block error in `transfer` (`Backend/Allocation.lean:1841`),
 `compat_entry` and the entry-point checks (`:1960-1974`), plus the validator
 fuel listed above.
-
-## Spikes outstanding (§1)
 
 
 ## Decisions
@@ -338,3 +336,39 @@ correctness):
   constants, between RTL and LTL builtin arguments.
 - Tail calls require a target outside the callee-save registers
   (`ros_compatible_tailcall`) and matching result signature.
+
+## Round 2 (2026-12-12): pipeline premises and findings
+
+Integrated on `allocator-completeness` (35 commits; every commit builds; CI
+and §6 clean).
+
+Premises the whole-pipeline theorem currently carries, beyond the four
+allocator premises:
+
+| Premise | Source | Status |
+| --- | --- | --- |
+| `CfgClosed` | `cfgClosed_of_wt` from `wt_function` | discharged by §3 |
+| RTL well-typedness at allocation | §3.2: CSE (`CSEtyping.transf_program_wt`, under `RuntimeCallsAgree`), Deadcode, Tailcall, Renumber, Unusedglob proved; composition `rtlPrefix_wt_of_agree` proved | open: RTLgen (from Selection's Cminor typing witness), Inlining (guard landed; proof open), Constprop (counterexample, guard planned), agreement at Selection |
+| `RTLSupported` (no `Omakelong`/`Ohighlong`, float `Osel`, `Many32`/`Many64`, `Cond_or` `Osel`) | §5.11 | open; `Cond_or` case is decision 1 (CSE guard) |
+| `DebugvarConverges` (`-g` only) | §5.11 `debugvar_preserves` | open (needs fuel-free Debugvar analysis) |
+| `BridgeAccepts` (OCaml `check_builtin`, restated as `asmProgramCompatible`) | §5.11 | open |
+| `FrameFits`, `CodeFits`, Linearize oracle success | §5.11 | hypothesis (resource limits / oracle) |
+
+Findings:
+- Inlining inlined direct calls through mismatched function types, producing
+  ill-typed RTL; CompCert 3.17 then fails at `-O2`. Fixed: Inlining now
+  requires the call-site signature to equal the callee's (owner decision,
+  user-visible: such programs now compile at `-O2`).
+- CSE could CSE two calls to one runtime helper with different call-site
+  signatures (RTL-only; C cannot reach it). Handled by the `RuntimeCallsAgree`
+  program invariant (no behaviour change).
+- Constprop folds a 32-bit `Olea (Aglobal g 0)` to a 64-bit pointer constant
+  (RTL-only; x86-64 Selection never emits it). To be fixed by a type guard on
+  folding (no C-visible change). Constprop also turns indirect calls direct;
+  a second guard will refuse direct calls to runtime helpers, avoiding a
+  value-analysis soundness proof.
+- CSE folds `c == 0` on a float comparison into an `Osel` on `Cnotcompf`,
+  which Asmgen cannot emit: CompCert 3.17 fails at `-O2` with
+  `Asmgen.mk_sel` (decision 1).
+- `Backend/Debugvar.lean`: `join`'s second pattern changed from `_, []` to
+  `_ :: _, []` (equivalent) so Lean can generate its equation lemmas.
