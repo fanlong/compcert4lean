@@ -19,14 +19,15 @@ open CompCert4Lean.Lib.Maps CompCert4Lean.X86.Op
 open CompCert4Lean.Allocator
 open CompCert4Lean.Allocator.EntryBlockProof (run_pure run_bind run_throw run_lift)
 
-/-- A load, store or condition has at most `n` operands. -/
+/-- A load, store or condition has at most `n` operands, an operation at most `n + 2`. -/
 def LenLe (n : Nat) : XInstruction → Prop
   | .load _ _ xa _ | .store _ _ xa _ | .cond _ xa _ _ => xa.length ≤ n
+  | .op _ xa _ => xa.length ≤ n + 2
   | _ => True
 
-/-- Loads, stores and conditions. -/
+/-- Loads, stores, conditions and operations. -/
 def IsLSC : XInstruction → Prop
-  | .load .. | .store .. | .cond .. => True
+  | .load .. | .store .. | .cond .. | .op .. => True
   | _ => False
 
 theorem lenLe_of_not {n : Nat} {y : XInstruction} (h : ¬ IsLSC y) : LenLe n y := by
@@ -52,6 +53,13 @@ theorem addressing_le (a : addressing) : (type_of_addressing a).length ≤ 2 := 
 
 theorem condition_le (c : condition) : (type_of_condition c).length ≤ 2 := by
   cases c <;> simp [type_of_condition]
+
+theorem op_len (op : operation) : (type_of_operation op).1.length ≤ 4 := by
+  cases op <;> simp [type_of_operation, type_of_addressing32, type_of_addressing64] <;>
+    first
+    | (rename_i a; cases a <;> simp [type_of_addressing_gen])
+    | (rename_i c _; cases c <;> simp [type_of_condition])
+    | (rename_i c; cases c <;> simp [type_of_condition])
 
 theorem len_of_map {α β : Type} {g : α → β} {l : List α} {t : List β} (h : l.map g = t) :
     l.length = t.length := by
@@ -79,7 +87,12 @@ theorem makeBlock_lenLe {cfg : Config.CompilerConfig} {f : RTL.function} {types 
     rcases hy with hy | rfl
     · exact lenLe_of_not (moveList_nl hm y hy)
     · trivial
-  · split at h
+  next op args d sc hnm _ =>
+    have hlen : args.length ≤ 4 := by
+      cases hwt with
+      | wt_Iopmove r1 _ _ _ _ => exact (hnm r1 rfl rfl).elim
+      | wt_Iop _ _ _ _ _ hargs _ _ => rw [len_of_map hargs]; exact op_len _
+    split at h
     · obtain ⟨t, s1, h1, h⟩ := run_bind h
       rw [pure_bind] at h
       obtain ⟨c1, s3, h3, hA⟩ := run_bind h
@@ -91,7 +104,9 @@ theorem makeBlock_lenLe {cfg : Config.CompilerConfig} {f : RTL.function} {types 
       simp only [List.mem_append, List.mem_singleton] at hy
       rcases hy with ((hy | rfl) | hy) | rfl
       · exact lenLe_of_not (moveList_nl hm1 y hy)
-      · trivial
+      · simp only [LenLe, List.length_cons, List.length_tail, ShapeMatching.constrainRegisters_length,
+          List.length_map]
+        omega
       · exact lenLe_of_not (moveList_nl hm2 y hy)
       · trivial
     · rw [pure_bind] at h
@@ -104,7 +119,9 @@ theorem makeBlock_lenLe {cfg : Config.CompilerConfig} {f : RTL.function} {types 
       simp only [List.mem_append, List.mem_singleton] at hy
       rcases hy with ((hy | rfl) | hy) | rfl
       · exact lenLe_of_not (moveList_nl hm1 y hy)
-      · trivial
+      · simp only [LenLe, List.length_cons, List.length_tail, ShapeMatching.constrainRegisters_length,
+          List.length_map]
+        omega
       · exact lenLe_of_not (moveList_nl hm2 y hy)
       · trivial
   · obtain ⟨rfl, rfl⟩ := run_pure h

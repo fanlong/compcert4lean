@@ -70,6 +70,109 @@ variable {cfg : Config.CompilerConfig} {context : AllocationContext} {source : R
   {pre : List XInstruction} {J : XInstruction} {rest Fpre seg Fpost : List XInstruction}
   {s s' : SpillState} {u : Nat}
 
+theorem reload_clob {v t : Nat} : (∀ m ∈ liveClobbers cfg F (.reload v t), m = .AX) ∧
+    operandClobbers F (.reload v t) = [] := by
+  refine ⟨fun m hm => ?_, rfl⟩
+  simp only [liveClobbers] at hm
+  split at hm <;> simp_all [temp_for_parent_frame]
+
+theorem spill_clob {v t : Nat} : (∀ m ∈ liveClobbers cfg F (.spill v t), m = .AX) ∧
+    operandClobbers F (.spill v t) = [] := by
+  refine ⟨fun m hm => ?_, rfl⟩
+  simp only [liveClobbers] at hm
+  split at hm <;> simp_all [temp_for_parent_frame]
+
+theorem move_clob {v t : Nat} : (∀ m ∈ liveClobbers cfg F (.move v t), m = .AX) ∧
+    operandClobbers F (.move v t) = [] := by
+  refine ⟨fun m hm => ?_, rfl⟩
+  simp only [liveClobbers] at hm
+  split at hm <;> simp_all [temp_for_parent_frame]
+
+/-- **The cover for windows `P ++ J' :: A`**: `P` non-core instructions clobbering at most `AX`,
+`J'` the core, `A` spills of temporaries `J'` spares. Register-fixed variables of the window,
+created variables and unspilled definitions of `J` lie in `X`. -/
+theorem cover_gen
+    (h : D1Ctx cfg context source types initial L0 spilled round n F L rec j pre J rest Fpre seg
+      Fpost s s' u)
+    (hJ : ∀ ss ds it ft, J ≠ .parmove ss ds it ft) (hcore : FixedRanges.CoreI J = true)
+    {P A : List XInstruction} {X : List Nat} {J' : XInstruction}
+    (hcore' : FixedRanges.CoreI J' = true) (hseg : seg = P ++ J' :: A)
+    (hP : ∀ k ∈ P, FixedRanges.CoreI k = false ∧ (∀ m ∈ liveClobbers cfg F k, m = .AX) ∧
+      operandClobbers F k = [])
+    (hA : ∀ k ∈ A, ∃ t d, k = .spill t d ∧ t ∈ spared J')
+    (hfix : ∀ k ∈ seg, ∀ x ∈ instrVars k, ∀ r, (variableInfo F x).fixed = some (.R r) → x ∈ X)
+    (hfresh : ∀ x, s.variables.size ≤ x → x < s'.variables.size → x ∈ X)
+    (hend : ∀ x ∈ BudgetAnnotation.xtlDefs J, spilled.contains x = false → x ∈ X)
+    (hop : operandClobbers F J' = []) (hlen : X.length ≤ 5) :
+    D1Goal context F (buildInterference cfg F L) u := by
+  have hx := h.win.exp
+  have hsp : ∀ x r, spilled.contains x = true → (variableInfo F x).fixed ≠ some (.R r) := h.nofix
+  have hJ'P : J' ∉ P := fun hm => by
+    have := (hP J' hm).1; rw [hcore'] at this; cases this
+  have hJ'A : J' ∉ A := fun hm => by
+    obtain ⟨t, d, rfl, -⟩ := hA J' hm; simp [FixedRanges.CoreI] at hcore'
+  have hRA : ∀ k ∈ seg, k ≠ J' → (∀ m ∈ liveClobbers cfg F k, m = .AX) ∧
+      operandClobbers F k = [] := by
+    intro k hk hne
+    rw [hseg] at hk
+    rcases List.mem_append.1 hk with hk | hk
+    · exact (hP k hk).2
+    · rcases List.mem_cons.1 hk with rfl | hk
+      · exact absurd rfl hne
+      · obtain ⟨t, d, rfl, -⟩ := hA k hk
+        exact spill_clob
+  have huX : u ∈ X := by
+    rcases h.origin with ⟨h1, h2⟩ | ⟨ss, ds, it, ft, hp, -⟩
+    · exact hfresh u h1 h2
+    · exact absurd hp (hJ ss ds it ft)
+  have hirr : ¬ Adj (buildInterference cfg F L) u u := h.irr u
+  refine d1_of_cover (SpillExpansion.temps (SpillExpansion.vis (SpillTraversal.roundAge round) J
+    s.equations) ++ X.erase u ++ [machineIndex .AX]) ?_ ?_
+  · intro rank w hadj hc
+    have hwu : w ≠ u := by rintro rfl; exact hirr hadj
+    rcases competes_cases hc with ⟨r, hr, -, -⟩ | ⟨hf, -, -⟩
+    · suffices hw : w ∈ X ∨ w = machineIndex .AX by
+        rcases hw with hw | hw
+        · exact List.mem_append_left _ (List.mem_append_right _
+            ((List.mem_erase_of_ne hwu).2 hw))
+        · exact List.mem_append_right _ (by simp [hw])
+      obtain ⟨a, ins, c, hs, hcase⟩ := local_cases cfg h.live (D1Call.D1Ctx.post h) h.loc hadj
+      have hins : ins ∈ seg := by rw [hs]; simp
+      have hcs : ∀ k ∈ c, k ∈ seg := fun k hk => by rw [hs]; simp [hk]
+      rcases hcase with ⟨hw, -⟩ | ⟨m, hm, rfl, ⟨k, hk, hu⟩, hus⟩ | ⟨m, hm, rfl, -⟩
+      · rcases hw with hw | hw | ⟨k, hk, hw⟩
+        · exact .inl (hfix ins hins w hw r hr)
+        · obtain ⟨b0, hb0, hsplit⟩ := hx.orig
+          have hd := FixedRanges.fixed_live_core h.types_ok h.init h.live0
+            (.inr ⟨_, _, _, h.round_ok⟩) h.live hb0 hsplit hcore hx.segs hr
+            (by rw [D1Call.D1Ctx.fixed_eq h hr]; exact MemberOrigin.machine_lt h.init L0 r) hw
+          cases hsw : spilled.contains w
+          · exact .inl (hend w hd hsw)
+          · exact absurd hr (hsp _ _ hsw)
+        · exact .inl (hfix k (hcs k hk) w (lUse_vars hw) r hr)
+      · by_cases he : ins = J'
+        · subst he
+          rw [hseg] at hs
+          have hcA := mid_unique hs.symm hJ'P hJ'A
+          subst hcA
+          obtain ⟨t, d, rfl, ht⟩ := hA k hk
+          simp only [LUse, instructionUses, List.mem_singleton] at hu
+          subst hu
+          exact absurd ht hus
+        · exact .inr (by rw [(hRA ins hins he).1 m hm])
+      · by_cases he : ins = J'
+        · subst he; rw [hop] at hm; cases hm
+        · rw [(hRA ins hins he).2] at hm; cases hm
+    · rcases D1Temps.temps_part h hJ hadj hc hf with hw | ⟨h1, h2⟩
+      · exact List.mem_append_left _ (List.mem_append_left _ hw)
+      · exact List.mem_append_left _ (List.mem_append_right _
+          ((List.mem_erase_of_ne hwu).2 (hfresh w h1 h2)))
+  · have := temps_vis_length (SpillTraversal.roundAge round) J s.equations
+    have := h.cap9
+    have := List.length_erase_of_mem huX
+    simp only [List.length_append, List.length_singleton]
+    omega
+
 /-- **The cover for reload–core–spill windows.** -/
 theorem lsc_cover
     (h : D1Ctx cfg context source types initial L0 spilled round n F L rec j pre J rest Fpre seg
@@ -82,92 +185,33 @@ theorem lsc_cover
       t ∈ spared J')
     (hfresh : ∀ x, s.variables.size ≤ x → x < s'.variables.size → x ∈ instrVars J')
     (hend : ∀ x ∈ BudgetAnnotation.xtlDefs J, spilled.contains x = false → x ∈ instrVars J')
-    (hop : operandClobbers F J' = []) (hlen : (instrVars J').length ≤ 4) :
+    (hop : operandClobbers F J' = []) (hlen : (instrVars J').length ≤ 5) :
     D1Goal context F (buildInterference cfg F L) u := by
   have hx := h.win.exp
   have hV : (eliminateDeadCode initial L0).1.variables.size ≤ s.variables.size := hx.vars.1
   have hfr : ∀ x, s.variables.size ≤ x → (variableInfo F x).fixed = none :=
     fun x hx' => D1Temps.fresh_unfixed h (Nat.le_trans hV hx')
   have hsp : ∀ x r, spilled.contains x = true → (variableInfo F x).fixed ≠ some (.R r) := h.nofix
-  have hJ'R : J' ∉ R := fun hm => by
-    obtain ⟨v, t, rfl, -⟩ := hR J' hm; simp [FixedRanges.CoreI] at hcore'
-  have hJ'A : J' ∉ A := fun hm => by
-    obtain ⟨t, d, rfl, -⟩ := hA J' hm; simp [FixedRanges.CoreI] at hcore'
-  -- register-fixed variables of the window are variables of `J'`
-  have key : ∀ k ∈ seg, ∀ x ∈ instrVars k, ∀ r, (variableInfo F x).fixed = some (.R r) →
-      x ∈ instrVars J' := by
-    intro k hk x hxk r hr
-    rw [hseg] at hk
-    rcases List.mem_append.1 hk with hk | hk
-    · obtain ⟨v, t, rfl, hv, ht⟩ := hR k hk
+  refine cover_gen h hJ hcore hcore' hseg (fun k hk => ?_) (fun k hk => ?_) ?_ hfresh hend hop hlen
+  · obtain ⟨v, t, rfl, -⟩ := hR k hk
+    exact ⟨rfl, reload_clob⟩
+  · obtain ⟨t, d, rfl, -, -, ht⟩ := hA k hk
+    exact ⟨t, d, rfl, ht⟩
+  intro k hk x hxk r hr
+  rw [hseg] at hk
+  rcases List.mem_append.1 hk with hk | hk
+  · obtain ⟨v, t, rfl, hv, ht⟩ := hR k hk
+    simp only [instrVars, List.mem_cons, List.not_mem_nil, or_false] at hxk
+    rcases hxk with rfl | rfl
+    · exact absurd hr (hsp _ _ hv)
+    · rw [hfr _ ht] at hr; cases hr
+  · rcases List.mem_cons.1 hk with rfl | hk
+    · exact hxk
+    · obtain ⟨t, d, rfl, hd, ht, -⟩ := hA k hk
       simp only [instrVars, List.mem_cons, List.not_mem_nil, or_false] at hxk
       rcases hxk with rfl | rfl
-      · exact absurd hr (hsp _ _ hv)
       · rw [hfr _ ht] at hr; cases hr
-    · rcases List.mem_cons.1 hk with rfl | hk
-      · exact hxk
-      · obtain ⟨t, d, rfl, hd, ht, -⟩ := hA k hk
-        simp only [instrVars, List.mem_cons, List.not_mem_nil, or_false] at hxk
-        rcases hxk with rfl | rfl
-        · rw [hfr _ ht] at hr; cases hr
-        · exact absurd hr (hsp _ _ hd)
-  have hRA : ∀ k ∈ seg, k ≠ J' → (∀ m ∈ liveClobbers cfg F k, m = .AX) ∧
-      operandClobbers F k = [] := by
-    intro k hk hne
-    rw [hseg] at hk
-    rcases List.mem_append.1 hk with hk | hk
-    · obtain ⟨v, t, rfl, -⟩ := hR k hk
-      refine ⟨fun m hm => ?_, rfl⟩
-      simp only [liveClobbers] at hm
-      split at hm <;> simp_all [temp_for_parent_frame]
-    · rcases List.mem_cons.1 hk with rfl | hk
-      · exact absurd rfl hne
-      · obtain ⟨t, d, rfl, -⟩ := hA k hk
-        refine ⟨fun m hm => ?_, rfl⟩
-        simp only [liveClobbers] at hm
-        split at hm <;> simp_all [temp_for_parent_frame]
-  refine d1_of_cover (SpillExpansion.temps (SpillExpansion.vis (SpillTraversal.roundAge round) J
-    s.equations) ++ instrVars J' ++ [machineIndex .AX]) ?_ ?_
-  · intro rank w hadj hc
-    rcases competes_cases hc with ⟨r, hr, -, -⟩ | ⟨hf, -, -⟩
-    · suffices hw : w ∈ instrVars J' ∨ w = machineIndex .AX by
-        rcases hw with hw | hw
-        · exact List.mem_append_left _ (List.mem_append_right _ hw)
-        · exact List.mem_append_right _ (by simp [hw])
-      obtain ⟨a, ins, c, hs, hcase⟩ := local_cases cfg h.live (D1Call.D1Ctx.post h) h.loc hadj
-      have hins : ins ∈ seg := by rw [hs]; simp
-      have hcs : ∀ k ∈ c, k ∈ seg := fun k hk => by rw [hs]; simp [hk]
-      rcases hcase with ⟨hw, -⟩ | ⟨m, hm, rfl, ⟨k, hk, hu⟩, hus⟩ | ⟨m, hm, rfl, -⟩
-      · rcases hw with hw | hw | ⟨k, hk, hw⟩
-        · exact .inl (key ins hins w hw r hr)
-        · obtain ⟨b0, hb0, hsplit⟩ := hx.orig
-          have hd := FixedRanges.fixed_live_core h.types_ok h.init h.live0
-            (.inr ⟨_, _, _, h.round_ok⟩) h.live hb0 hsplit hcore hx.segs hr
-            (by rw [D1Call.D1Ctx.fixed_eq h hr]; exact MemberOrigin.machine_lt h.init L0 r) hw
-          cases hsw : spilled.contains w
-          · exact .inl (hend w hd hsw)
-          · exact absurd hr (hsp _ _ hsw)
-        · exact .inl (key k (hcs k hk) w (lUse_vars hw) r hr)
-      · by_cases he : ins = J'
-        · subst he
-          rw [hseg] at hs
-          have hcA := mid_unique hs.symm hJ'R hJ'A
-          subst hcA
-          obtain ⟨t, d, rfl, -, -, ht⟩ := hA k hk
-          simp only [LUse, instructionUses, List.mem_singleton] at hu
-          subst hu
-          exact absurd ht hus
-        · exact .inr (by rw [(hRA ins hins he).1 m hm])
-      · by_cases he : ins = J'
-        · subst he; rw [hop] at hm; cases hm
-        · rw [(hRA ins hins he).2] at hm; cases hm
-    · rcases D1Temps.temps_part h hJ hadj hc hf with hw | ⟨h1, h2⟩
-      · exact List.mem_append_left _ (List.mem_append_left _ hw)
-      · exact List.mem_append_left _ (List.mem_append_right _ (hfresh w h1 h2))
-  · have := temps_vis_length (SpillTraversal.roundAge round) J s.equations
-    have := h.cap9
-    simp only [List.length_append, List.length_singleton]
-    omega
+      · exact absurd hr (hsp _ _ hd)
 
 end
 
