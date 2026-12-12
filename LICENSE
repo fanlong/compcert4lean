@@ -20,11 +20,13 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   terms. The following are independently written and MIT:
   - in Allocator/: IndexSetCache.lean, Measures.lean, Demand.lean,
     ColorabilityProof.lean, BudgetAnnotation.lean, LivenessSound.lean,
-    AsmgenReady.lean, AsmgenPipeline.lean, AsmgenSupport.lean,
+    AsmgenReady.lean, AsmgenUnfold.lean, AsmgenPipeline.lean, AsmgenSupport.lean,
     AsmgenProgram.lean, AsmgenDebugvar.lean, BridgeCompat.lean, the allocator
     README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
-    step; the solver it iterates keeps the INRIA terms), AllocationComplete.lean
+    step; the solver it iterates keeps the INRIA terms), AllocationBounds.lean
+    (the finite equation universe and potential that make the allocation
+    analysis terminate without fuel), AllocationComplete.lean
     and AllocationMonotone.lean (the allocation checker's acceptance
     specification and monotonicity), and RTLtypingPreserve.lean,
     RTLtypingDeadcode.lean, RTLtypingConstprop.lean, CSEtyping.lean and
@@ -36,6 +38,14 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   and BudgetAnnotation.lean (`roundsTrace`) follow the allocator's terms, and
   the pipeline prefix restated in Driver/CompilerTyping.lean follows
   Compiler.lean's terms.
+  Our original proofs are kept in separate MIT files; the minimal glue that
+  must live inside translated files carries that file's terms. The remaining
+  glue: Backend/Allocation.lean is split into AllocationTransfer.lean (upstream
+  equations and `transfer`, INRIA) and the INRIA checker, with the MIT
+  AllocationBounds.lean between them; a few helpers in AllocationTransfer.lean
+  and X86/Asmgen.lean are public rather than private so the MIT files can name
+  them; and `Kildall.allnodes_final_solution` restates upstream proof text
+  and keeps the INRIA terms.
 
 * CompCert 3.17, choice of LGPL-2.1-or-later or the INRIA agreement. This
   covers translations of upstream common/ and lib/, Backend/Cminor.lean,

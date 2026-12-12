@@ -53,7 +53,7 @@ private def ofString (s : String) :
 
 private def fail {A : Type} (s : String) : res A := .Error (msg (ofString s))
 
-private def bindRes {A B : Type} (x : res A) (f : A → res B) : res B :=
+def bindRes {A B : Type} (x : res A) (f : A → res B) : res B :=
   CompCert4Lean.Common.Errors.bind x f
 
 private def sumboolBool {P Q : Prop}
@@ -71,7 +71,7 @@ private def mreg_eq (x y : mreg) : Bool :=
   | .left _ => true
   | .right _ => false
 
-private def assertMregEq {A : Type} (x y : mreg) (k : res A) : res A :=
+def assertMregEq {A : Type} (x y : mreg) (k : res A) : res A :=
   match CompCert4Lean.Backend.Mach.RegEq.eq x y with
   | .left _ => k
   | .right _ => CompCert4Lean.Common.Errors.assertion_failed
@@ -692,23 +692,5 @@ def transf_fundef (f : MachFundef) : res (CompCert4Lean.Common.AST.fundef
 
 def transf_program (p : MachProgram) : res CompCert4Lean.X86.Asm.program :=
   CompCert4Lean.Common.AST.transform_partial_program transf_fundef p
-
-end CompCert4Lean.X86.Asmgen
-
-/-! Unfolding facts for the private helpers above, used by success proofs
-    elsewhere (e.g. `Allocator/AsmgenReady.lean`). -/
-
-namespace CompCert4Lean.X86.Asmgen
-
-theorem bindRes_eq {A B : Type} (x : res A) (f : A → res B) :
-    bindRes x f = CompCert4Lean.Common.Errors.bind x f := rfl
-
-theorem assertMregEq_self {A : Type} (x : mreg) (k : res A) : assertMregEq x x k = k := by
-  unfold assertMregEq
-  cases h : CompCert4Lean.Backend.Mach.RegEq.eq x x with
-  | left _ => rfl
-  | right hne => exact absurd rfl hne
-
-theorem pure_eq {A : Type} (a : A) : (pure a : res A) = .OK a := rfl
 
 end CompCert4Lean.X86.Asmgen

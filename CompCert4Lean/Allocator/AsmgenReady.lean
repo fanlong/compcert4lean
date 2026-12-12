@@ -1,5 +1,5 @@
 import CompCert4Lean.Allocator.TargetConstraints
-import CompCert4Lean.X86.Asmgen
+import CompCert4Lean.Allocator.AsmgenUnfold
 import CompCert4Lean.Backend.Stacking
 import CompCert4Lean.Backend.LTL
 
