@@ -542,12 +542,12 @@ earlier passes' success or typing; (iii) needs a premise.
 | Cshmgen | `make_cast` default | cast between non-scalar types | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
 | Cshmgen | `make_notbool`/`make_neg`/`make_absfloat`/`make_notint` default | operator on a bad operand type | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
 | Cshmgen | `make_binarith`, `make_binarith_int`, `make_shl`, `make_shr` default | bad operand types | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
-| Cshmgen | `make_extract_bitfield`, `make_store_bitfield` | bitfield position/width out of carrier | (ii) | composite layout (`Ctypes.field_offset` yields in-range `Bits`) |
+| Cshmgen | `make_extract_bitfield`, `make_store_bitfield` | bitfield position/width out of carrier | (ii) | composite layout (`Ctypes.field_offset` yields in-range `Bits`); discharged with the other Cshmgen rows: `FrontendOk.cshmgen_ok` proves Cshmgen succeeds under `CsyntaxOk.programOk p` |
 | Cshmgen | `make_load` `By_nothing` | load at `void` type | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
 | Cshmgen | `make_store` non-`By_value`/`By_copy` | assignment to array/function/void | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
 | Cshmgen | `make_field_access` undefined struct/union, missing field, non-composite | bad field access | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
 | Cshmgen | `transl_expr` addrof bitfield | `&bitfield` | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
-| Cshmgen | `transl_lvalue` other | address/assignment of a non-lvalue | (ii)/(i) | SimplExpr emits lvalue forms where `CWellTyped p` has lvalues |
+| Cshmgen | `transl_lvalue` other | address/assignment of a non-lvalue | (ii)/(i) | SimplExpr emits lvalue forms where `CWellTyped p` has lvalues; discharged by `FrontendOk.cshmgen_ok` (under `CsyntaxOk.programOk p`) |
 | Cshmgen | `transl_arglist` arity | fewer arguments than parameters | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
 | Cshmgen | `transl_statement` call of non-function | callee type not `Tfunction`/pointer to it | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
 | Cshmgen | `transl_statement` switch on non-integer | | (i) | `CsyntaxOk.programOk p` (done: `FrontendOk.cshmgen_ok`) |
