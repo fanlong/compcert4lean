@@ -113,6 +113,7 @@ import CompCert4Lean.Allocator.KeyFinishProof
 import CompCert4Lean.Allocator.KeyStep
 import CompCert4Lean.Allocator.CoreFactsProof
 import CompCert4Lean.Allocator.LiveDestProof
+import CompCert4Lean.Allocator.DebugLiveProof
 import CompCert4Lean.Allocator.MoveRootsProof
 import CompCert4Lean.Allocator.KeyAssembly
 import CompCert4Lean.Allocator.CallKeysProof
