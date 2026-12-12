@@ -1,7 +1,8 @@
 import CompCert4Lean.Allocator.SpillTraversal
+import CompCert4Lean.Allocator.ShapeWebsProof
+import CompCert4Lean.Allocator.ElimOperandsProof
 import CompCert4Lean.Allocator.SpillReuse
 import CompCert4Lean.Allocator.SpillReuseTrace
-import CompCert4Lean.Allocator.ShapeWebsProof
 import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.EntryBlockProof
 import CompCert4Lean.Allocator.EntryLayoutProof
@@ -592,6 +593,8 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.TempsDead.buildXTL_fresh
 #print axioms CompCert4Lean.Allocator.TempsDead.insertSpills_tq
 #print axioms CompCert4Lean.Allocator.TempsDead.tempsDeadFacts
+#print axioms CompCert4Lean.Allocator.ShapeWebsProof.defWebs
+#print axioms CompCert4Lean.Allocator.ElimOperandsProof.elimOperands
 #print axioms CompCert4Lean.Allocator.SpillReuse.insertSpills_reuse
 #print axioms CompCert4Lean.Allocator.SpillReuseTrace.trace_reuse
 #print axioms CompCert4Lean.Allocator.SupportedOpsPipeline.rtlPrefix_supported
@@ -603,4 +606,3 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.AsmgenComplete.functionPremises_of_checks
 #print axioms CompCert4Lean.Allocator.ShapeWebsProof.run_spill_op
 #print axioms CompCert4Lean.Allocator.BudgetAssembly.moveSideFacts
-#print axioms CompCert4Lean.Allocator.ShapeWebsProof.defWebs
