@@ -442,4 +442,5 @@ import CompCert4Lean.Allocator.SpillPreserve
 #print axioms CompCert4Lean.Allocator.AsmgenRounds.allocate_final_cx
 #print axioms CompCert4Lean.Allocator.AsmgenFinalCF.findColoring_cf
 #print axioms CompCert4Lean.Allocator.AsmgenFinal.allocate_final
+#print axioms CompCert4Lean.Allocator.AsmgenFinal.regalloc_asmgenReady
 #print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs

@@ -125,4 +125,37 @@ theorem allocate_final {cfg : Config.CompilerConfig} {ctx : AllocationContext} {
        exact key _ _ _ (by simpa using ‹¬X86_64.Archi.win64 cfg = true›)
          ‹RTLtyping.type_function cfg f = _› hb h)
 
+/-- The resolver premise on the emitting round's parallel moves (see `AsmgenEmission.Shared`). -/
+def ParmovesShared (X : XFunction) (col : Coloring) : Prop :=
+  ∀ blk ∈ X.blocks.toList, ∀ ss ds t1 t2, XInstruction.parmove ss ds t1 t2 ∈ blk.instructions →
+    ∀ ls ld, ss.mapM (allocatedLocation col) = .ok ls → ds.mapM (allocatedLocation col) = .ok ld →
+      AsmgenEmission.Shared (ls.zip ld)
+
+/-- **`allocate`'s output is ready for Asmgen**, given the resolver premise on the emitting round. -/
+theorem allocate_asmgenReady {cfg : Config.CompilerConfig} {ctx : AllocationContext} {f : RTL.function}
+    {tf : LTL.function} {stats : AllocationStats} (h : allocate cfg ctx f = .ok (tf, stats))
+    (hsup : RTLSupported f = true)
+    (hbr : ∀ env, RTLtyping.type_function cfg f = .OK env → BridgeAllocation.RTLBuiltinsReady f env)
+    (hna : NoAny32 cfg f)
+    (hsh : ∀ X L col, findColoring cfg ctx X L = .ok col → ParmovesShared X col) :
+    AsmgenReady cfg tf = true := by
+  obtain ⟨X, L, col, -, r, hcol, -, -, hem, hcx, hm, hcf⟩ := allocate_final h hsup hbr hna
+  refine AsmgenEmission.emitLTL_asmgenReady cfg X col (fun blk hb x hx => ?_) hem
+  exact xl_of_xc (X := X) hcf hm x (hcx blk hb x hx).2 fun ss ds t1 t2 ls ld he hls hld =>
+    hsh X L col hcol blk hb ss ds t1 t2 (he ▸ hx) ls ld hls hld
+
+/-- `allocate_asmgenReady` for `regalloc`, the form `AsmgenComplete.FunctionPremises.ready` takes. -/
+theorem regalloc_asmgenReady {cfg : Config.CompilerConfig} {ctx : AllocationContext} {f : RTL.function}
+    {tf : LTL.function} (h : regalloc cfg ctx f = .OK tf) (hsup : RTLSupported f = true)
+    (hbr : ∀ env, RTLtyping.type_function cfg f = .OK env → BridgeAllocation.RTLBuiltinsReady f env)
+    (hna : NoAny32 cfg f)
+    (hsh : ∀ X L col, findColoring cfg ctx X L = .ok col → ParmovesShared X col) :
+    AsmgenReady cfg tf = true := by
+  unfold regalloc at h
+  cases ha : allocate cfg ctx f with
+  | error m => rw [ha] at h; cases h
+  | ok r =>
+      rw [ha] at h; cases h
+      exact allocate_asmgenReady ha hsup hbr hna hsh
+
 end CompCert4Lean.Allocator.AsmgenFinal
