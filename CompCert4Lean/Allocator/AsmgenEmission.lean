@@ -10,7 +10,7 @@ LTL code `emitLTL` emits is `AsmgenReady`. `XL` is stated on the colours of the 
 variables:
 
 * moves (`move`, `reload`, `spill`, the pairs of a `parmove`) join good locations of the same
-  class (`MovePair`), and never write an incoming slot;
+  class (`MoveOK`), and never write an incoming slot;
 * operations, loads, stores, conditions, jump tables and calls read and write registers of the
   classes and fixed registers Asmgen expects (`OpX`, `addrReady`, `loadClass`, ...).
 
@@ -48,25 +48,52 @@ theorem not_any64_R {m : mreg} : ¬ Any64 (.R m) := fun h => by simp [Any64] at 
 /-- The classes of `a` and `b` agree, or one of them is a `Tany64` slot. -/
 def Compat (a b : loc) : Prop := locationClass a = locationClass b ∨ Any64 a ∨ Any64 b
 
-/-- What a pending move whose source blocks another move needs: the cycle-breaking
-temporary is picked by the class of the source. -/
-def Strong (a b : loc) : Prop := locationClass a = locationClass b ∨ Any64 b
-
-theorem Strong.compat {a b : loc} (h : Strong a b) : Compat a b := by
-  rcases h with h | h
-  · exact Or.inl h
-  · exact Or.inr (Or.inr h)
-
 /-- A move from `a` to `b` the emitted code may perform. -/
 def MoveOK (a b : loc) : Prop :=
   GoodLoc cfg sig a ∧ GoodLoc cfg sig b ∧ Compat a b ∧ ∀ o ty, b ≠ .S .Incoming o ty
 
-/-- A move the allocator may hand to the parallel-move resolver. -/
-def MovePair (a b : loc) : Prop :=
-  GoodLoc cfg sig a ∧ GoodLoc cfg sig b ∧ Strong a b ∧ ∀ o ty, b ≠ .S .Incoming o ty
+/-- The class of the temporary a stack-to-stack copy, or a cycle break, of `a` to `b` uses
+(`copyTemp`). -/
+def CopyClass (a b : loc) : Nat :=
+  match a with
+  | .S _ _ .Tany64 => locationClass b
+  | _ => locationClass a
 
-theorem MovePair.ok {a b : loc} (h : MovePair cfg sig a b) : MoveOK cfg sig a b :=
-  ⟨h.1, h.2.1, h.2.2.1.compat, h.2.2.2⟩
+/-- Moves from one source agree on the class of the value they carry: the temporary picked
+by any of them suits every destination. -/
+def Shared (moves : List (loc × loc)) : Prop :=
+  ∀ p ∈ moves, ∀ q ∈ moves, p.1 = q.1 → CopyClass p.1 p.2 = locationClass q.2 ∨ Any64 q.2
+
+theorem shared_sub {moves moves' : List (loc × loc)} (h : Shared moves)
+    (hs : ∀ m ∈ moves', m ∈ moves) : Shared moves' :=
+  fun p hp q hq e => h p (hs p hp) q (hs q hq) e
+
+/-- Compatible moves with no `Tany64` source slot are `Shared`. -/
+theorem shared_of_src {moves : List (loc × loc)} (hs : ∀ p ∈ moves, ¬ Any64 p.1)
+    (hc : ∀ p ∈ moves, Compat p.1 p.2) : Shared moves := by
+  intro p hp q hq e
+  have hcp : CopyClass p.1 p.2 = locationClass p.1 := by
+    unfold CopyClass; split
+    · rename_i heq; exact absurd (heq ▸ trivial : Any64 p.1) (hs p hp)
+    · rfl
+  rw [hcp, e]
+  rcases hc q hq with h | h | h
+  · exact Or.inl h
+  · exact absurd h (e ▸ hs p hp)
+  · exact Or.inr h
+
+/-- Class-preserving moves are `Shared`. -/
+theorem shared_of_class {moves : List (loc × loc)}
+    (hc : ∀ p ∈ moves, locationClass p.1 = locationClass p.2) : Shared moves := by
+  intro p hp q hq e
+  left
+  have h1 := hc p hp
+  have h2 := hc q hq
+  have : CopyClass p.1 p.2 = locationClass p.1 := by
+    unfold CopyClass; split
+    · rename_i heq; rw [heq] at h1; exact h1.symm.trans (by rw [heq])
+    · rfl
+  rw [this, e]; exact h2
 
 theorem regClass_of {m : mreg} (h : m ≠ .FP0) : regClass m = some (machineClass m) := by
   cases m <;> first | rfl | exact absurd rfl h
@@ -233,32 +260,56 @@ theorem temp_not_blocking {t1 t2 t : mreg} {moves : List (loc × loc)} (hs : Mov
   obtain ⟨h1, h2⟩ := hs _ hm
   rcases ht with rfl | rfl <;> simp_all
 
-/-- Every pending move is a `MoveOK`, and a `Strong` one when its source blocks. -/
+/-- Every pending move is a `MoveOK`, and the moves of a blocking source are `Shared`. -/
 def MovesOK (moves : List (loc × loc)) : Prop :=
-  ∀ m ∈ moves, MoveOK cfg sig m.1 m.2 ∧ (blocksMoves moves m.1 = true → Strong m.1 m.2)
+  (∀ m ∈ moves, MoveOK cfg sig m.1 m.2) ∧
+    ∀ p ∈ moves, ∀ q ∈ moves, p.1 = q.1 → blocksMoves moves p.1 = true →
+      CopyClass p.1 p.2 = locationClass q.2 ∨ Any64 q.2
 
 theorem movesOK_sub {moves moves' : List (loc × loc)} (hm : MovesOK cfg sig moves)
     (hs : ∀ m ∈ moves', m ∈ moves) : MovesOK cfg sig moves' :=
-  fun m h => ⟨(hm m (hs m h)).1, fun hb => (hm m (hs m h)).2 (blocks_sub hs hb)⟩
+  ⟨fun m h => hm.1 m (hs m h), fun p hp q hq e hb => hm.2 p (hs p hp) q (hs q hq) e (blocks_sub hs hb)⟩
+
+theorem mem_replace_ne {src rep a b : loc} {moves : List (loc × loc)}
+    (h : (a, b) ∈ replaceMoveSources src rep moves) (ha : a ≠ rep) : (a, b) ∈ moves := by
+  simp only [replaceMoveSources, List.mem_map] at h
+  obtain ⟨⟨o, d⟩, ho, e⟩ := h
+  simp only at e
+  split at e
+  · cases e; exact absurd rfl ha
+  · cases e; exact ho
+
+theorem mem_replace_keep {src rep a b : loc} {moves : List (loc × loc)}
+    (h : (a, b) ∈ moves) (ha : a ≠ src) : (a, b) ∈ replaceMoveSources src rep moves := by
+  simp only [replaceMoveSources, List.mem_map]
+  refine ⟨(a, b), h, ?_⟩
+  simp only
+  split
+  · rename_i he; exact absurd (locEqual_eq he) ha
+  · rfl
 
 theorem movesOK_replace {src rep : loc} {moves : List (loc × loc)} (hm : MovesOK cfg sig moves)
     (hg : GoodLoc cfg sig rep) (hnb : blocksMoves moves rep = false)
     (hc : ∀ d, (src, d) ∈ moves → Compat rep d) :
     MovesOK cfg sig (replaceMoveSources src rep moves) := by
-  intro m hmem
-  have hmem' := hmem
-  simp only [replaceMoveSources, List.mem_map] at hmem'
-  obtain ⟨⟨o, d⟩, ho, rfl⟩ := hmem'
-  have := hm _ ho
-  simp only [blocks_replace]
-  split
-  · rename_i he
-    have := locEqual_eq he
-    subst this
-    refine ⟨⟨hg, this.1.2.1, hc d ho, this.1.2.2.2⟩, fun hb => ?_⟩
-    rw [hnb] at hb
-    cases hb
-  · exact this
+  refine ⟨fun m hmem => ?_, fun p hp q hq e hb => ?_⟩
+  · have hmem' := hmem
+    simp only [replaceMoveSources, List.mem_map] at hmem'
+    obtain ⟨⟨o, d⟩, ho, rfl⟩ := hmem'
+    have := hm.1 _ ho
+    simp only
+    split
+    · rename_i he
+      have := locEqual_eq he
+      subst this
+      exact ⟨hg, this.2.1, hc d ho, this.2.2.2⟩
+    · exact this
+  · rw [blocks_replace] at hb
+    have hne : p.1 ≠ rep := fun e' => by rw [e', hnb] at hb; cases hb
+    have hp' := mem_replace_ne (a := p.1) (b := p.2) hp hne
+    have hq' := mem_replace_ne (a := q.1) (b := q.2) hq (e ▸ hne)
+    exact hm.2 _ hp' _ hq' e hb
+
 section
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 
@@ -327,40 +378,68 @@ theorem saved_good (n : Nat) :
   rw [this]
   exact Int.natCast_nonneg n
 
-theorem temp_goodR {t1 t2 : mreg} (ht : Temps t1 t2) (p : Prop) [Decidable p] :
-    GoodLoc cfg sig (.R (if p then t1 else t2)) := temp_ne ht p
+theorem class_cases (a : loc) : locationClass a = 0 ∨ locationClass a = 1 := by
+  cases a with
+  | R m => exact machineClass_cases m
+  | S _ _ ty => cases ty <;> simp [locationClass, registerClass]
 
-theorem temp_classR {t1 t2 : mreg} (ht : Temps t1 t2) (a : loc) :
-    locationClass (.R (if locationClass a == 0 then t1 else t2)) = locationClass a :=
-  temp_class ht a
+theorem copyTemp_class {t1 t2 : mreg} (ht : Temps t1 t2) (a b : loc) :
+    machineClass (copyTemp a b t1 t2) = CopyClass a b := by
+  have key : ∀ c, (c = 0 ∨ c = 1) → machineClass (if c == 0 then t1 else t2) = c := by
+    intro c hc; rcases hc with rfl | rfl <;> simp [ht.c1, ht.c2]
+  unfold copyTemp CopyClass
+  cases a with
+  | R m => exact key _ (class_cases _)
+  | S sl o ty => cases ty <;> exact key _ (class_cases _)
 
-theorem temp_cases {t1 t2 : mreg} (p : Prop) [Decidable p] :
+theorem ite_cases {t1 t2 : mreg} (p : Prop) [Decidable p] :
     (if p then t1 else t2) = t1 ∨ (if p then t1 else t2) = t2 := by
-  split
-  · exact Or.inl rfl
-  · exact Or.inr rfl
+  by_cases h : p
+  · exact Or.inl (if_pos h)
+  · exact Or.inr (if_neg h)
 
-/-- A blocking source's moves stay compatible with its class temporary. -/
-theorem strong_temp {t1 t2 : mreg} (ht : Temps t1 t2) {source d : loc} (h : Strong source d) :
-    Compat (.R (if locationClass source == 0 then t1 else t2)) d := by
+theorem copyTemp_cases' (a b : loc) (t1 t2 : mreg) :
+    copyTemp a b t1 t2 = t1 ∨ copyTemp a b t1 t2 = t2 := by
+  unfold copyTemp; exact ite_cases _
+
+theorem copyTemp_src {t1 t2 : mreg} (ht : Temps t1 t2) (a b : loc) :
+    Compat a (.R (copyTemp a b t1 t2)) := by
+  have hc := copyTemp_class ht a b
+  cases a with
+  | R m => exact Or.inl hc.symm
+  | S sl o ty =>
+      cases ty
+      case Tany64 => exact Or.inr (Or.inl trivial)
+      all_goals exact Or.inl hc.symm
+
+/-- A blocking source's moves stay compatible with the cycle temporary. -/
+theorem shared_temp {t1 t2 : mreg} (ht : Temps t1 t2) {a b d : loc}
+    (h : CopyClass a b = locationClass d ∨ Any64 d) : Compat (.R (copyTemp a b t1 t2)) d := by
   rcases h with h | h
-  · exact Or.inl ((temp_classR ht _).trans h)
+  · exact Or.inl ((copyTemp_class ht a b).trans h)
   · exact Or.inr (Or.inr h)
 
+theorem ne_of_blocks {moves : List (loc × loc)} {a b : loc} (ha : blocksMoves moves a = true)
+    (hb : blocksMoves moves b = false) : a ≠ b := fun e => by rw [e, hb] at ha; cases ha
+
 /-- The pending moves after breaking a cycle at a blocking source. -/
-theorem movesOK_cycle {t1 t2 : mreg} (ht : Temps t1 t2) {moves : List (loc × loc)} {source : loc}
-    (hm : MovesOK cfg sig moves) (hs : MovesSafe t1 t2 moves)
+theorem movesOK_cycle {t1 t2 : mreg} (ht : Temps t1 t2) {moves : List (loc × loc)} {source sd : loc}
+    (hm : MovesOK cfg sig moves) (hs : MovesSafe t1 t2 moves) (hmem : (source, sd) ∈ moves)
     (hblk : blocksMoves moves source = true) (fresh : Nat)
     (hf : ∀ m ∈ moves, destinationEnd m.2 ≤ fresh) :
-    MovesOK cfg sig (replaceMoveSources source (.R (if locationClass source == 0 then t1 else t2))
-      (replaceMoveSources (.R (if locationClass source == 0 then t1 else t2))
+    MovesOK cfg sig (replaceMoveSources source (.R (copyTemp source sd t1 t2))
+      (replaceMoveSources (.R (copyTemp source sd t1 t2))
         (.S .Local (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat fresh) .Tany64)
         moves)) := by
-  have hS := movesOK_replace cfg sig (src := .R (if locationClass source == 0 then t1 else t2)) hm
+  have hnt := temp_not_blocking (moves := moves) hs (copyTemp_cases' source sd t1 t2)
+  have hS := movesOK_replace cfg sig (src := .R (copyTemp source sd t1 t2)) hm
     (saved_good cfg sig fresh) (fresh_not_blocking _ _ _ hf) (fun _ _ => Or.inr (Or.inl trivial))
-  exact movesOK_replace cfg sig hS (temp_goodR cfg sig ht _)
-    (by rw [blocks_replace]; exact temp_not_blocking hs (temp_cases _))
-    (fun d hd => strong_temp ht ((hS _ hd).2 (by rw [blocks_replace]; exact hblk)))
+  have hmem' := mem_replace_keep (rep := .S .Local
+    (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat fresh) .Tany64) hmem
+    (ne_of_blocks hblk hnt)
+  exact movesOK_replace cfg sig hS (copyTemp_ne ht _ _)
+    (by rw [blocks_replace]; exact hnt)
+    (fun d hd => shared_temp ht (hS.2 _ hmem' _ hd rfl (by rw [blocks_replace]; exact hblk)))
 
 theorem parallelMoves_ready {t1 t2 : mreg} (ht : Temps t1 t2) (moves : List (loc × loc)) (n : Nat)
     (code : List LTL.instruction) (hs : MovesSafe t1 t2 moves) (r : List LTL.instruction × Nat)
@@ -384,7 +463,7 @@ theorem parallelMoves_ready {t1 t2 : mreg} (ht : Temps t1 t2) (moves : List (loc
       · exact hc i hi
       · refine emitMove_ready cfg sig (a := .R (copyTemp _ _ t1 t2)) ⟨copyTemp_ne ht _ _, saved_good cfg sig _,
           Or.inr (Or.inr trivial), fun _ _ e => by cases e⟩ (by assumption) i hi
-      · exact emitParallelCopy_ready cfg sig (hm _ (List.getElem_mem _)).1 ht (by assumption) i hi
+      · exact emitParallelCopy_ready cfg sig (hm.1 _ (List.getElem_mem _)) ht (by assumption) i hi
   case case6 =>
     rename_i ih
     refine ih r (movesOK_sub cfg sig hm fun _ h => List.mem_of_mem_eraseIdx h) ?_ h
@@ -392,40 +471,43 @@ theorem parallelMoves_ready {t1 t2 : mreg} (ht : Temps t1 t2) (moves : List (loc
     simp only [List.mem_append] at hi
     rcases hi with hi | hi
     · exact hc i hi
-    · exact emitParallelCopy_ready cfg sig (hm _ (List.getElem_mem _)).1 ht (by assumption) i hi
+    · exact emitParallelCopy_ready cfg sig (hm.1 _ (List.getElem_mem _)) ht (by assumption) i hi
   case case9 =>
     rename_i ih
     have hpick := ‹List.find? _ _ = some _›
-    have hmv := hm _ (List.mem_of_find?_eq_some hpick)
+    have hmem := List.mem_of_find?_eq_some hpick
+    have hmv := hm.1 _ hmem
     have hblk := List.find?_some hpick
     simp only at hblk
-    refine ih r (movesOK_cycle cfg sig ht hm ‹_› hblk _ (freshSlot_ge _ _).2) ?_ h
+    refine ih r (movesOK_cycle cfg sig ht hm ‹_› hmem hblk _ (freshSlot_ge _ _).2) ?_ h
     intro i hi
     simp only [List.mem_append] at hi
     rcases hi with (hi | hi) | hi
     · exact hc i hi
-    · exact emitMove_ready cfg sig ⟨temp_goodR cfg sig ht _, saved_good cfg sig _,
+    · exact emitMove_ready cfg sig (a := .R (copyTemp _ _ t1 t2)) ⟨copyTemp_ne ht _ _, saved_good cfg sig _,
         Or.inr (Or.inr trivial), fun _ _ e => by cases e⟩ (by assumption) i hi
-    · exact emitMove_ready cfg sig ⟨hmv.1.1, temp_goodR cfg sig ht _, Or.inl (temp_classR ht _).symm,
+    · exact emitMove_ready cfg sig (b := .R (copyTemp _ _ t1 t2)) ⟨hmv.1, copyTemp_ne ht _ _, copyTemp_src ht _ _,
         fun _ _ e => by cases e⟩ (by assumption) i hi
   case case11 =>
     rename_i ih
     have hpick := ‹List.find? _ _ = some _›
-    have hmv := hm _ (List.mem_of_find?_eq_some hpick)
+    have hmem := List.mem_of_find?_eq_some hpick
+    have hmv := hm.1 _ hmem
     have hblk := List.find?_some hpick
     simp only at hblk
-    refine ih r (movesOK_replace cfg sig hm (temp_goodR cfg sig ht _)
-      (temp_not_blocking ‹_› (temp_cases _))
-      (fun d hd => strong_temp ht ((hm _ hd).2 hblk))) ?_ h
+    refine ih r (movesOK_replace cfg sig hm (copyTemp_ne ht _ _)
+      (temp_not_blocking ‹_› (copyTemp_cases' _ _ _ _))
+      (fun d hd => shared_temp ht (hm.2 _ hmem _ hd rfl hblk))) ?_ h
     intro i hi
     simp only [List.mem_append] at hi
     rcases hi with hi | hi
     · exact hc i hi
-    · exact emitMove_ready cfg sig ⟨hmv.1.1, temp_goodR cfg sig ht _, Or.inl (temp_classR ht _).symm,
+    · exact emitMove_ready cfg sig (b := .R (copyTemp _ _ t1 t2)) ⟨hmv.1, copyTemp_ne ht _ _, copyTemp_src ht _ _,
         fun _ _ e => by cases e⟩ (by assumption) i hi
 
 theorem resolveParallelMoves_ready {ss ds : List loc} {t1 t2 : mreg} {n : Nat} {r}
-    (hp : ∀ p ∈ ss.zip ds, MovePair cfg sig p.1 p.2) (h1 : t1 ≠ .FP0) (h2 : t2 ≠ .FP0)
+    (hp : ∀ p ∈ ss.zip ds, MoveOK cfg sig p.1 p.2) (hsh : Shared (ss.zip ds))
+    (h1 : t1 ≠ .FP0) (h2 : t2 ≠ .FP0)
     (h : resolveParallelMoves ss ds t1 t2 n = .ok r) : ∀ i ∈ r.1, Ready cfg sig i := by
   unfold resolveParallelMoves at h
   by_cases hl : (ss.length == ds.length) = true
@@ -436,7 +518,8 @@ theorem resolveParallelMoves_ready {ss ds : List loc} {t1 t2 : mreg} {n : Nat} {
           dite_true] at h
         simp only [Bool.and_eq_true, beq_iff_eq] at hc
         exact parallelMoves_ready cfg sig ⟨h1, h2, hc.1, hc.2⟩ _ _ _ _ _
-          (fun m hm => ⟨(hp m (List.mem_filter.mp hm).1).ok, fun _ => (hp m (List.mem_filter.mp hm).1).2.2.1⟩)
+          ⟨fun m hm => hp m (List.mem_filter.mp hm).1,
+            fun p hp' q hq e _ => hsh p (List.mem_filter.mp hp').1 q (List.mem_filter.mp hq).1 e⟩
           (fun _ h => by cases h) h
       · simp [hl, hc, hd, bind, Except.bind, pure, Except.pure, throw, throwThe,
           MonadExceptOf.throw] at h
@@ -455,11 +538,11 @@ def OpX (op : operation) (ras : List mreg) (rd : mreg) : Prop :=
 /-- What `emitInstruction` needs of the colours of an XTL instruction. -/
 def XL (col : Coloring) : XInstruction → Prop
   | .move s d | .reload s d | .spill s d => ∀ a b, allocatedLocation col s = .ok a →
-      allocatedLocation col d = .ok b → MovePair cfg sig a b
+      allocatedLocation col d = .ok b → MoveOK cfg sig a b
   | .parmove ss ds t1 t2 => ∀ ls ld r1 r2, ss.mapM (allocatedLocation col) = .ok ls →
       ds.mapM (allocatedLocation col) = .ok ld → allocatedRegister col t1 = .ok r1 →
       allocatedRegister col t2 = .ok r2 →
-      (∀ p ∈ ls.zip ld, MovePair cfg sig p.1 p.2) ∧ r1 ≠ .FP0 ∧ r2 ≠ .FP0
+      (∀ p ∈ ls.zip ld, MoveOK cfg sig p.1 p.2) ∧ Shared (ls.zip ld) ∧ r1 ≠ .FP0 ∧ r2 ≠ .FP0
   | .op op as d => ∀ ras rd, as.mapM (allocatedRegister col) = .ok ras →
       allocatedRegister col d = .ok rd → OpX op ras rd
   | .load ch a as d => ∀ ras rd, as.mapM (allocatedRegister col) = .ok ras →
@@ -489,15 +572,15 @@ theorem emitInstruction_ready (col : Coloring) (x : XInstruction) (n : Nat) {cod
       repeat' (split at h)
       all_goals try (cases h; done)
       rename_i hss _ _ hds _ _ ht1 _ _ ht2
-      obtain ⟨hp, h1, h2⟩ := hx _ _ _ _ hss hds ht1 ht2
-      exact resolveParallelMoves_ready cfg sig hp h1 h2 h
+      obtain ⟨hp, hsh, h1, h2⟩ := hx _ _ _ _ hss hds ht1 ht2
+      exact resolveParallelMoves_ready cfg sig hp hsh h1 h2 h
   | move s d | reload s d | spill s d =>
       simp only [emitInstruction, bind, Except.bind, pure, Except.pure] at h
       repeat' (split at h)
       all_goals try (cases h; done)
       rename_i a ha _ b hb _ c hc
       cases h
-      exact emitMove_ready cfg sig (hx a b ha hb).ok hc
+      exact emitMove_ready cfg sig (hx a b ha hb) hc
   | op op as d =>
       simp only [emitInstruction, bind, Except.bind, pure, Except.pure] at h
       split at h

@@ -33,7 +33,7 @@ def vclass (X : XFunction) (v : Nat) : Nat :=
 structure CF (cfg : CompCert4Lean.Config.CompilerConfig) (sig : signature) (X : XFunction)
     (col : Coloring) : Prop where
   loc : ∀ v l, NoFP0.Good X v → col.locations[v]? = some l →
-    GoodLoc cfg sig l ∧ locationClass l = vclass X v
+    GoodLoc cfg sig l ∧ (locationClass l = vclass X v ∨ Any64 l)
   fixed : ∀ v l, (variableInfo X v).fixed = some l → col.locations[v]? = some l
   stack : ∀ v sl o ty, col.locations[v]? = some (.S sl o ty) →
     sl = .Local ∨ (variableInfo X v).fixed = some (.S sl o ty)
@@ -190,11 +190,12 @@ variable {cfg : CompCert4Lean.Config.CompilerConfig} {sig : signature} {X : XFun
 include hcf
 
 theorem reg_of {v : Nat} {r : mreg} (hv : NoFP0.Good X v) (h : allocatedRegister col v = .ok r) :
-    r ≠ .FP0 ∧ machineClass r = vclass X v :=
-  hcf.loc v _ hv (EmissionLocations.allocatedRegister_some h)
+    r ≠ .FP0 ∧ machineClass r = vclass X v := by
+  obtain ⟨h1, h2⟩ := hcf.loc v _ hv (EmissionLocations.allocatedRegister_some h)
+  exact ⟨h1, h2.resolve_right not_any64_R⟩
 
 theorem loc_of {v : Nat} {l : loc} (hv : NoFP0.Good X v) (h : allocatedLocation col v = .ok l) :
-    GoodLoc cfg sig l ∧ locationClass l = vclass X v :=
+    GoodLoc cfg sig l ∧ (locationClass l = vclass X v ∨ Any64 l) :=
   hcf.loc v _ hv (EmissionLocations.allocatedLocation_some h)
 
 theorem notInc_of {d : Nat} {l : loc} (hd : NotInc X d) (h : allocatedLocation col d = .ok l) :
@@ -307,21 +308,29 @@ theorem opX_of {op : operation} {as : List Nat} {d : Nat} {ras : List mreg} {rd 
       fixedOK_of _ _ hpin⟩, hrf⟩
 
 theorem move_of {s d : Nat} {a b : loc} (hx : MV X s d) (ha : allocatedLocation col s = .ok a)
-    (hb : allocatedLocation col d = .ok b) : MovePair cfg sig a b := by
+    (hb : allocatedLocation col d = .ok b) : MoveOK cfg sig a b := by
   obtain ⟨hgs, hgd, hc, hni⟩ := hx
   obtain ⟨h1, c1⟩ := loc_of hcf hgs ha
   obtain ⟨h2, c2⟩ := loc_of hcf hgd hb
-  exact ⟨h1, h2, Or.inl (by rw [c1, c2, hc]), notInc_of hcf hni hb⟩
+  refine ⟨h1, h2, ?_, notInc_of hcf hni hb⟩
+  rcases c1 with c1 | c1
+  · rcases c2 with c2 | c2
+    · exact Or.inl (by rw [c1, c2, hc])
+    · exact Or.inr (Or.inr c2)
+  · exact Or.inr (Or.inl c1)
 
 include hmach in
-/-- **`XL` from `XC`** under the colouring facts. -/
-theorem xl_of_xc (x : XInstruction) (hx : XC cfg X x) : XL cfg sig col x := by
+/-- **`XL` from `XC`** under the colouring facts, given that the parallel moves' locations
+are `Shared` (moves from one location carry one class of value). -/
+theorem xl_of_xc (x : XInstruction) (hx : XC cfg X x)
+    (hsh : ∀ ss ds t1 t2 ls ld, x = .parmove ss ds t1 t2 → ss.mapM (allocatedLocation col) = .ok ls →
+      ds.mapM (allocatedLocation col) = .ok ld → Shared (ls.zip ld)) : XL cfg sig col x := by
   cases x with
   | move s d | reload s d | spill s d => exact fun a b ha hb => move_of hcf hx ha hb
   | parmove ss ds t1 t2 =>
       intro ls ld r1 r2 hls hld h1 h2
       obtain ⟨hp, g1, g2⟩ := hx
-      refine ⟨fun p hpm => ?_, (reg_of hcf g1 h1).1, (reg_of hcf g2 h2).1⟩
+      refine ⟨fun p hpm => ?_, hsh _ _ _ _ _ _ rfl hls hld, (reg_of hcf g1 h1).1, (reg_of hcf g2 h2).1⟩
       obtain ⟨q, hq, ha, hb⟩ := forall2_zip (mapM_forall2 hls) (mapM_forall2 hld) p hpm
       exact move_of hcf (hp q hq) ha hb
   | op op as d => exact fun ras rd hras hrd => opX_of hcf hmach hx hras hrd
