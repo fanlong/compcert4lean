@@ -50,6 +50,7 @@ import CompCert4Lean.Allocator.EntryMoves
 import CompCert4Lean.Allocator.ShapeObligations
 import CompCert4Lean.Allocator.ShapeKeys
 import CompCert4Lean.Allocator.ShapeWebs
+import CompCert4Lean.Allocator.ShapeWebsProof
 import CompCert4Lean.Allocator.ShapeProof
 import CompCert4Lean.Allocator.EntryPremises
 import CompCert4Lean.Allocator.SpillLiveness
