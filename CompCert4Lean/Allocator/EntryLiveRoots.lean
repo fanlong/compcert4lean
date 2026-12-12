@@ -522,4 +522,168 @@ theorem makeBlock_uk {cfg : Config.CompilerConfig} {sg : signature} {types : RTL
 
 end UK
 
+/-! ## Live owned ranges in the initial XTL (Layer 2) -/
+
+section Layer2
+
+open SpillLiveness SlotSeparation
+
+theorem splitLiveRanges_unfold {src : RTL.function} {types : RTLtyping.regenv} {R : RangeState}
+    {P : IndexMap} {I : Array (RTL.node × RTL.instruction)}
+    (h : splitLiveRanges src types = .ok (R, P, I)) :
+    ∃ entry, I = (Lib.Maps.PTree.elements src.fn_code).toArray ∧
+      (compactIndices I)[regKey src.fn_entrypoint]? = some entry ∧
+      splitRanges src types I (compactIndices I) entry = (R, P) := by
+  unfold splitLiveRanges at h
+  dsimp only at h
+  split at h
+  · split at h
+    · rename_i entry hentry
+      simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨h1, h2, rfl⟩ := h
+      exact ⟨entry, rfl, hentry, by subst h1; rfl⟩
+    · cases h
+  · obtain ⟨_, h, _⟩ := ex_bind_eq_ok h; cases h
+
+/-- Keep the elements of `S` satisfying `Q`. -/
+noncomputable def filt (Q : Nat → Prop) (S : IndexSet) : IndexSet :=
+  open Classical in setOfList (S.toList.filter fun x => decide (Q x))
+
+theorem mem_filt {Q : Nat → Prop} {S : IndexSet} {x : Nat} : x ∈ filt Q S ↔ x ∈ S ∧ Q x := by
+  simp [filt, LivenessSound.mem_setOfList, Std.TreeSet.mem_toList]
+
+theorem getD_mapIdx_filt (Q : Nat → Nat → Prop) (a : Array IndexSet) (i x : Nat) :
+    x ∈ (a.mapIdx fun k S => filt (Q k) S)[i]?.getD {} ↔ x ∈ a[i]?.getD {} ∧ Q i x := by
+  rw [Array.getElem?_mapIdx]
+  cases a[i]? with
+  | none => simp
+  | some S => simpa using mem_filt
+
+/-- Owned variables live through `code` are not killed, or are read. -/
+theorem live_through (f : XFunction) : ∀ (code : List XInstruction) (T : IndexSet) (x : Nat),
+    x ∈ code.foldr (liveBefore f) T → (x ∈ T ∧ ∀ c ∈ code, ¬ LKill c x) ∨ ∃ c ∈ code, LUse c x
+  | [], _, _, h => .inl ⟨h, fun _ h => by cases h⟩
+  | c :: code, T, x, h => by
+      rcases liveBefore_upper f c _ x h with ⟨h1, hk⟩ | hu
+      · rcases live_through f code T x h1 with ⟨h2, hk2⟩ | ⟨c', hc', hu⟩
+        · refine .inl ⟨h2, fun c' hc' => ?_⟩
+          rcases List.mem_cons.mp hc' with rfl | hc'
+          · exact hk
+          · exact hk2 c' hc'
+        · exact .inr ⟨c', .tail _ hc', hu⟩
+      · exact .inr ⟨c, .head _, hu⟩
+
+theorem owner_none_of_Gs {owner : Nat → Option Nat} {R : RangeState} (hown : RangeOrigins.Owned owner R)
+    {t t' : BuildState} (h1 : Prefix R.variables t.variables) (h2 : Prefix t.variables t'.variables)
+    {y : Nat} (hg : Gs t t' y) : owner y = none := by
+  rcases hg with hg | ⟨l, hl⟩
+  · exact hown.fresh y (by rw [← hown.sizes]; exact Nat.le_trans h1.1 hg)
+  · by_cases hy : y < R.variables.size
+    · have heq : t'.variables[y]? = R.variables[y]? := (h1.trans h2).2 y hy
+      unfold fixedAt at hl
+      rw [heq] at hl
+      cases hv : R.variables[y]? with
+      | none => rw [hv] at hl; cases hl
+      | some v =>
+          rw [hv] at hl
+          simp only [Option.bind_some] at hl
+          cases ho : owner y with
+          | none => rfl
+          | some k => rw [hown.unfixed y k v ho hv] at hl; cases hl
+    · exact hown.fresh y (by rw [← hown.sizes]; omega)
+
+/-- **Layer 2.** In the initial XTL, a live owned variable at the boundary of RTL block `k` is the
+root of the live-range entry's range for its register. -/
+theorem live_roots {cfg : Config.CompilerConfig} {src : RTL.function} {types : RTLtyping.regenv}
+    {X : XFunction} {L : Liveness} {R : RangeState} {P : IndexMap}
+    {I : Array (RTL.node × RTL.instruction)} {owner : Nat → Option Nat}
+    (hX : buildXTL cfg src types = .ok X) (hsplit : splitLiveRanges src types = .ok (R, P, I))
+    (hL : analyzeLiveness X = .ok L) (hpost : PostFixpoint X L) (hcl : CfgClosed src)
+    (hown : RangeOrigins.Owned owner R) :
+    ∀ k < I.size, ∀ x key, owner x = some key →
+      (x ∈ L.before[k]?.getD {} → ∃ i, (entryOf R k).before[key]? = some i ∧ rangeRoot R.parents i = x) ∧
+      (x ∈ L.after[k]?.getD {} → ∃ j, (entryOf R k).after[key]? = some j ∧ rangeRoot R.parents j = x) := by
+  obtain ⟨R', P', I', hs', -, hblk⟩ := buildXTL_blocks hX
+  rw [hsplit] at hs'
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hs'
+  obtain ⟨rfl, rfl, rfl⟩ := hs'
+  obtain ⟨entry, hI, -, hsr⟩ := splitLiveRanges_unfold hsplit
+  have hst := SplitStable.splitRanges_stable src types I (compactIndices I) entry
+  rw [hsr] at hst
+  obtain ⟨-, hstab, -⟩ := hst
+  have hdefs : ∀ k key, (entryOf R k).definitions.contains key = true →
+      ∃ hk : k < I.size, ∃ r ∈ (RTL.instr_defs I[k].2).toList, regKey r = key :=
+    fun k key hc => SplitStable.splitRanges_defs src types I (compactIndices I) entry k key (by rw [hsr]; exact hc)
+  have hfacts := splitRanges_spec src types I (compactIndices I) entry
+  rw [hsr] at hfacts
+  have hsucc : ∀ k (hk : k < I.size), ∀ s ∈ (entryOf R k).successors, s < I.size :=
+    fun k hk => successor_lt src hcl I hI R k hk (hfacts.facts k hk)
+  let Qb : Nat → Nat → Prop := fun k x => k < I.size → ∀ key, owner x = some key →
+    ∃ i, (entryOf R k).before[key]? = some i ∧ rangeRoot R.parents i = x
+  let Qa : Nat → Nat → Prop := fun k x => k < I.size → ∀ key, owner x = some key →
+    ∃ j, (entryOf R k).after[key]? = some j ∧ rangeRoot R.parents j = x
+  let PL : Liveness := ⟨L.before.mapIdx fun k S => filt (Qb k) S, L.after.mapIdx fun k S => filt (Qa k) S⟩
+  have hP : PostFixpoint X PL := by
+    intro i b hb
+    obtain ⟨h1, h2⟩ := hpost i b hb
+    refine ⟨fun s hs x hx => ?_, fun x hx => ?_⟩
+    · rw [getD_mapIdx_filt] at hx ⊢
+      refine ⟨h1 s hs x hx.1, fun hi key hkey => ?_⟩
+      obtain ⟨b', -, -, -, hb', -, -, hbs, -⟩ := hblk i hi
+      rw [hb] at hb'; cases hb'
+      rw [hbs] at hs
+      obtain ⟨i0, h0, hr0⟩ := hx.2 (hsucc i hi s hs) key hkey
+      obtain ⟨j, hj, hr⟩ := (hstab i).1 s hs key i0 h0
+      exact ⟨j, hj, hr.trans hr0⟩
+    · rw [getD_mapIdx_filt]
+      have hsub : Sub (PL.after[i]?.getD {}) (L.after[i]?.getD {}) := fun y hy =>
+        ((getD_mapIdx_filt _ _ _ _).1 hy).1
+      refine ⟨h2 x (foldr_liveBefore_mono X _ hsub x hx), fun hi key hkey => ?_⟩
+      obtain ⟨b', t, c, t', hb', -, hcode, -, hbt, hRt, hrun, -⟩ := hblk i hi
+      rw [hb] at hb'; cases hb'
+      obtain ⟨hchk, hU, hK⟩ := makeBlock_uk hbt hrun
+      have hPt : Prefix t.variables t'.variables := by
+        have := g_makeBlock t.variables cfg src.fn_sig types R (entryOf R i) I[i].2
+        unfold Pres at this
+        exact (this t ⟨hbt, Prefix.refl _⟩ c t' hrun).2
+      have huse : ∀ r ∈ RTL.instr_uses I[i].2, owner (useV R (entryOf R i) r) = some key →
+          ∃ i0, (entryOf R i).before[key]? = some i0 ∧ rangeRoot R.parents i0 = useV R (entryOf R i) r := by
+        intro r hr ho
+        have hc := hchk r hr
+        have hs' : ((entryOf R i).before[regKey r]?).isSome = true := by
+          rw [Std.TreeMap.isSome_getElem?_eq_contains]; exact hc
+        obtain ⟨i0, h0⟩ := Option.isSome_iff_exists.mp hs'
+        have hg : owner i0 = some (regKey r) := (hown.entries i).1 _ _ h0
+        have hu : useV R (entryOf R i) r = rangeRoot R.parents i0 := by unfold useV; rw [h0]; rfl
+        rw [hu, RangeOrigins.owner_rangeRoot hown, hg] at ho
+        cases ho
+        exact ⟨i0, h0, hu.symm⟩
+      rw [hcode] at hx
+      rcases live_through X c _ x hx with ⟨hin, hnk⟩ | ⟨c0, hc0, hu⟩
+      · obtain ⟨j, hj, hrj⟩ := ((getD_mapIdx_filt _ _ _ _).1 hin).2 hi key hkey
+        cases hdc : (entryOf R i).definitions.contains key
+        · obtain ⟨i0, h0, hr⟩ := (hstab i).2.1 key j hj hdc
+          exact ⟨i0, h0, hr.trans hrj⟩
+        · obtain ⟨hk', r, hr, hre⟩ := hdefs i key hdc
+          have hs' : ((entryOf R i).definitions[key]?).isSome = true := by
+            rw [Std.TreeMap.isSome_getElem?_eq_contains]; exact hdc
+          obtain ⟨d, hd⟩ := Option.isSome_iff_exists.mp hs'
+          have hdj := (hstab i).2.2.1 key d j hd hj
+          have hdx : defV R (entryOf R i) r = x := by
+            unfold defV; rw [hre, hd]; exact hdj.trans hrj
+          rcases hK r hr with ⟨c1, hc1, hk⟩ | ⟨r', hr', he⟩
+          · rw [hdx] at hk; exact absurd hk (hnk c1 hc1)
+          · obtain ⟨i0, h0, h0'⟩ := huse r' hr' (by rw [← he, hdx]; exact hkey)
+            exact ⟨i0, h0, h0'.trans (he.symm.trans hdx)⟩
+      · rcases hU c0 hc0 x hu with hg | ⟨r, hr, rfl⟩
+        · rw [owner_none_of_Gs hown hRt hPt hg] at hkey; cases hkey
+        · exact huse r hr hkey
+  have hb := analyzeLiveness_least hL hP
+  intro k hk x key hkey
+  refine ⟨fun hx => ?_, fun hx => ?_⟩
+  · exact ((getD_mapIdx_filt _ _ _ _).1 ((hb k).1 x hx)).2 hk key hkey
+  · exact ((getD_mapIdx_filt _ _ _ _).1 ((hb k).2 x hx)).2 hk key hkey
+
+end Layer2
+
 end CompCert4Lean.Allocator.EntryLiveRoots
