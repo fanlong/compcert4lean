@@ -1656,4 +1656,122 @@ theorem il (sp : IndexSet) (D g : XFunction) (N age : Nat) (x : XInstruction)
   | jumptable a tbl => exact il_jumptable sp D g N age a tbl (hwf a (by simp [instrVars]))
   | ret args => exact il_ret sp D g N age args
 
+/-! ## Blocks -/
+
+theorem lb_lt (D : XFunction) {N : Nat} : ∀ (xs : List XInstruction),
+    (∀ x ∈ xs, ∀ v ∈ instrVars x, v < N) → ∀ {A : IndexSet}, (∀ w ∈ A, w < N) →
+      ∀ w ∈ LB D xs A, w < N
+  | [], _, _, hA, w, hw => hA w hw
+  | x :: xs, hx, A, hA, w, hw => by
+      rcases liveBefore_contains D x _ w (contains_iff.2 hw) with h | h
+      · exact lb_lt D xs (fun y hy => hx y (List.mem_cons_of_mem _ hy)) hA w (contains_iff.1 h)
+      · exact hx x List.mem_cons_self w (TraceConflicts.uses_instrVars h)
+
+/-- What rewriting a list of instructions gives: `ILc` for the list. -/
+def BLc (sp : IndexSet) (D g : XFunction) (N : Nat) (xs : List XInstruction) (s s' : SpillState) :
+    Prop :=
+  Inv sp s → N ≤ s.variables.size →
+    Inv sp s' ∧ s.variables.size ≤ s'.variables.size ∧ ∃ c, s'.code.toList = s.code.toList ++ c ∧
+      ∀ (L A : IndexSet), (∀ w ∈ A, w < N) → (∀ w ∈ A, Good sp s'.equations L w) →
+        ∀ w ∈ LB D xs A, Good sp s.equations (LB g c L) w
+
+theorem bl (sp : IndexSet) (D g : XFunction) (N age : Nat)
+    (hfs : ∀ a < N, fixedStack g a = fixedStack D a) :
+    ∀ xs : List XInstruction, (∀ x ∈ xs, ∀ v ∈ instrVars x, v < N) →
+      (∀ x ∈ xs, ∀ op first rest r, x = .op op (first :: rest) r → twoAddress op = true →
+        first = r ∨ r ∉ rest) →
+      Run (xs.forM (spillInstruction sp age)) (fun s _ s' => BLc sp D g N xs s s')
+  | [], _, _ => (Run.pure _).mono fun s _ s' ⟨_, h⟩ => by
+      subst h
+      exact fun hI _ => ⟨hI, Nat.le_refl _, [], by simp, fun L A _ hG w hw => hG w hw⟩
+  | x :: xs, hv, hs => by
+      unfold List.forM
+      refine (Run.bind (il sp D g N age x (hv x List.mem_cons_self) (hs x List.mem_cons_self) hfs)
+        fun _ => bl sp D g N age hfs xs (fun y hy => hv y (List.mem_cons_of_mem _ hy))
+          (fun y hy => hs y (List.mem_cons_of_mem _ hy))).mono
+        fun s _ s' ⟨_, s1, h1, h2⟩ => ?_
+      intro hI hN
+      obtain ⟨hI1, hs1, c1, hc1, -, hg1⟩ := h1 hI hN
+      obtain ⟨hI2, hs2, c2, hc2, hg2⟩ := h2 hI1 (by omega)
+      refine ⟨hI2, by omega, c1 ++ c2, by rw [hc2, hc1, List.append_assoc], fun L A hA hG w hw => ?_⟩
+      rw [lb_append]
+      exact hg1 _ _ (lb_lt D xs (fun y hy => hv y (List.mem_cons_of_mem _ hy)) hA)
+        (hg2 L A hA hG) w hw
+
+/-! ## Spill rounds -/
+
+theorem fixedStack_ext {O F : XFunction} (h : XTLFixed.Ext O.variables F.variables) :
+    ∀ a < O.variables.size, fixedStack F a = fixedStack O a := by
+  intro a ha
+  simp only [fixedStack, variableInfo, h.2.1 a ha]
+
+theorem cfg_succ {F O : XFunction} (h : SameCFG F.blocks O.blocks) {i : Nat}
+    {bF b : XBlock} (hF : F.blocks[i]? = some bF) (hO : O.blocks[i]? = some b) :
+    bF.successors = b.successors := by
+  have := h i
+  rw [hF, hO] at this
+  simp only [Option.map_some, Option.some.injEq, blockShape, Prod.mk.injEq] at this
+  exact this.2.1
+
+/-- The incoming-equation invariant: temporaries are variables, values are spilled. -/
+def PInv (sp : IndexSet) (E : List Equation) (n : Nat) : Prop :=
+  ∀ e ∈ E, e.temporary < n ∧ sp.contains e.value = true
+
+section Transfer
+
+variable {O F : XFunction} {sp : IndexSet} {round n : Nat} {LF : Liveness}
+
+/-- The spill round's runs, with the invariant. -/
+def Runs (O F : XFunction) (sp : IndexSet) (round : Nat) (rec : Nat → SpillState × SpillState) :
+    Prop :=
+  ∀ j, j < O.blocks.size →
+    Ran O F sp (SpillTraversal.roundAge round) j (rec j) ∧
+    ((rec j).1.equations = [] ∨
+      (SpillTraversal.Single O j ∧ ∃ p bp, O.blocks[p]? = some bp ∧ j ∈ bp.successors ∧
+        (∃ b', F.blocks[p]? = some b') ∧ (rec j).1.equations = (rec p).2.equations)) ∧
+    PInv sp (rec j).1.equations (rec j).1.variables.size
+
+theorem runs_exist (h : insertSpills O sp round = .ok (F, n)) (hpred : PredWF O)
+    (hwf : XWellFormed O) (hsh : LTLReady.EmitShape O) :
+    ∃ rec, F.blocks.size = O.blocks.size ∧ Runs O F sp round rec := by
+  have hfs := fixedStack_ext (XTLFixed.insertSpills_ext h)
+  refine insertSpills_incomingN (PInv sp) (fun E n m hP hnm e he => ⟨by have := (hP e he).1; omega,
+    (hP e he).2⟩) (fun _ e he => by cases he) (fun j b hb s0 s1 hs0 _ hP hrun => ?_) hpred h
+  have hmem : b ∈ O.blocks.toList := Array.mem_toList_iff.mpr (Array.mem_of_getElem? hb)
+  have hb' := hwf.2 b hmem
+  obtain ⟨hI1, -⟩ := bl sp O F O.variables.size _ hfs b.instructions
+    (fun x hx => (hb'.2 x hx).1)
+    (fun x hx op first rest r hxe ht => by
+      have := hsh b hmem x hx
+      subst hxe
+      exact this ht) s0 () s1 hrun hP hs0
+  exact hI1
+
+/-- From a successor's start to the block's end: equations reach a block only from its unique
+predecessor. -/
+theorem bnd {rec : Nat → SpillState × SpillState} (hr : Runs O F sp round rec) (hpred : PredWF O)
+    (hpf : PostFixpoint F LF) (hcfg : SameCFG F.blocks O.blocks) {i k : Nat}
+    {b : XBlock} (hb : O.blocks[i]? = some b) (hk : k ∈ b.successors) {bF : XBlock}
+    (hbF : F.blocks[i]? = some bF) (hkb : ∃ bk, O.blocks[k]? = some bk) {v : Nat}
+    (h : Good sp (rec k).1.equations (LF.before[k]?.getD {}) v) :
+    Good sp (rec i).2.equations (LF.after[i]?.getD {}) v := by
+  have hsub : Sub (LF.before[k]?.getD {}) (LF.after[i]?.getD {}) :=
+    (hpf i bF hbF).1 k (by rw [cfg_succ hcfg hbF hb]; exact hk)
+  obtain ⟨bk, hbk⟩ : ∃ bk, O.blocks[k]? = some bk := hkb
+  have hkO : k < O.blocks.size := (Array.getElem?_eq_some_iff.1 hbk).1
+  obtain ⟨-, hin, -⟩ := hr k hkO
+  rcases hin with he | ⟨hs, p, bp, hbp, hkp, -, he⟩
+  · rw [he] at h; exact .inl (hsub v (good_nil h))
+  · have h1 := hpred i b hb k hk bk hbk
+    have h2 := hpred p bp hbp k hkp bk hbk
+    have hlen : bk.predecessors.length = 1 := by
+      simpa [SpillTraversal.Single, hbk] using hs
+    obtain ⟨a, ha⟩ := List.length_eq_one_iff.1 hlen
+    rw [ha, List.mem_singleton] at h1 h2
+    subst h1 h2
+    rw [he] at h
+    exact Good.mono (fun e he => ⟨e, he, rfl, rfl⟩) hsub h
+
+end Transfer
+
 end CompCert4Lean.Allocator.LiveDestProof
