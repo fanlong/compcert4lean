@@ -43,6 +43,7 @@ structure Ctx (cfg : Config.CompilerConfig) (context : AllocationContext) (f : R
     RangeOf t x (regKey r) → x = paramRoot t r
   win : X86_64.Archi.win64 cfg = false
   wt : RTLtyping.wt_function cfg f env
+  /- Redundant since `SlotSeparation.trace_slotEdgesSeparated`; kept for existing callers. -/
   slot : SlotEdgesSeparated (buildInterference cfg t.function t.liveness) t.function
 
 section
@@ -61,7 +62,7 @@ theorem Ctx.coloring (C : Ctx cfg context f env t eb) :
     t.coloring.locations.size = t.function.variables.size ∧
       Proper (buildInterference cfg t.function t.liveness) t.coloring ∧
       FixedColored t.coloring ∧ FixedKept t.function t.coloring :=
-  TraceConflicts.trace_coloring C.ok C.slot
+  TraceConflicts.trace_coloring C.ok
 
 /-- Live at the successor's start means live after the entry block. -/
 theorem Ctx.succ_after (C : Ctx cfg context f env t eb) :
@@ -238,7 +239,7 @@ theorem Ctx.entry_avoids (C : Ctx cfg context f env t eb) {x : Nat}
     (hx : x ∈ t.liveness.before[t.function.entry]?.getD {}) (hlt : x < t.function.variables.size)
     (hfix : fixedAt t.function.variables x = none) :
     ∀ m ∈ destroyed_at_function_entry, Loc.diff (.R m) (locOf t.coloring x) :=
-  fun m hm => TraceConflicts.trace_entry C.ok C.slot m hm x hx (C.not_machine hlt hfix m)
+  fun m hm => TraceConflicts.trace_entry C.ok m hm x hx (C.not_machine hlt hfix m)
 
 /-- `x` is not written by `ins`. -/
 def Keeps (x : Nat) : XInstruction → Prop
@@ -505,7 +506,7 @@ theorem Ctx.move_conflict {t : Trace} {eb : EntryBlock cfg f t} (C : Ctx cfg con
     (hsplit : eb.block.instructions = pre ++ ins :: post) {x : Nat}
     (hx : x ∈ post.foldr (liveBefore t.function) (t.liveness.after[t.function.entry]?.getD {}))
     (hxs : x ≠ s) (hxd : x ≠ d) : Loc.diff (locOf t.coloring x) (locOf t.coloring d) := by
-  have h := TraceConflicts.trace_conflicts C.ok C.slot _ _ eb.block_get pre ins post hsplit
+  have h := TraceConflicts.trace_conflicts C.ok _ _ eb.block_get pre ins post hsplit
   have hmem : (d, (post.foldr (liveBefore t.function) (t.liveness.after[t.function.entry]?.getD {})).erase s) ∈
       InterferenceSound.requiredEdges cfg ins
         (post.foldr (liveBefore t.function) (t.liveness.after[t.function.entry]?.getD {})) := by
@@ -678,8 +679,8 @@ theorem Ctx.case_parmove {A : Annotated cfg context f} {eb : EntryBlock cfg f A.
       [] ++ XInstruction.parmove (eb.pairs.map Prod.fst) (eb.pairs.map Prod.snd) eb.integerTemp eb.floatTemp :: [.branch f.fn_entrypoint] := by
     rw [eb.block_code, hmv]; rfl
   have hpost : [XInstruction.branch f.fn_entrypoint].foldr (liveBefore A.trace.function) (A.trace.liveness.after[A.trace.function.entry]?.getD {}) = (A.trace.liveness.after[A.trace.function.entry]?.getD {}) := rfl
-  have hconf := TraceConflicts.trace_conflicts C.ok C.slot _ _ eb.block_get [] _ _ hinstr
-  have hextra := EntryConflicts.trace_extra C.ok C.slot _ _ eb.block_get [] _ _ hinstr
+  have hconf := TraceConflicts.trace_conflicts C.ok _ _ eb.block_get [] _ _ hinstr
+  have hextra := EntryConflicts.trace_extra C.ok _ _ eb.block_get [] _ _ hinstr
   rw [hpost] at hconf hextra
   obtain ⟨hsz, _, hfc, _⟩ := C.coloring
   obtain ⟨hitf, hftf, hitu, hftu⟩ := eb.temps_fresh
