@@ -1,5 +1,6 @@
 import CompCert4Lean.Allocator.SpillTraversal
 import CompCert4Lean.Allocator.SpillIncoming
+import CompCert4Lean.Allocator.SpillOrder
 import CompCert4Lean.Allocator.SpillWindows
 import CompCert4Lean.Allocator.SpillReuse
 import CompCert4Lean.Allocator.SpillReuseTrace
@@ -101,6 +102,7 @@ import CompCert4Lean.Allocator.BoundaryRegisters
 import CompCert4Lean.Allocator.DegenerateOfPeeling
 import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
+import CompCert4Lean.Allocator.SpillDefs
 import CompCert4Lean.Allocator.BuiltinShapesPipeline
 import CompCert4Lean.Allocator.BuiltinBasesPrincipal
 import CompCert4Lean.Allocator.BuiltinShapesFront
@@ -434,6 +436,8 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.SpillExpansion.d3_before
 #print axioms CompCert4Lean.Allocator.SpillExpansion.d3_after
 #print axioms CompCert4Lean.Allocator.SpillExpansion.d3_end
+#print axioms CompCert4Lean.Allocator.SpillOrder.insertSpills_ordered
+#print axioms CompCert4Lean.Allocator.SpillDefs.spillInstruction_wb
 #print axioms CompCert4Lean.Allocator.Provenance.findColoring_registerTemp
 #print axioms CompCert4Lean.Allocator.Provenance.insertSpills_spec
 #print axioms CompCert4Lean.Allocator.Provenance.round_registers

@@ -75,6 +75,7 @@ import CompCert4Lean.Allocator.BoundaryRegisters
 import CompCert4Lean.Allocator.DegenerateOfPeeling
 import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
+import CompCert4Lean.Allocator.SpillDefs
 import CompCert4Lean.Allocator.SpillProvenance
 import CompCert4Lean.Allocator.SpillLoop
 import CompCert4Lean.Allocator.Errors
@@ -173,6 +174,7 @@ import CompCert4Lean.Allocator.SlotSeparation
 import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.SpillTraversal
 import CompCert4Lean.Allocator.SpillIncoming
+import CompCert4Lean.Allocator.SpillOrder
 import CompCert4Lean.Allocator.SpillWindows
 import CompCert4Lean.Allocator.SpillReuse
 import CompCert4Lean.Allocator.SpillReuseTrace
