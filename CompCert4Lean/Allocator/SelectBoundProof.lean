@@ -997,4 +997,450 @@ theorem merge_cand {context : AllocationContext} {function : XFunction} {s : Col
       exact ⟨right, this, by simp⟩
   · exact caseA hw
 
+theorem lt_of_getD_contains {xs : Array IndexSet} {i m : Nat}
+    (h : (xs[i]?.getD {}).contains m = true) : i < xs.size := by
+  rcases Nat.lt_or_ge i xs.size with hi | hi
+  · exact hi
+  · rw [Array.getElem?_eq_none hi] at h; simp at h
+
+/-- A merging coalescing step keeps the invariant. -/
+theorem sInv_merge {context : AllocationContext} {function : XFunction} {g0 : Interference}
+    {s : ColoringState} (h : SInv context function g0 s)
+    (hsize : g0.costs.size = function.variables.size) {move : Nat}
+    (hmin : s.workMoves.min? = some move) {a b left right : Nat}
+    (hm : s.moves[move]? = some (a, b))
+    (hcase : (left = rangeRoot s.parents b ∧ right = rangeRoot s.parents a ∧
+          precolored function (rangeRoot s.parents b) = true) ∨
+        (left = rangeRoot s.parents a ∧ right = rangeRoot s.parents b ∧
+          precolored function (rangeRoot s.parents b) = false))
+    (hne : left ≠ right) (hpre : precolored function right = false)
+    (hrl : (adj s.graph left).contains right = false)
+    (he : coalesceMove context function move s =
+      combineNodes context function left right { s with workMoves := s.workMoves.erase move }) :
+    SInv context function g0 (coalesceMove context function move s) := by
+  have hmove := Std.TreeSet.contains_min? hmin
+  have hpm : pending s move = true := by simp [pending, hmove]
+  have hs1 : Shrink s { s with workMoves := s.workMoves.erase move } :=
+    ⟨_, _, rfl, fun m hm => by
+      simp only [pending, contains_del, Bool.or_eq_true, Bool.and_eq_true] at hm
+      rcases hm with ⟨_, hm⟩ | hm <;> simp [hm]⟩
+  have h1 := h.shrink hs1 (.inl rfl)
+  have hci := classInv_coalesceMove context h.deg.cls move
+  have hdeg := degInv_coalesceMove context h.deg move
+  have hmem := memInv_coalesceMove context h.deg h.mem move
+  have hwin := coalesceMove_inv context h.win hsize move
+  have hwork := (coalesce_step context function s move hmin h.work).2
+  rw [he] at hci hdeg hmem hwin hwork ⊢
+  -- names for the merged state
+  generalize hs1e : ({ s with workMoves := s.workMoves.erase move } : ColoringState) = s1 at h1 hci hdeg hmem hwin hwork ⊢
+  have e1 : s1.graph = s.graph ∧ s1.parents = s.parents ∧ s1.active = s.active ∧
+      s1.stack = s.stack ∧ s1.nodeMoves = s.nodeMoves ∧ s1.moves = s.moves := by
+    subst hs1e; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+  obtain ⟨eg, ep, ea, es, en, em⟩ := e1
+  have hF := h1.win.forest
+  -- facts about the merged pair
+  obtain ⟨la, lb⟩ := h.live move a b hpm hm
+  obtain ⟨na, nb⟩ := h.node move a b hpm hm
+  have hroot : ∀ y, step s.parents (rangeRoot s.parents y) = rangeRoot s.parents y :=
+    fun y => h.win.forest.step_root y
+  have hLR : (Act function s left ∧ (nm s left).contains move = true ∧ step s.parents left = left) ∧
+      (Act function s right ∧ step s.parents right = right) ∧ left < function.variables.size := by
+    rcases hcase with ⟨rfl, rfl, hp⟩ | ⟨rfl, rfl, _⟩
+    · exact ⟨⟨lb, nb, hroot _⟩, ⟨la, hroot _⟩, precolored_lt hp⟩
+    · exact ⟨⟨la, na, hroot _⟩, ⟨lb, hroot _⟩,
+        rangeRoot_lt h.win.forest.bound (h.win.moves move a b hm).1⟩
+  obtain ⟨⟨hla, hlm, hlr⟩, ⟨hra', hrr⟩, hln⟩ := hLR
+  have hra : s.active.contains right = true := by
+    rcases hra' with h' | h'
+    · exact h'
+    · rw [hpre] at h'; cases h'
+  have hlr' : left < s.nodeMoves.size := lt_of_getD_contains hlm
+  have hrs : right < s.parents.size := by
+    rw [h.win.forest.size]
+    have := h.deg.lt right hra; rw [h.asz] at this; exact this
+  have hcls : nodeClass function s.graph left = nodeClass function s.graph right := by
+    have hrt : ∀ y, nodeClass function g0 (rangeRoot s.parents y) = nodeClass function g0 y :=
+      fun y => rangeRoot_closed (fun z => nodeClass function g0 z = nodeClass function g0 y)
+        s.parents (fun z hz => (h.deg.cls.link z).trans hz) y rfl
+    have hab := h.deg.cls.moves move a b hm
+    rw [h.deg.cls.cls, h.deg.cls.cls]
+    rcases hcase with ⟨rfl, rfl, _⟩ | ⟨rfl, rfl, _⟩
+    · rw [hrt, hrt]; exact hab.symm
+    · rw [hrt, hrt]; exact hab
+  have hrl1 : (adj s1.graph left).contains right = false := by rw [eg]; exact hrl
+  have hcls1 : nodeClass function s1.graph left = nodeClass function s1.graph right := by
+    rw [eg]; exact hcls
+  have hla1 : Act function s1 left := by unfold Act; rw [ea]; exact hla
+  have hra1 : s1.active.contains right = true := by rw [ea]; exact hra
+  have hlN : left < s1.nodeMoves.size := by rw [en]; exact hlr'
+  have hlr1 : step s1.parents left = left := by rw [ep]; exact hlr
+  have hrr1 : step s1.parents right = right := by rw [ep]; exact hrr
+  have hrs1 : right < s1.parents.size := by rw [ep]; exact hrs
+  obtain ⟨hg, hp, _, hmv⟩ := combineNodes_fields context function left right s1
+  have ha := combineNodes_active context function left right s1
+  have hst := combineNodes_stack context function left right s1
+  obtain ⟨t, hte, hl, htn, hpt⟩ := combineNodes_refresh2 context function left right s1
+  have hnR : (combineNodes context function left right s1).nodeMoves = t.nodeMoves := by
+    rw [hte]; obtain ⟨_, _, _, e⟩ := refreshNodes_shape context function _ t; rw [e]
+  have hpR : ∀ m, pending (combineNodes context function left right s1) m = true →
+      pending s1 m = true := by
+    intro m hm
+    rw [hte] at hm
+    simp only [pending, refreshNodes_workMoves, refreshNodes_activeMoves] at hm
+    exact hpt m (by simpa [pending] using hm)
+  obtain ⟨hsz, hform⟩ := combineGraph_adj left right s1.graph hne (h1.deg.irr right) hrl1
+  have hrootR : ∀ w, rangeRoot (combineNodes context function left right s1).parents w =
+      if rangeRoot s1.parents w = right then left else rangeRoot s1.parents w := by
+    intro w
+    rw [hp, hF.rangeRoot_set (by unfold Nonroot; omega) (by unfold Nonroot; omega) hne hln]
+    simp [hrs1]
+  have hnc : ∀ z, nodeClass function (combineNodes context function left right s1).graph z =
+      nodeClass function s1.graph z := fun z => by
+    rw [hg]; exact nodeClass_combineGraph function left right z _ hcls1 hpre
+  generalize hR : combineNodes context function left right s1 = R at hg hp hmv ha hst hte hnR hpR hrootR hnc hwork hdeg hmem hwin ⊢
+  have hsubA : ∀ x, R.active.contains x = true → s1.active.contains x = true ∧ x ≠ right := by
+    intro x hx; rw [ha, contains_del] at hx; simp only [Bool.and_eq_true, bne_iff_ne] at hx
+    exact ⟨hx.2, hx.1⟩
+  have hstk : ∀ u ∈ s1.stack, u ≠ left ∧ u ≠ right := by
+    intro u hu
+    refine ⟨fun e => ?_, fun e => ?_⟩
+    · subst e
+      rcases hla1 with h' | h'
+      · rw [h1.off u hu] at h'; cases h'
+      · rw [h1.free.stack u hu] at h'; cases h'
+    · subst e; rw [h1.off u hu] at hra1; cases hra1
+  have hlive : ∀ x, Live R x → (Live s1 x ∧ x ≠ right) ∧ x < s1.graph.adjacency.size := by
+    intro x hx
+    rcases hx with hx | hx
+    · obtain ⟨h2, h3⟩ := hsubA x hx; exact ⟨⟨.inl h2, h3⟩, h1.deg.lt x h2⟩
+    · rw [hst] at hx; exact ⟨⟨.inr hx, (hstk x hx).2⟩, h1.stackLt x hx⟩
+  refine ⟨hwork, hdeg, hmem, hwin, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · refine ⟨fun x hx => h1.free.active x (hsubA x hx).1, fun x hx => h1.free.stack x (hst ▸ hx),
+      fun x hx => ?_⟩
+    rw [hp, step_set, if_neg (fun e => by rw [e.1, hpre] at hx; cases hx)]
+    exact h1.free.root x hx
+  · rw [hg, hsz]; exact h1.asz
+  · rw [hte]
+    refine noMoves_refresh context function _ h1.noMoves hl hpt fun q hq => ?_
+    rw [contains_ins, contains_ins] at hq
+    simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hq
+    rw [nm, nm, htn, getD_set, if_neg (fun e => hq.2.1 e.1.symm)]
+  · intro m a' b' hm' hab'
+    rw [hmv] at hab'
+    obtain ⟨l1, l2⟩ := h1.live m a' b' (hpR m hm') hab'
+    have actR : ∀ y, Act function s1 y → Act function R (if y = right then left else y) := by
+      intro y hy
+      by_cases hyr : y = right
+      · rw [if_pos hyr]
+        rcases hla1 with h' | h'
+        · left; rw [ha, contains_del]; simp [h', hne]
+        · exact .inr h'
+      · rw [if_neg hyr]
+        rcases hy with h' | h'
+        · left; rw [ha, contains_del]; simp [h', hyr]
+        · exact .inr h'
+    rw [hrootR, hrootR]
+    exact ⟨actR _ l1, actR _ l2⟩
+  · intro m a' b' hm' hab'
+    rw [hmv] at hab'
+    obtain ⟨n1, n2⟩ := h1.node m a' b' (hpR m hm') hab'
+    have nodeR : ∀ y, (nm s1 y).contains m = true →
+        (nm R (if y = right then left else y)).contains m = true := by
+      intro y hy
+      rw [nm, hnR, htn, getD_set]
+      by_cases hyr : y = right
+      · subst hyr
+        simp only [↓reduceIte, hlN, and_self, contains_setUnion]
+        simp [hy]
+      · rw [if_neg hyr]
+        by_cases hyl : left = y
+        · subst hyl
+          simp only [hlN, and_self, ↓reduceIte, contains_setUnion]
+          simp [hy]
+        · rw [if_neg (fun e => hyl e.1)]; exact hy
+    rw [hrootR, hrootR]
+    exact ⟨nodeR _ n1, nodeR _ n2⟩
+  · intro u hu
+    rw [hst] at hu
+    rw [ha, contains_del]; simp [h1.off u hu]
+  · intro u hu
+    rw [hst] at hu
+    rw [hg, hsz]; exact h1.stackLt u hu
+  · intro x hx w hw
+    obtain ⟨hxa, _⟩ := hsubA x hx
+    rw [hg, hform x w (h1.deg.lt x hxa)] at hw
+    rw [hp, step_set]
+    have fin : w ≠ right → step s1.parents w = w →
+        (if w = right ∧ right < s1.parents.size then left else step s1.parents w) = w := by
+      intro h2 h3; rw [if_neg (fun e => h2 e.1)]; exact h3
+    by_cases hxl : x = left
+    · subst hxl
+      rw [if_pos rfl] at hw
+      simp only [Bool.or_eq_true, Bool.and_eq_true, bne_iff_ne] at hw
+      rcases hw with hw | ⟨hw, _⟩
+      · exact fin (fun e => by rw [e, hrl1] at hw; cases hw) (h1.adjRoot x hxa w hw)
+      · exact fin (fun e => by rw [e, h1.deg.irr right] at hw; cases hw) (h1.adjRoot right hra1 w hw)
+    · rw [if_neg hxl] at hw
+      split at hw
+      · simp only [Bool.or_eq_true, Bool.and_eq_true, bne_iff_ne, beq_iff_eq] at hw
+        rcases hw with ⟨hw, hwr⟩ | rfl
+        · exact fin hwr (h1.adjRoot x hxa w hw)
+        · rw [if_neg (fun e => hne e.1)]; exact hlr1
+      · next hxN =>
+        refine fin (fun e => ?_) (h1.adjRoot x hxa w hw)
+        subst e
+        exact hxN (h1.deg.sym x w hxa hra1 hw)
+  · intro x y hx hy hxy
+    rw [hg] at hxy ⊢
+    exact combineGraph_sym s1.graph left right hne h1.deg.irr hrl1 (Live R)
+      (fun z hz => ⟨(hlive z hz).1.2, (hlive z hz).2⟩)
+      (fun z w hz hw => h1.symL z w (hlive z hz).1.1 (hlive w hw).1.1) x y hx hy hxy
+  · intro pre u post hsp
+    rw [hst] at hsp
+    have hus : u ∈ s1.stack := by rw [hsp]; simp
+    obtain ⟨hul, hur⟩ := hstk u hus
+    have hsel := h1.sel pre u post hsp
+    intro hu
+    have hu' : unsp s1 u = true := by
+      have : R.graph.costs[u]? = s1.graph.costs[u]? := by
+        rw [hg, combineGraph_costs, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
+        simp [Ne.symm hul]
+      simpa [unsp, this] using hu
+    obtain ⟨c2, hlen⟩ := hsel hu'
+    rw [hnc]
+    refine ⟨c2, Nat.lt_of_le_of_lt ?_ hlen⟩
+    subst hR
+    exact merge_cand pre hF hlr1 hrr1 hne hln hrs1 hpre (h1.deg.irr right) hrl1 hcls1 hra1 hul
+      (h1.stackLt u hus) (h1.symL right u (.inl hra1) (.inr hus))
+
+/-! ## The whole worklist phase -/
+
+theorem sInv_coalesceMove {context : AllocationContext} {function : XFunction} {g0 : Interference}
+    {s : ColoringState} (h : SInv context function g0 s)
+    (hsize : g0.costs.size = function.variables.size) {move : Nat}
+    (hmin : s.workMoves.min? = some move) :
+    SInv context function g0 (coalesceMove context function move s) := by
+  rcases coalesceMove_sel context function move s (Std.TreeSet.contains_min? hmin) with
+    ⟨t, ht, hr⟩ | ⟨a, b, l, r, hm, hcase, hne, hpre, hrl, he⟩
+  · exact h.shrink ht hr
+  · exact sInv_merge h hsize hmin hm hcase hne hpre hrl he
+
+/-- Step 8 of the design, as a hypothesis: whenever the spill branch is taken from a state
+satisfying the invariant, it picks a spillable node. -/
+def SpillPicksSpillable (context : AllocationContext) (function : XFunction) (g0 : Interference) :
+    Prop :=
+  ∀ s first, SInv context function g0 s → SpillBranch s first →
+    unsp s (spillChoice function s first) = false
+
+theorem sInv_colorWorklists {context : AllocationContext} {function : XFunction}
+    {g0 : Interference} (hsize : g0.costs.size = function.variables.size)
+    (h7 : SpillPicksSpillable context function g0) :
+    ∀ (s : ColoringState) (hinv : WorkInv s), SInv context function g0 s →
+      SInv context function g0 (colorWorklists context function s hinv) := by
+  apply colorWorklists_preserves_branch context function
+  · intro index s hmin h
+    have hs := Std.TreeSet.contains_min? hmin
+    have hact := h.work index (by simp [hs])
+    exact sInv_removeNode h index hact (simplify_clear h hs) fun _ => (h.mem index hact).2.1 hs
+  · intro move s _ hmin h
+    exact sInv_coalesceMove h hsize hmin
+  · intro index s h
+    exact sInv_freezeMoves h index
+  · intro first s hb h
+    have hsp := foldl_select_mem s.spill (fun candidate best =>
+      cheaperSpill function s candidate best) first (Std.TreeSet.contains_min? hb.2.2.2)
+    have hact : s.active.contains (spillChoice function s first) = true :=
+      h.work _ (by simp [spillChoice] at hsp ⊢; simp [hsp])
+    have h2 := sInv_freezeMoves h (spillChoice function s first)
+    refine sInv_removeNode h2 _ (by rw [freezeMoves_active]; exact hact)
+      (freezeMoves_clears h _) fun hu => ?_
+    have hg := (freezeMoves_frame context function (spillChoice function s first) s).1
+    have : unsp s (spillChoice function s first) = true := by simpa [unsp, hg] using hu
+    rw [h7 s first h hb] at this; cases this
+
+/-! ## The initial state -/
+
+/-- What `initialMoves` records about its moves. -/
+def InitNodes (function : XFunction) (graph : Interference) (X : ColoringState) : Prop :=
+  X.activeMoves = {} ∧ X.stack = [] ∧ X.nodeMoves.size = function.variables.size ∧
+    ∀ m a b, X.moves[m]? = some (a, b) →
+      graph.present.contains a = true ∧ graph.present.contains b = true ∧
+        (nm X a).contains m = true ∧ (nm X b).contains m = true
+
+theorem initialMoves_nodes (context : AllocationContext) (function : XFunction)
+    (graph : Interference) (hg : GraphOK graph)
+    (hasz : graph.adjacency.size = function.variables.size)
+    (hpres : ∀ (l r : Nat), (graph.preferences[l]?.getD {}).contains r = true →
+      graph.present.contains r = true) :
+    InitNodes function graph (initialMoves context function graph) := by
+  have key : ∀ (X : ColoringState) (d : Array Nat), InitNodes function graph X →
+      InitNodes function graph { X with degrees := d } := fun X d h => h
+  unfold initialMoves
+  simp only [Id.run_bind]
+  refine key _ _ ?_
+  refine forIn_id_inv (InitNodes function graph) _ _ ?_ _
+    ⟨rfl, rfl, by simp, fun m a b h => by simp at h⟩
+  intro left hleft s hs
+  refine ⟨_, rfl, ?_⟩
+  have hlp : graph.present.contains left = true := (mem_toList_contains _ _).mp hleft
+  refine forIn_id_inv (InitNodes function graph) _ _ ?_ _ hs
+  intro right hright s hs
+  have hrp : graph.present.contains right = true :=
+    hpres left right ((mem_toList_contains _ _).mp hright)
+  have hln : left < s.nodeMoves.size := by
+    rw [hs.2.2.1, ← hasz]; exact hg.present left hlp
+  have hrn : right < s.nodeMoves.size := by
+    rw [hs.2.2.1, ← hasz]; exact hg.present right hrp
+  split
+  · next hc =>
+    have hlr : left ≠ right := by
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc; omega
+    repeat' split
+    all_goals first
+      | exact ⟨_, rfl, hs⟩
+      | skip
+    all_goals
+      refine ⟨_, rfl, hs.1, hs.2.1, by simp [hs.2.2.1], ?_⟩
+      intro m a b hm
+      have hnm : ∀ y, (((s.nodeMoves.set! left ((s.nodeMoves[left]?.getD {}).insert s.moves.size)).set!
+          right ((s.nodeMoves[right]?.getD {}).insert s.moves.size))[y]?.getD {}) =
+          if right = y then (nm s right).insert s.moves.size
+          else if left = y then (nm s left).insert s.moves.size else nm s y := by
+        intro y
+        rw [getD_set, getD_set]
+        simp only [Array.size_set!]
+        by_cases e1 : right = y
+        · subst e1; simp [hrn, nm]
+        · by_cases e2 : left = y
+          · subst e2; simp [hln, e1, nm]
+          · simp [e1, e2, nm]
+      have grow : ∀ y m', (nm s y).contains m' = true →
+          (if right = y then (nm s right).insert s.moves.size
+            else if left = y then (nm s left).insert s.moves.size else nm s y).contains m' = true := by
+        intro y m' h'
+        by_cases e1 : right = y
+        · subst e1; simp [contains_ins, h']
+        · by_cases e2 : left = y
+          · subst e2; simp [e1, contains_ins, h']
+          · simp [e1, e2, h']
+      simp only [nm, hnm]
+      simp only [Array.getElem?_push] at hm
+      split at hm
+      · next hsz =>
+        cases hm
+        refine ⟨hlp, hrp, ?_, ?_⟩
+        · simp [Ne.symm hlr, contains_ins, hsz]
+        · simp [contains_ins, hsz]
+      · obtain ⟨h1, h2, h3, h4⟩ := hs.2.2.2 m a b hm
+        exact ⟨h1, h2, grow a m h3, grow b m h4⟩
+  · exact ⟨_, rfl, hs⟩
+
+theorem sInv_initial (context : AllocationContext) (function : XFunction) (graph : Interference)
+    (hg : GraphOK graph) (hasz : graph.adjacency.size = function.variables.size)
+    (hpref : graph.preferences.size = function.variables.size)
+    (hpres : ∀ (l r : Nat), (graph.preferences[l]?.getD {}).contains r = true →
+      graph.present.contains r = true) :
+    SInv context function graph (initialColoring context function graph) := by
+  obtain ⟨hgr, hact, _⟩ := initialMoves_degrees context function graph
+  obtain ⟨n1, n2, _, n4⟩ := initialMoves_nodes context function graph hg hasz hpres
+  have hfr := initialColoring_frame context function graph
+  have hwin := initialColoring_inv context function graph hpref
+  have hF := hwin.forest
+  obtain ⟨_, _, _, hshape⟩ := refreshNodes_shape context function
+    (initialMoves context function graph).active
+    { initialMoves context function graph with simplify := {}, freeze := {}, spill := {} }
+  have hI : initialColoring context function graph = _ := hshape
+  have ha : (initialColoring context function graph).active =
+      (initialMoves context function graph).active := by rw [hI]
+  have hst : (initialColoring context function graph).stack = [] := by rw [hI]; exact n2
+  have hnm : (initialColoring context function graph).nodeMoves =
+      (initialMoves context function graph).nodeMoves := by rw [hI]
+  have hpw : ∀ m, pending (initialColoring context function graph) m = true →
+      pending (initialMoves context function graph) m = true := by
+    intro m h; rw [hI] at h; exact h
+  have hg' : (initialColoring context function graph).graph = graph := by rw [hfr.1, hgr]
+  have hp' := hfr.2.1
+  have hidr : ∀ x, step (initialColoring context function graph).parents x = x := by
+    intro x; rw [hp', (initialMoves_spec context function graph).2.1, step_range]
+  have hrt : ∀ x, rangeRoot (initialColoring context function graph).parents x = x :=
+    fun x => rangeRoot_self hF (hidr x)
+  have hpresAct : ∀ a, graph.present.contains a = true →
+      Act function (initialColoring context function graph) a := by
+    intro a hap
+    cases hpa : precolored function a
+    · left
+      rw [ha, hact]
+      have e : (graph.present.foldl (fun (result : IndexSet) index =>
+          if precolored function index then result else result.insert index) ({} : IndexSet)) =
+          graph.present.foldl (fun (result : IndexSet) index =>
+            if !precolored function index then result.insert index else result) ({} : IndexSet) := by
+        congr 1; funext r i; cases precolored function i <;> rfl
+      rw [e, contains_filterSet]; simp [hap, hpa]
+    · exact .inr hpa
+  refine ⟨initialColoring_work context function graph, degInv_initial context function graph hg,
+    memInv_initial context function graph, hwin, initialColoring_free context function graph,
+    by rw [hg']; exact hasz, ?_, ?_, ?_, by rw [hst]; simp, by rw [hst]; simp,
+    fun x _ w _ => hidr w, ?_, ?_⟩
+  · unfold initialColoring
+    exact refreshNodes_noMoves _ _ _ _ fun q _ hq => by simp at hq
+  · intro m a b _ hab
+    rw [hfr.2.2.2] at hab
+    obtain ⟨h1, h2, _, _⟩ := n4 m a b hab
+    rw [hrt, hrt]
+    exact ⟨hpresAct a h1, hpresAct b h2⟩
+  · intro m a b _ hab
+    rw [hfr.2.2.2] at hab
+    obtain ⟨_, _, h3, h4⟩ := n4 m a b hab
+    rw [hrt, hrt, nm, nm, hnm]
+    exact ⟨h3, h4⟩
+  · intro a b _ _ hab; rw [hg'] at hab ⊢; exact hg.sym a b hab
+  · intro pre u post he; rw [hst] at he; simp at he
+
+/-! ## `selectBound` -/
+
+theorem candidates_eq (context : AllocationContext) (function : XFunction) (s : ColoringState)
+    (hempty : ∀ x, s.active.contains x = false) (P : List Nat) (u : Nat) :
+    candidates context function s P u = candA context function s P.reverse u := by
+  unfold candidates candA
+  congr 1
+  funext x
+  unfold blocks blocksA fixedPool
+  rw [hempty x]
+  rcases hf : (variableInfo function x).fixed with _ | ⟨r | ⟨_, _, _⟩⟩ <;> simp [hf]
+
+theorem selectBoundAux_of_sInv {context : AllocationContext} {function : XFunction}
+    {g0 : Interference} {s : ColoringState} (h : SInv context function g0 s)
+    (hempty : ∀ x, s.active.contains x = false) :
+    ∀ (l P : List Nat), s.stack = P.reverse ++ l → selectBoundAux context function s P l = true
+  | [], _, _ => rfl
+  | u :: rest, P, he => by
+      have hsel := h.sel P.reverse u rest he
+      have ih := selectBoundAux_of_sInv h hempty rest (u :: P) (by rw [he]; simp)
+      simp only [selectBoundAux, Bool.and_eq_true, ih, and_true]
+      rw [candidates_eq context function s hempty]
+      cases hu : (s.graph.costs[u]?.getD {}).unspillable
+      · simp
+      · obtain ⟨h1, h2⟩ := hsel hu
+        simp [h1, h2]
+
+theorem selectBound_of_sInv {context : AllocationContext} {function : XFunction}
+    {g0 : Interference} {s : ColoringState} (h : SInv context function g0 s)
+    (hempty : ∀ x, s.active.contains x = false) : selectBound context function s = true :=
+  selectBoundAux_of_sInv h hempty s.stack [] (by simp)
+
+/-- **Steps 4–7.** If the spill branch only ever picks spillable nodes, the select stack that
+the worklist phase leaves satisfies `selectBound`. -/
+theorem selectBound_findColoring_state (context : AllocationContext) (function : XFunction)
+    (graph : Interference) (hg : GraphOK graph)
+    (hasz : graph.adjacency.size = function.variables.size)
+    (hpref : graph.preferences.size = function.variables.size)
+    (hcosts : graph.costs.size = function.variables.size)
+    (hpres : ∀ (l r : Nat), (graph.preferences[l]?.getD {}).contains r = true →
+      graph.present.contains r = true)
+    (h7 : SpillPicksSpillable context function graph) :
+    selectBound context function (colorWorklists context function
+      (initialColoring context function graph) (initialColoring_work context function graph)) = true := by
+  have h := sInv_colorWorklists hcosts h7 _ (initialColoring_work context function graph) (sInv_initial context function graph hg hasz hpref hpres)
+  exact selectBound_of_sInv h (colorWorklists_inactive context function _ _ h.mem)
+
 end CompCert4Lean.Allocator.SelectBoundProof
