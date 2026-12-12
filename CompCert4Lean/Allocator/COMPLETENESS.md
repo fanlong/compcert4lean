@@ -635,7 +635,7 @@ builtins-aarch64.c, builtins-powerpc.c, extasm.c and funct1.c.
 | `win64 cfg = false` | both | configuration | driver configurations | hypothesis (the driver's are proved, `regalloc_complete_driver`) |
 | `reservedAdmissible context` | both | `reservedWellFormed`, run by `allocate` | default context | hypothesis (default proved, `regalloc_complete_driver`) |
 | `∃ env, wt_function cfg f env` | `regalloc_complete` | `RTLtyping.type_function` (complete: `type_function_complete`) | 7,849/7,849 | discharged in `pipeline_complete` (`rtlPrefix_wt_of_agree_discharged`) |
-| `builtinFits context env f` | both | `builtinOverflow`, run by `allocate` (`allocate_requires_builtinFits`) | 7,849/7,849 | hypothesis (necessary) |
+| `builtinFitsStrict context env f` | both | `builtinOverflow`, run by `allocate` (`allocate_requires_builtinFits`), checks the weaker `builtinFits` (`builtinFits_of_strict`) | 7,849/7,849 | hypothesis; necessary except for the gap "inline asm clobbering ST0 at full float demand" (below) |
 | `Obligations.degenerate` | both | `tests/allocator/demand.py` (`initialCore`) | max `initialCore` 0 over 9,259 rounds (small tests O0+O2, track (B) on `2084017`) | open (owner a241bcc, track (B)); colourability proved from it (`SpillPickProof.findColoring_ok_of_degenerate`); false for the current allocator on `Jump.lean` (integration-6 section) |
 | `EmissionObligation` | both | — | — | proved (`EmitReady.emissionObligation`; no longer an `Obligations` field) |
 | `Obligations.budget` (`OpenBudget`) | both | `checkAllocation` (`budgetProblems`), `monotonicityProbe` (`monotonicityProblems`) | 0/7,849 problems each | `BudgetAssembly.budget_of_open` proves every `BudgetObligation` field: `pairs`, `split_long`, `xtl_edge` (`XTLEdge.xtl_edge`), the shape fields from `ShapeProof.Premises` with `MoveSideFacts` proved (`IncomingProof`, `TempsDeadProof`, `DstsNodupProof`), `move` (`MoveBlock.move_ok`). Open, as stated in `RegallocComplete.Obligations`: `keys` (`ShapeKeys`) and `callKeys` (`CallKeys`), owner alloc-shapes (aad2534, `KeyTraceProof`); `slotFlow` (`KeyTypesStart.SlotFlowAll`; `BudgetAssembly.keysFit` proves `KeysFit` from it, `KeyTypesShapes.terminalAll` and `KeyTypesEnd.endTypedAll`); `MoveKeys` is `MoveKeysProof.moveKeys_of` with `MoveRootsProof.moveRoots` and `MoveChainProof.moveChain` proved |
@@ -783,15 +783,15 @@ were kept. No other glue was needed.
 * `win64 cfg = false`;
 * `reservedAdmissible context`;
 * `∃ env, wt_function cfg f env`;
-* `builtinFits context env f` for the inferred `env` (widened from `asmFits`,
-  see below);
+* `builtinFitsStrict context env f` for the inferred `env` (widened from
+  `asmFits`, then strengthened to count `FP0`, see below);
 * `O : Obligations cfg context f`, with fields `degenerate` and `budget`
   (`OpenBudget`).
 
 `AsmgenComplete.pipeline_complete_csyntax` additionally takes the frontend and
 pass results `h0`–`h5`, `hq`; `CsyntaxReadyProgram` (`hready`);
 `VariadicNoinline` (`hvar`); `SelectionPremises` (`hsel`); `basesReadyB` of
-each function reaching allocation (`hbases`); `builtinFits` and `Obligations`
+each function reaching allocation (`hbases`); `inlineAsmFits` and `Obligations`
 of each function reaching allocation; `OpenReady` (`noAny32`, `shared`) of each
 such function (`RTLSupported` is now proved, `rtlSupported_of_csyntax`); and
 `FunctionPremises` of each allocated function.
@@ -832,6 +832,24 @@ function from `ReadyPremises` (`AsmgenFinal.regalloc_asmgenReady`);
   pool| ≤ |pool|` for each such builtin (`2084017`, regression
   `testBuiltinFits`). Related: `EF_vstore`/`EF_memcpy` results with an
   arbitrary live range are now spillable (`72773ea`, `testVstoreResults`).
+- **Pinned builtin operands.** `builtinConstraints` pins operand positions
+  to machine registers whatever the RTL type (an `EF_builtin` signature is
+  arbitrary). `__builtin_addl` with four float operands at its pinned
+  positions and 15 spilled integer operands passed `builtinFits`, yet the
+  first reload temporary had 18 class-0 competitors. `builtinDemand` now
+  counts pinned positions by their pinned pool register (`operandDemand`,
+  `f513c0e`, regression `testPinnedDemand`); .s byte-identical on the corpus.
+- **Inline asm clobbering ST0 at full float demand** (gap of the premise).
+  `"ST0"` names `FP0`, an unreserved class-1 register outside the pool, so
+  `builtinFits`' clobber count `|destroyed ∩ pool|` misses it, while
+  `Degenerate` counts it among an operand reload temporary's competitors:
+  16 spilled float operands and an `"ST0"` clobber give 16 competitors
+  against 16 registers. `allocate` compiles it today (`testST0Gap`), so the
+  runtime check is unchanged; the premise is `builtinFitsStrict`
+  (`BuiltinFitsStrict.lean`: clobbers counted over all unreserved registers
+  of the class), which implies `builtinFits` and excludes exactly such
+  statements. `inlineAsmFits` is strengthened the same way, so
+  `builtinFitsStrict_of_ready` gives the strict form on the pipeline.
 - **The `Shared` parmove gap.** `ParmovesShared` asks that moves out of one
   `Tany64` slot agree on the class of their other destinations, so one cycle
   temporary suits all. Two coalesced copy sources of different classes can

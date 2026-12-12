@@ -55,7 +55,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     SpillShape.lean, LTLReady.lean, ClassRespect.lean, EmitEdges.lean, EmitReady.lean,
     CSECondOrSel.lean, SupportedOpsPipeline.lean, FunctionChecks.lean, ShapeWebsProof.lean,
     MoveBlockProof.lean, OperandChains.lean, NoAny32Pipeline.lean, OperandChainsProof.lean,
-    ElimOperandsProof.lean, KeyFinishProof.lean, BuiltinFitsPipeline.lean,
+    ElimOperandsProof.lean, KeyFinishProof.lean, BuiltinFitsPipeline.lean, BuiltinFitsStrict.lean,
     StartCurrentProof.lean, StartChainsProof.lean, KeyStep.lean, KeyAssembly.lean,
     CoreFactsProof.lean, MoveChainProof.lean, MoveReuseProof.lean, MoveRootsProof.lean,
     CallKeysProof.lean, KeyFinishLive.lean, MoveKeysProof.lean, KilledDeadProof.lean,

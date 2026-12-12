@@ -6,6 +6,7 @@ import CompCert4Lean.Allocator.BridgeCompat
 import CompCert4Lean.Allocator.BridgeLTL
 import CompCert4Lean.Allocator.Demand
 import CompCert4Lean.Allocator.ShapeKeys
+import CompCert4Lean.Allocator.BuiltinFitsStrict
 
 namespace AllocatorTests
 
@@ -1162,6 +1163,36 @@ def testPinnedDemand : Except String Unit := do
       require ((message.splitOn "needs 19 integer registers but only 15").length > 1)
         s!"pinned builtin 15: unexpected error: {message}"
 
+/-- 16 float values live across a call (so spilled), then inline assembly reading all 16 and
+clobbering `clobbers`, then used. -/
+def asmAcrossCall (clobbers : List String) : RTL.function :=
+  let registers := (List.range 16).map (· + 1)
+  let asm : RTL.node → RTL.instruction :=
+    .Ibuiltin (.EF_inline_asm (text "nop") (sign (registers.map fun _ => .Xfloat) .Xvoid)
+        (clobbers.map text))
+      (registers.map fun index => .BA (positiveOf index)) .BR_none
+  let call : RTL.node → RTL.instruction := fun next =>
+    .Icall (sign [] .Xvoid) (.inr (positiveOf 77)) [] (positiveOf 50) next
+  let after := (List.range 16).map fun index => operation .Oaddf [1, index + 1] 1
+  linear (sign [] .Xfloat) [] ((List.range 16).map (fun index => floating (index + 1)) ++
+    [call, asm] ++ after ++ [ret 1])
+
+/-- The premise gap "inline asm clobbering ST0 at full float demand": `"ST0"` names `FP0`, an
+unreserved float-class register outside the pool, so `builtinFits` (the check `allocate` runs)
+accepts 16 float operands with an `"ST0"` clobber and allocation succeeds, but each operand's
+reload temporary has 16 competitors against 16 registers. `builtinFitsStrict`, the completeness
+premise, counts `FP0` and rejects it. -/
+def testST0Gap : Except String Unit := do
+  for (name, clobbers, strict) in [("no clobber", ([] : List String), true), ("ST0", ["ST0"], false)] do
+    let source := asmAcrossCall clobbers
+    let _ ← validate s!"asm across a call, {name}" source (asmgen := false)
+    let types ← match RTLtyping.type_function Prototype.cfg source with
+      | .OK types => pure types
+      | .Error errors => throw ("asm across a call: typing: " ++ Prototype.errorText errors)
+    require (builtinFits {} types source) s!"asm across a call, {name}: builtinFits fails"
+    require (BuiltinFitsStrict.builtinFitsStrict {} types source == strict)
+      s!"asm across a call, {name}: builtinFitsStrict is not {strict}"
+
 /-- Allocate and validate `source`, and require an empty unspillable core in every round's
 initial interference graph (`Degenerate`), with no spill pick of an unspillable node. -/
 def validateEmptyCore (name : String) (source : RTL.function) (context : AllocationContext)
@@ -1343,6 +1374,7 @@ def tests : Except String (List (String × AllocationStats)) := do
   testFreshCallTargets
   testBuiltinFits
   testPinnedDemand
+  testST0Gap
   testVstoreResults
   testParallelSaveType
   testParallelSaveCopyClass

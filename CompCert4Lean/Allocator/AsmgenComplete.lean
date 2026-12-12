@@ -256,7 +256,7 @@ theorem pipeline_complete_csyntax (cfg : CompilerConfig) (selOracle : Selection.
   have hsq := BuiltinShapesPipeline.rtlPrefix_ready cfg inlineCfg src q hsrc hvar hq
   obtain ⟨hwt, hagree⟩ := Selectiontyping.selection_rtlgen_wt cfg hsel h4 h5
   obtain ⟨asm, hrun, hcompat⟩ := pipeline_complete cfg inlineCfg context service src q hwin hres
-    hwt hagree hq (fun f hf env henv => BuiltinFitsPipeline.pipeline_builtinFits cfg selOracle
+    hwt hagree hq (fun f hf env henv => BuiltinFitsPipeline.pipeline_builtinFitsStrict cfg selOracle
       inlineCfg ctx context hres hready h0 h1 h2 h3 h4 h5 hvar hq f hf env (hasm f hf env henv))
     (simpleBuiltins_of_shapes hsq) O (asmgenObligation_of cfg context service q hsq hbases
       (fun f hf => ⟨rtlSupported_of_csyntax cfg selOracle inlineCfg p1 p2 p3 p4 src q h2 h3 h4 h5 hq
