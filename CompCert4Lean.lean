@@ -84,6 +84,7 @@ import CompCert4Lean.Allocator.OArity
 import CompCert4Lean.Allocator.D1Lsc
 import CompCert4Lean.Allocator.D1Op
 import CompCert4Lean.Allocator.D1Call
+import CompCert4Lean.Allocator.OkRegs
 import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
 import CompCert4Lean.Allocator.SpillDefs

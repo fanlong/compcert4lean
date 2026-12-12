@@ -609,4 +609,31 @@ theorem buildXTL_ok {cfg : Config.CompilerConfig} {src : RTL.function}
       · exact okC_append h.2 (okC_branch V _)
     · exact ht_throw _
 
+/-- **The registers of the original code.** After `buildXTL` and dead-code elimination, every
+register-fixed variable an instruction names is fixed to a register of `okRegs`: `AX`, `BX` or a
+parameter register. -/
+theorem original_okRegs : ∀ {cfg : Config.CompilerConfig} {source : RTL.function}
+    {types : RTLtyping.regenv} {initial : XFunction}, buildXTL cfg source types = .ok initial →
+    KeyFinish.SimpleBuiltins source → ∀ (L0 : Liveness) (k : Nat) (b : XBlock),
+    (eliminateDeadCode initial L0).1.blocks[k]? = some b → ∀ i ∈ b.instructions,
+    ∀ x ∈ instrVars i, ∀ r, fixedAt initial.variables x = some (.R r) → r ∈ okRegs := by
+  intro cfg source types initial hinit hsimple L0 k b hb i hi x hx r hr
+  have H := eliminateDeadCode_preserves initial L0 (fun i => OkL initial.variables (instrVars i))
+    (fun i A h y hy v hv => h v (IncomingProof.eliminateInstruction_vars initial i A y hy v hv))
+    (fun bl hbl i hi => buildXTL_ok hinit hsimple bl hbl i hi)
+  exact (H b (Array.mem_toList_iff.2 (Array.mem_of_getElem? hb)) i hi x hx).2 r hr
+
+/-- The `okRegs` registers of class `c`, as variables. -/
+def okW (c : Nat) : List Nat := (okRegs.filter (fun r => machineClass r == c)).map machineIndex
+
+theorem okRegs_class_le (c : Nat) : (okRegs.filter (fun r => machineClass r == c)).length ≤ 8 := by
+  rcases Nat.lt_or_ge c 2 with h | h
+  · rcases (by omega : c = 0 ∨ c = 1) with rfl | rfl <;> decide
+  · have : ∀ r, (machineClass r == c) = false := fun r => by
+      cases r <;> simp only [machineClass, beq_eq_false_iff_ne] <;> omega
+    simp [this, okRegs, D1Call.paramRegs]
+
+theorem okW_length (c : Nat) : (okW c).length ≤ 8 := by
+  rw [okW, List.length_map]; exact okRegs_class_le c
+
 end CompCert4Lean.Allocator.OkRegs
