@@ -161,6 +161,11 @@ import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 #print axioms CompCert4Lean.Allocator.NoFP0.colorWorklists_finv
 #print axioms CompCert4Lean.Allocator.NoFP0.assignColors_good
 #print axioms CompCert4Lean.Allocator.NoFP0.findColoring_good
+#print axioms CompCert4Lean.Allocator.NoFP0.splitRanges_ok
+#print axioms CompCert4Lean.Allocator.NoFP0.buildXTL_good
+#print axioms CompCert4Lean.Allocator.NoFP0.eliminateDeadCode_good
+#print axioms CompCert4Lean.Allocator.NoFP0.insertSpills_good
+#print axioms CompCert4Lean.Allocator.NoFP0.allocate_noFP0
 #print axioms CompCert4Lean.Allocator.LivenessSound.analyzeLiveness_post
 #print axioms CompCert4Lean.Allocator.LivenessSound.eliminateDeadCode_blocks
 #print axioms CompCert4Lean.Allocator.LivenessSound.roundsTrace_liveness
