@@ -990,4 +990,247 @@ theorem rootDefs (cfg : Config.CompilerConfig) (context : AllocationContext) (f 
 
 end Roots
 
+/-! ## The tail of a block with an RTL result
+
+`makeBlock` emits the core instruction (operation, load, call or builtin) into `a0`, then the
+move of `a0` into the defined root if they differ, then the branch. -/
+
+section Tail
+
+open ShapeWebsProof KeyFinish
+
+theorem coreDest_of_def {x : XInstruction} {a : Nat} (hx : ShapeKeys.isDefInstr x = true)
+    (hd : instrDefs x = [a]) : coreDest x = some a := by
+  cases x <;> simp_all [ShapeKeys.isDefInstr, instrDefs, coreDest]
+
+theorem defs_of_coreDest {x : XInstruction} {a : Nat} (h : coreDest x = some a) :
+    instrDefs x = [a] := by
+  unfold coreDest at h
+  split at h <;> cases h <;> rfl
+
+theorem moveList_one {a b : Nat} {c : List XInstruction} (h : moveList [a] [b] = .ok c) :
+    c = if a = b then [] else [.move a b] := by
+  unfold moveList at h
+  by_cases hab : a = b <;> simp_all [Except.pure, pure, bind, Except.bind]
+
+theorem makeBlock_core {cfg : Config.CompilerConfig} {sg : signature} {types : RTLtyping.regenv}
+    {R : RangeState} {info : RangeInfo} {ins : RTL.instruction} {s s' : BuildState}
+    {code : List XInstruction} (hs : BInv s)
+    (h : (makeBlock cfg sg types R info ins).run s = .ok (code, s'))
+    (hk : ShapeKeys.Covered ins ∨ CallPremises.CallLike ins) {res : reg}
+    (hres : KeyTraceProof.resKey ins = some res) :
+    ∃ A x0 a0 n, code = A ++ x0 :: ((if a0 = defV R info res then [] else
+        [.move a0 (defV R info res)]) ++ [.branch n]) ∧ coreDest x0 = some a0 ∧
+      (∀ y ∈ A, ∀ w ∈ instrDefs y, Gs s s' w) ∧ (a0 = defV R info res ∨ Gs s s' a0) := by
+  have hP : Prefix s.variables s'.variables := by
+    have := g_makeBlock s.variables cfg sg types R info ins
+    unfold Pres at this
+    exact (this s ⟨hs, Prefix.refl _⟩ code s' h).2
+  have viaShape : ShapeKeys.Covered ins → ShapeWebs.defResult ins = some res →
+      ∃ A x0 a0 n, code = A ++ x0 :: ((if a0 = defV R info res then [] else
+        [.move a0 (defV R info res)]) ++ [.branch n]) ∧ coreDest x0 = some a0 ∧
+      (∀ y ∈ A, ∀ w ∈ instrDefs y, Gs s s' w) ∧ (a0 = defV R info res ∨ Gs s s' a0) := by
+    intro hcov hdr
+    obtain ⟨A, x0, a0, n, hcode, hx, hd, hA, ha⟩ := makeBlock_shape hs h hcov hdr
+    refine ⟨A, x0, a0, n, ?_, coreDest_of_def hx hd, fun y hy w hw => ?_, ha⟩
+    · rw [hcode]; split <;> simp
+    · obtain ⟨a, d, rfl, hd'⟩ := hA y hy
+      simp only [instrDefs, List.mem_singleton] at hw; subst hw; exact hd'
+  cases ins with
+  | Iop op args dst succ =>
+      simp only [KeyTraceProof.resKey, Option.some.injEq] at hres; subst hres
+      exact viaShape (hk.resolve_right (by simp [CallPremises.CallLike])) rfl
+  | Iload chunk addr args dst succ =>
+      simp only [KeyTraceProof.resKey, Option.some.injEq] at hres; subst hres
+      exact viaShape (by simp [ShapeKeys.Covered]) rfl
+  | Icall csg callee args dst succ =>
+      simp only [KeyTraceProof.resKey, Option.some.injEq] at hres; subst hres
+      unfold makeBlock at h
+      dsimp only at h
+      split at h
+      rotate_left
+      · exfalso
+        obtain ⟨_, _, h1, _⟩ := run_bind h
+        exact run_throw h1
+      obtain ⟨locs, s1, h1, h⟩ := run_bind h
+      obtain ⟨m, hm⟩ := resultLocation_eq csg
+      rw [hm, pure_bind] at h
+      obtain ⟨c2, s2, h2, h⟩ := run_bind h
+      obtain ⟨c3, s3, h3, h⟩ := run_bind h
+      obtain ⟨rfl, rfl⟩ := run_pure h
+      have hf1 := mem_fixed_of_fixedPairs hs h1
+      obtain ⟨-, p2, -⟩ := run_parallel _ _ h2
+      obtain ⟨-, p3, hsh3⟩ := run_parallel _ _ h3
+      have d2 := parallel_defs h2
+      have hc3 : c3 = if machineIndex m = defV R info dst then [] else
+          [.move (machineIndex m) (defV R info dst)] := by
+        rcases hsh3 with ⟨h, -⟩ | ⟨x, y, hx, hy, rfl⟩ | ⟨h, -⟩
+        · cases h
+        · simp only [List.cons.injEq, and_true] at hx hy; subst hx; subst hy; rfl
+        · simp at h
+      refine ⟨c2, .call csg (match callee with
+          | .inl r => Sum.inl (useV R info r) | .inr i => Sum.inr i) locs [machineIndex m],
+        machineIndex m, succ, ?_, rfl, fun y hy w hw => ?_, .inr (Gs.machine hs hP m)⟩
+      · rw [hc3]; split <;> simp [useV]
+      · obtain ⟨l, hl⟩ := hf1 w (d2 y hy w hw)
+        exact .inr ⟨l, (p2.trans p3).fixedAt hl⟩
+  | Ibuiltin ef ra rr succ =>
+      cases rr with
+      | BR dst =>
+          simp only [KeyTraceProof.resKey, Option.some.injEq] at hres; subst hres
+          unfold makeBlock at h
+          dsimp only at h
+          split at h
+          rotate_left
+          · exfalso
+            obtain ⟨_, _, h1, _⟩ := run_bind h
+            exact run_throw h1
+          obtain ⟨c1, s1, h1, h2⟩ := run_bind h
+          obtain ⟨hm1, rfl⟩ := run_liftM' h1
+          obtain ⟨c2, s2, h3, h4⟩ := run_bind h2
+          obtain ⟨hm2, rfl⟩ := run_liftM' h3
+          obtain ⟨rfl, rfl⟩ := run_pure h4
+          have hCA := (BuiltinFacts.constrainBuiltinArgs_pin
+            (ra.map (map_builtin_arg (useV R info))) (builtinConstraints ef).1).1.params
+          have hA : ∀ y ∈ c1, ∀ w ∈ instrDefs y, Gs s' s' w := by
+            intro c hc z hz
+            obtain ⟨i, x, y, hx, hy, hne, rfl⟩ := moveList_get hm1 c hc
+            simp only [instrDefs, List.mem_singleton] at hz; subst hz
+            obtain ⟨x', hx', hp⟩ := hCA.get i _ hy
+            have e : x' = x := Option.some.inj (hx'.symm.trans hx)
+            subst e
+            rcases hp with he | ⟨m, -, rfl⟩
+            · exact absurd he.symm hne
+            · exact Gs.machine hs hP m
+          cases hcs : (builtinConstraints ef).2 with
+          | nil =>
+              simp only [hcs, map_builtin_res, constrainBuiltinResult] at hm2 ⊢
+              have := moveList_one hm2
+              refine ⟨c1, .builtin ef (constrainBuiltinArgs (ra.map (map_builtin_arg (useV R info))) (builtinConstraints ef).1).1 (.BR (defV R info dst)), defV R info dst, succ, ?_, rfl, hA, .inl rfl⟩
+              rw [this]; simp [defV]; try rfl
+          | cons c rest =>
+              simp only [hcs, map_builtin_res, constrainBuiltinResult] at hm2 ⊢
+              have := moveList_one hm2
+              cases c with
+              | none =>
+                  refine ⟨c1, .builtin ef (constrainBuiltinArgs (ra.map (map_builtin_arg (useV R info))) (builtinConstraints ef).1).1 (.BR (defV R info dst)), defV R info dst, succ, ?_, rfl, hA, .inl rfl⟩
+                  rw [this]; simp [defV]; try rfl
+              | some m =>
+                  refine ⟨c1, .builtin ef (constrainBuiltinArgs (ra.map (map_builtin_arg (useV R info))) (builtinConstraints ef).1).1 (.BR (machineIndex m)), machineIndex m, succ, ?_, rfl, hA, .inr (Gs.machine hs hP m)⟩
+                  rw [this]; simp [defV]; try exact ⟨rfl, rfl⟩
+      | BR_none => simp [KeyTraceProof.resKey] at hres
+      | BR_splitlong _ _ => simp [KeyTraceProof.resKey] at hres
+  | _ => simp [KeyTraceProof.resKey] at hres
+
+end Tail
+
+/-! ### Dead-code elimination of the tail -/
+
+section TailDCE
+
+open KeyFinish
+
+theorem elimBlock_cons (f : XFunction) (i : XInstruction) (is : List XInstruction) (A : IndexSet) :
+    eliminateBlock f (i :: is) A =
+      eliminateInstruction f i (is.foldr (liveBefore f) A) ++ eliminateBlock f is A := by
+  simp only [eliminateBlock, List.foldr_cons, eliminateBlock_fst]
+
+theorem elimBlock_append (f : XFunction) (A : IndexSet) :
+    ∀ (is js : List XInstruction),
+      eliminateBlock f (is ++ js) A = eliminateBlock f is (js.foldr (liveBefore f) A) ++
+        eliminateBlock f js A
+  | [], js => by simp [eliminateBlock]
+  | i :: is, js => by
+      rw [List.cons_append, elimBlock_cons, elimBlock_append f A is js, elimBlock_cons,
+        List.foldr_append, List.append_assoc]
+
+/-- Dead-code elimination keeps a core instruction with its destination, or drops it when its
+destination is dead. -/
+theorem elim_core (fn : XFunction) {x0 : XInstruction} {a0 : Nat} (h : coreDest x0 = some a0)
+    (L : IndexSet) :
+    (eliminateInstruction fn x0 L = [] ∧ L.contains a0 = false) ∨
+      ∃ x0', eliminateInstruction fn x0 L = [x0'] ∧ coreDest x0' = some a0 := by
+  cases x0 with
+  | op o args d =>
+      simp only [coreDest, Option.some.injEq] at h; subst h
+      simp only [eliminateInstruction]
+      split
+      · exact .inr ⟨_, rfl, rfl⟩
+      · rename_i hc; exact .inl ⟨rfl, Bool.eq_false_iff.mpr hc⟩
+  | load c ad args d =>
+      simp only [coreDest, Option.some.injEq] at h; subst h
+      simp only [eliminateInstruction]
+      split
+      · exact .inr ⟨_, rfl, rfl⟩
+      · rename_i hc; exact .inl ⟨rfl, Bool.eq_false_iff.mpr hc⟩
+  | call sg tgt args res =>
+      exact .inr ⟨_, by simp [eliminateInstruction], h⟩
+  | builtin ef args res =>
+      have e : ∀ a', coreDest (.builtin ef a' res) = coreDest (.builtin ef args res) := fun _ => by cases res <;> rfl
+      cases ef <;> simp only [eliminateInstruction] <;> exact .inr ⟨_, rfl, (e _).trans h⟩
+  | _ => simp [coreDest] at h
+
+theorem elimI_move (fn : XFunction) (a d : Nat) (L : IndexSet) :
+    eliminateInstruction fn (.move a d) L =
+      if (L.contains d || fixedStack fn a) = true then [.move a d] else [] := rfl
+
+theorem liveBefore_move (fn : XFunction) (a d : Nat) (L : IndexSet) :
+    liveBefore fn (.move a d) L =
+      if (L.contains d || fixedStack fn a) = true then (L.erase d).insert a else L := rfl
+
+theorem liveBefore_branch (fn : XFunction) (n : RTL.node) (L : IndexSet) :
+    liveBefore fn (.branch n) L = L := rfl
+
+variable (NR : Nat → Prop)
+
+/-- The tail of a block with a result after dead-code elimination: the branch, the core, or the
+core and the move of its destination into the root `v`. -/
+def TF0 (v : Nat) (T : List XInstruction) : Prop :=
+  ∃ n, T = [.branch n] ∨ ∃ x0 a0, coreDest x0 = some a0 ∧
+    ((T = [x0, .branch n] ∧ (a0 = v ∨ NR a0)) ∨ (T = [x0, .move a0 v, .branch n] ∧ NR a0 ∧ a0 ≠ v))
+
+variable {NR}
+
+theorem dce_core (fn : XFunction) {v : Nat} {A0 : List XInstruction} {x0 : XInstruction}
+    {a0 : Nat} {n : RTL.node} (hc : coreDest x0 = some a0) (hT : a0 = v ∨ NR a0) (L : IndexSet) :
+    ∃ A' T', eliminateBlock fn (A0 ++ x0 :: ((if a0 = v then [] else [.move a0 v]) ++
+        [.branch n])) L = A' ++ T' ∧ (∀ y ∈ A', ∀ z ∈ instrDefs y, ∃ x ∈ A0, z ∈ instrDefs x) ∧
+      TF0 NR v T' ∧ (L.contains v = true → ∃ y ∈ T', v ∈ instrDefs y) := by
+  rw [elimBlock_append]
+  refine ⟨_, _, rfl, eliminateBlock_defs _ _ _, ?_⟩
+  have hbr : eliminateBlock fn [.branch n] L = [.branch n] := by
+    simp [eliminateBlock, eliminateInstruction]
+  by_cases hav : a0 = v
+  · subst hav
+    simp only [ite_true, List.nil_append]
+    rw [elimBlock_cons, hbr]
+    have hL : [XInstruction.branch n].foldr (liveBefore fn) L = L := by simp [liveBefore]
+    rw [hL]
+    rcases elim_core fn hc L with ⟨he, hn⟩ | ⟨x0', he, hc'⟩
+    · rw [he]
+      exact ⟨⟨n, .inl rfl⟩, fun h => by rw [hn] at h; cases h⟩
+    · rw [he]
+      exact ⟨⟨n, .inr ⟨x0', a0, hc', .inl ⟨rfl, .inl rfl⟩⟩⟩,
+        fun _ => ⟨x0', by simp, by rw [defs_of_coreDest hc']; simp⟩⟩
+  · have ha0 : NR a0 := hT.resolve_left hav
+    simp only [hav, ite_false, List.singleton_append]
+    rw [elimBlock_cons, elimBlock_cons, hbr]
+    simp only [List.foldr_cons, List.foldr_nil, liveBefore_branch, liveBefore_move, elimI_move]
+    by_cases hkeep : (L.contains v || fixedStack fn a0) = true
+    · simp only [hkeep, ite_true]
+      rcases elim_core fn hc ((L.erase v).insert a0) with ⟨he, hn⟩ | ⟨x0', he, hc'⟩
+      · simp at hn
+      · rw [he]
+        exact ⟨⟨n, .inr ⟨x0', a0, hc', .inr ⟨rfl, ha0, hav⟩⟩⟩,
+          fun _ => ⟨.move a0 v, by simp, by simp [instrDefs]⟩⟩
+    · have hv : L.contains v = false := by
+        simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hkeep; exact hkeep.1
+      simp only [hkeep, Bool.false_eq_true, ite_false, List.nil_append]
+      refine ⟨?_, fun h => by rw [hv] at h; cases h⟩
+      rcases elim_core fn hc L with ⟨he, -⟩ | ⟨x0', he, hc'⟩
+      · rw [he]; exact ⟨n, .inl rfl⟩
+      · rw [he]; exact ⟨n, .inr ⟨x0', a0, hc', .inl ⟨rfl, .inr ha0⟩⟩⟩
+
+end TailDCE
+
 end CompCert4Lean.Allocator.KeyFinishProof
