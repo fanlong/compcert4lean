@@ -595,4 +595,252 @@ theorem buildXTL_fresh {cfg : Config.CompilerConfig} {src : RTL.function} {types
         exact a1
   · exact (run_throw hx).elim
 
+/-! ## Dead-code elimination and spill rounds -/
+
+open IncomingProof in
+/-- `G` on the other variables of an instruction, `Tm` on its temporaries. -/
+def TQ (G Tm : Nat → Prop) : XInstruction → Prop
+  | .parmove ss ds it ft => (∀ v ∈ ss ++ ds, G v) ∧ Tm it ∧ Tm ft
+  | y => VarsG G y
+
+theorem tq_iff {G Tm : Nat → Prop} {y : XInstruction} :
+    TQ G Tm y ↔ (∀ v ∈ others y, G v) ∧ ∀ v ∈ temps y, Tm v := by
+  cases y
+  case parmove ss ds it ft => simp [TQ, others, temps]
+  all_goals simp only [TQ, others, temps, IncomingProof.VarsG, List.not_mem_nil, false_imp_iff,
+    imp_true_iff, and_true]
+
+section
+open IncomingProof
+variable {G Tm : Nat → Prop} {N : Nat}
+
+theorem tq_of {y : XInstruction} (ht : temps y = []) (h : VarsG G y) : TQ G Tm y := by
+  cases y <;> first | exact h | simp [temps] at ht
+
+theorem pr_spill_tq (hG : ∀ v, N ≤ v → G v) (sp : IndexSet) (age : Nat) (x : XInstruction)
+    (hx : TQ G Tm x) : PR G N (TQ G Tm) (spillInstruction sp age x) (fun _ => True) := by
+  unfold spillInstruction
+  refine PR.seq (pr_trim 3 age) ?_
+  have hq : ∀ v, G v → ∀ t, G t → TQ G Tm (.reload v t) := fun v hv t ht => tq_of rfl (reload_varsG hv ht)
+  cases x with
+  | move a d =>
+      replace hx : VarsG G (XInstruction.move a d) := hx
+      have ha : G a := hx a (by simp [instrVars])
+      have hd : G d := hx d (by simp [instrVars])
+      dsimp only
+      split
+      · exact (pr_reloadValue hG sp a (hq a ha)).bind fun t ht =>
+          PR.seq (pr_emitSpill (by intro w hw; simp [instrVars] at hw; rcases hw with rfl | rfl
+                                   · exact ht.1 ha
+                                   · exact hd))
+            (PR.seq (pr_killValue d) (pr_rememberValue (ht.1 ha)))
+      · exact PR.seq (pr_emitSpill hx) (pr_killValue d)
+  | reload _ _ => exact PR.throw _ _
+  | spill _ _ => exact PR.throw _ _
+  | parmove ss ds it ft => exact PR.seq (pr_emitSpill hx) (pr_forM_kill ds)
+  | op o args r =>
+      replace hx : VarsG G (XInstruction.op o args r) := hx
+      have hr : G r := hx r List.mem_cons_self
+      have hargs : ∀ v ∈ args, G v := fun v hv => hx v (List.mem_cons_of_mem _ hv)
+      dsimp only
+      split
+      · rename_i first rest _
+        have hf : G first := hargs first List.mem_cons_self
+        have hrest : ∀ v ∈ rest, G v := fun v hv => hargs v (List.mem_cons_of_mem _ hv)
+        have hqr : ∀ v ∈ rest, ∀ t, G t → TQ G Tm (.reload v t) := fun v hv => hq v (hrest v hv)
+        have hop : ∀ a b rs, G a → G b → (∀ v ∈ rs, G v) → TQ G Tm (.op o (a :: rs) b) := by
+          intro a b rs ha hb hrs
+          refine tq_of rfl fun w hw => ?_
+          simp only [instrVars, List.mem_cons] at hw
+          rcases hw with rfl | rfl | hw
+          · exact hb
+          · exact ha
+          · exact hrs w hw
+        have hmv : ∀ a b, G a → G b → TQ G Tm (.move a b) := by
+          intro a b ha hb; refine tq_of rfl fun w hw => ?_; simp [instrVars] at hw; rcases hw with rfl | rfl <;> assumption
+        have hsp : ∀ a b, G a → G b → TQ G Tm (.spill a b) := by
+          intro a b ha hb; refine tq_of rfl fun w hw => ?_; simp [instrVars] at hw; rcases hw with rfl | rfl <;> assumption
+        split
+        · exact (pr_reloads hG sp rest hqr).bind fun rs hrs =>
+            PR.seq (pr_emitSpill (hop _ _ _ hf hr (hrs hrest))) (pr_killValue r)
+        · exact (pr_spillTemporary hG r).bind fun t ht => (pr_reloads hG sp rest hqr).bind fun rs hrs =>
+            PR.seq (pr_emitSpill (hmv _ _ hf ht)) (PR.seq (pr_emitSpill (hop _ _ _ ht ht (hrs hrest)))
+              (PR.seq (pr_emitSpill (hsp _ _ ht hr)) (PR.seq (pr_killValue r) (pr_rememberValue ht))))
+        · exact PR.seq (pr_killValue r) (PR.seq (pr_rememberValue hr) (PR.seq (pr_emitSpill (hmv _ _ hf hr))
+            ((pr_reloads hG sp rest hqr).bind fun rs hrs =>
+              PR.seq (pr_emitSpill (hop _ _ _ hr hr (hrs hrest))) (pr_killValue r))))
+        · exact (pr_spillTemporary hG r).bind fun t ht => PR.seq (pr_rememberValue ht)
+            (PR.seq (pr_emitSpill (hq _ hf _ ht)) ((pr_reloads hG sp rest hqr).bind fun rs hrs =>
+              PR.seq (pr_emitSpill (hop _ _ _ ht ht (hrs hrest))) (PR.seq (pr_emitSpill (hsp _ _ ht hr))
+                (PR.seq (pr_killValue r) (PR.seq (pr_killValue t) (pr_rememberValue ht))))))
+      · exact (pr_reloads hG sp _ fun v hv => hq v (hargs v hv)).bind fun rs hrs =>
+          (pr_saveValue hG sp r).bind fun p hp => by
+            obtain ⟨r', after⟩ := p
+            exact PR.seq (pr_emitSpill (by
+                refine tq_of rfl ?_; unfold VarsG; intro w hw; simp only [instrVars, List.mem_cons] at hw
+                rcases hw with rfl | hw
+                · exact hp.1 hr
+                · exact hrs hargs w hw))
+              (pr_forM_emit _ fun y hy => by
+                obtain ⟨t, ht, rfl⟩ := hp.2 y hy
+                refine tq_of rfl ?_; unfold VarsG; intro w hw; simp [instrVars] at hw; rcases hw with rfl | rfl
+                · exact ht
+                · exact hr)
+  | load c a args d =>
+      replace hx : VarsG G (XInstruction.load c a args d) := hx
+      have hd : G d := hx d List.mem_cons_self
+      have hargs : ∀ v ∈ args, G v := fun v hv => hx v (List.mem_cons_of_mem _ hv)
+      exact (pr_reloads hG sp _ fun v hv => hq v (hargs v hv)).bind fun rs hrs =>
+        (pr_saveValue hG sp d).bind fun p hp => by
+          obtain ⟨d', after⟩ := p
+          exact PR.seq (pr_emitSpill (by
+              refine tq_of rfl ?_; unfold VarsG; intro w hw; simp only [instrVars, List.mem_cons] at hw
+              rcases hw with rfl | hw
+              · exact hp.1 hd
+              · exact hrs hargs w hw))
+            (pr_forM_emit _ fun y hy => by
+              obtain ⟨t, ht, rfl⟩ := hp.2 y hy
+              refine tq_of rfl ?_; unfold VarsG; intro w hw; simp [instrVars] at hw; rcases hw with rfl | rfl
+              · exact ht
+              · exact hd)
+  | store c a args src =>
+      replace hx : VarsG G (XInstruction.store c a args src) := hx
+      have hs : G src := hx src List.mem_cons_self
+      have hargs : ∀ v ∈ args, G v := fun v hv => hx v (List.mem_cons_of_mem _ hv)
+      exact (pr_reloads hG sp _ fun v hv => hq v (hargs v hv)).bind fun rs hrs =>
+        (pr_reloadValue hG sp src (hq src hs)).bind fun s' hs' => pr_emitSpill (by
+          refine tq_of rfl ?_; unfold VarsG; intro w hw; simp only [instrVars, List.mem_cons] at hw
+          rcases hw with rfl | hw
+          · exact hs'.1 hs
+          · exact hrs hargs w hw)
+  | call sg tgt args res =>
+      replace hx : VarsG G (XInstruction.call sg tgt args res) := hx
+      have hx' := hx
+      simp only [VarsG, instrVars, List.mem_append] at hx'
+      dsimp only
+      split
+      · rename_i v
+        have hv : G v := hx' v (.inl (.inl (by simp [targetUses])))
+        refine (PR.map Sum.inl (pr_reloadValue hG sp v (hq v hv))).bind fun t ht => ?_
+        obtain ⟨r, hr, rfl⟩ := ht
+        refine PR.seq (pr_emitSpill ?_) pr_clear
+        refine tq_of rfl ?_; unfold VarsG; intro w hw
+        simp only [instrVars, List.mem_append, targetUses, List.mem_singleton] at hw
+        rcases hw with (rfl | hw) | hw
+        · exact hr.1 hv
+        · exact hx' w (.inl (.inr hw))
+        · exact hx' w (.inr hw)
+      · refine (PR.pure (R := fun t => t = Sum.inr _) rfl).bind fun t ht => ?_
+        subst ht
+        exact PR.seq (pr_emitSpill hx) pr_clear
+  | tailcall sg tgt args =>
+      replace hx : VarsG G (XInstruction.tailcall sg tgt args) := hx
+      have hx' := hx
+      simp only [VarsG, instrVars, List.mem_append] at hx'
+      dsimp only
+      split
+      · rename_i v
+        have hv : G v := hx' v (.inl (by simp [targetUses]))
+        refine (PR.map Sum.inl (pr_reloadValue hG sp v (hq v hv))).bind fun t ht => ?_
+        obtain ⟨r, hr, rfl⟩ := ht
+        refine PR.seq (pr_emitSpill ?_) pr_clear
+        refine tq_of rfl ?_; unfold VarsG; intro w hw
+        simp only [instrVars, List.mem_append, targetUses, List.mem_singleton] at hw
+        rcases hw with rfl | hw
+        · exact hr.1 hv
+        · exact hx' w (.inr hw)
+      · refine (PR.pure (R := fun t => t = Sum.inr _) rfl).bind fun t ht => ?_
+        subst ht
+        exact PR.seq (pr_emitSpill hx) pr_clear
+  | builtin e args res =>
+      replace hx : VarsG G (XInstruction.builtin e args res) := hx
+      have hx' := hx
+      simp only [VarsG, instrVars, List.mem_append] at hx'
+      have hres : ∀ v ∈ params_of_builtin_res res, G v := fun v hv => hx' v (.inr hv)
+      have hargs : ∀ v ∈ params_of_builtin_args args, G v := fun v hv => hx' v (.inl hv)
+      have hsave : ∀ (args' : List (builtin_arg Nat)), (∀ v ∈ params_of_builtin_args args', G v) →
+          ∀ (k : SpillM Unit), PR G N (TQ G Tm) k (fun _ => True) →
+          PR G N (TQ G Tm) (saveBuiltin sp res >>= fun p =>
+            emitSpill (.builtin e args' p.1) >>= fun _ =>
+                p.2.forM emitSpill >>= fun _ => k) (fun _ => True) := by
+        intro args' hargs' k hk
+        refine (pr_saveBuiltin hG sp res).bind fun p hp => ?_
+        obtain ⟨r', after⟩ := p
+        refine PR.seq (pr_emitSpill ?_) (PR.seq (pr_forM_emit _ fun y hy => ?_) hk)
+        · refine tq_of rfl ?_; unfold VarsG; intro w hw; simp only [instrVars, List.mem_append] at hw
+          rcases hw with hw | hw
+          · exact hargs' w hw
+          · exact hp.1 hres w hw
+        · obtain ⟨t, u, ht, hu, rfl⟩ := hp.2 y hy
+          refine tq_of rfl ?_; unfold VarsG; intro w hw; simp [instrVars] at hw; rcases hw with rfl | rfl
+          · exact ht
+          · exact hres _ hu
+      have hsave2 : ∀ (args' : List (builtin_arg Nat)), (∀ v ∈ params_of_builtin_args args', G v) →
+          PR G N (TQ G Tm) (saveBuiltin sp res >>= fun p =>
+            emitSpill (.builtin e args' p.1) >>= fun _ => p.2.forM emitSpill) (fun _ => True) := by
+        intro args' hargs'
+        refine (pr_saveBuiltin hG sp res).bind fun p hp => ?_
+        obtain ⟨r', after⟩ := p
+        refine PR.seq (pr_emitSpill ?_) (pr_forM_emit _ fun y hy => ?_)
+        · refine tq_of rfl ?_; unfold VarsG; intro w hw; simp only [instrVars, List.mem_append] at hw
+          rcases hw with hw | hw
+          · exact hargs' w hw
+          · exact hp.1 hres w hw
+        · obtain ⟨t, u, ht, hu, rfl⟩ := hp.2 y hy
+          refine tq_of rfl ?_; unfold VarsG; intro w hw; simp [instrVars] at hw; rcases hw with rfl | rfl
+          · exact ht
+          · exact hres _ hu
+      cases e
+      all_goals dsimp only
+      all_goals first
+        | exact hsave2 args hargs
+        | exact hsave args hargs _ (PR.pure trivial)
+        | exact (pr_reloadBuiltins hG sp args (fun v hv => hq v (hargs v hv))).bind fun a' ha =>
+            hsave a' (ha hargs) _ (PR.pure trivial)
+        | exact (pr_reloadBuiltins hG sp args (fun v hv => hq v (hargs v hv))).bind fun a' ha =>
+            hsave a' (ha hargs) _ pr_clear
+  | branch _ => exact pr_emitSpill hx
+  | cond c args a b =>
+      replace hx : VarsG G (XInstruction.cond c args a b) := hx
+      exact (pr_reloads hG sp _ fun v hv => hq v (hx v hv)).bind fun rs hrs =>
+        pr_emitSpill (fun w hw => hrs hx w hw)
+  | jumptable v tbl =>
+      replace hx : VarsG G (XInstruction.jumptable v tbl) := hx
+      have hv : G v := hx v (by simp [instrVars])
+      exact (pr_reloadValue hG sp v (hq v hv)).bind fun r hr =>
+        pr_emitSpill (fun w hw => by simp [instrVars] at hw; subst hw; exact hr.1 hv)
+  | ret args => exact PR.seq (pr_emitSpill hx) pr_clear
+
+open SpillPreserve in
+/-- Dead-code elimination keeps `TQ`. -/
+theorem tq_eliminate {G Tm : Nat → Prop} (F : XFunction) (x : XInstruction) (A : IndexSet)
+    (hx : TQ G Tm x) : ∀ y ∈ eliminateInstruction F x A, TQ G Tm y := by
+  intro y hy
+  have hvars := IncomingProof.eliminateInstruction_vars F x A y hy
+  rcases eliminateInstruction_cases F x A y hy with rfl | he | ⟨ss, ds, it, ft, rfl, hc⟩
+  · exact hx
+  · cases y
+    case parmove ss ds it ft =>
+      cases x <;> simp [erase] at he
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := he
+      exact hx
+    all_goals
+      cases x
+      case parmove => simp [erase] at he
+      all_goals exact tq_of rfl fun w hw => hx w (hvars w hw)
+  · rcases hc with ⟨a, d, had, rfl⟩ | ⟨pairs, hsub, rfl⟩
+    · refine tq_of rfl fun w hw => ?_
+      simp only [instrVars, List.mem_cons, List.not_mem_nil, or_false] at hw
+      rcases hw with rfl | rfl
+      · exact hx.1 _ (List.mem_append_left _ (List.of_mem_zip had).1)
+      · exact hx.1 _ (List.mem_append_right _ (List.of_mem_zip had).2)
+    · refine ⟨fun v hv => ?_, hx.2⟩
+      rcases List.mem_append.mp hv with hv | hv
+      · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hv
+        exact hx.1 _ (List.mem_append_left _ (List.of_mem_zip (hsub.subset hp)).1)
+      · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hv
+        exact hx.1 _ (List.mem_append_right _ (List.of_mem_zip (hsub.subset hp)).2)
+
+end
+
 end CompCert4Lean.Allocator.TempsDead
