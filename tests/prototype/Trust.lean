@@ -424,7 +424,9 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.NoAny32Pipeline.rtlPrefix_sigsNA
 #print axioms CompCert4Lean.Allocator.NoAny32Pipeline.pipeline_noAny32
 #print axioms CompCert4Lean.Allocator.BuiltinFitsPipeline.builtinFits_of_ready
-#print axioms CompCert4Lean.Allocator.BuiltinFitsPipeline.pipeline_builtinFits
+#print axioms CompCert4Lean.Allocator.BuiltinFitsPipeline.pipeline_builtinFitsStrict
+#print axioms CompCert4Lean.Allocator.BuiltinFitsPipeline.builtinFitsStrict_of_ready
+#print axioms CompCert4Lean.Allocator.BuiltinFitsStrict.builtinFits_of_strict
 #print axioms CompCert4Lean.Allocator.BridgeCompat.builtinCompatible_eraseOfs
 #print axioms CompCert4Lean.Allocator.AsmgenBuiltins.transf_function_builtins
 #print axioms CompCert4Lean.Allocator.BridgeLinear.asmFunctionCompatible_of_linear
