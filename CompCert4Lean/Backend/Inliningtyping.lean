@@ -1010,4 +1010,207 @@ theorem inline_common {fe : funenv}
 
 end InlineProofs
 
+/-! ## One instruction -/
+
+section Instr
+
+variable {cfg : Cfg} {rsig : signature} {H : ident → signature → Prop}
+
+private theorem inop_good {env : regenv} (n : node) : Good cfg rsig H env (Inop n) :=
+  ⟨⟨fun _ _ _ _ _ _ heq => (by cases heq), fun _ _ _ _ heq => (by cases heq),
+    fun _ hid => (by simp [addr_globals] at hid)⟩,
+    fun _ _ hs => wt_Inop n (hs n (by simp [successors_instr]))⟩
+
+theorem straight_case {ctx : context} {f : function} {envf env : regenv} {P : node → Prop}
+    {s s' : Inlining.state} {inc : sincr s s'} {pc : node} {instr : instruction}
+    (hc : CtxOK cfg rsig H env P s.st_nextreg ctx f envf) (hinv : Inv cfg rsig H s env P)
+    (hi : PTree.get pc f.fn_code = some instr)
+    (h : set_instr (spc ctx pc) (straight ctx instr) s = R () s' inc) :
+    ∃ env', Inv cfg rsig H s' env' P ∧ (∀ r, Plt r s.st_nextreg → env' r = env r) ∧
+      DomMono s s' ∧ Dom s' (spc ctx pc) ∧ Ple s.st_nextreg s'.st_nextreg := by
+  obtain ⟨hg, hr, hs⟩ := straight_good hc hi
+  obtain ⟨h1, h2, h3, h4⟩ := set_instr_inv h hinv hg hr (fun m hm => Or.inr (hs m hm))
+  exact ⟨env, h1, fun _ _ => rfl, h2, h3, by rw [h4]; exact Nat.le_refl _⟩
+
+theorem inlined_case {ctx : context} {env : regenv} {P : node → Prop}
+    {s s1 s' : Inlining.state} {inc : sincr s1 s'} {pc next : node}
+    (hinv : Inv cfg rsig H s env P)
+    (h1 : ∃ env', Inv cfg rsig H s1 env' P ∧ (∀ r, Plt r s.st_nextreg → env' r = env r) ∧
+      DomMono s s1 ∧ Dom s1 next ∧ Ple s.st_nextreg s1.st_nextreg)
+    (h : set_instr (spc ctx pc) (Inop next) s1 = R () s' inc) :
+    ∃ env', Inv cfg rsig H s' env' P ∧ (∀ r, Plt r s.st_nextreg → env' r = env r) ∧
+      DomMono s s' ∧ Dom s' (spc ctx pc) ∧ Ple s.st_nextreg s'.st_nextreg := by
+  obtain ⟨env1, hinv1, hag1, hdom1, hnext, hple1⟩ := h1
+  obtain ⟨h2, h3, h4, h5⟩ := set_instr_inv h hinv1 (inop_good next)
+    (fun r hr => by simp [instr_regs, instr_uses, instr_defs] at hr)
+    (fun m hm => by simp [successors_instr] at hm; subst hm; exact Or.inl hnext)
+  exact ⟨env1, h2, hag1, dommono_trans hdom1 h3, h4, by rw [h5]; exact hple1⟩
+
+theorem expand_instr_ok {fe : funenv}
+    {rec : ∀ fe', size_fenv fe' < size_fenv fe → context → function → mon Unit}
+    (hrec : ∀ fe' L, RunOK cfg rsig H fe' (rec fe' L)) (hF : HF cfg H fe)
+    {ctx : context} {f : function} {envf env : regenv} {P : node → Prop}
+    {s s' : Inlining.state} {inc : sincr s s'} {pc : node} {instr : instruction}
+    (hc : CtxOK cfg rsig H env P s.st_nextreg ctx f envf) (hinv : Inv cfg rsig H s env P)
+    (hi : PTree.get pc f.fn_code = some instr)
+    (h : expand_instr fe rec ctx pc instr s = R () s' inc) :
+    ∃ env', Inv cfg rsig H s' env' P ∧ (∀ r, Plt r s.st_nextreg → env' r = env r) ∧
+      DomMono s s' ∧ Dom s' (spc ctx pc) ∧ Ple s.st_nextreg s'.st_nextreg := by
+  have hw := hc.wt.wt_instrs pc _ hi
+  have hle : ∀ r, r ∈ instr_regs instr → Ple r ctx.mreg := fun r hr => by
+    rw [hc.mreg]; exact max_reg_function_regs f pc instr r hi hr
+  cases instr with
+  | Icall sg ros args res succ =>
+      simp only [expand_instr] at h
+      generalize can_inline fe sg ros = d at h
+      cases d with
+      | Cannot_inline => exact straight_case hc hinv hi h
+      | Can_inline id g htgt lookup hsig =>
+        obtain ⟨next, s1, i1, i2, h1, h2⟩ := bind_inv h
+        obtain ⟨envg, hgwt, hgag⟩ := hF id g lookup
+        cases hw with
+        | wt_Icall _ _ _ _ _ _ hargs hres hsucc =>
+            refine inlined_case hinv ?_ h2
+            refine inline_common (hrec _ _) (hf_remove id hF) hc hinv hgwt hgag
+              (by rw [hsig]; exact hargs)
+              (fun r hr => hle r (by cases ros <;> simp [instr_regs, instr_uses, hr]))
+              (fun dpc dreg => callcontext ctx dpc dreg (max_reg_function g) g.fn_stacksize succ res)
+              (fun _ _ => rfl) (fun _ _ => rfl) ?_ h1
+            intro a b env1 nb hag hnb
+            have hres_le : Ple res ctx.mreg := hle res (by simp [instr_regs, instr_defs])
+            have hlt := sreg_lt hres_le hc.below
+            refine ⟨?_, ?_, plt_ple hlt hnb⟩
+            · show env1 (sreg ctx res) = _
+              rw [hag _ hlt, hc.regmap res hres_le, hres, hsig]
+            · obtain ⟨j, hj⟩ := hsucc
+              exact hc.prom succ (by rw [hj]; simp)
+  | Itailcall sg ros args =>
+      simp only [expand_instr] at h
+      generalize can_inline fe sg ros = d at h
+      cases d with
+      | Cannot_inline =>
+        have : set_instr (spc ctx pc) (straight ctx (Itailcall sg ros args)) s = R () s' inc := by
+          simp only [straight]
+          revert h
+          cases ctx.retinfo with
+          | none => exact id
+          | some ri => obtain ⟨rpc, rreg⟩ := ri; exact id
+        exact straight_case hc hinv hi this
+      | Can_inline id g htgt lookup hsig =>
+        obtain ⟨next, s1, i1, i2, h1, h2⟩ := bind_inv h
+        obtain ⟨envg, hgwt, hgag⟩ := hF id g lookup
+        cases hw with
+        | wt_Itailcall _ _ _ _ hargs hres _ =>
+            refine inlined_case hinv ?_ h2
+            refine inline_common (hrec _ _) (hf_remove id hF) hc hinv hgwt hgag
+              (by rw [hsig]; exact hargs)
+              (fun r hr => hle r (by cases ros <;> simp [instr_regs, instr_uses, hr]))
+              (fun dpc dreg => tailcontext ctx dpc dreg (max_reg_function g) g.fn_stacksize)
+              (fun _ _ => rfl) (fun _ _ => rfl) ?_ h1
+            intro a b env1 nb hag hnb
+            have hret := hc.ret
+            show match ctx.retinfo with
+              | none => g.fn_sig.sig_res = rsig.sig_res
+              | some (rpc, rreg) => env1 rreg = proj_sig_res g.fn_sig ∧ P rpc ∧ Plt rreg nb
+            revert hret
+            cases ctx.retinfo with
+            | none => intro hret; rw [hsig, hres, hret]
+            | some ri =>
+                obtain ⟨rpc, rreg⟩ := ri
+                rintro ⟨h1, h2, h3⟩
+                refine ⟨?_, h2, plt_ple h3 hnb⟩
+                rw [hag _ h3, h1]
+                unfold proj_sig_res; rw [hsig, hres]
+  | Ireturn res =>
+      have : set_instr (spc ctx pc) (straight ctx (Ireturn res)) s = R () s' inc := by
+        simp only [straight]
+        simp only [expand_instr] at h
+        revert h
+        cases ctx.retinfo with
+        | none => exact id
+        | some ri => exact id
+      exact straight_case hc hinv hi this
+  | Inop _ => exact straight_case hc hinv hi h
+  | Iop _ _ _ _ => exact straight_case hc hinv hi h
+  | Iload _ _ _ _ _ => exact straight_case hc hinv hi h
+  | Istore _ _ _ _ _ => exact straight_case hc hinv hi h
+  | Ibuiltin _ _ _ _ => exact straight_case hc hinv hi h
+  | Icond _ _ _ _ => exact straight_case hc hinv hi h
+  | Ijumptable _ _ => exact straight_case hc hinv hi h
+
+end Instr
+
+/-! ## Whole CFG -/
+
+section Cfg
+
+variable {cfg : Cfg} {rsig : signature} {H : ident → signature → Prop}
+
+open CompCert4Lean.Backend.Inliningspec in
+theorem iter_ok {fe : funenv}
+    {rec : ∀ fe', size_fenv fe' < size_fenv fe → context → function → mon Unit}
+    (hrec : ∀ fe' L, RunOK cfg rsig H fe' (rec fe' L)) (hF : HF cfg H fe)
+    {ctx : context} {f : function} {envf : regenv} {P : node → Prop} :
+    ∀ (l : List (positive × instruction)) {s s' : Inlining.state} {inc : sincr s s'}
+      {env : regenv},
+      mlist_iter2 (expand_instr fe rec ctx) l s = R () s' inc →
+      (∀ p, p ∈ l → PTree.get p.1 f.fn_code = some p.2) →
+      Inv cfg rsig H s env P → CtxOK cfg rsig H env P s.st_nextreg ctx f envf →
+      ∃ env', Inv cfg rsig H s' env' P ∧ (∀ r, Plt r s.st_nextreg → env' r = env r) ∧
+        DomMono s s' ∧ (∀ p, p ∈ l → Dom s' (spc ctx p.1)) ∧
+        Ple s.st_nextreg s'.st_nextreg
+  | [], s, s', inc, env, h, _, hinv, _ => by
+      simp only [mlist_iter2, Inlining.ret] at h
+      cases h
+      exact ⟨env, hinv, fun _ _ => rfl, fun _ h => h, (fun _ hp => by cases hp),
+        Nat.le_refl _⟩
+  | (pc, i) :: l, s, s', inc, env, h, hl, hinv, hc => by
+      simp only [mlist_iter2] at h
+      obtain ⟨u, s1, i1, i2, h1, h2⟩ := bind_inv h
+      cases u
+      obtain ⟨env1, hinv1, hag1, hdom1, hpc1, hple1⟩ :=
+        expand_instr_ok hrec hF hc hinv (hl (pc, i) (List.mem_cons_self ..)) h1
+      obtain ⟨env2, hinv2, hag2, hdom2, hl2, hple2⟩ :=
+        iter_ok hrec hF l h2 (fun p hp => hl p (List.mem_cons_of_mem _ hp)) hinv1
+          (ctxok_transport hc hag1 hple1)
+      refine ⟨env2, hinv2, fun r hr => ?_, dommono_trans hdom1 hdom2, ?_, ple_trans' hple1 hple2⟩
+      · rw [hag2 r (plt_ple hr hple1), hag1 r hr]
+      · intro p hp
+        rcases List.mem_cons.mp hp with hp | hp
+        · subst hp; exact hdom2 _ hpc1
+        · exact hl2 p hp
+
+open CompCert4Lean.Backend.Inliningspec in
+theorem rec_ok {fe : funenv}
+    {rec : ∀ fe', size_fenv fe' < size_fenv fe → context → function → mon Unit}
+    (hrec : ∀ fe' L, RunOK cfg rsig H fe' (rec fe' L)) :
+    RunOK cfg rsig H fe (expand_cfg_rec fe rec) := by
+  intro ctx f envf s x s' inc env P h hF hinv hc
+  simp only [expand_cfg_rec] at h
+  obtain ⟨u, s1, i1, i2, h1, h2⟩ := bind_inv h
+  simp only [request_stack] at h1
+  cases h1
+  obtain ⟨i', hit⟩ := ptree_mfold_spec _ _ _ _ _ _ _ h2
+  obtain ⟨env', hinv', hag, hdom, hl, hple⟩ := iter_ok hrec hF _ hit
+    (fun p hp => PTree.elements_complete_proof _ _ _ hp)
+    (inv_regs_mono hinv rfl (Nat.le_refl _)) hc
+  refine ⟨env', hinv', hag, fun m hm => hdom m hm, fun pc hpc => ?_, hple⟩
+  cases hg : PTree.get pc f.fn_code with
+  | none => exact absurd hg hpc
+  | some i => exact hl (pc, i) (PTree.elements_correct_proof _ _ hg)
+
+open CompCert4Lean.Foundation.Recursion.Rocq.Coq.Init.Wf
+open CompCert4Lean.Foundation.Recursion.Rocq.Coq.Arith.Wf_nat in
+theorem expand_cfg_ok (fe : funenv) : RunOK cfg rsig H fe (expand_cfg fe) := by
+  apply well_founded_ind (R := ltof _ size_fenv)
+    (P := fun fe => RunOK cfg rsig H fe (expand_cfg fe))
+  · exact well_founded_ltof _ _
+  · intro fe ih ctx f envf s x s' inc env P h
+    unfold expand_cfg at h
+    rw [CompCert4Lean.Lib.Wfsimpl.unroll_Fixm] at h
+    exact rec_ok (rec := fun fe' _ => expand_cfg fe') (fun fe' L => ih fe' L) ctx f envf s x s'
+      inc env P h
+
+end Cfg
+
 end CompCert4Lean.Backend.Inliningtyping
