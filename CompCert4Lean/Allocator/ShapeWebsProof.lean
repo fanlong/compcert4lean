@@ -1086,6 +1086,25 @@ theorem zip_tail_mem {α β : Type} {l : List α} {l' : List β} {p : α × β}
     (h : p ∈ l.tail.zip l'.tail) : p ∈ l.zip l' := by
   cases l <;> cases l' <;> simp_all
 
+theorem defResult_mem {ins : RTL.instruction} {res : reg} (h : ShapeWebs.defResult ins = some res) :
+    res ∈ (RTL.instr_defs ins).toList := by
+  cases ins <;> simp_all [ShapeWebs.defResult, RTL.instr_defs]
+
+theorem makeBlock_defs {cfg : Config.CompilerConfig} {sg : Common.AST.signature}
+    {types : RTLtyping.regenv} {R : RangeState} {info : RangeInfo} {ins : RTL.instruction}
+    {s s' : BuildState} {code : List XInstruction}
+    (h : (makeBlock cfg sg types R info ins).run s = .ok (code, s')) (r : reg)
+    (hr : r ∈ (RTL.instr_defs ins).toList) : info.definitions.contains (regKey r) = true := by
+  unfold makeBlock at h
+  dsimp only at h
+  split at h
+  · rename_i hchk
+    simp only [Bool.and_eq_true, List.all_eq_true] at hchk
+    exact hchk.2 r hr
+  · exfalso
+    obtain ⟨_, _, h1, _⟩ := run_bind h
+    exact run_throw h1
+
 theorem zip_temp {L M : List Nat} {t x y : Nat} (h : (x, y) ∈ L.zip (t :: M.tail)) :
     y = t ∨ (x, y) ∈ L.zip M := by
   cases L with
@@ -1202,7 +1221,8 @@ open BudgetAnnotation XTLFixed
 
 theorem trace_parts {cfg : Config.CompilerConfig} {context : AllocationContext}
     {f : Backend.RTL.function} {t : Trace} (h : allocateTrace cfg context f = .ok t) :
-    ∃ types I, splitLiveRanges f types = .ok (t.ranges, t.parameters, I) ∧
+    ∃ types I, Backend.RTLtyping.type_function cfg f = .OK types ∧
+      splitLiveRanges f types = .ok (t.ranges, t.parameters, I) ∧
       buildXTL cfg f types = .ok t.initial ∧ analyzeLiveness t.initial = .ok t.initialLiveness ∧
       t.source = f := by
   unfold allocateTrace at h
@@ -1218,7 +1238,7 @@ theorem trace_parts {cfg : Config.CompilerConfig} {context : AllocationContext}
     obtain ⟨r, hr, h⟩ := ex_bind_eq_ok h
     simp only [pure, Except.pure, Except.ok.injEq] at h
     subst h
-    exact ⟨_, I, hs, hinit, hL0, rfl⟩
+    exact ⟨_, I, htypes, hs, hinit, hL0, rfl⟩
   · obtain ⟨_, h, _⟩ := ex_bind_eq_ok h; cases h
 
 theorem eliminateDeadCode_entry (fn : XFunction) (L : Liveness) :
@@ -1592,7 +1612,7 @@ theorem trace_keys {cfg : Config.CompilerConfig} {context : AllocationContext}
     ∀ m ∈ t.parameters :: List.flatMap (fun entry : RangeInfo =>
       [entry.before, entry.after, entry.uses, entry.definitions]) t.ranges.entries.toList,
       ∀ k i, m[k]? = some i → ∃ reg, regKey reg = k := by
-  obtain ⟨types, I, hsplit, -⟩ := trace_parts ht
+  obtain ⟨types, I, -, hsplit, -⟩ := trace_parts ht
   have hT := BuiltinFacts.splitLiveRanges_types hsplit
   have hP := EntryLayoutProof.splitLiveRanges_paramsT hsplit
   intro m hm k i hk
@@ -1626,8 +1646,11 @@ theorem final_shape {cfg : Config.CompilerConfig} {context : AllocationContext}
     DefShapeV (NR := NonRoot origin) (defV t.ranges (entryOf t.ranges i) res) b.instructions ∧
       ((t.initialLiveness.after[i]?.getD {}).contains (defV t.ranges (entryOf t.ranges i) res) =
           true →
-        ∃ y ∈ b.instructions, defV t.ranges (entryOf t.ranges i) res ∈ SlotSeparation.instrDefs y) := by
-  obtain ⟨types, I, hsplit, hX, -, -⟩ := trace_parts ht
+        ∃ y ∈ b.instructions, defV t.ranges (entryOf t.ranges i) res ∈ SlotSeparation.instrDefs y) ∧
+      ∀ z, z ∈ t.liveness.after[i]?.getD {} → origin[z]? = some [regKey res] →
+        z = defV t.ranges (entryOf t.ranges i) res ∧
+          (t.initialLiveness.after[i]?.getD {}).contains z = true := by
+  obtain ⟨types, I, htypes, hsplit, hX, hL0, -⟩ := trace_parts ht
   obtain ⟨R, P, I', hs', hsize, hblk⟩ := buildXTL_blocks hX
   rw [hsplit] at hs'
   simp only [Except.ok.injEq, Prod.mk.injEq] at hs'
@@ -1734,14 +1757,41 @@ theorem final_shape {cfg : Config.CompilerConfig} {context : AllocationContext}
     (ha0.imp id (nrG a0)) (n := n) (t.initialLiveness.after[i]?.getD {})
   have hbDins : (eliminatedBlock t.initial t.initialLiveness i bX).instructions = A' ++ T' := by
     simp only [eliminatedBlock]; rw [hinsX, hcode]; exact heq
+  -- the root case: a live root labelled with the defined register is the defined root
+  have hroot : ∀ z, z ∈ t.liveness.after[i]?.getD {} → origin[z]? = some [regKey res] →
+      z = defV t.ranges (entryOf t.ranges i) res ∧
+        (t.initialLiveness.after[i]?.getD {}).contains z = true := by
+    intro z hz hoz
+    have hown : owner z = some (regKey res) := by
+      rcases labels z _ hoz with h | ⟨k, hk, ho', -⟩
+      · cases h
+      · simp only [List.cons.injEq, and_true] at hk; rw [hk]; exact ho'
+    have hlt : z < t.ranges.parents.size := Nat.lt_of_not_le fun hge => by
+      rw [ho.fresh z hge] at hown; cases hown
+    have hx0 := (SpillLiveness.trace_live_original ht i z (by omega)).2 hz
+    have hwt := Backend.RTLtyping.type_function_correct cfg f _ htypes
+    have hpred0 := SlotSeparation.trace_predWF ht
+    obtain ⟨hpost0, -, -⟩ := trace_liveness cfg context f t ht hpred0
+    have hcl := cfgClosed_of_wt cfg f _ hwt
+    obtain ⟨j, hj, hjz⟩ := (live_roots hX hsplit hL0 hpost0 hcl ho i hk z (regKey res) hown).2 hx0
+    obtain ⟨e, -, -, hsr⟩ := splitLiveRanges_unfold hsplit
+    have hst := SplitStable.splitRanges_stable f types I (compactIndices I) e
+    rw [hsr] at hst
+    obtain ⟨d, hd⟩ : ∃ d, (entryOf t.ranges i).definitions[regKey res]? = some d := by
+      have := makeBlock_defs hmk res (defResult_mem hres)
+      exact Option.isSome_iff_exists.1 (by rw [← Std.TreeMap.contains_eq_isSome_getElem?]; exact this)
+    have := (hst.2.1 i).2.2.1 (regKey res) d j hd hj
+    refine ⟨?_, Std.TreeSet.mem_iff_contains.1 hx0⟩
+    simp only [defV, hd, Option.getD_some]
+    rw [this, hjz]
   rcases hrel with hrel | ⟨s0, s1, maxAge, hs0, hc0, hrun, hins⟩
   · rw [hrel, hbDins]
     have := unspilled_shape (NR := NonRoot origin) hA' hT
-    exact ⟨this.1, fun h => this.2 (hlive h)⟩
+    exact ⟨this.1, fun h => this.2 (hlive h), hroot⟩
   · rw [hbDins] at hrun
     rw [hins]
     have := spill_block (NR := NonRoot origin) spilled maxAge hfresh hA' hT hs0 hc0 hrun
-    exact ⟨this.1, fun h => this.2 (hlive h)⟩
+    exact ⟨this.1, fun h => this.2 (hlive h), hroot⟩
 
 end Final
 
