@@ -181,7 +181,7 @@ theorem allocate_ok (cfg : CompilerConfig) (context : AllocationContext) (f : RT
   obtain ⟨liveness, hl⟩ := analyzeLiveness_ok initial fun b hb q hq =>
     (hinitial.1.2 b hb).1 q hq
   obtain ⟨hwf, hno, -⟩ := eliminateDeadCode_wf initial liveness hinitial.1 hinitial.2.1
-  have hready := eliminateDeadCode_spillReady initial liveness hinitial.2.2.2
+  have hready := eliminateDeadCode_spillReady initial liveness hinitial.2.2.2.1
   cases hd : eliminateDeadCode initial liveness with
   | mk original dead =>
     rw [hd] at hwf hno hready

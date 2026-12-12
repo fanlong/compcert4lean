@@ -1604,9 +1604,15 @@ theorem retS_spillInstruction (spilled : IndexSet) (maxAge : Nat) (x : XInstruct
         split
         · exact retS_clear
         · exact retS_pure trivial
+      have ann : ∀ ef', RetS (do
+          let (result, after) ← saveBuiltin spilled res
+          emitSpill (.builtin ef' args result)
+          after.forM emitSpill) (fun _ => True) := fun ef' => by
+        refine RetS.bind (retS_saveBuiltin spilled res hr) fun p hp => ?_
+        exact RetS.seq (retS_emitSpill (notF_append ha hp.1)) (retS_forM_emit _ hp.2)
       cases ef
       all_goals first
-        | exact retS_emitSpill hx
+        | exact ann _
         | exact gen
   | branch _ => exact retS_emitSpill hx
   | cond c args _ _ =>

@@ -181,6 +181,8 @@ import CompCert4Lean.Allocator.EntryMoves
 #print axioms CompCert4Lean.Allocator.BuiltinFacts.emitInstruction_builtinOK
 #print axioms CompCert4Lean.Allocator.BuiltinFacts.findColoring_local
 #print axioms CompCert4Lean.Allocator.BuiltinFacts.allocate_builtins
+#print axioms CompCert4Lean.Allocator.RangeTypes.splitRanges_types
+#print axioms CompCert4Lean.Allocator.BuiltinFacts.tyLeaf_class
 #print axioms CompCert4Lean.Allocator.LivenessSound.analyzeLiveness_post
 #print axioms CompCert4Lean.Allocator.LivenessSound.eliminateDeadCode_blocks
 #print axioms CompCert4Lean.Allocator.LivenessSound.roundsTrace_liveness
