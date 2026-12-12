@@ -511,6 +511,214 @@ theorem run_moves (spilled : IndexSet) (maxAge : Nat) (hN : ∀ z, N ≤ z → N
         (try subst hy) <;> simp [SlotSeparation.instrDefs] at hz <;> subst hz
       all_goals first | exact hd | exact hN _ hN0
 
+/-- The tail of a covered operation or load block after dead-code elimination: just the branch,
+the operation, or the operation and the move of its result into the root `v`. -/
+def TForm (v : Nat) (T : List XInstruction) : Prop :=
+  ∃ n, T = [.branch n] ∨ ∃ x0 a0, ShapeKeys.isDefInstr x0 = true ∧
+    SlotSeparation.instrDefs x0 = [a0] ∧
+    ((T = [x0, .branch n] ∧ (a0 = v ∨ NR a0)) ∨ (T = [x0, .move a0 v, .branch n] ∧ NR a0))
+
+/-- Spills into `v` copy a source defined earlier in the list. -/
+def SpillSrc (v : Nat) (L : List XInstruction) : Prop :=
+  ∀ p t q, L = p ++ .spill t v :: q → ∃ y ∈ p, t ∈ SlotSeparation.instrDefs y
+
+/-- The shape of a rewritten block, in terms of non-roots `NR` and the root `v`. -/
+def DefShapeV (v : Nat) (o : List XInstruction) : Prop :=
+  AllNR NR o ∨ ∃ pre x post, o = pre ++ x :: post ∧ ShapeKeys.isDefInstr x = true ∧
+    (∀ y ∈ pre, ∀ z ∈ SlotSeparation.instrDefs y, NR z ∨ z = v) ∧
+    (∃ y ∈ x :: post, v ∈ SlotSeparation.instrDefs y) ∧
+    (∀ y ∈ x :: post, ∀ z ∈ SlotSeparation.instrDefs y, NR z ∨ z = v) ∧
+    SpillSrc v (x :: post)
+
+variable (NR) in
+theorem spillSrc_append {v : Nat} {L1 L2 : List XInstruction} (h1 : ∀ t, .spill t v ∉ L1)
+    (h2 : ∀ p t q, L2 = p ++ .spill t v :: q → ∃ y ∈ L1 ++ p, t ∈ SlotSeparation.instrDefs y) :
+    SpillSrc v (L1 ++ L2) := by
+  intro p t q h
+  rcases List.append_eq_append_iff.1 h with ⟨a', rfl, h'⟩ | ⟨c', rfl, h'⟩
+  · exact h2 a' t q h'
+  · cases c' with
+    | nil =>
+        simp only [List.nil_append] at h'
+        obtain ⟨y, hy, ht⟩ := h2 [] t q h'.symm
+        exact ⟨y, by simpa using hy, ht⟩
+    | cons c c'' =>
+        simp only [List.cons_append, List.cons.injEq] at h'
+        exact absurd (by rw [h'.1]; simp) (h1 t)
+
+theorem oneSpill {v r t : Nat} {n : Backend.RTL.node} {p q : List XInstruction}
+    (h : [XInstruction.spill r v, .branch n] = p ++ .spill t v :: q) : p = [] ∧ t = r := by
+  rcases p with _ | ⟨a, _ | ⟨b, p⟩⟩ <;> simp at h
+  exact ⟨rfl, h.1.symm⟩
+
+theorem reloadSpill {v a r t : Nat} {n : Backend.RTL.node} {p q : List XInstruction}
+    (h : [XInstruction.reload a r, .spill r v, .branch n] = p ++ .spill t v :: q) :
+    p = [.reload a r] ∧ t = r := by
+  rcases p with _ | ⟨a, _ | ⟨b, _ | ⟨c, p⟩⟩⟩ <;> simp at h
+  exact ⟨by rw [h.1], h.2.1.symm⟩
+
+theorem run_self {α : Type} (m : SpillM α) : Run m (fun s a s' => m.run s = .ok (a, s')) :=
+  fun _ _ _ h => h
+
+theorem ne_spill_of_isDef {w : XInstruction} (hw : ShapeKeys.isDefInstr w = true) (t v : Nat) :
+    w ≠ .spill t v := by
+  rintro rfl; simp [ShapeKeys.isDefInstr] at hw
+
+theorem not_mem_spill_of_isDef {w : XInstruction} (hw : ShapeKeys.isDefInstr w = true) (v : Nat) :
+    ∀ t, XInstruction.spill t v ∉ [w] := by
+  intro t h; exact ne_spill_of_isDef hw t v (List.mem_singleton.1 h).symm
+
+theorem noSpill_branch {v t : Nat} {n : Backend.RTL.node} {p q : List XInstruction}
+    (h : [XInstruction.branch n] = p ++ .spill t v :: q) : False := by
+  rcases p with _ | ⟨a, p⟩ <;> simp at h
+
+theorem noSpill_move {v t a d : Nat} {n : Backend.RTL.node} {p q : List XInstruction}
+    (h : [XInstruction.move a d, .branch n] = p ++ .spill t v :: q) : False := by
+  rcases p with _ | ⟨a, _ | ⟨b, p⟩⟩ <;> simp at h
+
+/-- **Spilling a covered operation or load block** gives `DefShapeV`, and keeps a definition
+of `v`. -/
+theorem spill_block (spilled : IndexSet) (maxAge : Nat) (hN : ∀ z, N ≤ z → NR z) {v : Nat}
+    (hv : ¬ NR v) {A T : List XInstruction} (hA : ∀ y ∈ A, ∃ a d, y = .move a d ∧ NR d)
+    (hT : TForm (NR := NR) v T) {s0 s1 : SpillState} (hs0 : N ≤ s0.variables.size) (hc : s0.code = #[])
+    (h : ((A ++ T).forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1)) :
+    DefShapeV (NR := NR) v s1.code.toList ∧
+      ((∃ y ∈ T, v ∈ SlotSeparation.instrDefs y) →
+        ∃ y ∈ s1.code.toList, v ∈ SlotSeparation.instrDefs y) := by
+  rw [forM_append'] at h
+  obtain ⟨_, sA, hA', hTrun⟩ := Run.bind (run_moves spilled maxAge hN A hA) (fun _ => run_self _)
+    s0 () s1 h
+  obtain ⟨hsA, oA, hcA, hoA⟩ := hA' hs0
+  rw [hc] at hcA
+  simp only [Array.toList_empty, List.nil_append] at hcA
+  have hNA : N ≤ sA.variables.size := by omega
+  obtain ⟨n, hT | ⟨x0, a0, hx0, hd0, ⟨rfl, ha0⟩ | ⟨rfl, ha0⟩⟩⟩ := hT
+  · subst hT
+    rw [forM_cons', forM_nil'] at hTrun
+    obtain ⟨_, s2, ⟨-, hc2⟩, _, -, rfl⟩ := Run.bind (run_spill_branch spilled maxAge n)
+      (fun _ => Run.pure ()) sA () s1 hTrun
+    rw [hc2, hcA]
+    refine ⟨.inl (allNR_append NR hoA fun y hy z hz => ?_), fun ⟨y, hy, hvy⟩ => ?_⟩
+    · simp at hy; subst hy; simp [SlotSeparation.instrDefs] at hz
+    · simp at hy; subst hy; simp [SlotSeparation.instrDefs] at hvy
+  · rw [forM_cons', forM_cons', forM_nil'] at hTrun
+    obtain ⟨_, sx, hOp, _, s2, ⟨-, hc2⟩, _, -, rfl⟩ := Run.bind (run_spill_def spilled maxAge hx0 hd0)
+      (fun _ => Run.bind (run_spill_branch spilled maxAge n) fun _ => Run.pure ()) sA () s1 hTrun
+    obtain ⟨hsx, ox, hcx, hdx, d', hend, -⟩ := hOp
+    have hox : ∀ y ∈ ox, ∀ z ∈ SlotSeparation.instrDefs y, NR z ∨ z = a0 := fun y hy z hz => by
+      rcases hdx y hy z hz with h | h
+      · exact .inr (List.mem_singleton.1 h)
+      · exact .inl (hN _ (by omega))
+    rw [hc2, hcx, hcA]
+    rcases ha0 with rfl | ha0
+    · obtain ⟨pre', w, hw, hwd, ⟨rfl, rfl⟩ | rfl⟩ := hend
+      · refine ⟨.inr ⟨oA ++ pre', w, [.branch n], by simp, hw, fun y hy z hz => ?_,
+          ⟨w, by simp, by simp [hwd]⟩, fun y hy z hz => ?_, ?_⟩, fun _ => ⟨w, by simp, by simp [hwd]⟩⟩
+        · rcases List.mem_append.1 hy with hy | hy
+          · exact .inl (hoA y hy z hz)
+          · exact hox y (by simp [hy]) z hz
+        · simp at hy
+          rcases hy with rfl | rfl
+          · exact hox _ (by simp) z hz
+          · simp [SlotSeparation.instrDefs] at hz
+        · intro p t q h
+          rcases p with _ | ⟨a, p⟩
+          · simp at h; exact absurd h.1 (ne_spill_of_isDef hw t _)
+          · simp at h; exact (noSpill_branch h.2).elim
+      · refine ⟨.inr ⟨oA ++ pre', w, [.spill d' a0, .branch n], by simp, hw, fun y hy z hz => ?_,
+          ⟨.spill d' a0, by simp, by simp [SlotSeparation.instrDefs]⟩, fun y hy z hz => ?_, ?_⟩,
+          fun _ => ⟨.spill d' a0, by simp, by simp [SlotSeparation.instrDefs]⟩⟩
+        · rcases List.mem_append.1 hy with hy | hy
+          · exact .inl (hoA y hy z hz)
+          · exact hox y (by simp [hy]) z hz
+        · simp at hy
+          rcases hy with rfl | rfl | rfl
+          · exact hox _ (by simp) z hz
+          · simp [SlotSeparation.instrDefs] at hz; exact .inr hz
+          · simp [SlotSeparation.instrDefs] at hz
+        · refine spillSrc_append (L1 := [w]) (not_mem_spill_of_isDef hw _) fun p t q h => ?_
+          obtain ⟨rfl, rfl⟩ := oneSpill h
+          exact ⟨w, by simp, by simp [hwd]⟩
+    · refine ⟨.inl (allNR_append NR (allNR_append NR hoA fun y hy z hz => ?_) fun y hy z hz => ?_),
+        fun ⟨y, hy, hvy⟩ => ?_⟩
+      · rcases hox y hy z hz with h | rfl
+        · exact h
+        · exact ha0
+      · simp at hy; subst hy; simp [SlotSeparation.instrDefs] at hz
+      · simp at hy
+        rcases hy with rfl | rfl
+        · rw [hd0, List.mem_singleton] at hvy; subst hvy; exact absurd ha0 hv
+        · simp [SlotSeparation.instrDefs] at hvy
+  · rw [forM_cons', forM_cons', forM_cons', forM_nil'] at hTrun
+    obtain ⟨_, sx, hOp, _, sm, ⟨-, om, hcm, hom⟩, _, s2, ⟨-, hc2⟩, _, -, rfl⟩ :=
+      Run.bind (run_spill_def spilled maxAge hx0 hd0) (fun _ =>
+        Run.bind (run_spill_move spilled maxAge a0 v) fun _ =>
+        Run.bind (run_spill_branch spilled maxAge n) fun _ => Run.pure ()) sA () s1 hTrun
+    obtain ⟨hsx, ox, hcx, hdx, d', hend, heq⟩ := hOp
+    have hox : AllNR NR ox := fun y hy z hz => by
+      rcases hdx y hy z hz with h | h
+      · rw [List.mem_singleton.1 h]; exact ha0
+      · exact hN _ (by omega)
+    have hav : a0 ≠ v := fun e => hv (e ▸ ha0)
+    -- the move's code defines `v`, and fresh reload temporaries
+    have hom1 : ∀ y ∈ om, ∀ z ∈ SlotSeparation.instrDefs y, NR z ∨ z = v := fun y hy z hz => by
+      rcases hom with rfl | ⟨r, rfl, -⟩ | ⟨r, rfl, rfl⟩ <;> simp at hy <;>
+        (try rcases hy with rfl | rfl) <;> (try subst hy) <;>
+        simp [SlotSeparation.instrDefs] at hz <;> subst hz
+      all_goals first | exact .inr rfl | exact .inl (hN _ (by omega))
+    have hom2 : ∃ y ∈ om, v ∈ SlotSeparation.instrDefs y := by
+      rcases hom with rfl | ⟨r, rfl, -⟩ | ⟨r, rfl, rfl⟩
+      · exact ⟨_, List.mem_singleton_self _, by simp [SlotSeparation.instrDefs]⟩
+      · exact ⟨_, List.mem_singleton_self _, by simp [SlotSeparation.instrDefs]⟩
+      · exact ⟨.spill sx.variables.size v, by simp, by simp [SlotSeparation.instrDefs]⟩
+    rw [hc2, hcm, hcx, hcA]
+    refine ⟨.inr ?_, fun _ => by obtain ⟨y, hy, hvy⟩ := hom2; exact ⟨y, by simp [hy], hvy⟩⟩
+    obtain ⟨pre', w, hw, hwd, hox'⟩ := hend
+    -- `tx`: what follows the operation in its rewriting
+    obtain ⟨tx, rfl, htx1, htx2, htx3⟩ : ∃ tx, ox = pre' ++ w :: tx ∧
+        (∀ y ∈ tx, ∀ z ∈ SlotSeparation.instrDefs y, NR z) ∧ (∀ t, .spill t v ∉ tx) ∧
+        (a0 = d' ∨ ∃ y ∈ tx, a0 ∈ SlotSeparation.instrDefs y) := by
+      rcases hox' with ⟨rfl, rfl⟩ | rfl
+      · exact ⟨[], by simp, by simp, by simp, .inl rfl⟩
+      · refine ⟨[.spill d' a0], by simp, fun y hy z hz => ?_, fun t h => ?_,
+          .inr ⟨_, List.mem_singleton_self _, by simp [SlotSeparation.instrDefs]⟩⟩
+        · simp at hy; subst hy; simp [SlotSeparation.instrDefs] at hz; subst hz; exact ha0
+        · simp at h; exact hav h.2.symm
+    have hwd' : ∀ z ∈ SlotSeparation.instrDefs w, NR z := fun z hz =>
+      hox w (by simp) z hz
+    refine ⟨oA ++ pre', w, tx ++ om ++ [.branch n], by simp, hw, fun y hy z hz => .inl ?_,
+      ⟨_, ?_, hom2.choose_spec.2⟩, fun y hy z hz => ?_, ?_⟩
+    · rcases List.mem_append.1 hy with hy | hy
+      · exact hoA y hy z hz
+      · exact hox y (by simp [hy]) z hz
+    · simp [hom2.choose_spec.1]
+    · simp only [List.mem_cons, List.mem_append] at hy
+      rcases hy with rfl | (hy | hy) | hy
+      · exact .inl (hwd' z hz)
+      · exact .inl (htx1 y hy z hz)
+      · exact hom1 y hy z hz
+      · simp at hy; subst hy; simp [SlotSeparation.instrDefs] at hz
+    · have e : w :: (tx ++ om ++ [.branch n]) = ([w] ++ tx) ++ (om ++ [.branch n]) := by simp
+      rw [e]
+      refine spillSrc_append (fun t h => ?_) fun p t q h => ?_
+      · rcases List.mem_append.1 h with h | h
+        · exact not_mem_spill_of_isDef hw v t h
+        · exact htx2 t h
+      · rcases hom with rfl | ⟨r, rfl, hr⟩ | ⟨r, rfl, -⟩
+        · exact (noSpill_move h).elim
+        · obtain ⟨rfl, rfl⟩ := oneSpill h
+          have hd : t = a0 ∨ t = d' := by
+            rcases hr with hr | ⟨e, he, h1, h2⟩
+            · exact .inl hr
+            · exact .inr (h2 ▸ heq e he h1)
+          rcases hd with rfl | rfl
+          · rcases htx3 with rfl | ⟨y, hy, hty⟩
+            · exact ⟨w, by simp, by simp [hwd]⟩
+            · exact ⟨y, by simp [hy], hty⟩
+          · exact ⟨w, by simp, by simp [hwd]⟩
+        · obtain ⟨rfl, rfl⟩ := reloadSpill h
+          exact ⟨.reload a0 t, by simp, by simp [SlotSeparation.instrDefs]⟩
+
 end Block
 
 
