@@ -25,6 +25,7 @@ import CompCert4Lean.Backend.InliningSupportedOps
 import CompCert4Lean.Allocator.BridgeShapes
 import CompCert4Lean.Allocator.AsmgenBuiltins
 import CompCert4Lean.Allocator.BridgeLinear
+import CompCert4Lean.Allocator.ProvenanceProof
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -142,3 +143,6 @@ import CompCert4Lean.Allocator.BridgeLinear
 #print axioms CompCert4Lean.Allocator.Colorability.assignColors_no_unspillable_error
 #print axioms CompCert4Lean.Allocator.Colorability.registerPool_length_of_reservedWellFormed
 #print axioms CompCert4Lean.Allocator.Colorability.assignColors_unspillable_register
+#print axioms CompCert4Lean.Allocator.Provenance.neededSpills_stack
+#print axioms CompCert4Lean.Allocator.Provenance.neededSpills_error
+#print axioms CompCert4Lean.Allocator.Provenance.allocationRounds_spill_step
