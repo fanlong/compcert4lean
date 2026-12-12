@@ -1,21 +1,26 @@
 import CompCert4Lean.Cfrontend.FrontendForms
 import CompCert4Lean.Cfrontend.CminorgenPremises
 import CompCert4Lean.Backend.Selectiontyping
+import CompCert4Lean.Prototype.SwitchBound
 
 /-!
 # Runtime-helper premises of Selection from Csyntax (§7.5)
 
 `Selectiontyping.SelectionPremises` asks of the Cminor program that no
-expression or initializer takes a runtime helper's address, that each
-helper's `prog_defmap` entry is its declaration, and (through
-`get_helpers`) that the fifteen `__compcert_i64_*` helpers are declared.
+expression or initializer takes a runtime helper's address except as the
+callee of a direct call whose signature agrees with the helper's declared
+one (C2C expands `va_arg` into such calls to `__compcert_va_*`), that the
+`__compcert_i64_*` helpers Selection calls agree with their declarations,
+and (through `get_helpers`) that the fifteen `__compcert_i64_*` helpers are
+declared.
 This file states these as decidable Csyntax predicates and carries them
 through SimplExpr, SimplLocals, Cshmgen and Cminorgen.
 
 Addresses: every global whose address a Cminor expression takes is named by
 an `Evar` of the Csyntax body, a parameter or a local (SimplLocals' parameter
 stores and debug annotations), so `NoHelperRefs` excludes helpers there and
-in initializers. Definitions: the four passes map definitions pointwise and
+in initializers, except for the `Evar` callee of a direct call whose
+function type gives the declared signature and argument count (`RefOk`). Definitions: the four passes map definitions pointwise and
 keep external functions and initializers, so a definition's shape
 (`GV`, through `gvC`/`gvA`) and hence `prog_defmap` agree between Csyntax
 and Cminor.
@@ -23,8 +28,9 @@ and Cminor.
 Main results: the Csyntax predicates `NoHelperRefs`, `HelperUnique` and
 `HelpersDeclared` with executable checks (`noHelperRefsB_sound`,
 `helperUniqueB_sound`, `helpersDeclaredB_sound`), `selectionPremises_of_source`
-(which keeps Selection's switch premise and `BuiltinSigs` as hypotheses) and
-`get_helpers_succeeds`.
+(which keeps Selection's switch premise and `BuiltinSigs` as hypotheses),
+`selectionPremises_of_source_prototype` (the switch premise discharged for
+the prototype's oracle) and `get_helpers_succeeds`.
 -/
 
 namespace CompCert4Lean.Cfrontend.FrontendHelpers
@@ -41,7 +47,7 @@ private abbrev ident := CompCert4Lean.Common.AST.ident
 /-! ## Csharpminor: addresses taken by Cshmgen's output -/
 
 section Csharpminor
-variable (P : ident → Prop)
+variable (P : ident → Prop) (Q : ident → signature → Prop)
 
 /-- Every `Eaddrof` of `e` names an identifier satisfying `P`. -/
 def CsOk : Csharpminor.expr → Prop
@@ -50,12 +56,18 @@ def CsOk : Csharpminor.expr → Prop
   | .Eunop _ a | .Eload _ a => CsOk a
   | .Ebinop _ a b => CsOk a ∧ CsOk b
 
+/-- The callee of a call with signature `sg`: a symbol whose address is the
+callee satisfies `P` or `Q · sg`; any other callee satisfies `CsOk P`. -/
+def CsCall (sg : signature) : Csharpminor.expr → Prop
+  | .Eaddrof id => P id ∨ Q id sg
+  | e => CsOk P e
+
 mutual
   def CsOkS : Csharpminor.stmt → Prop
     | .Sskip | .Sexit _ | .Sgoto _ | .Sreturn none => True
     | .Sset _ e | .Sreturn (some e) => CsOk P e
     | .Sstore _ a b => CsOk P a ∧ CsOk P b
-    | .Scall _ _ f args => CsOk P f ∧ ∀ a ∈ args, CsOk P a
+    | .Scall _ sg f args => CsCall P Q sg f ∧ ∀ a ∈ args, CsOk P a
     | .Sbuiltin _ _ args => ∀ a ∈ args, CsOk P a
     | .Sseq s1 s2 => CsOkS s1 ∧ CsOkS s2
     | .Sifthenelse e s1 s2 => CsOk P e ∧ CsOkS s1 ∧ CsOkS s2
@@ -70,7 +82,7 @@ end
 end Csharpminor
 
 section
-variable {P : ident → Prop}
+variable {P : ident → Prop} {Q : ident → signature → Prop}
 
 theorem cmpu_ne_zero_ok {e} (h : CsOk P e) : CsOk P (Cshmgen.make_cmpu_ne_zero e) := by
   unfold Cshmgen.make_cmpu_ne_zero; split <;> simp_all [CsOk, Cshmgen.make_intconst]
@@ -197,7 +209,7 @@ theorem make_field_access_ok {ce ty f a r bf}
 
 
 theorem make_store_ok {ce a ty bf rhs r} (H : Cshmgen.make_store ce a ty bf rhs = .OK r)
-    (ha : CsOk P a) (hr : CsOk P rhs) : CsOkS P r := by
+    (ha : CsOk P a) (hr : CsOk P rhs) : CsOkS P Q r := by
   unfold Cshmgen.make_store at H
   repeat' (first | split at H | dsimp only at H)
   all_goals first
@@ -218,8 +230,12 @@ theorem make_store_ok {ce a ty bf rhs r} (H : Cshmgen.make_store ce a ty bf rhs 
       csgoal
     · cases H
 
-theorem make_funcall_ok {x tres sg fn args} (hf : CsOk P fn) (ha : ∀ a ∈ args, CsOk P a) :
-    CsOkS P (Cshmgen.make_funcall x tres sg fn args) := by
+theorem csCall_of_ok {sg e} (h : CsOk P e) : CsCall P Q sg e := by
+  cases e <;> first | exact .inl h | exact h
+
+theorem make_funcall_ok {x tres sg fn args} (hf : CsCall P Q sg fn)
+    (ha : ∀ a ∈ args, CsOk P a) :
+    CsOkS P Q (Cshmgen.make_funcall x tres sg fn args) := by
   unfold Cshmgen.make_funcall
   split
   · simp only [CsOkS]
@@ -233,7 +249,7 @@ end
 /-! ## Clight: global variables named by expressions -/
 
 section Clight
-variable (P : ident → Prop)
+variable (P : ident → Prop) (Q : ident → signature → Prop)
 
 /-- Every `Evar` of `e` names an identifier satisfying `P`. -/
 def ClOk : Clight.expr → Prop
@@ -243,12 +259,22 @@ def ClOk : Clight.expr → Prop
   | .Ederef a _ | .Eaddrof a _ | .Eunop _ a _ | .Ecast a _ | .Efield a _ _ => ClOk a
   | .Ebinop _ a b _ => ClOk a ∧ ClOk b
 
+/-- The callee `f` of a call with arguments `args`: a function-typed `Evar`
+names an identifier satisfying `P`, or the call passes as many arguments as
+the type has parameters and `Q` holds of the type's signature; any other
+callee satisfies `ClOk P`. -/
+def ClCallOk (f : Clight.expr) (args : List Clight.expr) : Prop :=
+  match f with
+  | .Evar id (.Tfunction targs tres cc) =>
+      P id ∨ (args.length = targs.length ∧ Q id (Ctypes.signature_of_type targs tres cc))
+  | f => ClOk P f
+
 mutual
   def ClOkS : Clight.statement → Prop
     | .Sskip | .Sbreak | .Scontinue | .Sgoto _ | .Sreturn none => True
     | .Sassign a b => ClOk P a ∧ ClOk P b
     | .Sset _ a | .Sreturn (some a) => ClOk P a
-    | .Scall _ f args => ClOk P f ∧ ∀ a ∈ args, ClOk P a
+    | .Scall _ f args => ClCallOk P Q f args ∧ ∀ a ∈ args, ClOk P a
     | .Sbuiltin _ _ _ args => ∀ a ∈ args, ClOk P a
     | .Ssequence s1 s2 | .Sloop s1 s2 => ClOkS s1 ∧ ClOkS s2
     | .Sifthenelse a s1 s2 => ClOk P a ∧ ClOkS s1 ∧ ClOkS s2
@@ -263,7 +289,7 @@ end
 end Clight
 
 section
-variable {P : ident → Prop}
+variable {P : ident → Prop} {Q : ident → signature → Prop}
 
 mutual
 theorem cshm_expr_ok (ce : Ctypes.composite_env) :
@@ -381,10 +407,33 @@ theorem cshm_arglist_ok (ce : Ctypes.composite_env) :
             · exact make_cast_ok hta' (cshm_expr_ok ce a (h a List.mem_cons_self) hta)
             · exact cshm_arglist_ok ce al [] (fun b hb => h b (List.mem_cons_of_mem _ hb)) htl x hx
 
+theorem clCall_of_ok {f args} (h : ClOk P f) : ClCallOk P Q f args := by
+  unfold ClCallOk; split
+  · exact .inl h
+  · exact h
+
+theorem clCall_cases {f args} (h : ClCallOk P Q f args) :
+    ClOk P f ∨ ∃ id targs tres cc, f = .Evar id (.Tfunction targs tres cc) ∧
+      args.length = targs.length ∧ Q id (Ctypes.signature_of_type targs tres cc) := by
+  unfold ClCallOk at h; split at h
+  · rcases h with h | ⟨hl, hq⟩
+    · exact .inl h
+    · exact .inr ⟨_, _, _, _, rfl, hl, hq⟩
+  · exact .inl h
+
+theorem typlist_of_arglist_len : ∀ (cl : List Clight.expr) (targs : List Ctypes.type),
+    cl.length = targs.length → Cshmgen.typlist_of_arglist cl targs = targs.map Ctypes.argtype_of_type
+  | [], [], _ => rfl
+  | _ :: cl, t :: ts, h => by
+      simp only [Cshmgen.typlist_of_arglist, List.map_cons]
+      rw [typlist_of_arglist_len cl ts (by simpa using h)]
+  | [], _ :: _, h => by cases h
+  | _ :: _, [], h => by cases h
+
 mutual
 theorem cshm_stmt_ok (ce : Ctypes.composite_env) (tyret : Ctypes.type) :
-    ∀ (nbrk ncnt : Nat) (s : Clight.statement) {r : Csharpminor.stmt}, ClOkS P s →
-      Cshmgen.transl_statement ce tyret nbrk ncnt s = .OK r → CsOkS P r
+    ∀ (nbrk ncnt : Nat) (s : Clight.statement) {r : Csharpminor.stmt}, ClOkS P Q s →
+      Cshmgen.transl_statement ce tyret nbrk ncnt s = .OK r → CsOkS P Q r
   | _, _, .Sskip, _, _, H | _, _, .Sbreak, _, _, H | _, _, .Scontinue, _, _, H
   | _, _, .Sgoto _, _, _, H | _, _, .Sreturn none, _, _, H => by
       simp only [Cshmgen.transl_statement] at H; cases H; simp [CsOkS]
@@ -418,7 +467,18 @@ theorem cshm_stmt_ok (ce : Ctypes.composite_env) (tyret : Ctypes.type) :
              · cases H
              · rename_i tcl htcl
                cases H
-               exact make_funcall_ok (cshm_expr_ok ce b h.1 htb) (cshm_arglist_ok ce cl _ h.2 htcl))
+               refine make_funcall_ok ?_ (cshm_arglist_ok ce cl _ h.2 htcl)
+               rcases clCall_cases h.1 with h1 | ⟨id, targs', tres', cc', rfl, hl, hq⟩
+               · exact csCall_of_ok (cshm_expr_ok ce b h1 htb)
+               · rename_i hty
+                 simp only [Clight.typeof] at hty
+                 cases hty
+                 all_goals
+                   simp only [Cshmgen.transl_expr, Cshmgen.make_load, Ctypes.access_mode] at htb
+                   cases htb
+                   refine .inr ?_
+                   rw [typlist_of_arglist_len cl _ hl]
+                   exact hq)
   | _, _, .Sbuiltin _ _ _ bl, _, h, H => by
       simp only [Cshmgen.transl_statement] at H
       split at H
@@ -486,7 +546,7 @@ theorem cshm_stmt_ok (ce : Ctypes.composite_env) (tyret : Ctypes.type) :
 
 theorem cshm_lblstmt_ok (ce : Ctypes.composite_env) (tyret : Ctypes.type) :
     ∀ (nbrk ncnt : Nat) (ls : Clight.labeled_statements) {r : Csharpminor.lbl_stmt},
-      ClOkLS P ls → Cshmgen.transl_lbl_stmt ce tyret nbrk ncnt ls = .OK r → CsOkLS P r
+      ClOkLS P Q ls → Cshmgen.transl_lbl_stmt ce tyret nbrk ncnt ls = .OK r → CsOkLS P Q r
   | _, _, .LSnil, _, _, H => by simp only [Cshmgen.transl_lbl_stmt] at H; cases H; trivial
   | nbrk, ncnt, .LScons _ s rest, _, h, H => by
       simp only [Cshmgen.transl_lbl_stmt] at H
@@ -503,20 +563,29 @@ end
 
 /-! ## Cminorgen: Csharpminor `Eaddrof`s become the only symbol addresses -/
 
-open CompCert4Lean.Backend.Selectiontyping (cmAddrs AOk SelPrem notHelper CIsHelper)
+open CompCert4Lean.Backend.Selectiontyping (cmAddrs AOk SelPrem notHelper agreesExt CIsHelper)
 open CompCert4Lean.Cfrontend.CminorgenPremises (NoTailcall)
 
+/-- The callee of a Cminor call with signature `sg`: a direct call
+(`Selection.expr_is_addrof_ident`) is to a symbol satisfying `P` or `Q · sg`;
+any other callee takes only symbol addresses satisfying `P`. -/
+def CmCall (P : ident → Prop) (Q : ident → signature → Prop) (sg : signature)
+    (f : Backend.Cminor.expr) : Prop :=
+  match Backend.Selection.expr_is_addrof_ident f with
+  | some id => P id ∨ Q id sg
+  | none => ∀ id ∈ cmAddrs f, P id
+
 /-- Every expression of the Cminor statement `s` takes only symbol addresses
-satisfying `P`. -/
-def CmOkS (P : ident → Prop) : Backend.Cminor.stmt → Prop
+satisfying `P`, except direct callees, which satisfy `P` or `Q`. -/
+def CmOkS (P : ident → Prop) (Q : ident → signature → Prop) : Backend.Cminor.stmt → Prop
   | .Sassign _ a | .Sreturn (some a) | .Sswitch _ a _ _ => ∀ id ∈ cmAddrs a, P id
   | .Sstore _ a b => (∀ id ∈ cmAddrs a, P id) ∧ ∀ id ∈ cmAddrs b, P id
-  | .Scall _ _ f args | .Stailcall _ f args =>
-      (∀ id ∈ cmAddrs f, P id) ∧ ∀ a ∈ args, ∀ id ∈ cmAddrs a, P id
+  | .Scall _ sg f args => CmCall P Q sg f ∧ ∀ a ∈ args, ∀ id ∈ cmAddrs a, P id
+  | .Stailcall _ f args => (∀ id ∈ cmAddrs f, P id) ∧ ∀ a ∈ args, ∀ id ∈ cmAddrs a, P id
   | .Sbuiltin _ _ args => ∀ a ∈ args, ∀ id ∈ cmAddrs a, P id
-  | .Sseq s1 s2 => CmOkS P s1 ∧ CmOkS P s2
-  | .Sifthenelse a s1 s2 => (∀ id ∈ cmAddrs a, P id) ∧ CmOkS P s1 ∧ CmOkS P s2
-  | .Sloop s | .Sblock s | .Slabel _ s => CmOkS P s
+  | .Sseq s1 s2 => CmOkS P Q s1 ∧ CmOkS P Q s2
+  | .Sifthenelse a s1 s2 => (∀ id ∈ cmAddrs a, P id) ∧ CmOkS P Q s1 ∧ CmOkS P Q s2
+  | .Sloop s | .Sblock s | .Slabel _ s => CmOkS P Q s
   | .Sskip | .Sexit _ | .Sreturn none | .Sgoto _ => True
 
 /-- Calls that Selection turns into builtins use the builtin's signature
@@ -529,22 +598,37 @@ def BuiltinSigs (dm : CompCert4Lean.Lib.Maps.PTree.t Backend.Selection.globdef) 
   | .Sloop s | .Sblock s | .Slabel _ s => BuiltinSigs dm s
   | _ => True
 
-theorem selPrem_of {ok : ident → Bool} {dm} :
-    ∀ s : Backend.Cminor.stmt, CmOkS (fun id => ok id = true) s → NoTailcall s →
-      BuiltinSigs dm s → SelPrem ok dm s
+theorem selPrem_of {ok : ident → Bool} {ext : ident → signature → Bool} {dm}
+    (hoe : ∀ id sg, ok id = true → ext id sg = true) :
+    ∀ s : Backend.Cminor.stmt, CmOkS (fun id => ok id = true) (fun id sg => ext id sg = true) s →
+      NoTailcall s → BuiltinSigs dm s → SelPrem ok ext dm s
   | .Sskip, _, _, _ | .Sexit _, _, _, _ | .Sreturn none, _, _, _ | .Sgoto _, _, _, _ => trivial
   | .Sassign _ _, h, _, _ | .Sreturn (some _), h, _, _ | .Sswitch _ _ _ _, h, _, _ => h
   | .Sstore _ _ _, h, _, _ => h
-  | .Scall _ _ _ _, h, _, hb => ⟨h.1, h.2, hb⟩
+  | .Scall _ sg fn _, h, _, hb => by
+      refine ⟨?_, h.2, hb⟩
+      have h1 := h.1
+      unfold CmCall at h1
+      unfold Backend.Selectiontyping.CallOk
+      split at h1
+      · rename_i id hid
+        rw [hid]
+        rcases h1 with h1 | h1
+        · exact hoe id sg h1
+        · exact h1
+      · rename_i hid
+        rw [hid]
+        exact h1
   | .Stailcall _ _ _, _, ht, _ => ht.elim
   | .Sbuiltin _ _ _, h, _, _ => h
-  | .Sseq s1 s2, h, ht, hb => ⟨selPrem_of s1 h.1 ht.1 hb.1, selPrem_of s2 h.2 ht.2 hb.2⟩
+  | .Sseq s1 s2, h, ht, hb =>
+      ⟨selPrem_of hoe s1 h.1 ht.1 hb.1, selPrem_of hoe s2 h.2 ht.2 hb.2⟩
   | .Sifthenelse _ s1 s2, h, ht, hb =>
-      ⟨h.1, selPrem_of s1 h.2.1 ht.1 hb.1, selPrem_of s2 h.2.2 ht.2 hb.2⟩
-  | .Sloop s, h, ht, hb | .Sblock s, h, ht, hb | .Slabel _ s, h, ht, hb => selPrem_of s h ht hb
+      ⟨h.1, selPrem_of hoe s1 h.2.1 ht.1 hb.1, selPrem_of hoe s2 h.2.2 ht.2 hb.2⟩
+  | .Sloop s, h, ht, hb | .Sblock s, h, ht, hb | .Slabel _ s, h, ht, hb => selPrem_of hoe s h ht hb
 
 section
-variable {P : ident → Prop}
+variable {P : ident → Prop} {Q : ident → signature → Prop}
 
 theorem cm_expr_ok (cenv : Cminorgen.compilenv) :
     ∀ (e : Csharpminor.expr) {te}, CsOk P e → Cminorgen.transl_expr cenv e = .OK te →
@@ -600,10 +684,46 @@ theorem cm_exprlist_ok (cenv : Cminorgen.compilenv) :
           · exact cm_expr_ok cenv e (h e List.mem_cons_self) ht
           · exact cm_exprlist_ok cenv el (fun b hb => h b (List.mem_cons_of_mem _ hb)) htl a ha
 
+theorem addrof_none (cenv : Cminorgen.compilenv) :
+    ∀ (e : Csharpminor.expr) {te}, (∀ id, e ≠ .Eaddrof id) → Cminorgen.transl_expr cenv e = .OK te →
+      Backend.Selection.expr_is_addrof_ident te = none
+  | .Eaddrof id, _, hn, _ => absurd rfl (hn id)
+  | .Evar _, _, _, H => by simp only [Cminorgen.transl_expr] at H; cases H; rfl
+  | .Econst c, _, _, H => by
+      simp only [Cminorgen.transl_expr] at H; cases H
+      cases c <;> rfl
+  | .Eunop _ _, _, _, H | .Eload _ _, _, _, H => by
+      simp only [Cminorgen.transl_expr] at H
+      split at H
+      · cases H
+      · cases H; rfl
+  | .Ebinop _ _ _, _, _, H => by
+      simp only [Cminorgen.transl_expr] at H
+      split at H
+      · cases H
+      · split at H
+        · cases H
+        · cases H; rfl
+
+theorem cm_call_ok (cenv : Cminorgen.compilenv) {sg} (e : Csharpminor.expr) {te}
+    (h : CsCall P Q sg e) (H : Cminorgen.transl_expr cenv e = .OK te) : CmCall P Q sg te := by
+  by_cases he : ∃ id, e = .Eaddrof id
+  · obtain ⟨id, rfl⟩ := he
+    simp only [Cminorgen.transl_expr] at H; cases H
+    unfold Cminorgen.var_addr
+    split
+    · exact fun x hx => by simp [cmAddrs] at hx
+    · exact h
+  · have hn : ∀ id, e ≠ .Eaddrof id := fun id h' => he ⟨id, h'⟩
+    have hok : CsOk P e := by cases e <;> first | exact absurd rfl (hn _) | exact h
+    unfold CmCall
+    rw [addrof_none cenv e hn H]
+    exact cm_expr_ok cenv e hok H
+
 mutual
 theorem cm_stmt_ok (cenv : Cminorgen.compilenv) :
-    ∀ (xenv : Cminorgen.exit_env) (s : Csharpminor.stmt) {s'}, CsOkS P s →
-      Cminorgen.transl_stmt cenv xenv s = .OK s' → CmOkS P s'
+    ∀ (xenv : Cminorgen.exit_env) (s : Csharpminor.stmt) {s'}, CsOkS P Q s →
+      Cminorgen.transl_stmt cenv xenv s = .OK s' → CmOkS P Q s'
   | _, .Sskip, _, _, H | _, .Sexit _, _, _, H | _, .Sreturn none, _, _, H
   | _, .Sgoto _, _, _, H => by simp only [Cminorgen.transl_stmt] at H; cases H; trivial
   | _, .Sset _ e, _, h, H | _, .Sreturn (some e), _, h, H => by
@@ -628,7 +748,7 @@ theorem cm_stmt_ok (cenv : Cminorgen.compilenv) :
         split at H
         · cases H
         · rename_i t' ht'
-          cases H; exact ⟨cm_expr_ok cenv f h.1 ht, cm_exprlist_ok cenv args h.2 ht'⟩
+          cases H; exact ⟨cm_call_ok cenv f h.1 ht, cm_exprlist_ok cenv args h.2 ht'⟩
   | _, .Sbuiltin _ _ args, _, h, H => by
       simp only [Cminorgen.transl_stmt] at H
       split at H
@@ -682,8 +802,8 @@ theorem cm_stmt_ok (cenv : Cminorgen.compilenv) :
 
 theorem cm_lblstmt_ok (cenv : Cminorgen.compilenv) :
     ∀ (xenv : Cminorgen.exit_env) (ls : Csharpminor.lbl_stmt) (body : Backend.Cminor.stmt) {s'},
-      CsOkLS P ls → CmOkS P body → Cminorgen.transl_lblstmt cenv xenv ls body = .OK s' →
-      CmOkS P s'
+      CsOkLS P Q ls → CmOkS P Q body → Cminorgen.transl_lblstmt cenv xenv ls body = .OK s' →
+      CmOkS P Q s'
   | _, .LSnil, _, _, _, hb, H => by
       simp only [Cminorgen.transl_lblstmt] at H; cases H; exact ⟨hb, trivial⟩
   | xenv, .LScons _ s rest, body, _, h, hb, H => by
@@ -696,7 +816,7 @@ theorem cm_lblstmt_ok (cenv : Cminorgen.compilenv) :
 end
 
 theorem cm_function_ok {f : Csharpminor.function} {f'}
-    (h : CsOkS P f.fn_body) (H : Cminorgen.transl_function f = .OK f') : CmOkS P f'.fn_body := by
+    (h : CsOkS P Q f.fn_body) (H : Cminorgen.transl_function f = .OK f') : CmOkS P Q f'.fn_body := by
   unfold Cminorgen.transl_function at H
   dsimp only at H
   split at H
@@ -713,10 +833,10 @@ end
 /-! ## Cshmgen and SimplLocals functions -/
 
 section
-variable {P : ident → Prop}
+variable {P : ident → Prop} {Q : ident → signature → Prop}
 
 theorem cshm_function_ok {ce : Ctypes.composite_env} {f : Clight.function} {tf}
-    (h : ClOkS P f.fn_body) (H : Cshmgen.transl_function ce f = .OK tf) : CsOkS P tf.fn_body := by
+    (h : ClOkS P Q f.fn_body) (H : Cshmgen.transl_function ce f = .OK tf) : CsOkS P Q tf.fn_body := by
   unfold Cshmgen.transl_function at H
   split at H
   · cases H
@@ -746,6 +866,16 @@ theorem simpl_exprlist_ok (cenv : compilenv) {al : List Clight.expr}
   exact simpl_expr_ok cenv b (h b hb)
 
 open CompCert4Lean.Cfrontend.SimplLocals in
+theorem simpl_call_ok (cenv : compilenv) {f : Clight.expr} {args : List Clight.expr}
+    (h : ClCallOk P Q f args) : ClCallOk P Q (simpl_expr cenv f) (simpl_exprlist cenv args) := by
+  rcases clCall_cases h with h | ⟨id, targs, tres, cc, rfl, hl, hq⟩
+  · exact clCall_of_ok (simpl_expr_ok cenv f h)
+  · simp only [simpl_expr]
+    split
+    · exact clCall_of_ok trivial
+    · exact .inr ⟨by simp [simpl_exprlist, hl], hq⟩
+
+open CompCert4Lean.Cfrontend.SimplLocals in
 theorem make_cast_okL (a : Clight.expr) (ty) (h : ClOk P a) :
     ClOk P (SimplLocals.make_cast a ty) := by
   unfold SimplLocals.make_cast; split <;> simp_all [ClOk]
@@ -753,7 +883,7 @@ theorem make_cast_okL (a : Clight.expr) (ty) (h : ClOk P a) :
 open CompCert4Lean.Cfrontend.SimplLocals in
 mutual
 theorem simpl_stmt_cl (cfg : CompCert4Lean.Config.CompilerConfig) (cenv : compilenv) :
-    ∀ (s : Clight.statement) {s'}, ClOkS P s → simpl_stmt cfg cenv s = .OK s' → ClOkS P s'
+    ∀ (s : Clight.statement) {s'}, ClOkS P Q s → simpl_stmt cfg cenv s = .OK s' → ClOkS P Q s'
   | .Sskip, _, _, H | .Sbreak, _, _, H | .Scontinue, _, _, H | .Sgoto _, _, _, H => by
       simp only [simpl_stmt] at H; cases H; trivial
   | .Sassign a b, _, h, H => by
@@ -776,7 +906,7 @@ theorem simpl_stmt_cl (cfg : CompCert4Lean.Config.CompilerConfig) (cenv : compil
       simp only [simpl_stmt] at H
       split at H
       · cases H
-      · cases H; exact ⟨simpl_expr_ok cenv f h.1, simpl_exprlist_ok cenv h.2⟩
+      · cases H; exact ⟨simpl_call_ok cenv h.1, simpl_exprlist_ok cenv h.2⟩
   | .Sbuiltin _ _ _ args, _, h, H => by
       simp only [simpl_stmt] at H
       split at H
@@ -820,8 +950,8 @@ theorem simpl_stmt_cl (cfg : CompCert4Lean.Config.CompilerConfig) (cenv : compil
         cases H; have := simpl_stmt_cl cfg cenv s h h1; exact this
 
 theorem simpl_lblstmt_cl (cfg : CompCert4Lean.Config.CompilerConfig) (cenv : compilenv) :
-    ∀ (ls : Clight.labeled_statements) {ls'}, ClOkLS P ls → simpl_lblstmt cfg cenv ls = .OK ls' →
-      ClOkLS P ls'
+    ∀ (ls : Clight.labeled_statements) {ls'}, ClOkLS P Q ls → simpl_lblstmt cfg cenv ls = .OK ls' →
+      ClOkLS P Q ls'
   | .LSnil, _, _, H => by simp only [simpl_lblstmt] at H; cases H; trivial
   | .LScons _ s rest, _, h, H => by
       simp only [simpl_lblstmt] at H
@@ -837,9 +967,9 @@ end
 
 /-- SimplLocals keeps `ClOk` when parameters and locals satisfy `P`. -/
 theorem simplLocals_function_cl (cfg : CompCert4Lean.Config.CompilerConfig)
-    {f f' : Clight.function} (h : ClOkS P f.fn_body)
+    {f f' : Clight.function} (h : ClOkS P Q f.fn_body)
     (hv : ∀ x ∈ f.fn_params ++ f.fn_vars, P x.1)
-    (H : SimplLocals.transf_function cfg f = .OK f') : ClOkS P f'.fn_body := by
+    (H : SimplLocals.transf_function cfg f = .OK f') : ClOkS P Q f'.fn_body := by
   unfold SimplLocals.transf_function at H
   dsimp only at H
   split at H
@@ -848,8 +978,8 @@ theorem simplLocals_function_cl (cfg : CompCert4Lean.Config.CompilerConfig)
     · rename_i body hb
       cases H
       have hbody := simpl_stmt_cl cfg _ _ h hb
-      have hvars : ∀ s, ClOkS P s → ∀ vs : List (ident × Ctypes.type), (∀ x ∈ vs, P x.1) →
-          ClOkS P (SimplLocals.add_debug_vars cfg vs s) := by
+      have hvars : ∀ s, ClOkS P Q s → ∀ vs : List (ident × Ctypes.type), (∀ x ∈ vs, P x.1) →
+          ClOkS P Q (SimplLocals.add_debug_vars cfg vs s) := by
         intro s hs vs hvs
         unfold SimplLocals.add_debug_vars
         split
@@ -862,8 +992,8 @@ theorem simplLocals_function_cl (cfg : CompCert4Lean.Config.CompilerConfig)
               dsimp only [SimplLocals.add_debug_var]
               exact ⟨by simp [SimplLocals.Sdebug_var, ClOkS, ClOk, hvs.1], ih hvs.2⟩
         · exact hs
-      have hparams : ∀ s, ClOkS P s → ∀ ps : List (ident × Ctypes.type), (∀ x ∈ ps, P x.1) →
-          ClOkS P (SimplLocals.store_params (SimplLocals.cenv_for f) ps s) := by
+      have hparams : ∀ s, ClOkS P Q s → ∀ ps : List (ident × Ctypes.type), (∀ x ∈ ps, P x.1) →
+          ClOkS P Q (SimplLocals.store_params (SimplLocals.cenv_for f) ps s) := by
         intro s hs ps hps
         induction ps with
         | nil => exact hs
@@ -876,8 +1006,8 @@ theorem simplLocals_function_cl (cfg : CompCert4Lean.Config.CompilerConfig)
               · exact ⟨make_cast_okL _ _ trivial, ih hps.2⟩
               · exact ih hps.2
             · exact ⟨⟨hps.1, trivial⟩, ih hps.2⟩
-      have hdp : ∀ s, ClOkS P s → ∀ ps : List (ident × Ctypes.type),
-          ClOkS P (SimplLocals.add_debug_params cfg ps s) := by
+      have hdp : ∀ s, ClOkS P Q s → ∀ ps : List (ident × Ctypes.type),
+          ClOkS P Q (SimplLocals.add_debug_params cfg ps s) := by
         intro s hs ps
         unfold SimplLocals.add_debug_params
         split
@@ -899,27 +1029,64 @@ end
 
 /-! ## Csyntax: global variables named by expressions; SimplExpr -/
 
+/-- The number of expressions of a Csyntax expression list. -/
+def elLen : Csyntax.exprlist → Nat
+  | .Enil => 0
+  | .Econs _ al => elLen al + 1
+
+/-- A global named by a Csyntax expression: an `Evar`, or the `Evar` callee
+of a direct call, bare or under `Evalof` as C2C emits it (with its type and
+the number of arguments). -/
+inductive Ref where
+  | var (x : ident)
+  | call (x : ident) (ty : Ctypes.type) (n : Nat)
+
+/-- `P` for an `Evar`; for a direct callee, `P` or, if it is function-typed,
+the call passes as many arguments as there are parameters and `Q` holds of
+the type's signature. -/
+def RefOk (P : ident → Prop) (Q : ident → signature → Prop) : Ref → Prop
+  | .var x => P x
+  | .call x (.Tfunction targs tres cc) n =>
+      P x ∨ (n = targs.length ∧ Q x (Ctypes.signature_of_type targs tres cc))
+  | .call x _ _ => P x
+
+/-- Executable `RefOk`. -/
+def refOkB (pb : ident → Bool) (qb : ident → signature → Bool) : Ref → Bool
+  | .var x => pb x
+  | .call x (.Tfunction targs tres cc) n =>
+      pb x || (decide (n = targs.length) && qb x (Ctypes.signature_of_type targs tres cc))
+  | .call x _ _ => pb x
+
+theorem refOkB_iff {P : ident → Prop} {Q : ident → signature → Prop} {pb qb}
+    (hp : ∀ x, pb x = true ↔ P x) (hq : ∀ x sg, qb x sg = true ↔ Q x sg) (r : Ref) :
+    refOkB pb qb r = true ↔ RefOk P Q r := by
+  rcases r with x | ⟨x, t, n⟩
+  · exact hp x
+  · cases t <;> simp [refOkB, RefOk, hp, hq]
+
 mutual
-  /-- The identifiers of the `Evar`s of a Csyntax expression. -/
-  def evarsE : Csyntax.expr → List ident
-    | .Evar x _ => [x]
+  /-- The globals named by a Csyntax expression. -/
+  def evarsE : Csyntax.expr → List Ref
+    | .Evar x _ => [.var x]
     | .Eval _ _ | .Esizeof _ _ | .Ealignof _ _ | .Eloc _ _ _ _ => []
     | .Efield a _ _ | .Evalof a _ | .Ederef a _ | .Eaddrof a _ | .Eunop _ a _ | .Ecast a _
     | .Epostincr _ a _ | .Eparen a _ _ => evarsE a
     | .Ebinop _ a b _ | .Eseqand a b _ | .Eseqor a b _ | .Eassign a b _
     | .Eassignop _ a b _ _ | .Ecomma a b _ => evarsE a ++ evarsE b
     | .Econdition a b c _ => evarsE a ++ evarsE b ++ evarsE c
+    | .Ecall (.Evar x ty) al _ | .Ecall (.Evalof (.Evar x ty) _) al _ =>
+        .call x ty (elLen al) :: evarsEL al
     | .Ecall a al _ => evarsE a ++ evarsEL al
     | .Ebuiltin _ _ al _ => evarsEL al
 
-  def evarsEL : Csyntax.exprlist → List ident
+  def evarsEL : Csyntax.exprlist → List Ref
     | .Enil => []
     | .Econs a al => evarsE a ++ evarsEL al
 end
 
 mutual
-  /-- The identifiers of the `Evar`s of a Csyntax statement. -/
-  def evarsS : Csyntax.statement → List ident
+  /-- The globals named by a Csyntax statement. -/
+  def evarsS : Csyntax.statement → List Ref
     | .Sskip | .Sbreak | .Scontinue | .Sreturn none | .Sgoto _ => []
     | .Sdo e | .Sreturn (some e) => evarsE e
     | .Ssequence s1 s2 => evarsS s1 ++ evarsS s2
@@ -929,21 +1096,22 @@ mutual
     | .Sswitch e ls => evarsE e ++ evarsLS ls
     | .Slabel _ s => evarsS s
 
-  def evarsLS : Csyntax.labeled_statements → List ident
+  def evarsLS : Csyntax.labeled_statements → List Ref
     | .LSnil => []
     | .LScons _ s rest => evarsS s ++ evarsLS rest
 end
 
 section
-variable {P : ident → Prop}
+variable {P : ident → Prop} {Q : ident → signature → Prop}
 open CompCert4Lean.Cfrontend.SimplExpr
 
 /-- Every statement of `sl` satisfies `ClOkS P`. -/
-def ClL (P : ident → Prop) (sl : List Clight.statement) : Prop := ∀ s ∈ sl, ClOkS P s
+def ClL (P : ident → Prop) (Q : ident → signature → Prop) (sl : List Clight.statement) : Prop :=
+  ∀ s ∈ sl, ClOkS P Q s
 
-@[simp] theorem clL_nil : ClL P [] := by simp [ClL]
-@[simp] theorem clL_cons {s sl} : ClL P (s :: sl) ↔ ClOkS P s ∧ ClL P sl := by simp [ClL]
-@[simp] theorem clL_append {a b} : ClL P (a ++ b) ↔ ClL P a ∧ ClL P b := by
+@[simp] theorem clL_nil : ClL P Q [] := by simp [ClL]
+@[simp] theorem clL_cons {s sl} : ClL P Q (s :: sl) ↔ ClOkS P Q s ∧ ClL P Q sl := by simp [ClL]
+@[simp] theorem clL_append {a b} : ClL P Q (a ++ b) ↔ ClL P Q a ∧ ClL P Q b := by
   simp only [ClL, List.mem_append]
   constructor
   · intro h; exact ⟨fun s hs => h s (.inl hs), fun s hs => h s (.inr hs)⟩
@@ -951,9 +1119,9 @@ def ClL (P : ident → Prop) (sl : List Clight.statement) : Prop := ∀ s ∈ sl
     · exact h1 s hs
     · exact h2 s hs
 
-theorem makeseq_ok {sl} (h : ClL P sl) : ClOkS P (makeseq sl) := by
-  have : ∀ (l : List Clight.statement) (s : Clight.statement), ClOkS P s → ClL P l →
-      ClOkS P (makeseq_rec s l) := by
+theorem makeseq_ok {sl} (h : ClL P Q sl) : ClOkS P Q (makeseq sl) := by
+  have : ∀ (l : List Clight.statement) (s : Clight.statement), ClOkS P Q s → ClL P Q l →
+      ClOkS P Q (makeseq_rec s l) := by
     intro l
     induction l with
     | nil => intro s hs _; exact hs
@@ -967,30 +1135,30 @@ theorem makeif_ok [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCerti
       (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
     [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
       (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-    {a s1 s2} (ha : ClOk P a) (h1 : ClOkS P s1) (h2 : ClOkS P s2) :
-    ClOkS P (makeif a s1 s2) := by
+    {a s1 s2} (ha : ClOk P a) (h1 : ClOkS P Q s1) (h2 : ClOkS P Q s2) :
+    ClOkS P Q (makeif a s1 s2) := by
   unfold makeif
   repeat' split
   all_goals first | exact h1 | exact h2 | exact ⟨ha, h1, h2⟩
 
-theorem do_set_ok : ∀ (sd : set_destination) {a}, ClOk P a → ClL P (do_set sd a)
+theorem do_set_ok : ∀ (sd : set_destination) {a}, ClOk P a → ClL P Q (do_set sd a)
   | .SDbase _ _ _, _, h => by simp only [do_set, clL_cons, clL_nil, and_true]; exact h
   | .SDcons _ _ _ sd, _, h => by
       simp only [do_set, clL_cons]; exact ⟨h, do_set_ok sd trivial⟩
 
-theorem finish_ok1 {dst sl a} (h1 : ClL P sl) (h2 : ClOk P a) : ClL P (finish dst sl a).1 := by
+theorem finish_ok1 {dst sl a} (h1 : ClL P Q sl) (h2 : ClOk P a) : ClL P Q (finish dst sl a).1 := by
   cases dst <;> simp only [finish, clL_append] <;> first | exact h1 | exact ⟨h1, do_set_ok _ h2⟩
 
 theorem finish_ok2 {dst sl a} (h2 : ClOk P a) : ClOk P (finish dst sl a).2 := by
   cases dst <;> exact h2
 
-theorem make_set_ok {bf t l} (h : ClOk P l) : ClOkS P (make_set bf t l) := by
+theorem make_set_ok {bf t l} (h : ClOk P l) : ClOkS P Q (make_set bf t l) := by
   unfold make_set; split
   · exact h
   · simp only [ClOkS, List.mem_singleton, forall_eq]; exact h
 
 theorem make_assign_ok {bf l r} (h1 : ClOk P l) (h2 : ClOk P r) :
-    ClOkS P (make_assign bf l r) := by
+    ClOkS P Q (make_assign bf l r) := by
   unfold make_assign; split
   · exact ⟨h1, h2⟩
   · simp only [ClOkS, List.mem_cons, List.not_mem_nil, or_false]
@@ -1021,7 +1189,7 @@ theorem transl_incrdecr_ok {id a ty} (h : ClOk P a) : ClOk P (transl_incrdecr id
   cases id <;> exact ⟨h, trivial⟩
 
 theorem transl_valof_cl {ce ty a g g' p h'} (H : transl_valof ce ty a g = .Res p g' h')
-    (h : ClOk P a) : ClL P p.1 ∧ ClOk P p.2 := by
+    (h : ClOk P a) : ClL P Q p.1 ∧ ClOk P p.2 := by
   unfold transl_valof at H
   split at H
   · obtain ⟨t, g1, _, _, h1, h2⟩ := bind_res H
@@ -1029,6 +1197,19 @@ theorem transl_valof_cl {ce ty a g g' p h'} (H : transl_valof ce ty a g = .Res p
     cases h4
     exact ⟨by simp only [clL_cons, clL_nil, and_true]; exact make_set_ok h, trivial⟩
   · cases H; exact ⟨clL_nil, h⟩
+
+theorem evarsEL_sub_call {r : Csyntax.expr} {al ty x} (h : x ∈ evarsEL al) :
+    x ∈ evarsE (.Ecall r al ty) := by
+  rw [evarsE.eq_def]
+  split <;> simp_all
+
+theorem call_of_ref {x t} {al : List Clight.expr} (h : RefOk P Q (.call x t al.length)) :
+    ClCallOk P Q (.Evar x t) al := by
+  cases t <;> first
+    | exact h
+    | (rcases h with h | ⟨hn, hq⟩
+       · exact .inl h
+       · exact .inr ⟨hn, hq⟩)
 
 /-- Closes a `ClL`/`ClOk` goal built from SimplExpr's constructors. -/
 macro "clfin" : tactic => `(tactic| (
@@ -1062,12 +1243,12 @@ mutual
 theorem transl_expr_cl (ce : Ctypes.composite_env) :
     ∀ (e : Csyntax.expr) (dst : destination) {g g' : generator}
       {p : List Clight.statement × Clight.expr} {h'},
-      (∀ x ∈ evarsE e, P x) → transl_expr ce dst e g = .Res p g' h' → ClL P p.1 ∧ ClOk P p.2
+      (∀ x ∈ evarsE e, RefOk P Q x) → transl_expr ce dst e g = .Res p g' h' → ClL P Q p.1 ∧ ClOk P p.2
   | .Eloc _ _ _ _, _, _, _, _, _, _, H => by cases H
   | .Eparen _ _ _, _, _, _, _, _, _, H => by cases H
   | .Evar _ _, dst, _, _, _, _, h, H => by
       simp only [transl_expr, ret] at H; cases H
-      exact ⟨finish_ok1 clL_nil (h _ (by simp [evarsE])), finish_ok2 (h _ (by simp [evarsE]))⟩
+      exact ⟨finish_ok1 clL_nil (h (.var _) (by simp [evarsE])), finish_ok2 (h (.var _) (by simp [evarsE]))⟩
   | .Esizeof _ _, dst, _, _, _, _, _, H | .Ealignof _ _, dst, _, _, _, _, _, H => by
       simp only [transl_expr, ret] at H; cases H
       exact ⟨finish_ok1 clL_nil trivial, finish_ok2 trivial⟩
@@ -1197,8 +1378,46 @@ theorem transl_expr_cl (ce : Ctypes.composite_env) :
       simp only [transl_expr] at H
       obtain ⟨⟨sl1, a1⟩, g1, _, _, h1, h2⟩ := bind_res H
       obtain ⟨⟨sl2, a2⟩, g2, _, _, h3, h4⟩ := bind_res h2
-      obtain ⟨i1, j1⟩ := transl_expr_cl ce r1 .For_val sub h1
-      obtain ⟨i2, j2⟩ := transl_exprlist_cl ce rl2 sub h3
+      obtain ⟨i2, j2, l2⟩ := transl_exprlist_cl ce rl2
+        (fun x hx => h x (evarsEL_sub_call hx)) h3
+      have ih := fun hh => transl_expr_cl ce r1 .For_val hh h1
+      have hc : ClL P Q sl1 ∧ ClCallOk P Q a1 a2 := by
+        cases r1 with
+        | Evar x t =>
+            simp only [transl_expr, ret, finish] at h1; cases h1
+            refine ⟨clL_nil, call_of_ref ?_⟩
+            rw [show a2.length = elLen rl2 from l2]
+            exact h (.call x t (elLen rl2)) (by simp [evarsE])
+        | Evalof l ty' =>
+            cases l with
+            | Evar x t =>
+                have hr := h (.call x t (elLen rl2)) (by simp [evarsE])
+                by_cases hp : P x
+                · obtain ⟨i1, j1⟩ := ih (fun r hr => by
+                    simp only [evarsE, List.mem_singleton] at hr; subst hr; exact hp)
+                  exact ⟨i1, clCall_of_ok j1⟩
+                · cases t with
+                  | Tfunction targs tres cc =>
+                      simp only [transl_expr] at h1
+                      obtain ⟨⟨sl1', a1'⟩, g1', _, _, k1, k2⟩ := bind_res h1
+                      simp only [ret, finish] at k1; cases k1
+                      obtain ⟨⟨sl2', a2'⟩, g2', _, _, k3, k4⟩ := bind_res k2
+                      simp only [transl_valof, Csyntax.typeof, Ctypes.type_is_volatile,
+                        Ctypes.access_mode] at k3
+                      cases k3; cases k4
+                      refine ⟨clL_nil, call_of_ref ?_⟩
+                      rw [show a2.length = elLen rl2 from l2]
+                      exact hr
+                  | _ => exact absurd hr hp
+            | _ =>
+                obtain ⟨i1, j1⟩ := ih (fun x hx => h x (by
+                  simp only [evarsE, List.mem_append] at hx ⊢; simp [hx]))
+                exact ⟨i1, clCall_of_ok j1⟩
+        | _ =>
+            obtain ⟨i1, j1⟩ := ih (fun x hx => h x (by
+              simp only [evarsE, List.mem_append] at hx ⊢; simp [hx]))
+            exact ⟨i1, clCall_of_ok j1⟩
+      obtain ⟨i1, j1⟩ := hc
       cases dst with
       | For_effects => cases h4; clfin
       | _ =>
@@ -1208,7 +1427,7 @@ theorem transl_expr_cl (ce : Ctypes.composite_env) :
   | .Ebuiltin _ _ rl ty, dst, _, _, _, _, h, H => by
       simp only [transl_expr] at H
       obtain ⟨⟨sl1, a1⟩, g1, _, _, h1, h2⟩ := bind_res H
-      obtain ⟨i1, j1⟩ := transl_exprlist_cl ce rl sub h1
+      obtain ⟨i1, j1, -⟩ := transl_exprlist_cl ce rl sub h1
       cases dst with
       | For_effects => cases h2; clfin
       | _ =>
@@ -1219,9 +1438,9 @@ theorem transl_expr_cl (ce : Ctypes.composite_env) :
 theorem transl_exprlist_cl (ce : Ctypes.composite_env) :
     ∀ (el : Csyntax.exprlist) {g g' : generator}
       {p : List Clight.statement × List Clight.expr} {h'},
-      (∀ x ∈ evarsEL el, P x) → transl_exprlist ce el g = .Res p g' h' →
-      ClL P p.1 ∧ ∀ a ∈ p.2, ClOk P a
-  | .Enil, _, _, _, _, _, H => by cases H; simp
+      (∀ x ∈ evarsEL el, RefOk P Q x) → transl_exprlist ce el g = .Res p g' h' →
+      ClL P Q p.1 ∧ (∀ a ∈ p.2, ClOk P a) ∧ p.2.length = elLen el
+  | .Enil, _, _, _, _, _, H => by cases H; simp [elLen]
   | .Econs r rl, _, _, _, _, h, H => by
       simp only [transl_exprlist] at H
       obtain ⟨⟨sl1, a1⟩, g1, _, _, h1, h2⟩ := bind_res H
@@ -1229,16 +1448,16 @@ theorem transl_exprlist_cl (ce : Ctypes.composite_env) :
       have i1 := transl_expr_cl ce r .For_val sub h1
       have i2 := transl_exprlist_cl ce rl sub h3
       cases h4
-      refine ⟨clL_append.mpr ⟨i1.1, i2.1⟩, ?_⟩
+      refine ⟨clL_append.mpr ⟨i1.1, i2.1⟩, ?_, by simp [elLen, i2.2.2]⟩
       intro a ha
       rcases List.mem_cons.mp ha with rfl | ha
       · exact i1.2
-      · exact i2.2 a ha
+      · exact i2.2.1 a ha
 end
 
 theorem transl_expression_cl {ce : Ctypes.composite_env} {e : Csyntax.expr} {g g' : generator}
-    {p : Clight.statement × Clight.expr} {h'} (h : ∀ x ∈ evarsE e, P x)
-    (H : transl_expression ce e g = .Res p g' h') : ClOkS P p.1 ∧ ClOk P p.2 := by
+    {p : Clight.statement × Clight.expr} {h'} (h : ∀ x ∈ evarsE e, RefOk P Q x)
+    (H : transl_expression ce e g = .Res p g' h') : ClOkS P Q p.1 ∧ ClOk P p.2 := by
   unfold transl_expression at H
   obtain ⟨⟨sl, a⟩, g1, _, _, h1, h2⟩ := bind_res H
   obtain ⟨i1, j1⟩ := transl_expr_cl ce e .For_val h h1
@@ -1246,8 +1465,8 @@ theorem transl_expression_cl {ce : Ctypes.composite_env} {e : Csyntax.expr} {g g
   exact ⟨makeseq_ok i1, j1⟩
 
 theorem transl_expr_stmt_cl {ce : Ctypes.composite_env} {e : Csyntax.expr} {g g' : generator}
-    {s : Clight.statement} {h'} (h : ∀ x ∈ evarsE e, P x)
-    (H : transl_expr_stmt ce e g = .Res s g' h') : ClOkS P s := by
+    {s : Clight.statement} {h'} (h : ∀ x ∈ evarsE e, RefOk P Q x)
+    (H : transl_expr_stmt ce e g = .Res s g' h') : ClOkS P Q s := by
   unfold transl_expr_stmt at H
   obtain ⟨⟨sl, a⟩, g1, _, _, h1, h2⟩ := bind_res H
   obtain ⟨i1, j1⟩ := transl_expr_cl ce e .For_effects h h1
@@ -1255,9 +1474,9 @@ theorem transl_expr_stmt_cl {ce : Ctypes.composite_env} {e : Csyntax.expr} {g g'
   exact makeseq_ok i1
 
 theorem transl_if_cl {ce : Ctypes.composite_env} {e : Csyntax.expr} {s1 s2 : Clight.statement}
-    {g g' : generator} {s : Clight.statement} {h'} (h : ∀ x ∈ evarsE e, P x)
-    (hs1 : ClOkS P s1) (hs2 : ClOkS P s2)
-    (H : transl_if ce e s1 s2 g = .Res s g' h') : ClOkS P s := by
+    {g g' : generator} {s : Clight.statement} {h'} (h : ∀ x ∈ evarsE e, RefOk P Q x)
+    (hs1 : ClOkS P Q s1) (hs2 : ClOkS P Q s2)
+    (H : transl_if ce e s1 s2 g = .Res s g' h') : ClOkS P Q s := by
   unfold transl_if at H
   obtain ⟨⟨sl, a⟩, g1, _, _, h1, h2⟩ := bind_res H
   obtain ⟨i1, j1⟩ := transl_expr_cl ce e .For_val h h1
@@ -1271,7 +1490,7 @@ macro "subS" : term => `((fun x hx => h x (by simp [evarsS, evarsLS, hx])))
 mutual
 theorem transl_stmt_cl (ce : Ctypes.composite_env) :
     ∀ (s : Csyntax.statement) {g g' : generator} {ts : Clight.statement} {h'},
-      (∀ x ∈ evarsS s, P x) → transl_stmt ce s g = .Res ts g' h' → ClOkS P ts
+      (∀ x ∈ evarsS s, RefOk P Q x) → transl_stmt ce s g = .Res ts g' h' → ClOkS P Q ts
   | .Sskip, _, _, _, _, _, H | .Sbreak, _, _, _, _, _, H | .Scontinue, _, _, _, _, _, H
   | .Sgoto _, _, _, _, _, _, H | .Sreturn none, _, _, _, _, _, H => by cases H; trivial
   | .Sdo e, _, _, _, _, h, H => transl_expr_stmt_cl subS H
@@ -1333,7 +1552,7 @@ theorem transl_stmt_cl (ce : Ctypes.composite_env) :
 
 theorem transl_lblstmt_cl (ce : Ctypes.composite_env) :
     ∀ (ls : Csyntax.labeled_statements) {g g' : generator} {tls : Clight.labeled_statements} {h'},
-      (∀ x ∈ evarsLS ls, P x) → transl_lblstmt ce ls g = .Res tls g' h' → ClOkLS P tls
+      (∀ x ∈ evarsLS ls, RefOk P Q x) → transl_lblstmt ce ls g = .Res tls g' h' → ClOkLS P Q tls
   | .LSnil, _, _, _, _, _, H => by cases H; trivial
   | .LScons _ s rest, _, _, _, _, h, H => by
       simp only [transl_lblstmt] at H
@@ -1344,9 +1563,9 @@ theorem transl_lblstmt_cl (ce : Ctypes.composite_env) :
 end
 
 theorem simplExpr_function_cl {ctx : FreshIdentContext} {ce : Ctypes.composite_env}
-    {f : Csyntax.function} {tf : Clight.function} (h : ∀ x ∈ evarsS f.fn_body, P x)
+    {f : Csyntax.function} {tf : Clight.function} (h : ∀ x ∈ evarsS f.fn_body, RefOk P Q x)
     (H : transl_function ctx ce f = .OK tf) :
-    ClOkS P tf.fn_body ∧ tf.fn_params = f.fn_params ∧ tf.fn_vars = f.fn_vars := by
+    ClOkS P Q tf.fn_body ∧ tf.fn_params = f.fn_params ∧ tf.fn_vars = f.fn_vars := by
   unfold transl_function at H
   split at H
   · cases H
@@ -1631,11 +1850,43 @@ theorem mem_helperIds {p : Csyntax.program} {id : ident} :
   · rintro ⟨n, sg, hm⟩
     exact ⟨_, hm, rfl⟩
 
-/-- No body, parameter, local or initializer of `p` names a runtime helper:
-the helper-address part of `SelPrem` and `SelectionPremises.vars`. -/
+/-- Every runtime-helper declaration of `id` in `p` has signature `sg`. -/
+def QC (p : Csyntax.program) (id : ident) (sg : signature) : Prop :=
+  ∀ n sg', (id, GV.ext (.EF_runtime n sg')) ∈ viewL gvC p.prog_defs → sg' = sg
+
+/-- Executable `QC`. -/
+def qcB (p : Csyntax.program) (id : ident) (sg : signature) : Bool :=
+  (viewL gvC p.prog_defs).all fun d => match d.2 with
+    | .ext (.EF_runtime _ sg') => !(decide (d.1 = id)) || decide (sg' = sg)
+    | _ => true
+
+theorem qcB_iff (p : Csyntax.program) (id : ident) (sg : signature) :
+    qcB p id sg = true ↔ QC p id sg := by
+  unfold qcB QC
+  simp only [List.all_eq_true]
+  constructor
+  · intro h n sg' hm
+    simpa using h _ hm
+  · rintro h ⟨j, x⟩ hm
+    match x, hm with
+    | .ext (.EF_runtime n sg'), hm =>
+        simp only [Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not, decide_eq_true_eq]
+        by_cases hj : j = id
+        · subst hj; exact Or.inr (h n sg' hm)
+        · exact Or.inl hj
+    | .ext (.EF_external _ _), _ | .ext (.EF_builtin _ _), _ | .ext (.EF_vload _), _
+    | .ext (.EF_vstore _), _ | .ext .EF_malloc, _ | .ext .EF_free, _
+    | .ext (.EF_memcpy _ _), _ | .ext (.EF_annot _ _ _), _ | .ext (.EF_annot_val _ _ _), _
+    | .ext (.EF_inline_asm _ _ _), _ | .ext (.EF_debug _ _ _), _ | .int, _ | .var _, _ => rfl
+
+/-- No parameter, local or initializer of `p` names a runtime helper, and
+bodies name one only as the callee of a direct call whose (function-typed)
+callee type gives the helper's declared signature and the right number of
+arguments (C2C's calls to `__compcert_va_*`): the helper-address part of
+`SelPrem` and `SelectionPremises.vars`. -/
 def NoHelperRefs (p : Csyntax.program) : Prop :=
   (∀ i f, (i, Gfun (Ctypes.fundef.Internal f)) ∈ p.prog_defs →
-    (∀ x ∈ evarsS f.fn_body, x ∉ helperIds p) ∧
+    (∀ r ∈ evarsS f.fn_body, RefOk (fun x => x ∉ helperIds p) (QC p) r) ∧
     ∀ x ∈ f.fn_params ++ f.fn_vars, x.1 ∉ helperIds p) ∧
   ∀ i v, (i, Gvar v) ∈ p.prog_defs → ∀ x ∈ initAddrs v.gvar_init, x ∉ helperIds p
 
@@ -1644,26 +1895,29 @@ def noHelperRefsB (p : Csyntax.program) : Bool :=
   let hs := helperIds p
   p.prog_defs.all fun d => match d.2 with
     | Gfun (Ctypes.fundef.Internal f) =>
-        (evarsS f.fn_body).all (fun x => decide (x ∉ hs)) &&
+        (evarsS f.fn_body).all (refOkB (fun x => decide (x ∉ hs)) (qcB p)) &&
           (f.fn_params ++ f.fn_vars).all (fun x => decide (x.1 ∉ hs))
     | Gfun (Ctypes.fundef.External _ _ _ _) => true
     | Gvar v => (initAddrs v.gvar_init).all fun x => decide (x ∉ hs)
 
 theorem noHelperRefsB_iff (p : Csyntax.program) : noHelperRefsB p = true ↔ NoHelperRefs p := by
+  have hr : ∀ r, refOkB (fun x => decide (x ∉ helperIds p)) (qcB p) r = true ↔
+      RefOk (fun x => x ∉ helperIds p) (QC p) r :=
+    refOkB_iff (fun x => decide_eq_true_iff) (qcB_iff p)
   unfold noHelperRefsB NoHelperRefs
   simp only [List.all_eq_true]
   constructor
   · intro h
     refine ⟨fun i f hm => ?_, fun i v hm => ?_⟩
     · have := h _ hm
-      simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at this
+      simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, hr] at this
       exact this
     · have := h _ hm
       simpa using this
   · rintro ⟨hf, hv⟩ ⟨i, g⟩ hm
     match g, hm with
     | Gfun (Ctypes.fundef.Internal f), hm =>
-        simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq]; exact hf i f hm
+        simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, hr]; exact hf i f hm
     | Gfun (Ctypes.fundef.External _ _ _ _), _ => rfl
     | Gvar v, hm => simpa using hv i v hm
 
@@ -1674,7 +1928,8 @@ instance (p : Csyntax.program) : Decidable (NoHelperRefs p) :=
   decidable_of_iff _ (noHelperRefsB_iff p)
 
 /-- Each runtime-helper declaration is the last definition of its
-identifier: `SelectionPremises.helper_unique`. -/
+identifier, so the `get_helpers` helpers agree with every declaration
+(`SelectionPremises.helpers`). -/
 def HelperUnique (p : Csyntax.program) : Prop :=
   ∀ id n sg, (id, GV.ext (.EF_runtime n sg)) ∈ viewL gvC p.prog_defs →
     PTree.get id (gvmap p) = some (.ext (.EF_runtime n sg))
@@ -1871,19 +2126,27 @@ theorem get_helpers_ok (dm : PTree.t Backend.Selection.globdef)
 
 /-! ## The Selection premises -/
 
-theorem cmOkS_mono {P Q : ident → Prop} (hpq : ∀ x, P x → Q x) :
-    ∀ s : Backend.Cminor.stmt, CmOkS P s → CmOkS Q s
+theorem cmOkS_mono {P P' : ident → Prop} {Q Q' : ident → signature → Prop}
+    (hpq : ∀ x, P x → P' x) (hqq : ∀ x sg, Q x sg → Q' x sg) :
+    ∀ s : Backend.Cminor.stmt, CmOkS P Q s → CmOkS P' Q' s
   | .Sskip, _ | .Sexit _, _ | .Sreturn none, _ | .Sgoto _, _ => trivial
   | .Sassign _ _, h | .Sreturn (some _), h | .Sswitch _ _ _ _, h =>
       fun x hx => hpq x (h x hx)
   | .Sstore _ _ _, h => ⟨fun x hx => hpq x (h.1 x hx), fun x hx => hpq x (h.2 x hx)⟩
-  | .Scall _ _ _ _, h | .Stailcall _ _ _, h =>
+  | .Scall _ sg f _, h => by
+      refine ⟨?_, fun a ha x hx => hpq x (h.2 a ha x hx)⟩
+      revert h
+      unfold CmOkS CmCall
+      split
+      · exact fun h => h.1.imp (hpq _) (hqq _ _)
+      · exact fun h x hx => hpq x (h.1 x hx)
+  | .Stailcall _ _ _, h =>
       ⟨fun x hx => hpq x (h.1 x hx), fun a ha x hx => hpq x (h.2 a ha x hx)⟩
   | .Sbuiltin _ _ _, h => fun a ha x hx => hpq x (h a ha x hx)
-  | .Sseq s1 s2, h => ⟨cmOkS_mono hpq s1 h.1, cmOkS_mono hpq s2 h.2⟩
+  | .Sseq s1 s2, h => ⟨cmOkS_mono hpq hqq s1 h.1, cmOkS_mono hpq hqq s2 h.2⟩
   | .Sifthenelse _ s1 s2, h =>
-      ⟨fun x hx => hpq x (h.1 x hx), cmOkS_mono hpq s1 h.2.1, cmOkS_mono hpq s2 h.2.2⟩
-  | .Sloop s, h | .Sblock s, h | .Slabel _ s, h => cmOkS_mono hpq s h
+      ⟨fun x hx => hpq x (h.1 x hx), cmOkS_mono hpq hqq s1 h.2.1, cmOkS_mono hpq hqq s2 h.2.2⟩
+  | .Sloop s, h | .Sblock s, h | .Slabel _ s, h => cmOkS_mono hpq hqq s h
 
 section
 variable [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
@@ -1902,6 +2165,35 @@ theorem notHelper_of (hv : viewL gvA p4.prog_defs = viewL gvC p.prog_defs) {id :
   rw [hv] at this
   exact h (mem_helperIds.mpr ⟨n, sg, this⟩)
 
+omit c64 c32 in
+/-- A helper declared last with `sg` agrees with every declaration of it. -/
+theorem agreesExt_of_declared (hv : viewL gvA p4.prog_defs = viewL gvC p.prog_defs)
+    (hu : HelperUnique p) {id : ident} {name sg}
+    (hd : PTree.get id (prog_defmap p4) = some (Gfun (External (.EF_runtime name sg)))) :
+    agreesExt p4 id sg = true := by
+  simp only [agreesExt, decide_eq_true_eq]
+  rintro sg' ⟨n', hm⟩
+  have hm' := mem_viewL (v := gvA) hm
+  rw [hv] at hm'
+  have hg := hu id n' sg' hm'
+  have hdv := defmap_view p4 id
+  rw [show PTree_Properties.of_list (viewL gvA p4.prog_defs) = gvmap p by
+    unfold gvmap; rw [hv], hg] at hdv
+  obtain ⟨g, hget, hgv⟩ := Option.map_eq_some_iff.mp hdv
+  have : g = Gfun (External (.EF_runtime name sg)) := Option.some.inj (hget.symm.trans hd)
+  subst this
+  cases hgv
+  rfl
+
+omit c64 c32 in
+theorem agreesExt_of_qc (hv : viewL gvA p4.prog_defs = viewL gvC p.prog_defs) {id : ident} {sg}
+    (h : QC p id sg) : agreesExt p4 id sg = true := by
+  simp only [agreesExt, decide_eq_true_eq]
+  rintro sg' ⟨n', hm⟩
+  have hm' := mem_viewL (v := gvA) hm
+  rw [hv] at hm'
+  exact h n' sg' hm'
+
 /-- §7.5: the frontend establishes Selection's helper premises, given
 `NoHelperRefs` and `HelperUnique` on the source, Selection's switch
 premise, and builtin calls through function pointers using the builtin's
@@ -1918,18 +2210,10 @@ theorem selectionPremises_of_source {oracle : Backend.Selection.SelectionOracle}
   have hnot : ∀ id, id ∉ helperIds p → notHelper p4 id = true := fun id h => by
     simp only [notHelper, decide_eq_true_eq]; exact notHelper_of hv h
   refine ⟨?_, ?_, ?_, hsw⟩
-  · intro id n sg hm
-    have hm' := mem_viewL (v := gvA) hm
-    rw [hv] at hm'
-    have hg := hu id n sg hm'
-    have hd := defmap_view p4 id
-    rw [show PTree_Properties.of_list (viewL gvA p4.prog_defs) = gvmap p by
-      unfold gvmap; rw [hv], hg] at hd
-    obtain ⟨g, hget, hgv⟩ := Option.map_eq_some_iff.mp hd
-    rcases g with ⟨_ | _⟩ | _
-    · cases hgv
-    · cases hgv; exact hget
-    · cases hgv
+  · intro hf hg
+    obtain ⟨-, d2, -, d4, -, d6, -⟩ := Backend.Selectionproof.get_helpers_correct p4 hf hg
+    exact ⟨agreesExt_of_declared hv hu d2, agreesExt_of_declared hv hu d4,
+      agreesExt_of_declared hv hu d6⟩
   · intro i f4 hm
     obtain ⟨f, f1, f2, f3, hm0, hf1, hf2, hf3, hf4⟩ := frontend_internal h1 h2 h3 h4 hm
     obtain ⟨hbody, hpar⟩ := hn.1 i f hm0
@@ -1937,7 +2221,11 @@ theorem selectionPremises_of_source {oracle : Backend.Selection.SelectionOracle}
     have c2 := simplLocals_function_cl cfg c1 (by rw [e1, e2]; exact hpar) hf2
     have c3 := cshm_function_ok c2 hf3
     have c4 := cm_function_ok c3 hf4
-    exact selPrem_of _ (cmOkS_mono hnot _ c4)
+    have hoe : ∀ id sg, notHelper p4 id = true → agreesExt p4 id sg = true := by
+      intro id sg h
+      simp only [notHelper, agreesExt, decide_eq_true_eq] at h ⊢
+      exact fun sg' h' => absurd h' (h sg')
+    exact selPrem_of hoe _ (cmOkS_mono hnot (fun _ _ => agreesExt_of_qc hv) _ c4)
       (CminorgenPremises.transl_program_noTailcall h4 i f4 hm) (hb i f4 hm)
   · intro i v hm id ofs hin
     have hm' := mem_viewL (v := gvA) hm
@@ -1972,6 +2260,17 @@ theorem get_helpers_succeeds (hd : HelpersDeclared p)
   · cases hgv
   · cases hgv; exact hget
   · cases hgv
+
+/-- `selectionPremises_of_source` for the prototype's Selection oracle,
+whose switch premise is `Prototype.selectionFor_switchOk`. -/
+theorem selectionPremises_of_source_prototype (scfg : CompCert4Lean.Config.CompilerConfig)
+    (hn : NoHelperRefs p) (hu : HelperUnique p)
+    (h1 : SimplExpr.transl_program ctx p = .OK p1) (h2 : SimplLocals.transf_program cfg p1 = .OK p2)
+    (h3 : Cshmgen.transl_program p2 = .OK p3) (h4 : Cminorgen.transl_program p3 = .OK p4)
+    (hb : ∀ i f, (i, Gfun (Internal f)) ∈ p4.prog_defs →
+      BuiltinSigs (prog_defmap p4) f.fn_body) :
+    Backend.Selectiontyping.SelectionPremises (Prototype.selectionFor scfg) p4 :=
+  selectionPremises_of_source hn hu h1 h2 h3 h4 hb (Prototype.selectionFor_switchOk scfg)
 
 end
 
