@@ -2,6 +2,8 @@ import CompCert4Lean.Allocator.SpillLiveness
 import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillProvenance
+import CompCert4Lean.Allocator.SpillWindows
+import CompCert4Lean.Allocator.LivenessRounds
 
 set_option autoImplicit false
 
@@ -817,5 +819,183 @@ theorem spillInstruction_ft (spilled : IndexSet) (maxAge : Nat) (J : XInstructio
             (Provenance.Hoare.pure _ fun s h => h)
 
 end Run
+
+/-! ## Whole blocks and liveness -/
+
+/-- The temporaries of an equation list. -/
+def temps (E : List Equation) : List Nat := E.map (·.temporary)
+
+/-- The equations a block's first expansion can reuse (all of them for an empty block). -/
+def visStart (maxAge : Nat) : List XInstruction → List Equation → List Equation
+  | [], E => E
+  | J :: _, E => vis maxAge J E
+
+theorem visStart_sub (maxAge : Nat) (L : List XInstruction) (E : List Equation) {x : Nat}
+    (h : x ∈ temps (visStart maxAge L E)) : x ∈ temps E := by
+  cases L with
+  | nil => exact h
+  | cons J _ =>
+      obtain ⟨e, he, rfl⟩ := List.mem_map.1 h
+      obtain ⟨o, ho, ht⟩ := vis_sub maxAge J E e he
+      exact List.mem_map.2 ⟨o, ho, ht.symm⟩
+
+theorem drop_prefix_append {a b c : List XInstruction} (hab : a <+: b) (hbc : b <+: c) :
+    c.drop a.length = b.drop a.length ++ c.drop b.length := by
+  obtain ⟨u, rfl⟩ := hab
+  obtain ⟨w, rfl⟩ := hbc
+  simp
+
+/-- **Backward through a block's rewriting.** If the fresh variables live at the end are
+equation temporaries of the final state, those live at the start are visible to the first
+expansion. The rewritten code only grows. -/
+theorem block_fresh (f : XFunction) (spilled : IndexSet) (maxAge V0 : Nat) :
+    ∀ (L : List XInstruction) (t0 t1 : SpillState), (∀ J ∈ L, ∀ x ∈ instrVars J, x < V0) →
+      (L.forM (spillInstruction spilled maxAge)).run t0 = .ok ((), t1) →
+      t0.code.toList <+: t1.code.toList ∧
+      ∀ S : IndexSet, (∀ x ∈ S, V0 ≤ x → x ∈ temps t1.equations) →
+        ∀ x ∈ (t1.code.toList.drop t0.code.toList.length).foldr (liveBefore f) S, V0 ≤ x →
+          x ∈ temps (visStart maxAge L t0.equations)
+  | [], t0, t1, _, h => by
+      have h' : (pure () : SpillM Unit).run t0 = .ok ((), t1) := h
+      simp only [Pure.pure] at h'
+      obtain ⟨-, rfl⟩ := h'
+      refine ⟨List.prefix_refl _, fun S hS x hx hV => ?_⟩
+      simp only [List.drop_length, List.foldr_nil] at hx
+      exact hS x hx hV
+  | J :: rest, t0, t1, hJ, h => by
+      obtain ⟨s', hJr, hrest⟩ := SpillWindows.run_forM_cons h
+      have hF := spillInstruction_ft (V0 := V0) (W := t0.variables.size)
+        (E0 := trimEquations 3 maxAge t0.equations)
+        (vis := fun x => x ∈ temps (vis maxAge J t0.equations)) (C := t0.code.toList) spilled maxAge J
+        (hJ J (List.mem_cons_self ..)) t0 rfl rfl rfl (fun _ => Iff.rfl) t0 rfl () s' hJr
+      obtain ⟨hp, ih⟩ := block_fresh f spilled maxAge V0 rest s' t1
+        (fun J' hJ' => hJ J' (List.mem_cons_of_mem _ hJ')) hrest
+      refine ⟨hF.code.trans hp, fun S hS x hx hV => ?_⟩
+      rw [drop_prefix_append hF.code hp, List.foldr_append] at hx
+      have := usesOK_live f [] _ _ hF.uses (fun y hy hVy => by
+        obtain ⟨e, he, rfl⟩ := List.mem_map.1 (visStart_sub maxAge rest _ (ih S hS y hy hVy))
+        rcases hF.eqs e he hVy with h | h | h
+        · exact .inl h
+        · exact .inr (by simpa using h)
+        · simp at h) x hx hV
+      rcases this with h | h
+      · exact h
+      · simp at h
+
+/-- A spill round's record of block runs, as `SpillWindows.insertSpills_expansion` gives it. -/
+def Rec (O F : XFunction) (spilled : IndexSet) (maxAge : Nat) (rec : Nat → SpillState × SpillState) :
+    Prop :=
+  ∀ j b, F.blocks[j]? = some b →
+    SpillIncoming.Ran O F spilled maxAge j (rec j) ∧
+    ((rec j).1.equations = [] ∨
+      (SpillTraversal.Single O j ∧ ∃ p bp, O.blocks[p]? = some bp ∧ j ∈ bp.successors ∧
+        (∃ b', F.blocks[p]? = some b') ∧ (rec j).1.equations = (rec p).2.equations))
+
+/-- The original instructions mention only original variables. -/
+def OrigVars (O : XFunction) : Prop :=
+  ∀ (j : Nat) (b0 : XBlock), O.blocks[j]? = some b0 → ∀ J ∈ b0.instructions, ∀ x ∈ instrVars J, x < O.variables.size
+
+theorem successors_eq {F O : XFunction} (hcfg : SameCFG F.blocks O.blocks) {j : Nat}
+    {b b0 : XBlock} (hb : F.blocks[j]? = some b) (hb0 : O.blocks[j]? = some b0) :
+    b.successors = b0.successors := by
+  have := hcfg j
+  rw [hb, hb0] at this
+  simp only [Option.map_some, Option.some.injEq, blockShape, Prod.mk.injEq] at this
+  exact this.2.1
+
+theorem single_pred {O : XFunction} {j p q : Nat} {bj : XBlock} (hj : O.blocks[j]? = some bj)
+    (hs : SpillTraversal.Single O j) (hp : p ∈ bj.predecessors) (hq : q ∈ bj.predecessors) : p = q := by
+  simp only [SpillTraversal.Single, hj, Option.map_some, Option.getD_some, beq_iff_eq] at hs
+  match h : bj.predecessors, hs with
+  | [a], _ => rw [h] at hp hq; simp at hp hq; rw [hp, hq]
+
+theorem temps_trim (count maxAge : Nat) (E : List Equation) {x : Nat}
+    (h : x ∈ temps (trimEquations count maxAge E)) : x ∈ temps E := by
+  obtain ⟨e, he, rfl⟩ := List.mem_map.1 h
+  obtain ⟨o, ho, -, ht⟩ := trimEquations_sublist count maxAge E e he
+  exact List.mem_map.2 ⟨o, ho, ht.symm⟩
+
+theorem temps_vis_trim (maxAge : Nat) (J : XInstruction) (E : List Equation) {x : Nat}
+    (h : x ∈ temps (vis maxAge J E)) : x ∈ temps (trimEquations 3 maxAge E) := by
+  unfold vis at h; split at h
+  · simp [temps] at h
+  · exact h
+
+/-- `block_fresh`, bounded by the trimmed equations at both ends. -/
+theorem block_fresh_trim (f : XFunction) (spilled : IndexSet) (maxAge V0 : Nat)
+    (L : List XInstruction) (t0 t1 : SpillState) (hL : ∀ J ∈ L, ∀ x ∈ instrVars J, x < V0)
+    (h : (L.forM (spillInstruction spilled maxAge)).run t0 = .ok ((), t1)) (S : IndexSet)
+    (hS : ∀ x ∈ S, V0 ≤ x → x ∈ temps (trimEquations 3 maxAge t1.equations)) :
+    ∀ x ∈ (t1.code.toList.drop t0.code.toList.length).foldr (liveBefore f) S, V0 ≤ x →
+      x ∈ temps (trimEquations 3 maxAge t0.equations) := by
+  cases L with
+  | nil =>
+      have h' : (pure () : SpillM Unit).run t0 = .ok ((), t1) := h
+      simp only [Pure.pure] at h'
+      obtain ⟨-, rfl⟩ := h'
+      intro x hx hV
+      simp only [List.drop_length, List.foldr_nil] at hx
+      exact hS x hx hV
+  | cons J rest =>
+      intro x hx hV
+      exact temps_vis_trim maxAge J _ ((block_fresh f spilled maxAge V0 (J :: rest) t0 t1 hL h).2 S
+        (fun y hy hVy => temps_trim 3 maxAge _ (hS y hy hVy)) x hx hV)
+
+/-- The equations entering a successor of block `i` are none or those `i` ends with. -/
+theorem succ_eqs {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
+    {rec : Nat → SpillState × SpillState} (hrec : Rec O F spilled maxAge rec) (hpred : PredWF O)
+    (hcfg : SameCFG F.blocks O.blocks) {i j : Nat} {b b0 : XBlock} (hb : F.blocks[i]? = some b)
+    (hb0 : O.blocks[i]? = some b0) (hj : j ∈ b.successors) {c : XBlock} (hc : F.blocks[j]? = some c) :
+    (rec j).1.equations = [] ∨ (rec j).1.equations = (rec i).2.equations := by
+  rcases (hrec j c hc).2 with h0 | ⟨hsing, p, bp, hbp, hjp, -, heq⟩
+  · exact .inl h0
+  · obtain ⟨c0, -, hc0, -⟩ := (hrec j c hc).1
+    have hi : i ∈ c0.predecessors := hpred i b0 hb0 j
+      (by rw [← successors_eq hcfg hb hb0]; exact hj) c0 hc0
+    have hp : p ∈ c0.predecessors := hpred p bp hbp j hjp c0 hc0
+    rw [single_pred hc0 hsing hp hi] at heq
+    exact .inr heq
+
+/-- **Fresh liveness at block starts.** In a spill round, a fresh variable live at the start of
+a block is a temporary of the block's trimmed incoming equations. -/
+theorem live_fresh {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
+    {rec : Nat → SpillState × SpillState} (hrec : Rec O F spilled maxAge rec) (hpred : PredWF O)
+    (hcfg : SameCFG F.blocks O.blocks) (hO : OrigVars O) {i v : Nat}
+    (hlive : LiveLeast.LiveB F i v) (hV : O.variables.size ≤ v) :
+    v ∈ temps (trimEquations 3 maxAge (rec i).1.equations) := by
+  induction hlive with
+  | step i b hb S succ hsucc hS v hv ih =>
+      obtain ⟨⟨b0, b', hb0, hb', hc, hrun, hcode, -⟩, -⟩ := hrec i b hb
+      rw [hb] at hb'; cases hb'
+      have hS' : ∀ w ∈ S, O.variables.size ≤ w →
+          w ∈ temps (trimEquations 3 maxAge (rec i).2.equations) := by
+        intro w hw hVw
+        have hmem := ih w hw hVw
+        obtain ⟨c, hc⟩ : ∃ c, F.blocks[succ w]? = some c := by
+          cases hS w hw with
+          | step _ c hc => exact ⟨c, hc⟩
+        rcases succ_eqs hrec hpred hcfg hb hb0 (hsucc w hw) hc with h0 | h0
+        · rw [h0] at hmem; simp [temps, trimEquations] at hmem
+        · rw [← h0]; exact hmem
+      have := block_fresh_trim F spilled maxAge O.variables.size b0.instructions (rec i).1 (rec i).2
+        (hO i b0 hb0) hrun S hS' v
+      simp only [hc, Array.toList_empty, List.length_nil, List.drop_zero, ← hcode] at this
+      exact this hv hV
+
+/-- Fresh variables live out of a block are temporaries of its trimmed final equations. -/
+theorem live_after {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
+    {rec : Nat → SpillState × SpillState} (hrec : Rec O F spilled maxAge rec) (hpred : PredWF O)
+    (hcfg : SameCFG F.blocks O.blocks) (hO : OrigVars O) {i v : Nat}
+    (hlive : LiveLeast.LiveA F i v) (hV : O.variables.size ≤ v) :
+    v ∈ temps (trimEquations 3 maxAge (rec i).2.equations) := by
+  obtain ⟨b, hb, j, hj, hl⟩ := hlive
+  have hmem := live_fresh hrec hpred hcfg hO hl hV
+  obtain ⟨c, hc⟩ : ∃ c, F.blocks[j]? = some c := by
+    cases hl with
+    | step _ c hc => exact ⟨c, hc⟩
+  obtain ⟨⟨b0, -, hb0, -⟩, -⟩ := hrec i b hb
+  rcases succ_eqs hrec hpred hcfg hb hb0 hj hc with h0 | h0
+  · rw [h0] at hmem; simp [temps, trimEquations] at hmem
+  · rw [← h0]; exact hmem
 
 end CompCert4Lean.Allocator.SpillExpansion
