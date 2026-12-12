@@ -6,6 +6,7 @@ import CompCert4Lean.Cfrontend.FrontendForms
 import CompCert4Lean.Cfrontend.FrontendHelpers
 import CompCert4Lean.Backend.SelectionReady
 import CompCert4Lean.Allocator.BuiltinShapesSimplExpr
+import CompCert4Lean.Cfrontend.SimplExprReady
 
 /-!
 Runs `CsyntaxOk.programOk` and `CsyntaxTy.programTy` on CompCert C
@@ -14,7 +15,8 @@ innermost subexpressions that are neither a well-typed rvalue nor a well-typed
 lvalue. On accepted files it checks `FrontendFresh.FreshIdents`,
 `FrontendForms.SourceForm`, `FrontendForms.StackFits`,
 `FrontendHelpers.HelpersDeclared`, `FrontendHelpers.HelperUnique` and the builtin premise
-`BuiltinShapesSimplExpr.CsyntaxReadyProgram`, runs SimplExpr and checks
+`BuiltinShapesSimplExpr.CsyntaxReadyProgram` and the control check
+`SimplExprReady.cxProgramReady`, runs SimplExpr and checks
 `SimplLocalsTy.functionPre` and the freshness hypothesis
 `CsyntaxTy.TempsFreshE` on its output, then SimplLocals and checks `ClightTy.programTy` on the result,
 then Cshmgen and Cminorgen and checks `SelectionReady.CmFunReady` on every Cminor function,
@@ -154,6 +156,9 @@ def main (args : List String) : IO UInt32 := do
       unless Allocator.BuiltinShapesSimplExpr.csyntaxReadyB p do
         rejected := rejected + 1
         IO.println "  CsyntaxReadyProgram rejected"
+      unless Cfrontend.SimplExprReady.cxProgramReady p do
+        rejected := rejected + 1
+        IO.println "  cxProgramReady rejected"
       match SimplExpr.transl_program fresh p with
       | .Error _ =>
         rejected := rejected + 1

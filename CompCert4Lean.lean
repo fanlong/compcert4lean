@@ -103,6 +103,7 @@ import CompCert4Lean.Allocator.KeyTypesProof
 import CompCert4Lean.Allocator.KeyTypesFacts
 import CompCert4Lean.Allocator.KeyTypesStart
 import CompCert4Lean.Allocator.KeyTypesShapes
+import CompCert4Lean.Allocator.KeyFinishProof
 import CompCert4Lean.Allocator.EntryPremises
 import CompCert4Lean.Allocator.SpillLiveness
 import CompCert4Lean.Allocator.ColourTypes
@@ -129,6 +130,7 @@ import CompCert4Lean.Allocator.StartCurrent
 import CompCert4Lean.Allocator.DstsNodupProof
 import CompCert4Lean.Allocator.MoveBlockProof
 import CompCert4Lean.Allocator.OperandChains
+import CompCert4Lean.Allocator.OperandChainsProof
 import CompCert4Lean.Allocator.RoundObligations
 import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.SpillShape
@@ -271,6 +273,9 @@ import CompCert4Lean.Cfrontend.SimplExprproof
 import CompCert4Lean.Cfrontend.SimplExprspec
 import CompCert4Lean.Cfrontend.SimplLocals
 import CompCert4Lean.Cfrontend.CminorgenReady
+import CompCert4Lean.Cfrontend.CshmgenReady
+import CompCert4Lean.Cfrontend.SimplLocalsReady
+import CompCert4Lean.Cfrontend.SimplExprReady
 import CompCert4Lean.Cfrontend.SimplLocalsproof
 import CompCert4Lean.Common.AST
 import CompCert4Lean.Common.Behaviors

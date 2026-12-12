@@ -7,7 +7,9 @@ holds on real C. They must also pass the CompCert C typing check
 `FrontendForms.SourceForm`, which `programOk` implies), and the Cminorgen
 stack-size premise `FrontendForms.StackFits`, and Selection's helper premises
 `FrontendHelpers.HelpersDeclared` and `HelperUnique`, the builtin premise
-`BuiltinShapesSimplExpr.CsyntaxReadyProgram`, the hypotheses of
+`BuiltinShapesSimplExpr.CsyntaxReadyProgram`, the control check
+`SimplExprReady.cxProgramReady` (`break`, `continue` and `return e` placement,
+distinct and defined labels), the hypotheses of
 `CsyntaxTy.cminor_type_function` and `CsyntaxTy.cminor_switch_keys` (which
 includes switch labels in `[0, modulus)`), and SimplExpr's temporaries must be fresh. The SimplLocals output of each accepted program must also pass
 the Clight typing check `ClightTy.programTy`, the hypothesis of

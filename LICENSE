@@ -55,6 +55,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     EmitEdges.lean, EmitReady.lean, CSECondOrSel.lean, SupportedOpsPipeline.lean,
     ElimOperandsProof.lean, KeyFinishLive.lean,
     FunctionChecks.lean, ShapeWebsProof.lean, MoveBlockProof.lean, OperandChains.lean,
+    OperandChainsProof.lean, KeyFinishProof.lean,
     the allocator README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
     step; the solver it iterates keeps the INRIA terms), AllocationBounds.lean
@@ -94,7 +95,11 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     Cfrontend/FrontendHelpers.lean (Selection's runtime-helper premises
     from Csyntax), Cfrontend/FrontendComplete.lean (frontend premises
     discharged from the source checks), Cfrontend/CminorgenReady.lean
-    (Cminorgen output is well formed for RTLgen);
+    (Cminorgen output is well formed for RTLgen), Cfrontend/CshmgenReady.lean
+    (Cshmgen output is well formed for Cminorgen),
+    Cfrontend/SimplLocalsReady.lean (SimplLocals preserves it),
+    Cfrontend/SimplExprReady.lean (SimplExpr establishes it from a
+    control check on CompCert C);
   - Driver/CompilerTyping.lean, which composes those proofs along the RTL
     pipeline.
   The short round loops replaying the allocator's spill rounds in Demand.lean

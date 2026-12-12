@@ -58,19 +58,8 @@ jobs:
           lake env lean --run tests/prototype/NoSorry.lean "${modules[@]}"
 
       - name: Trust check (only propext, Classical.choice, Quot.sound)
+        shell: bash
         run: |
-          lake env lean tests/prototype/Trust.lean | tee trust.log
-          python3 - <<'PY'
-          import re, sys
-          allowed = {"propext", "Classical.choice", "Quot.sound"}
-          text = open("trust.log").read()
-          reports = re.findall(r"'([^']+)' (?:depends on axioms: \[([^\]]*)\]|does not depend on any axioms)", text)
-          if not reports:
-              sys.exit("no axiom reports found in Trust.lean output")
-          bad = {name: sorted(set(a.strip() for a in axs.split(",") if a.strip()) - allowed)
-                 for name, axs in reports}
-          bad = {k: v for k, v in bad.items() if v}
-          for name, axs in bad.items():
-              print(f"{name}: {', '.join(axs)}")
-          sys.exit(1 if bad else 0)
-          PY
+          set -o pipefail
+          lake env lean tests/prototype/Trust.lean 2>&1 | tee trust.log
+          python3 tests/prototype/check_trust.py trust.log tests/prototype/Trust.lean
