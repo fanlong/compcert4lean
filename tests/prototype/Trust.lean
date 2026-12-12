@@ -1,4 +1,5 @@
 import CompCert4Lean.Allocator.AnnotationEdges
+import CompCert4Lean.Allocator.XTLFixed
 import CompCert4Lean.Allocator.ColoringProper
 import CompCert4Lean.Allocator.ColoringSound
 import CompCert4Lean.Allocator.InterferenceSound
@@ -152,6 +153,11 @@ import CompCert4Lean.Allocator.ErrorsOnly
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.holdsAtBlocks_spec
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.annotation_edge
 #print axioms CompCert4Lean.Allocator.AnnotationEdges.trace_annotation_edge
+#print axioms CompCert4Lean.Allocator.XTLFixed.splitRanges_ext
+#print axioms CompCert4Lean.Allocator.XTLFixed.buildXTL_binv
+#print axioms CompCert4Lean.Allocator.XTLFixed.insertSpills_ext
+#print axioms CompCert4Lean.Allocator.XTLFixed.trace_fixedSeparated
+#print axioms CompCert4Lean.Allocator.XTLFixed.trace_machineFixed
 #print axioms CompCert4Lean.Allocator.AsmgenReady.transl_op_ok
 #print axioms CompCert4Lean.Allocator.AsmgenReady.transf_function_ok
 #print axioms CompCert4Lean.Allocator.AsmgenReady.stacking_ok
