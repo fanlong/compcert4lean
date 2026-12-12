@@ -134,7 +134,7 @@ private theorem map_congr' {env env' : regenv} (l : List reg)
     (h : ∀ r, r ∈ l → env' r = env r) : l.map env' = l.map env :=
   List.map_congr_left h
 
-private theorem builtin_args_congr {env env' : regenv} :
+theorem builtin_args_congr {env env' : regenv} :
     ∀ (l : List (builtin_arg reg)),
       (∀ r, r ∈ params_of_builtin_args l → env' r = env r) →
       l.map (type_of_builtin_arg env') = l.map (type_of_builtin_arg env)
