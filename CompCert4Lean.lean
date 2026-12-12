@@ -96,6 +96,7 @@ import CompCert4Lean.Allocator.KeyFinishPremises
 import CompCert4Lean.Allocator.KeyFinishField
 import CompCert4Lean.Allocator.KeyTypesProof
 import CompCert4Lean.Allocator.KeyTypesFacts
+import CompCert4Lean.Allocator.KeyTypesStart
 import CompCert4Lean.Allocator.EntryPremises
 import CompCert4Lean.Allocator.SpillLiveness
 import CompCert4Lean.Allocator.ColourTypes

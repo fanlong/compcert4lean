@@ -1,4 +1,4 @@
-import CompCert4Lean.Allocator.KeyTypesProof
+import CompCert4Lean.Allocator.KeyTypesStart
 import CompCert4Lean.Prototype.Services
 import CompCert4Lean.Prototype.Main
 
@@ -6,7 +6,7 @@ import CompCert4Lean.Prototype.Main
 Run with `lake exe keyTypesProbe path/to/csyntax.json ...`. -/
 
 open CompCert4Lean CompCert4Lean.Allocator Common.AST Backend Backend.Registers Backend.Locations
-open Foundation.Numbers.Rocq.Coq Lib.Maps X86.Machregs BudgetAnnotation ShapeKeys KeyTraceProof KeyTypesProof
+open Foundation.Numbers.Rocq.Coq Lib.Maps X86.Machregs BudgetAnnotation ShapeKeys KeyTraceProof KeyTypesProof KeyTypesStart
 
 deriving instance Repr for CompCert4Lean.Common.AST.typ
 
@@ -41,6 +41,22 @@ def checkFn (cfg : Config.CompilerConfig) (ctx : AllocationContext) (f : RTL.fun
             out := out ++ [s!"SFTCOUNT {tag}"]
             unless subtype own ty do
               out := out ++ [s!"SLOTFIXED z={z} {tag} own={repr own} ty={repr ty}"]
+      for z in [:X.variables.size] do
+        for k in origin[z]?.getD [] do
+          unless subtype (ety k) (variableInfo X z).type do
+            out := out ++ [s!"ORIGIN z={z} k={k}"]
+      for i in [:X.blocks.size] do
+        let bxs := X.blocks[i]!.instructions
+        let vh := holdsTypes origin X bxs bxs.length
+        for z in [:X.variables.size] do
+          if !isRoot origin z then
+            unless subtype (vh z) (variableInfo X z).type do
+              out := out ++ [s!"ENDH block {i} entry={i == X.entry} z={z} vh={repr (vh z)} own={repr (variableInfo X z).type} last={(bxs.reverse.find? fun x => (xtlDefs x).contains z).map fun x => match x with | .move .. => "move" | .reload .. => "reload" | .spill .. => "spill" | .parmove .. => "parmove" | _ => "other"}"]
+        let fi := (holdsAtBlocks t origin).2
+        for z in [:X.variables.size] do
+          for k in holdsOf origin (fi[i]?.getD {}) z do
+            unless subtype (ety k) (variableInfo X z).type do
+              out := out ++ [s!"HEND block {i} z={z} k={k}"]
       for i in [:X.blocks.size] do
         if i == X.entry then continue
         let b := X.blocks[i]!

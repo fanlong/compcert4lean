@@ -139,6 +139,7 @@ import CompCert4Lean.Allocator.DstsNodupProof
 import CompCert4Lean.Allocator.MoveBlockProof
 import CompCert4Lean.Allocator.KeyTypesProof
 import CompCert4Lean.Allocator.KeyTypesFacts
+import CompCert4Lean.Allocator.KeyTypesStart
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -557,6 +558,9 @@ import CompCert4Lean.Allocator.KeyTypesFacts
 #print axioms CompCert4Lean.Allocator.KeyTypesFacts.keyDest_not_slot
 #print axioms CompCert4Lean.Allocator.KeyTypesFacts.trace_slotType
 #print axioms CompCert4Lean.Allocator.KeyTypesFacts.slot_live
+#print axioms CompCert4Lean.Allocator.KeyTypesStart.trace_originTyped
+#print axioms CompCert4Lean.Allocator.KeyTypesStart.start_typed
+#print axioms CompCert4Lean.Allocator.KeyTypesStart.types_field
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
 #print axioms CompCert4Lean.Allocator.SplitStable.splitRanges_stable
 #print axioms CompCert4Lean.Allocator.EntryLiveRoots.live_roots
