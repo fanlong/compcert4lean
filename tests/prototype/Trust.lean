@@ -1,4 +1,6 @@
 import CompCert4Lean.Allocator.SpillTraversal
+import CompCert4Lean.Allocator.SpillIncoming
+import CompCert4Lean.Allocator.SpillWindows
 import CompCert4Lean.Allocator.SpillReuse
 import CompCert4Lean.Allocator.SpillReuseTrace
 import CompCert4Lean.Allocator.ShapeWebsProof
@@ -99,6 +101,7 @@ import CompCert4Lean.Allocator.BoundaryRegisters
 import CompCert4Lean.Allocator.DegenerateOfPeeling
 import CompCert4Lean.Allocator.LocalCompetitors
 import CompCert4Lean.Allocator.WindowCounts
+import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.BuiltinShapesPipeline
 import CompCert4Lean.Allocator.BuiltinBasesPrincipal
 import CompCert4Lean.Allocator.BuiltinShapesFront
@@ -427,6 +430,8 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.LocalCompetitors.local_foot
 #print axioms CompCert4Lean.Allocator.LocalCompetitors.foot_cases
 #print axioms CompCert4Lean.Allocator.WindowCounts.cut_registers
+#print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_older_prefix
+#print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_length_le
 #print axioms CompCert4Lean.Allocator.Provenance.findColoring_registerTemp
 #print axioms CompCert4Lean.Allocator.Provenance.insertSpills_spec
 #print axioms CompCert4Lean.Allocator.Provenance.round_registers
@@ -572,6 +577,11 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.AsmgenFinal.allocate_final
 #print axioms CompCert4Lean.Allocator.AsmgenFinal.regalloc_asmgenReady
 #print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs
+#print axioms CompCert4Lean.Allocator.SpillIncoming.spillTraversal_incoming
+#print axioms CompCert4Lean.Allocator.SpillIncoming.insertSpills_incoming
+#print axioms CompCert4Lean.Allocator.SpillIncoming.spillTraversal_incomingP
+#print axioms CompCert4Lean.Allocator.SpillIncoming.insertSpills_incomingP
+#print axioms CompCert4Lean.Allocator.SpillWindows.insertSpills_expansion
 #print axioms CompCert4Lean.Allocator.TempsDead.buildXTL_fresh
 #print axioms CompCert4Lean.Allocator.TempsDead.insertSpills_tq
 #print axioms CompCert4Lean.Allocator.TempsDead.tempsDeadFacts
