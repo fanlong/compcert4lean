@@ -6,6 +6,7 @@ import CompCert4Lean.Allocator.LocalCompetitors
 import CompCert4Lean.Allocator.LiveLeast
 import CompCert4Lean.Allocator.ShapeWebsProof
 import CompCert4Lean.Allocator.CrossingCount
+import CompCert4Lean.Allocator.UnspillableOrigin
 
 set_option autoImplicit false
 
@@ -75,7 +76,7 @@ theorem emits_refl {s s' : SpillState} (h : s'.code = s.code) : Emits Q s s' :=
 theorem eq_bindP {α β : Type} {m : SpillM α} {f : α → SpillM β} {P : α → Prop}
     (h1 : Run m (fun s a s' => Emits Q s s' ∧ P a)) (h2 : ∀ a, P a → EQ Q (f a)) :
     EQ Q (m >>= f) :=
-  (Run.bind (R' := fun a s b s' => P a → Emits Q s s') h1 fun a s b s' hr hP => h2 a hP s b s' hr).mono
+  (Run.bind (R' := fun a s _ s' => P a → Emits Q s s') h1 fun a s b s' hr hP => h2 a hP s b s' hr).mono
     fun _ _ _ ⟨_, _, ⟨h, hP⟩, h'⟩ => emits_trans h (h' hP)
 
 theorem eq_bind {α β : Type} {m : SpillM α} {f : α → SpillM β} (h1 : EQ Q m)
@@ -392,6 +393,14 @@ theorem split3 {A B P M R : List XInstruction} {ins : XInstruction}
 
 /-! ## The frame of a spill round -/
 
+/-- Instructions of `F` that read a fresh variable count as live in `liveBefore` at their cut
+(`SpillLiveness.LiveCond` at the live set after them). -/
+def LiveReaders (O F : XFunction) (L : Liveness) : Prop :=
+  ∀ (i : Nat) (b : XBlock) (A : List XInstruction) (ins : XInstruction) (B : List XInstruction),
+    F.blocks[i]? = some b → b.instructions = A ++ ins :: B →
+    ∀ x, O.variables.size ≤ x → LUse ins x →
+      LiveCond F (B.foldr (liveBefore F) (L.after[i]?.getD {})) ins
+
 /-- The recorded block runs and the visit order of a spill round
 (`SpillOrder.insertSpills_ordered`). -/
 structure Frame (O F : XFunction) (spilled : IndexSet) (maxAge : Nat) where
@@ -692,7 +701,7 @@ theorem Frame.chain_cut {x : Nat} (hV : O.variables.size ≤ x) :
     obtain ⟨b0', b', hb0', hb', hc, -⟩ := fr.ran i hj
     rw [hb] at hb'; cases hb'
     rw [hc] at hx
-    simp only [Array.toList_empty, List.length_nil, List.drop_zero] at hx
+    simp only [List.length_nil, List.drop_zero] at hx
     have hbefore := (hpost i b hb).2 x hx
     rcases fr.link i hj with h0 | ⟨-, p, bp, hbp, hip, hord, hE⟩
     · rw [h0] at htemps; simp [temps] at htemps
@@ -765,6 +774,229 @@ theorem Frame.window_chain {i : Nat} {pre : List XInstruction} {J : XInstruction
   rw [hbi, ← hw.exp.code.1, List.append_assoc, List.drop_left]; exact hx
 
 end Chain
+
+/-! ## Chains of equation temporaries -/
+
+section EqChain
+
+variable (hO : OrigVars O)
+include hO
+
+/-- **The chain of an equation temporary.** A fresh temporary of the equations at a cut was
+created by a window. -/
+theorem Frame.eq_chain {x : Nat} (hV : O.variables.size ≤ x) :
+    ∀ n i, fr.ord i = n → ∀ m (pre : List XInstruction), pre.length = m →
+      ∀ (b0 : XBlock) (rest : List XInstruction) (t : SpillState),
+      O.blocks[i]? = some b0 → b0.instructions = pre ++ rest →
+      (pre.forM (spillInstruction spilled maxAge)).run (fr.runs i).1 = .ok ((), t) →
+      x ∈ temps t.equations →
+      ∃ i0 pre0 J0 rest0 Fpre0 seg0 Fpost0 s0 s0',
+        Window fr i0 pre0 J0 rest0 Fpre0 seg0 Fpost0 s0 s0' ∧ CrossingCount.In s0 s0' x := by
+  intro n
+  induction n using Nat.strongRecOn with
+  | _ n ihn =>
+  intro i hn m
+  induction m using Nat.strongRecOn with
+  | _ m ihm =>
+  intro pre hm b0 rest t hb0 hsplit ht hx
+  have hj : i < O.blocks.size := (Array.getElem?_eq_some_iff.1 hb0).1
+  rcases List.eq_nil_or_concat pre with hnil | ⟨pre1, J1, rfl⟩
+  · subst hnil
+    have ht0 := forM_nil_run ht
+    subst ht0
+    rcases fr.link i hj with h0 | ⟨-, p, bp, hbp, -, hord, hE⟩
+    · rw [h0] at hx; simp [temps] at hx
+    · have hp : p < O.blocks.size := (Array.getElem?_eq_some_iff.1 hbp).1
+      obtain ⟨bp0, -, hbp0, -, -, hrunp, -⟩ := fr.ran p hp
+      rw [hbp] at hbp0; cases hbp0
+      rw [hE] at hx
+      exact ihn (fr.ord p) (by omega) p rfl _ bp.instructions rfl bp [] (fr.runs p).2 hbp
+        (by simp) hrunp hx
+  · rw [List.concat_eq_append] at ht hsplit hm
+    have hsplit1 : b0.instructions = pre1 ++ J1 :: rest := by rw [hsplit]; simp
+    obtain ⟨t1, h1, h2⟩ := SpillWindows.run_forM_append pre1 [J1] ht
+    obtain ⟨t2', h3, h4⟩ := SpillWindows.run_forM_cons h2
+    have e := forM_nil_run h4
+    subst e
+    obtain ⟨Fpre1, seg1, Fpost1, s', hw⟩ := fr.window_of hb0 hsplit1 h1
+    have e := hw.exp.run
+    rw [h3] at e; cases e
+    have hE0 := (fr.eqsLt hO hj).1
+    obtain ⟨-, hwb, hft, hseg⟩ := CrossingCount.Win.facts hw hO hE0
+    obtain ⟨N, K, hNK, hK, hN⟩ := hft.split
+    obtain ⟨e, he, rfl⟩ := List.mem_map.1 hx
+    have hlt : e.temporary < t.variables.size := hwb.eqs e he hV
+    have back : e.temporary ∈ temps t1.equations →
+        ∃ i0 pre0 J0 rest0 Fpre0 seg0 Fpost0 s0 s0',
+          Window fr i0 pre0 J0 rest0 Fpre0 seg0 Fpost0 s0 s0' ∧
+            CrossingCount.In s0 s0' e.temporary := fun h =>
+      ihm pre1.length (by simp at hm; omega) pre1 rfl b0 (J1 :: rest) t1 hb0 hsplit1 h1 h
+    rw [hNK] at he
+    rcases List.mem_append.1 he with he | he
+    · rcases (hN e he).2 hV with h | h
+      · exact ⟨i, pre1, J1, rest, Fpre1, seg1, Fpost1, t1, t, hw, h, hlt⟩
+      · rw [hseg] at h
+        rcases CrossingCount.Win.mention hw hO hE0 h hV with h | h
+        · exact ⟨i, pre1, J1, rest, Fpre1, seg1, Fpost1, t1, t, hw, h⟩
+        · exact back (temps_trim 3 maxAge _ (temps_vis_trim maxAge J1 _ h))
+    · exact back (temps_trim 3 maxAge _ (List.mem_map.2 ⟨e, hK.subset he, rfl⟩))
+
+omit fr hO in
+theorem registerTemps_vars {ins : XInstruction} {x : Nat} (h : x ∈ Provenance.registerTemps ins) :
+    x ∈ instrVars ins := by
+  cases ins <;> simp [Provenance.registerTemps, instrVars] at h ⊢ <;> omega
+
+/-- **W5.** Every fresh member of the degenerate set (an unspillable node) was created by a
+window. -/
+theorem Frame.window_created (cfg : Config.CompilerConfig) (L : Liveness) {u : Nat}
+    (hm : DegenerateOfPeeling.Members F (buildInterference cfg F L) u)
+    (hV : O.variables.size ≤ u) :
+    ∃ i pre J rest Fpre seg Fpost s s',
+      CrossingCount.Win O F spilled maxAge fr.runs i pre J rest Fpre seg Fpost s s' ∧
+        CrossingCount.In s s' u := by
+  obtain ⟨block, hbl, ins, hins, hx⟩ :=
+    UnspillableOrigin.buildInterference_unsp_origin cfg F L u hm.2.1
+  obtain ⟨i, hget⟩ := List.mem_iff_getElem?.1 hbl
+  rw [Array.getElem?_toList] at hget
+  obtain ⟨A, B, hAB⟩ := List.append_of_mem hins
+  obtain ⟨pre, J, rest, Fpre, seg, Fpost, s, s', a, c, hw, hseg, -, -⟩ :=
+    fr.window_of_position hget hAB
+  have hj := fr.lt_of_F hget
+  have hmem : u ∈ varsL seg := by
+    rw [hseg]; exact List.mem_flatMap.2 ⟨ins, by simp, registerTemps_vars hx⟩
+  rcases CrossingCount.Win.mention hw hO (fr.eqsLt hO hj).1 hmem hV with h | h
+  · exact ⟨i, pre, J, rest, Fpre, seg, Fpost, s, s', hw, h⟩
+  · obtain ⟨b0, hb0, hsplit⟩ := hw.exp.orig
+    exact fr.eq_chain hO hV _ i rfl _ pre rfl b0 (J :: rest) s hb0 hsplit hw.run
+      (temps_trim 3 maxAge _ (temps_vis_trim maxAge J _ h))
+
+end EqChain
+
+/-! ## Variables local to a window -/
+
+section Local
+
+variable (hO : OrigVars O) (hpred : PredWF O) (hcfg : SameCFG F.blocks O.blocks) {L : Liveness}
+  (hL : analyzeLiveness F = .ok L) (hpost : PostFixpoint F L)
+  (hLR : LiveReaders O F L)
+include hO hpred hcfg hL hpost hLR
+
+omit fr hO hpred hcfg hL hpost hLR in
+theorem code_prefix {a o z : List XInstruction} {ins : XInstruction} {c : List XInstruction}
+    (h : a ++ ins :: c = o ++ z) (hz : z.length ≤ 1) : ∀ y ∈ a, y ∈ o := by
+  intro y hy
+  have h1 : a <+: o ++ z := ⟨ins :: c, h⟩
+  have h2 : o <+: o ++ z := List.prefix_append o z
+  have hl : a.length ≤ o.length := by
+    have := congrArg List.length h; simp at this; omega
+  exact (List.prefix_of_prefix_length_le h1 h2 hl).subset hy
+
+omit hpred hcfg hL hpost in
+/-- A fresh variable that a window's instruction mentions, and that the window did not create,
+is live at the start of the window's segment. -/
+theorem Frame.mention_live {i : Nat} {pre : List XInstruction} {J : XInstruction}
+    {rest Fpre seg Fpost : List XInstruction} {s s' : SpillState}
+    (hw : Window fr i pre J rest Fpre seg Fpost s s') {a c : List XInstruction}
+    {ins : XInstruction} (hseg : seg = a ++ ins :: c) {u : Nat} (hu : u ∈ instrVars ins)
+    (hV : O.variables.size ≤ u) (hin : ¬ CrossingCount.In s s' u) :
+    u ∈ (seg ++ Fpost).foldr (liveBefore F) (L.after[i]?.getD {}) := by
+  obtain ⟨b0, hb0, hsplit⟩ := hw.exp.orig
+  have hj : i < O.blocks.size := (Array.getElem?_eq_some_iff.1 hb0).1
+  have hE0 := (fr.eqsLt hO hj).1
+  obtain ⟨-, hwb, -, hsegOf⟩ := CrossingCount.Win.facts hw hO hE0
+  have hJ : ∀ y ∈ instrVars J, y < O.variables.size :=
+    hO i b0 hb0 J (by rw [hsplit]; exact List.mem_append_right _ (List.mem_cons_self ..))
+  obtain ⟨o, z, hcode, hq, hmz, hz1, -, -⟩ := spill_shape spilled maxAge _ J hJ s () s' hw.exp.run
+  have hoz : seg = o ++ z := by
+    rw [hw.exp.code.2, hw.exp.code.1.symm, List.append_assoc] at hcode
+    exact List.append_cancel_left hcode
+  have hmen : MentionOK O.variables.size ins := by
+    have : ins ∈ o ++ z := by rw [← hoz, hseg]; simp
+    rcases List.mem_append.1 this with h | h
+    · exact (hq ins h).2
+    · exact hmz ins h
+  have hdef : ∀ y ∈ seg, u ∉ xtlDefs y := fun y hy hd =>
+    hin (hwb.defs u (by rw [hsegOf]; exact List.mem_flatMap.2 ⟨y, hy, hd⟩) hV)
+  have hvars : u ∈ varsL seg := by rw [hseg]; exact List.mem_flatMap.2 ⟨ins, by simp, hu⟩
+  have hlt : u < s.variables.size := by
+    rcases CrossingCount.Win.mention hw hO hE0 hvars hV with h | h
+    · exact absurd h hin
+    · exact CrossingCount.Win.vis_lt hw hO hE0 h hV
+  have huse : LUse ins u := by
+    rcases hmen u hu hV with h | h
+    · exact absurd h (hdef ins (by rw [hseg]; simp))
+    · exact h
+  obtain ⟨b, hb, hbi⟩ := hw.exp.block
+  have hpos : b.instructions = (Fpre ++ a) ++ ins :: (c ++ Fpost) := by rw [hbi, hseg]; simp
+  have hlive := live_exact F _ ins (hLR i b _ ins _ hb hpos u hV huse) u (.inr huse)
+  rw [hseg, List.append_assoc, List.foldr_append, List.cons_append, List.foldr_cons]
+  refine foldr_keep F _ u hlive a fun y hy => ⟨?_, hdef y (by rw [hseg]; simp [hy])⟩
+  have hyo := code_prefix
+    (by rw [← hseg, hoz] : a ++ ins :: c = o ++ z) hz1 y hy
+  exact (hq y hyo).1
+
+/-- Under a window `k0` that created `u` with `u` dead at its end, an instruction mentioning
+`u` lies in `k0`'s segment. -/
+theorem Frame.mention_here {i0 : Nat} {pre0 : List XInstruction} {J0 : XInstruction}
+    {rest0 Fpre0 seg0 Fpost0 : List XInstruction} {s0 s0' : SpillState}
+    (hw0 : Window fr i0 pre0 J0 rest0 Fpre0 seg0 Fpost0 s0 s0') {u : Nat}
+    (hin0 : CrossingCount.In s0 s0' u) (hV : O.variables.size ≤ u)
+    (hdead : u ∉ Fpost0.foldr (liveBefore F) (L.after[i0]?.getD {}))
+    {i : Nat} {b : XBlock} {A B : List XInstruction} {ins : XInstruction}
+    (hb : F.blocks[i]? = some b) (hcode : b.instructions = A ++ ins :: B)
+    (hu : u ∈ instrVars ins) :
+    i = i0 ∧ ∃ a c, seg0 = a ++ ins :: c ∧ A = Fpre0 ++ a ∧ B = c ++ Fpost0 := by
+  obtain ⟨pre, J, rest, Fpre, seg, Fpost, s, s', a, c, hw, hseg, hA, hB⟩ :=
+    fr.window_of_position hb hcode
+  by_cases hin : CrossingCount.In s s' u
+  · obtain ⟨rfl, -, rfl, rfl, rfl, -, -⟩ := fr.disjoint _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hw hw0 hin hin0
+    exact ⟨rfl, a, c, hseg, hA, hB⟩
+  · have hl := fr.mention_live hO hLR hw hseg hu hV hin
+    obtain ⟨i1, pre1, J1, rest1, Fpre1, seg1, Fpost1, s1, s1', hw1, hin1, hl1⟩ :=
+      fr.window_chain hO hpred hcfg hL hpost hw hV hl
+    obtain ⟨rfl, -, -, -, rfl, -, -⟩ :=
+      fr.disjoint _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hw1 hw0 hin1 hin0
+    exact absurd hl1 hdead
+
+/-- **W4.** A fresh variable created by a window and dead at its end is local to the window. -/
+theorem Frame.window_local (hmach : ∀ m, machineIndex m < O.variables.size)
+    {i0 : Nat} {pre0 : List XInstruction} {J0 : XInstruction}
+    {rest0 Fpre0 seg0 Fpost0 : List XInstruction} {s0 s0' : SpillState}
+    (hw0 : Window fr i0 pre0 J0 rest0 Fpre0 seg0 Fpost0 s0 s0') {u : Nat}
+    (hin0 : CrossingCount.In s0 s0' u) (hV : O.variables.size ≤ u)
+    (hdead : u ∉ Fpost0.foldr (liveBefore F) (L.after[i0]?.getD {})) :
+    LocalCompetitors.Local F L u i0 Fpre0 seg0 Fpost0 := by
+  obtain ⟨b0, hb0, -⟩ := hw0.exp.orig
+  have hj : i0 < O.blocks.size := (Array.getElem?_eq_some_iff.1 hb0).1
+  have here := @Frame.mention_here _ _ _ _ fr hO hpred hcfg L hL hpost hLR _ _ _ _ _ _ _ _ _ hw0 u
+    hin0 hV hdead
+  obtain ⟨bF, hbF, hbi⟩ := hw0.exp.block
+  refine ⟨hw0.exp.block, ?_, ?_, hdead, ?_, fun m h => by have := hmach m; omega⟩
+  · intro i b hb ins hins hu
+    obtain ⟨A, B, hAB⟩ := List.append_of_mem hins
+    exact (here hb hAB hu).1
+  · intro ins hins hu
+    rcases List.mem_append.1 hins with h | h
+    · obtain ⟨P, Q, hPQ⟩ := List.append_of_mem h
+      obtain ⟨-, a, c, -, hA, -⟩ := here hbF
+        (by rw [hbi, hPQ]; simp : bF.instructions = P ++ ins :: (Q ++ seg0 ++ Fpost0)) hu
+      rw [hPQ] at hA
+      have := congrArg List.length hA
+      simp only [List.length_append, List.length_cons] at this; omega
+    · obtain ⟨P, Q, hPQ⟩ := List.append_of_mem h
+      obtain ⟨-, a, c, hseg, hA, -⟩ := here hbF
+        (by rw [hbi, hPQ]; simp : bF.instructions = (Fpre0 ++ seg0 ++ P) ++ ins :: Q) hu
+      have h1 := congrArg List.length hA
+      have h2 := congrArg List.length hseg
+      simp only [List.length_append, List.length_cons] at h1 h2; omega
+  · intro hx
+    have hS : ∀ y ∈ L.after[i0]?.getD {}, O.variables.size ≤ y → LiveLeast.LiveA F i0 y :=
+      fun y hy _ => (LiveLeast.analyzeLiveness_live hL i0 y).2 hy
+    have hvis := d3_before fr.rec_ok hpred hcfg hO hw0.exp hw0.run _ hS u hx hV
+    have := CrossingCount.Win.vis_lt hw0 hO (fr.eqsLt hO hj).1 hvis hV
+    exact absurd hin0.1 (by omega)
+
+end Local
 
 end Frame
 

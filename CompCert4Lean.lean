@@ -79,6 +79,7 @@ import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
 import CompCert4Lean.Allocator.SpillDefs
 import CompCert4Lean.Allocator.CrossingCount
+import CompCert4Lean.Allocator.SpillChains
 import CompCert4Lean.Allocator.SpillProvenance
 import CompCert4Lean.Allocator.SpillLoop
 import CompCert4Lean.Allocator.Errors
