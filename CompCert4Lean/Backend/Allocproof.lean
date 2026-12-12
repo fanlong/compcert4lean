@@ -6555,13 +6555,17 @@ open CompCert4Lean.Lib.Maps
 theorem analyze_successors : analyze_successorsStatement := by
   intro cfg f env bsh an pc bs s e hAnalyze hBsh hSucc hAn
   unfold analyze at hAnalyze
+  injection hAnalyze with hAnalyze
   have hsol :=
-    CompCert4Lean.Backend.Kildall.Backward_Dataflow_Solver.fixpoint_allnodes_solution
-      (LAT := CompCert4Lean.Backend.Allocation.DS.L)
-      (NS := CompCert4Lean.Backend.Kildall.NodeSetBackward)
+    CompCert4Lean.Backend.KildallWF.Backward.fixpoint_allnodes_solution
+      CompCert4Lean.Backend.Allocation.DS.L
+      CompCert4Lean.Backend.Kildall.NodeSetBackward
       (CompCert4Lean.Backend.Allocation.DS.law_obligation_proof.1)
       CompCert4Lean.Backend.Kildall.NodeSetBackward.law_obligation_proof
-      bsh successors_block_shape (transfer cfg f env bsh) an pc bs s hAnalyze hBsh hSucc
+      bsh successors_block_shape (transfer cfg f env bsh)
+      (analysisPotential cfg f env bsh)
+      CompCert4Lean.Backend.KildallWF.nodeSetBackwardSize pc bs s hBsh hSucc
+  rw [hAnalyze] at hsol
   change (match PMap.get pc an, transfer cfg f env bsh s (PMap.get s an) with
     | .OK a, .OK b => EqSet.Subset b a
     | .Error _, _ => True
