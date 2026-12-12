@@ -1,4 +1,5 @@
 import CompCert4Lean.Allocator.RoundObligations
+import CompCert4Lean.Allocator.BuiltinFitsStrict
 import CompCert4Lean.Allocator.EmitReady
 import CompCert4Lean.Allocator.SpillPickProof
 import CompCert4Lean.Allocator.ErrorsOnly
@@ -22,8 +23,8 @@ set_option autoImplicit false
 # Completeness of the register allocator (plan §5.10)
 
 `regalloc_complete`: on a well-typed RTL function, under the System V profile, an admissible
-reservation context, builtins that fit the register file (`builtinFits`) and builtin results
-that are registers or none (`KeyFinish.SimpleBuiltins`), the allocator returns an
+reservation context, builtins that fit the register file (`builtinFitsStrict`, which implies
+`builtinFits`) and builtin results that are registers or none (`KeyFinish.SimpleBuiltins`), the allocator returns an
 LTL function and `Allocation.check_function` accepts it.
 
 The proof composes the results proved so far: XTL construction, liveness, dead-code
@@ -253,19 +254,22 @@ theorem allocate_requires_builtinFits (cfg : CompilerConfig) (context : Allocati
 
 /-- **Completeness of register allocation (§5.10).** On a well-typed RTL function, under the
 System V profile, an admissible reservation context, builtins that fit the register file
-(`builtinFits`) and builtin results that are registers or none (`KeyFinish.SimpleBuiltins`: the
+(`builtinFitsStrict`: `builtinFits`, the check `allocate` runs, also counting unreserved clobbered
+registers outside the pool, i.e. `FP0` for inline assembly clobbering `"ST0"`) and builtin results that are registers or none (`KeyFinish.SimpleBuiltins`: the
 checker has no case for `BR_splitlong`, as upstream), the allocator returns an LTL function and the
 unchanged `Allocation` checker accepts it. The open obligations are the fields of `Obligations`. -/
 theorem regalloc_complete (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
     (hwin : X86_64.Archi.win64 cfg = false) (hres : reservedAdmissible context)
     (hwt : ∃ env, wt_function cfg f env)
-    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env → builtinFits context env f = true)
+    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env →
+      BuiltinFitsStrict.builtinFitsStrict context env f = true)
     (hsimple : KeyFinish.SimpleBuiltins f) (O : Obligations cfg context f) :
     ∃ env tf, RTLtyping.type_function cfg f = .OK env ∧ regalloc cfg context f = .OK tf ∧
       Allocation.check_function cfg f tf env = .OK () := by
   obtain ⟨env0, hw⟩ := hwt
   obtain ⟨env, htype⟩ := RTLtyping.type_function_complete cfg f env0 hw
-  obtain ⟨⟨tf, stats⟩, ha⟩ := allocate_ok cfg context f env hwin hres htype (hasm env htype) O
+  obtain ⟨⟨tf, stats⟩, ha⟩ := allocate_ok cfg context f env hwin hres htype
+    (BuiltinFitsStrict.builtinFits_of_strict (hasm env htype)) O
   have hreg : regalloc cfg context f = .OK tf := by simp [regalloc, ha]
   have hentry : BudgetObligations.EntryCondition cfg context f env :=
     EntryShapes.entry_obligation hwin (RTLtyping.type_function_correct cfg f env htype)
@@ -280,7 +284,8 @@ theorem regalloc_complete (cfg : CompilerConfig) (context : AllocationContext) (
 theorem transf_function_complete (cfg : CompilerConfig) (context : AllocationContext)
     (f : RTL.function) (hwin : X86_64.Archi.win64 cfg = false)
     (hres : reservedAdmissible context) (hwt : ∃ env, wt_function cfg f env)
-    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env → builtinFits context env f = true)
+    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env →
+      BuiltinFitsStrict.builtinFitsStrict context env f = true)
     (hsimple : KeyFinish.SimpleBuiltins f) (O : Obligations cfg context f) :
     ∃ tf, regalloc cfg context f = .OK tf ∧
       Allocation.transf_function cfg (regalloc cfg context) f = .OK tf := by
@@ -314,13 +319,14 @@ theorem win64_optimizedCfg : X86_64.Archi.win64 Prototype.optimizedCfg = false :
 /-- **Non-vacuity.** `regalloc_complete` at the configurations the driver uses
 (`Prototype.cfg` at `-O0`, `Prototype.optimizedCfg` at `-O2`) and its default reservation
 context (`AllocationContext.empty`, used when the input names no reserved registers): the
-profile and reservation premises hold, leaving typing, `builtinFits` (the check `allocate` runs,
-`allocate_requires_builtinFits`) and the open obligations. -/
+profile and reservation premises hold, leaving typing, `builtinFitsStrict` (which implies
+`builtinFits`, the check `allocate` runs, `allocate_requires_builtinFits`) and the open
+obligations. -/
 theorem regalloc_complete_driver (cfg : CompilerConfig)
     (hcfg : cfg = Prototype.cfg ∨ cfg = Prototype.optimizedCfg) (f : RTL.function)
     (hwt : ∃ env, wt_function cfg f env)
     (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env →
-      builtinFits AllocationContext.empty env f = true)
+      BuiltinFitsStrict.builtinFitsStrict AllocationContext.empty env f = true)
     (hsimple : KeyFinish.SimpleBuiltins f) (O : Obligations cfg AllocationContext.empty f) :
     ∃ env tf, RTLtyping.type_function cfg f = .OK env ∧
       regalloc cfg AllocationContext.empty f = .OK tf ∧
@@ -377,7 +383,8 @@ theorem pipeline_complete (cfg : CompilerConfig) (inlineCfg : Inlining.InliningC
     (hagree : RuntimeCalls.RuntimeCallsAgree src)
     (hq : rtlPrefix cfg inlineCfg src = .OK q)
     (hasm : ∀ f, InternalIn q f →
-      ∀ env, RTLtyping.type_function cfg f = .OK env → builtinFits context env f = true)
+      ∀ env, RTLtyping.type_function cfg f = .OK env →
+        BuiltinFitsStrict.builtinFitsStrict context env f = true)
     (hsimple : ∀ f, InternalIn q f → KeyFinish.SimpleBuiltins f)
     (O : ∀ f, InternalIn q f → Obligations cfg context f)
     (A : AsmgenObligation cfg context service q) :

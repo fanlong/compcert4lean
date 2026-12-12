@@ -1,6 +1,7 @@
 import CompCert4Lean.Allocator.NoAny32Pipeline
 import CompCert4Lean.Allocator.ColorabilityProof
 import CompCert4Lean.Allocator.Allocator
+import CompCert4Lean.Allocator.BuiltinFitsStrict
 
 /-!
 # Builtins other than inline assembly fit in the register file
@@ -184,72 +185,60 @@ theorem ready_bounds {v : Bool} {ef : external_function} {args : List (builtin_a
 
 /-! ## `builtinFits` -/
 
-/-- The inline assembly part of `builtinFits`: every inline assembly statement fits in each
-class. -/
+/-- The inline assembly part of `builtinFitsStrict`: every inline assembly statement fits in
+each class, counting every unreserved register it clobbers (`strictClobbered`, which includes
+`FP0` for an `"ST0"` clobber). -/
 def inlineAsmFits (context : AllocationContext) (types : RTLtyping.regenv)
     (function : RTL.function) : Bool :=
   (PTree.elements function.fn_code).all fun
     | (_, .Ibuiltin (.EF_inline_asm t sg cl) arguments result _) =>
-        [0, 1].all fun classId =>
-          let d := builtinDemand context types classId arguments result
-            (builtinConstraints (.EF_inline_asm t sg cl))
-            (destroyed_by_builtin (.EF_inline_asm t sg cl))
-          decide (d.1 ≤ d.2)
+        BuiltinFitsStrict.builtinFitsStrictAt context types (.EF_inline_asm t sg cl) arguments result
     | _ => true
 
-/-- **Ready builtins fit, except possibly inline assembly.** -/
-theorem builtinFits_of_ready (context : AllocationContext) (hres : reservedAdmissible context)
+/-- **Ready builtins fit in the strict sense, except possibly inline assembly.** -/
+theorem builtinFitsStrict_of_ready (context : AllocationContext) (hres : reservedAdmissible context)
     (types : RTLtyping.regenv) (f : RTL.function) (hshapes : ShapesReady f)
-    (hasm : inlineAsmFits context types f = true) : builtinFits context types f = true := by
-  unfold builtinFits builtinOverflow
-  rw [Option.isNone_iff_eq_none, List.findSome?_eq_none_iff]
+    (hasm : inlineAsmFits context types f = true) :
+    BuiltinFitsStrict.builtinFitsStrict context types f = true := by
+  unfold BuiltinFitsStrict.builtinFitsStrict
+  rw [List.all_eq_true]
   rintro ⟨node, i⟩ hmem
   have hget : PTree.get node f.fn_code = some i :=
     PTree.elements_complete_proof f.fn_code node i hmem
   cases i with
   | Ibuiltin ef args res s =>
       dsimp only
-      split
-      · rename_i hn
-        rw [List.findSome?_eq_none_iff]
-        intro c hc
-        have hc' : c = 0 ∨ c = 1 := by simpa using hc
-        try dsimp only
-        suffices hle : (builtinDemand context types c args res (builtinConstraints ef)
-            (destroyed_by_builtin ef)).1 ≤
-            (builtinDemand context types c args res (builtinConstraints ef)
-            (destroyed_by_builtin ef)).2 by
-          revert hle
-          generalize builtinDemand context types c args res (builtinConstraints ef)
-            (destroyed_by_builtin ef) = d
-          obtain ⟨n, a⟩ := d
-          intro hle
-          simp only at hle ⊢
-          split
-          · omega
-          · rfl
-        by_cases hia : ∃ t sg cl, ef = .EF_inline_asm t sg cl
-        · obtain ⟨t, sg, cl, rfl⟩ := hia
-          have := List.all_eq_true.mp hasm _ hmem
-          simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true,
-            decide_eq_true_eq] at this
-          rcases hc' with rfl | rfl
-          · exact this.1
-          · exact this.2
-        · have ha : ∀ t sg cl, ef ≠ .EF_inline_asm t sg cl := fun t sg cl he =>
-            hia ⟨t, sg, cl, he⟩
+      by_cases hia : ∃ t sg cl, ef = .EF_inline_asm t sg cl
+      · obtain ⟨t, sg, cl, rfl⟩ := hia
+        exact List.all_eq_true.mp hasm _ hmem
+      · have ha : ∀ t sg cl, ef ≠ .EF_inline_asm t sg cl := fun t sg cl he =>
+          hia ⟨t, sg, cl, he⟩
+        unfold BuiltinFitsStrict.builtinFitsStrictAt
+        cases hn : builtinNeedsRegisters ef
+        · rfl
+        · simp only [Bool.not_true, Bool.false_or, List.all_cons, List.all_nil, Bool.and_true,
+            Bool.and_eq_true, decide_eq_true_eq]
           obtain ⟨hpa, hpr, hd⟩ := ready_bounds (hshapes node ef args res s hget).1 hn ha
-          have hcne : c ≠ 2 := by omega
-          have hpool := pool_length context hres c hc'
-          have hcl := clobbered_le context c hcne (destroyed_by_builtin ef)
-          have h1 := operandDemand_le context types c hcne (params_of_builtin_args args)
-            (builtinConstraints ef).1
-          have h2 := operandDemand_le context types c hcne (params_of_builtin_res res)
-            (builtinConstraints ef).2
-          simp only [builtinDemand]
-          omega
-      · rfl
+          have key : ∀ c, c = 0 ∨ c = 1 → BuiltinFitsStrict.strictDemand context types c args res
+              (builtinConstraints ef) (destroyed_by_builtin ef) ≤ (registerPool context c).length := by
+            intro c hc'
+            have hcne : c ≠ 2 := by omega
+            have hpool := pool_length context hres c hc'
+            have hcl := BuiltinFitsStrict.strictClobbered_le context c (destroyed_by_builtin ef)
+            have h1 := operandDemand_le context types c hcne (params_of_builtin_args args)
+              (builtinConstraints ef).1
+            have h2 := operandDemand_le context types c hcne (params_of_builtin_res res)
+              (builtinConstraints ef).2
+            simp only [BuiltinFitsStrict.strictDemand]
+            omega
+          exact ⟨key 0 (.inl rfl), key 1 (.inr rfl)⟩
   | _ => rfl
+
+/-- **Ready builtins fit, except possibly inline assembly.** -/
+theorem builtinFits_of_ready (context : AllocationContext) (hres : reservedAdmissible context)
+    (types : RTLtyping.regenv) (f : RTL.function) (hshapes : ShapesReady f)
+    (hasm : inlineAsmFits context types f = true) : builtinFits context types f = true :=
+  BuiltinFitsStrict.builtinFits_of_strict (builtinFitsStrict_of_ready context hres types f hshapes hasm)
 
 /-! ## The pipeline -/
 
@@ -266,11 +255,11 @@ variable [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
       (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24)
       (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)]
 
-/-- **`builtinFits` reduces to `inlineAsmFits` on the functions reaching allocation.** Given
-the builtin source premise `CsyntaxReadyProgram` and an admissible reservation, every builtin
-of a function reaching allocation fits, except that inline assembly fits exactly when
+/-- **`builtinFitsStrict` reduces to `inlineAsmFits` on the functions reaching allocation.**
+Given the builtin source premise `CsyntaxReadyProgram` and an admissible reservation, every
+builtin of a function reaching allocation fits, except that inline assembly fits exactly when
 `inlineAsmFits` says so. -/
-theorem pipeline_builtinFits (cfg : Config.CompilerConfig) (selOracle : Selection.SelectionOracle)
+theorem pipeline_builtinFitsStrict (cfg : Config.CompilerConfig) (selOracle : Selection.SelectionOracle)
     (inlineCfg : Inlining.InliningConfig) (ctx : Cfrontend.SimplExpr.FreshIdentContext)
     (context : AllocationContext) (hres : reservedAdmissible context)
     {p : Cfrontend.Csyntax.program} {p0 p1 : Cfrontend.Clight.program}
@@ -286,12 +275,12 @@ theorem pipeline_builtinFits (cfg : Config.CompilerConfig) (selOracle : Selectio
     (hvar : BuiltinShapesInlining.VariadicNoinline inlineCfg src)
     (hq : Driver.CompilerTyping.rtlPrefix cfg inlineCfg src = .OK q) :
     ∀ f, InternalIn q f → ∀ types, inlineAsmFits context types f = true →
-      builtinFits context types f = true := by
+      BuiltinFitsStrict.builtinFitsStrict context types f = true := by
   obtain ⟨hcr, hcok⟩ :=
     BuiltinShapesSimplExpr.csyntax_cminor_ready ctx cfg p p0 p1 p2 p3 h0 h1 h2 h3 hready
   have hshapes := BuiltinShapesPipeline.rtlPrefix_ready cfg inlineCfg src q
     (BuiltinShapesSelection.sel_transl_program_ready cfg selOracle p3 p4 src hcok hcr h4 h5) hvar hq
   rintro f ⟨i, hin⟩ types hasm
-  exact builtinFits_of_ready context hres types f (hshapes i f hin) hasm
+  exact builtinFitsStrict_of_ready context hres types f (hshapes i f hin) hasm
 
 end CompCert4Lean.Allocator.BuiltinFitsPipeline
