@@ -278,4 +278,143 @@ theorem Ctx.live_start (C : Ctx cfg context f env t eb) {x : Nat}
 
 end
 
+theorem destroyed_by_move_sub (a b : loc) :
+    ∀ m ∈ destroyed_by_move a b, m ∈ destroyed_at_function_entry := by
+  intro m hm
+  unfold destroyed_by_move at hm
+  split at hm
+  · next sl _ _ => cases sl <;> simp [LTL.destroyed_by_getstack, temp_for_parent_frame] at hm <;>
+      simp [hm, destroyed_at_function_entry]
+  · next _ _ ty _ => cases ty <;> simp [destroyed_by_setstack] at hm <;> simp [hm, destroyed_at_function_entry]
+  · simp [destroyed_by_op] at hm
+
+section
+variable {cfg : Config.CompilerConfig} {context : AllocationContext} {f : RTL.function}
+  {env : RTLtyping.regenv} {eb : EntryBlock cfg f t}
+
+/-- A fixed variable has no origin. -/
+theorem Ctx.noOrigin_fixed {A : Annotated cfg context f} {eb : EntryBlock cfg f A.trace}
+    (C : Ctx cfg context f env A.trace eb) {s : Nat} {l : loc}
+    (hs : fixedAt A.trace.function.variables s = some l) : NoOrigin A.origin s := by
+  intro o ho
+  rcases origin_sound A.origin_ok s o ho with h | ⟨k, _, hk⟩
+  · exact h
+  · rw [C.lay.range_unfixed s k hk] at hs; cases hs
+
+/-- The entry equations of the non-spilled shapes: range variables at their colors. -/
+theorem Ctx.eqs_plain {A : Annotated cfg context f} {eb : EntryBlock cfg f A.trace}
+    (C : Ctx cfg context f env A.trace eb)
+    (hmoves : eb.moves = entryCode eb.pairs eb.integerTemp eb.floatTemp) :
+    ∀ q, EqSet.In q (A.before f.fn_entrypoint).eqs1 →
+      ∃ x ∈ A.trace.liveness.before[eb.successor]?.getD {}, ∃ key,
+        x < A.trace.coloring.locations.size ∧
+        q = AnnotationEdges.eqOf key (locOf A.trace.coloring x) ∧ RangeOf A.trace x key := by
+  have hK : HoldsIn (eb.block.instructions.foldl (holdsStep A.origin) {}) fun _ _ => False := by
+    rw [eb.block_code, hmoves]
+    exact entryCode_holds _ _ _ _ fun p hp => by
+      obtain ⟨_, _, _, _, hfix, _⟩ := C.pair (s := p.1) (d := p.2) hp
+      exact C.noOrigin_fixed hfix
+  intro q hq
+  obtain ⟨x, hx, key, hlt, rfl, h⟩ :=
+    entry_eq_class A eb (succ_holdsIn A.origin C.predWF eb (C.lay.entry_preds _ eb.block_get) hK) q hq
+  exact ⟨x, hx, key, hlt, rfl, h.resolve_right id⟩
+
+end
+
+/-! ## Parameter locations as a list -/
+
+theorem loc_parameters_shape (cfg : Config.CompilerConfig) (sg : signature)
+    (hwin : X86_64.Archi.win64 cfg = false) :
+    (Conventions.loc_parameters cfg sg).length = (proj_sig_args sg).length ∧
+      ∀ k (hk : k < (Conventions.loc_parameters cfg sg).length), ∃ l,
+        (Conventions.loc_parameters cfg sg)[k] = .One l := by
+  have hl : X86.Conventions1.loc_arguments cfg sg =
+      X86.Conventions1.loc_arguments_elf64 (proj_sig_args sg) .Z0 .Z0 .Z0 := by
+    simp [X86.Conventions1.loc_arguments, hwin, X86_64.Archi.ptr64]
+  obtain ⟨hone, hlen⟩ := allOne_elf64 (proj_sig_args sg) .Z0 .Z0 .Z0
+  refine ⟨?_, fun k hk => ?_⟩
+  · simp only [Conventions.loc_parameters, List.length_map]
+    show (X86.Conventions1.loc_arguments cfg sg).length = _
+    rw [hl]; exact hlen
+  · obtain ⟨l, he, _⟩ := EntryMoves.parameters_avoid_entry cfg sg hwin _ (List.getElem_mem hk)
+    exact ⟨l, he⟩
+
+theorem param_loc_avoids (cfg : Config.CompilerConfig) (sg : signature)
+    (hwin : X86_64.Archi.win64 cfg = false) {k : Nat} {l : loc}
+    (h : (Conventions.loc_parameters cfg sg)[k]? = some (.One l)) :
+    ∀ m ∈ destroyed_at_function_entry, Loc.diff (.R m) l := by
+  obtain ⟨l', he, hl'⟩ := EntryMoves.parameters_avoid_entry cfg sg hwin _ (List.mem_of_getElem? h)
+  cases he
+  exact fun m hm => Loc.diff_sym _ _ (hl' m hm)
+
+theorem keeps_entryCode {pairs : List (Nat × Nat)} {it ft x : Nat} (e : RTL.node)
+    (hx : ∀ s, (s, x) ∉ pairs) :
+    ∀ ins ∈ entryCode pairs it ft ++ [XInstruction.branch e], Keeps x ins := by
+  intro ins hins
+  rcases List.mem_append.1 hins with h | h
+  · unfold entryCode at h
+    split at h
+    · cases h
+    · next s d =>
+      simp only [List.mem_singleton] at h; subst h
+      show x ≠ d
+      rintro rfl; exact hx s (by simp)
+    · simp only [List.mem_singleton] at h; subst h
+      show x ∉ pairs.map Prod.snd
+      intro hm
+      obtain ⟨p, hp, he⟩ := List.mem_map.1 hm
+      exact hx p.1 (by rw [← he]; exact hp)
+  · simp only [List.mem_singleton] at h; subst h; trivial
+
+section
+variable {cfg : Config.CompilerConfig} {context : AllocationContext} {f : RTL.function}
+  {env : RTLtyping.regenv}
+
+/-- The entry obligation for the non-spilled shapes, given moves tracked with a renaming that sends
+each pair's destination color to its source's and keeps the other live range variables. -/
+theorem Ctx.finish_plain {A : Annotated cfg context f} {eb : EntryBlock cfg f A.trace}
+    (C : Ctx cfg context f env A.trace eb)
+    (hmoves : eb.moves = entryCode eb.pairs eb.integerTemp eb.floatTemp)
+    {mv' : List move} {M : eqs} {ρ : loc → loc}
+    (hex : ∀ (accu : List move) (rest : List LTL.instruction),
+      extract_moves_ext accu (eb.code ++ rest) = extract_moves_ext (mv'.reverse ++ accu) rest)
+    (hM : track_moves env mv' (A.before f.fn_entrypoint) = some M)
+    (hren : ∀ q', EqSet.In q' M.eqs1 → ∃ q, EqSet.In q (A.before f.fn_entrypoint).eqs1 ∧
+      q'.ereg = q.ereg ∧ q'.ekind = q.ekind ∧ q'.eloc = ρ q.eloc)
+    (hρd : ∀ s d, (s, d) ∈ eb.pairs → ρ (locOf A.trace.coloring d) = locOf A.trace.coloring s)
+    (hρx : ∀ x ∈ A.trace.liveness.before[eb.successor]?.getD {}, ∀ key, RangeOf A.trace x key →
+      (∀ s, (s, x) ∉ eb.pairs) → ρ (locOf A.trace.coloring x) = locOf A.trace.coloring x) :
+    ∀ mv, pair_entrypoints f A.trace.target = some mv → ∃ M, track_moves env mv (A.before f.fn_entrypoint) = some M ∧
+      (compat_entry f.fn_params (Conventions.loc_parameters cfg f.fn_sig) M &&
+        can_undef destroyed_at_function_entry M) = true := by
+  obtain ⟨hlen, hone⟩ := loc_parameters_shape cfg f.fn_sig C.win
+  have hlenp : f.fn_params.length = (Conventions.loc_parameters cfg f.fn_sig).length := by
+    have h1 := congrArg List.length C.wt.wt_params
+    erw [List.length_map] at h1
+    rw [hlen, ← h1]
+  refine entry_finish eb.target_code hex hM hren ?_ hlenp ?_ hone
+  · intro q hq m hm
+    obtain ⟨x, hx, key, _, rfl, hR⟩ := C.eqs_plain hmoves q hq
+    by_cases hd : ∃ s, (s, x) ∈ eb.pairs
+    · obtain ⟨s, hs⟩ := hd
+      show Loc.diff _ (ρ (locOf A.trace.coloring x))
+      rw [hρd s x hs]
+      obtain ⟨i, _, l, hl, _, hls, _⟩ := C.pair hs
+      rw [hls]; exact param_loc_avoids cfg f.fn_sig C.win hl m hm
+    · have hnot : ∀ s, (s, x) ∉ eb.pairs := fun s h => hd ⟨s, h⟩
+      show Loc.diff _ (ρ (locOf A.trace.coloring x))
+      rw [hρx x hx key hR hnot]
+      obtain ⟨_, hxs, hfix, _⟩ := C.range hR
+      have hk : ∀ ins ∈ eb.block.instructions, Keeps x ins := by
+        rw [eb.block_code, hmoves]; exact keeps_entryCode _ hnot
+      exact C.entry_avoids (C.live_start (C.succ_after x hx) hk) hxs hfix m hm
+  · intro q hq
+    obtain ⟨x, hx, key, _, rfl, hR⟩ := C.eqs_plain hmoves q hq
+    refine ⟨rfl, fun k hk he => ?_⟩
+    obtain ⟨_, hroot, s', hs'⟩ := C.param_pair hx hR hk he
+    obtain ⟨l, hl, hls⟩ := C.pair_param hs' hk hroot
+    exact ⟨l, hl, (hρd s' x hs').trans hls⟩
+
+end
+
 end CompCert4Lean.Allocator.EntryShapes
