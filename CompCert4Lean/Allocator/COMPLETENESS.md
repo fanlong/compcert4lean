@@ -8,11 +8,16 @@ discharged.
 
 The final theorem is stated and proved in `RegallocComplete.lean`
 (`regalloc_complete`; `regalloc_complete_driver` at the driver's
-configurations; `pipeline_complete` for `transf_rtl_program`). What remains
+configurations; `pipeline_complete` for `transf_rtl_program`;
+`AsmgenComplete.pipeline_complete_csyntax` from CompCert C). What remains
 open is exactly its hypothesis structures: `ColorabilityObligation` (no
-`colorMessages`), `EmissionObligation` (no `ltlMessages` in the final round),
-`BudgetObligation` (the checker accepts) and, for the pipeline,
-`AsmgenObligation`. That file is the machine-checked gap list.
+`colorMessages`), `BudgetObligation` (the checker accepts) and, for the
+pipeline, `AsmgenObligation` (its `bridge` field is proved,
+`AsmgenComplete.bridge_of_ready`). `EmissionObligation` is proved
+(`EmitReady.emissionObligation`; `EmitReady.obligations_of` builds
+`Obligations` from the other two fields). That file is the machine-checked
+gap list; the premises table of the integration-4 section below lists every
+hypothesis.
 `BudgetObligation` is in `BudgetObligations.lean`: one field per block shape
 the validator pairs (the cases of `ShapeObligation`), the XTL edge
 correspondence, shape pairing (`PairsWith`) and the entry moves;
@@ -53,22 +58,22 @@ three-equation limit, not fuel.
 
 | Site | Message | Status |
 | --- | --- | --- |
-| `Analyses.lean:52` | invalid liveness block index | open |
-| `SplitRanges.lean:113` | RTL successor has no instruction | hypothesis (`CfgClosed`, from `wt_function`; `splitLiveRanges_ok`) |
-| `SplitRanges.lean:125` | RTL entry point has no instruction | hypothesis (`CfgClosed`, from `wt_function`) |
-| `XTL.lean:78`, `:83` | mismatched XTL (parallel) move arity | open |
-| `XTL.lean:143` | incomplete live-range map for RTL instruction | open |
+| `Analyses.lean:52` | invalid liveness block index | proved unreachable (`allocate_errors_only`) |
+| `SplitRanges.lean:113` | RTL successor has no instruction | proved unreachable (under `wt_function`: `CfgClosed`, `splitLiveRanges_ok`) |
+| `SplitRanges.lean:125` | RTL entry point has no instruction | proved unreachable (under `wt_function`: `CfgClosed`) |
+| `XTL.lean:78`, `:83` | mismatched XTL (parallel) move arity | proved unreachable (`buildXTL_spec`, `allocate_errors_only`) |
+| `XTL.lean:143` | incomplete live-range map for RTL instruction | proved unreachable (`buildXTL_spec`) |
 | `XTL.lean:208` | invalid compact RTL index | removed |
-| `XTL.lean:214` | missing RTL entry point | open (lemma `entry_findIdx_isSome`; needs a `buildXTL` success theorem) |
+| `XTL.lean:214` | missing RTL entry point | proved unreachable (`buildXTL_spec`) |
 | `XTL.lean:219` | missing compact entry block | removed (in-range fact for `modify` argued, not proved) |
-| `Spilling.lean:10` | allocation references an invalid variable index | open |
-| `Spilling.lean:76` | spill references an invalid variable | open |
-| `Spilling.lean:223` | invalid block in spill traversal | open |
+| `Spilling.lean:10` | allocation references an invalid variable index | proved unreachable (`neededSpills_outcome`, `allocate_errors_only`) |
+| `Spilling.lean:76` | spill references an invalid variable | proved unreachable (`insertSpills_spec`) |
+| `Spilling.lean:223` | invalid block in spill traversal | proved unreachable (`insertSpills_spec`) |
 | `LTL.lean:43` | invalid parallel move index | removed |
 | `LTL.lean:59` | empty unresolved parallel move | proved unreachable (`blocking_of_not_ready`) |
-| `LTL.lean:177` | invalid allocated function entry | open |
-| `Coloring.lean:367` | missing color for an interference node | open |
-| `Coloring.lean:370` | empty machine register class | open (pools ≥ 9 int / 16 float under `reservedWellFormed`; lemma not yet connected) |
+| `LTL.lean:177` | invalid allocated function entry | proved unreachable (`emitLTL_outcome`) |
+| `Coloring.lean:367` | missing color for an interference node | hypothesis (`ColorabilityObligation`; in `colorMessages`), open |
+| `Coloring.lean:370` | empty machine register class | hypothesis (`ColorabilityObligation`; in `colorMessages`), open (pools ≥ 9 int / 16 float under `reservedWellFormed`, `registerPool_length_of_reservedWellFormed`; not yet connected) |
 
 Plan: invariants preserved by `buildXTL`, DCE and spill rounds, or
 bounds-carrying arrays (§4.5).
@@ -77,23 +82,23 @@ bounds-carrying arrays (§4.5).
 
 | Site | Message | Status |
 | --- | --- | --- |
-| `Coloring.lean:351` | unspillable temporary has no available machine register | open — select phase proved (`assignColors_no_unspillable_error` under `selectBound`); worklist phase ⇒ `selectBound` open (§2.1) |
-| `Allocator.lean:51` | spill temporary could not be allocated | open (§2.3) |
-| `Spilling.lean:15` | machine register required for an allocated operand | open (§2.1/§2.3) |
+| `Coloring.lean:351` | unspillable temporary has no available machine register | hypothesis (`ColorabilityObligation`), open — select phase proved (`assignColors_no_unspillable_error` under `selectBound`); worklist phase ⇒ `selectBound` open (§2.1); the inline-asm counterexample is fixed (integration-4 section) |
+| `Allocator.lean:51` | spill temporary could not be allocated | proved unreachable (`allocate_errors_only`) |
+| `Spilling.lean:15` | machine register required for an allocated operand | proved unreachable (`Provenance.round_spills`; `LTLReady.allocate_errors_ready`) |
 
 ## (iv) Semantic emission invariants
 
 | Site | Message | Status |
 | --- | --- | --- |
-| `XTL.lean:92`, `:136` | split-long calling convention / result outside x86-64 profile | open (provable from `¬ win64`, 64-bit `Archi`) |
-| `Spilling.lean:135` | spill rounds must restart from original XTL | open |
-| `LTL.lean:19` | unresolved stack-to-stack move | open (§5.7) |
-| `LTL.lean:76` | parallel move arity mismatch | open |
-| `LTL.lean:78` | parallel move temporary has the wrong register class | open (§5.7) |
+| `XTL.lean:92`, `:136` | split-long calling convention / result outside x86-64 profile | proved unreachable (`allocate_errors_only`, under `¬ win64`) |
+| `Spilling.lean:135` | spill rounds must restart from original XTL | proved unreachable (`insertSpills_spec`: `NoSpillCode` of the original) |
+| `LTL.lean:19` | unresolved stack-to-stack move | proved unreachable (`LTLReady.emitLTL_ready`; premise-free by `EmitReady.allocate_errors_colour`) |
+| `LTL.lean:76` | parallel move arity mismatch | proved unreachable (`emitLTL_outcome`) |
+| `LTL.lean:78` | parallel move temporary has the wrong register class | proved unreachable (`ClassRespect`, `emitLTL_ready`, `EmitReady`) |
 | `LTL.lean:81` | parallel move temporary aliases an operand | removed (duplicate check) |
-| `LTL.lean:120` | unhandled parallel move | open |
-| `LTL.lean:127` | two-address result overlaps a remaining operand | open (§5.7) |
-| `LTL.lean:129` | two-address operation has no source operand | open |
+| `LTL.lean:120` | unhandled parallel move | proved unreachable (`emitLTL_outcome`) |
+| `LTL.lean:127` | two-address result overlaps a remaining operand | proved unreachable (`EmitEdges`, `emitLTL_ready`, `EmitReady`) |
+| `LTL.lean:129` | two-address operation has no source operand | proved unreachable (`EmitShape`, `emitLTL_outcome`) |
 
 ## Validator acceptance
 
@@ -560,3 +565,93 @@ earlier passes' success or typing; (iii) needs a premise.
 | helpers not address-taken; `helper_unique`; `vars` | to reduce to decidable Csyntax predicates (§7.5) |
 | builtin calls use the builtin's signature | premise, decision pending (guard vs premise). Under `CWellTyped p`, a mismatch needs a cast of a builtin's address or extra variadic arguments |
 | `SwitchOk` | proved for the prototype oracle: `Prototype.selectionFor_switchOk` (the jumptable guard is `span < 2^30 - 1`, so `4 * length ≤ Int.max_unsigned`) |
+
+## Integration 4 (2026-12-12)
+
+Branch `integration-4` merges the track tips alloc-termination `ffce4a2`,
+alloc-validator-spec `bec3011`, alloc-emission `0c57f20`, alloc-asmgen
+`e64cd7c` (not `ad857b0`, see below), alloc-final `2da8343`, alloc-entry
+`a13c47a`, alloc-frontend `a61944b`, alloc-frontend-small `78ad305` and
+alloc-colorability `365d769`. alloc-upstream-fixes has no commits beyond
+`allocator-completeness`. Integration changes: the spill proofs of the other
+tracks (SlotShape, SpillShape, SpillingWF, ShapeMatching, NoFP0, BuiltinFacts,
+SpillLiveness) follow the inline-asm reload change and the saved annotation
+results; EntryConflicts and EntryShapes use the premise-free colouring facts;
+`EmitReady.lean` is new (below).
+
+The structural rows of tables (ii)–(iv) are discharged by
+`allocate_errors_only` (`ErrorsOnly.lean`, from `buildXTL_spec`,
+`insertSpills_spec`, `neededSpills_outcome`, `emitLTL_outcome` and
+`SpillLoop.allocationRounds_retry`) under `¬ win64`, `reservedWellFormed`,
+`wt_function` and `asmFits`. The emitter's semantic rows are discharged by
+`LTLReady.emitLTL_ready` (class respect, emitter edges, `neededSpills`
+readiness). Its colouring premise, slot separation in every spill round, is
+now proved: `EmitReady.coloringFacts` combines the validator track's slot
+block structure (`SlotBuild.buildXTL_slot`, `SlotShape.dce_slot`,
+`SlotShape.insertSpills_slot`, `SlotSeparation.slotEdgesSeparated_of`) with
+the termination track's round facts. So `EmitReady.allocate_errors_colour`
+says that on well-typed input `allocate` fails only with `colorMessages`, and
+`EmitReady.emissionObligation` proves `RegallocComplete.EmissionObligation`.
+
+### Premises of `regalloc_complete` and `pipeline_complete`
+
+Corpus: the small tests at O0 and O2: 213 sources compile at each level (426 units), 7,849 functions
+(`tests/allocator/asmgen_ready.py`, report fields in parentheses). Six
+sources stop in the frontend at both levels: abi/layout.c, abi/staticlayout.c,
+builtins-aarch64.c, builtins-powerpc.c, extasm.c and funct1.c.
+
+| Premise | Theorem | Checker | Corpus | Status |
+| --- | --- | --- | --- | --- |
+| `win64 cfg = false` | both | configuration | driver configurations | hypothesis (the driver's are proved, `regalloc_complete_driver`) |
+| `reservedAdmissible context` | both | `reservedWellFormed`, run by `allocate` | default context | hypothesis (default proved, `regalloc_complete_driver`) |
+| `∃ env, wt_function cfg f env` | `regalloc_complete` | `RTLtyping.type_function` (complete: `type_function_complete`) | 7,849/7,849 | discharged in `pipeline_complete` (`rtlPrefix_wt_of_agree_discharged`) |
+| `asmFits context env f` | both | `asmOverflow`, run by `allocate` (`allocate_requires_asmFits`) | 7,849/7,849 | hypothesis (necessary) |
+| `Obligations.color` (`ColorabilityObligation`) | both | `findColoring` succeeding | 7,849/7,849, at most 5 rounds | open (§2.1/§2.2) |
+| `Obligations.emit` (`EmissionObligation`) | both | — | — | proved (`EmitReady.emissionObligation`, `obligations_of`) |
+| `Obligations.budget` (`BudgetObligation`) | both | `checkAllocation` (`budgetProblems`), `monotonicityProbe` (`monotonicityProblems`) | 0/7,849 problems each | partly proved: `pairs` (`ShapeMatching.allocate_pairs`) and `split_long` (`EmissionObligations.split_long`); shape fields reduced to `TransferOK` at the annotation (`ShapeObligations`) and to key traces (`ShapeKeys`); `entry` reduced to E1/E4/E7 (`EntryShapes`, `ParMoves.parmoveTrack` proved, E1 partly in `EntryBlockProof`); `xtl_edge` and the remaining shapes open |
+| `wt_program cfg src` | `pipeline_complete` | `type_function` per function | 7,849/7,849 | discharged from Cminor under `SelectionPremises` (`selection_rtlgen_wt`, used by `pipeline_complete_csyntax`) |
+| `RuntimeCallsAgree src` | `pipeline_complete` | — | — | discharged with the previous row |
+| `rtlPrefix cfg inlineCfg src = .OK q` | `pipeline_complete` | the passes | all units | hypothesis (pass success) |
+| `AsmgenObligation.bridge` | `pipeline_complete` | `asmProgramCompatible` (`bridgeCompatible`) | 7,849/7,849 | proved from `CsyntaxReadyProgram`, `VariadicNoinline` and `basesReadyB` (`AsmgenComplete.bridge_of_ready`); those are premises of `pipeline_complete_csyntax`: `csyntaxReady`, `variadicNoinline`, `builtinBasesOK` each 7,849/7,849 |
+| `AsmgenObligation.functionHyps` | `pipeline_complete` | `FunctionPremises`: `AsmgenReady` (`asmgenReady`), enumeration, `FrameFits`, `CodeFits` (`downstream`) | 7,849/7,849 each | hypothesis (`AsmgenReady` open, see below; the rest resource limits and the Linearize oracle) |
+| `SelectionPremises`, frontend success | `pipeline_complete_csyntax` | §7 predicates (`cminorReady`, `cminorOK`) | 7,849/7,849 | partly discharged (§7) |
+
+### Counterexamples found and fixed
+
+- **Annotation result on the stack.** An `EF_annot`/`EF_debug` builtin whose
+  result variable was spilled was emitted with a stack result, but LTL
+  builtin results must be registers. `requiresRegister` now covers
+  annotation and debug results, so `spillInstruction` saves them through a
+  temporary (`d27d668`). No assembly change on the corpus.
+- **Inline-asm shared reload.** A reload temporary reused across several
+  inline-asm statements could meet the union of their clobber sets, which may
+  cover the whole class, so the unspillable temporary had no register
+  (`tests/allocator/demand/asm_branches.c`). Inline asm now reloads its
+  operands afresh (`9d4b187`); every unspillable range stays one node during
+  coalescing (`c193621`). No assembly change on the corpus at O0 or O2.
+- **E1 entry reload/spill shape.** A spill round can rewrite the entry move of
+  a stack-passed parameter whose root is coloured to the stack into
+  `[reload s t, spill t d]` through a fresh temporary, so the entry obligation
+  is stated over the spill round's rewriting (`EntryPremises`, `e1e6e6b`).
+- **Parallel-move save slot.** A float temporary saved during a parallel move
+  could hold a `Tsingle` value, which a `Tfloat` slot does not admit, so the
+  validator rejected the moves. Saves now use `Tany64` (`db9a2c0`; `allocate`
+  cannot reach the save path). Open consequence: `alloc-asmgen`'s
+  `AsmgenEmission.lean` (`ad857b0`) needs the saved slot's class to equal the
+  register's. With `Tany64`, a pending stack-to-stack move from the saved slot
+  picks the integer temporary (`locationClass` of `Tany64` is 0) even for a
+  float value, and `Lsetstack` of an integer register into a `Tfloat` slot is
+  not Asmgen-ready. So `ad857b0` is not merged; the save path needs the
+  temporary chosen by the saved register's class.
+- Also found: `reloadValue` reused an equation regardless of register class;
+  it now requires the temporary's class to match (`a298a9a`, no assembly
+  change).
+
+Checks on the tip (§6): `lake build`, `allocatorTests`, NoSorry (306
+modules), Trust (327 reports, only `propext`, `Classical.choice`,
+`Quot.sound`), RuntimeHelpers/TargetHeader/CodecDecoding/CSESignature/
+ConstpropLea32, `test_interchange.py`, `test_optimization.py`,
+`test_frontend_checker.py` and `compare.py` all pass. Small tests O0 and O2:
+139 pass, 0 fail, 9 excluded. Assembly is byte-identical to
+`allocator-completeness` at O0 and O2 (486 `.s` files each, same artifact
+paths).
