@@ -27,19 +27,25 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     LivenessSound.lean, LivenessRounds.lean, InterferenceSound.lean,
     ColoringSound.lean, ColoringProper.lean, AnnotationEdges.lean,
     XTLFixed.lean, TraceConflicts.lean, SlotSeparation.lean,
-    SlotShape.lean, SlotBuild.lean, LiveLeast.lean, SpillTraversal.lean, SpillReuse.lean, SpillReuseTrace.lean, ConventionsFacts.lean, AsmgenReady.lean,
-    AsmgenUnfold.lean, AsmgenPipeline.lean, AsmgenSupport.lean,
-    AsmgenProgram.lean, AsmgenDebugvar.lean, BridgeCompat.lean,
-    BridgeShapes.lean, AsmgenBuiltins.lean, BridgeLinear.lean, Errors.lean,
-    ErrorsOnly.lean, WellFormed.lean, XTLWF.lean, XTLBuildWF.lean,
-    SpillingWF.lean, LTLWF.lean, ShapeMatching.lean, EmissionLocations.lean,
-    NoFP0.lean, BuiltinFacts.lean, RangeTypes.lean, ParMoves.lean,
-    ShapeObligations.lean, ShapeKeys.lean, ShapeProof.lean, ShapeWebs.lean, CallPremises.lean,
-    CallSitesProof.lean, TailTargetsProof.lean, EmissionObligations.lean, MoveStep.lean,
-    SpillLiveness.lean, EntryBlockProof.lean, ColourTypes.lean, FixedKinds.lean,
-    EntryLayoutProof.lean, SplitStable.lean, EntryLiveRoots.lean,
-    MoveSideProof.lean, SpillPreserve.lean, IncomingProof.lean, XTLEdgeProof.lean, DstsNodupProof.lean,
-    BudgetAssembly.lean,
+    SlotShape.lean, SlotBuild.lean, LiveLeast.lean, SpillTraversal.lean, SpillReuse.lean,
+    SpillReuseTrace.lean, ConventionsFacts.lean, AsmgenReady.lean, AsmgenUnfold.lean,
+    AsmgenPipeline.lean, AsmgenSupport.lean, AsmgenProgram.lean, AsmgenDebugvar.lean,
+    BridgeCompat.lean, BridgeShapes.lean, AsmgenBuiltins.lean, BridgeLinear.lean, Errors.lean,
+    ErrorsOnly.lean, WellFormed.lean, XTLWF.lean, XTLBuildWF.lean, SpillingWF.lean, LTLWF.lean,
+    ShapeMatching.lean, EmissionLocations.lean, NoFP0.lean, BuiltinFacts.lean, RangeTypes.lean,
+    ParMoves.lean, ShapeObligations.lean, ShapeKeys.lean, ShapeProof.lean, ShapeWebs.lean,
+    CallPremises.lean, CallSitesProof.lean, TailTargetsProof.lean, EmissionObligations.lean,
+    MoveStep.lean, SpillLiveness.lean, EntryBlockProof.lean, ColourTypes.lean, FixedKinds.lean,
+    EntryLayoutProof.lean, SplitStable.lean, EntryLiveRoots.lean, MoveSideProof.lean,
+    SpillPreserve.lean, IncomingProof.lean, XTLEdgeProof.lean, DstsNodupProof.lean,
+    BudgetAssembly.lean, BridgeLTL.lean, BridgeAllocation.lean, BuiltinReadiness.lean,
+    BuiltinShapesPasses.lean, BuiltinShapesInlining.lean, BuiltinShapesRTLgen.lean,
+    BuiltinShapesSelection.lean, BuiltinShapesPipeline.lean, BuiltinBasesPrincipal.lean,
+    BuiltinShapesFront.lean, BuiltinShapesClight.lean, BuiltinShapesSimpl.lean,
+    BuiltinShapesSimplExpr.lean, AsmgenComplete.lean, AsmgenEmission.lean, AsmgenColours.lean,
+    AsmgenXC.lean, AsmgenBuild.lean, AsmgenBuildXTL.lean, ColourSlots.lean, AsmgenSpill.lean,
+    FixedTypes.lean, AsmgenRounds.lean, AsmgenNoAny32.lean, AsmgenFinalCF.lean,
+    BuiltinEmission.lean,
     the allocator README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
     step; the solver it iterates keeps the INRIA terms), AllocationBounds.lean
@@ -48,16 +54,19 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     and AllocationMonotone.lean (the allocation checker's acceptance
     specification and monotonicity), and RTLtypingPreserve.lean,
     RTLtypingDeadcode.lean, RTLtypingConstprop.lean, CSEtyping.lean,
-    Inliningtyping.lean, CminorSeltyping.lean, RTLgentyping.lean and
-    RTLruntimeCalls.lean (well-typedness and runtime-call agreement
-    preservation, with no upstream counterpart), RTLSupportedOps.lean (the
-    operations and chunks Asmgen supports), RTLSupportedOpsPasses.lean
-    (their preservation by Constprop, CSE and Deadcode),
+    Inliningtyping.lean, CminorSeltyping.lean, Selectiontyping.lean,
+    RTLgentyping.lean and RTLruntimeCalls.lean (well-typedness and
+    runtime-call agreement preservation, with no upstream counterpart),
+    RTLSupportedOps.lean (the operations and chunks Asmgen supports),
+    RTLSupportedOpsPasses.lean (their preservation by Constprop, CSE and
+    Deadcode),
     SelectionSupportedOps.lean, RTLgenSupportedOps.lean,
     RTLSupportedOpsPreserve.lean and InliningSupportedOps.lean (Selection and
     RTLgen establish them, and the remaining RTL passes keep them), and
     DebugvarWF.lean and DebugvarTermination.lean (the fuel-free iteration of
     Debugvar's analysis and its termination proof);
+  - Cfrontend/CminorgenSupportedOps.lean (Cminorgen adds no unsupported chunk);
+  - Cfrontend/CshmgenSupportedOps.lean (Cshmgen emits no unsupported chunk);
   - Driver/CompilerTyping.lean, which composes those proofs along the RTL
     pipeline.
   The short round loops replaying the allocator's spill rounds in Demand.lean

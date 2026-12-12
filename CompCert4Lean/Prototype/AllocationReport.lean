@@ -5,6 +5,9 @@ import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.AsmgenReady
 import CompCert4Lean.Allocator.AsmgenSupport
 import CompCert4Lean.Allocator.BridgeCompat
+import CompCert4Lean.Allocator.BuiltinReadiness
+import CompCert4Lean.Allocator.BuiltinShapesPipeline
+import CompCert4Lean.Allocator.BuiltinShapesSimplExpr
 
 namespace CompCert4Lean.Prototype
 
@@ -14,8 +17,14 @@ def reportResult {α : Type} : Common.Errors.res α → Except String α
   | .OK value => .ok value
   | .Error errors => .error (errorText errors)
 
-def reportRTL (configuration : Config.CompilerConfig) (inlining : Inlining.InliningConfig)
-    (source : Csyntax.program) (fresh : SimplExpr.FreshIdentContext) : Except String RTL.program := do
+/-- Per-function frontend premises of the builtin-readiness chain:
+`cminorReady` (`FrontReady`), `cminorOK` (`CminorProgramOK`), `variadicNoinline` and
+`csyntaxReady` (`CsyntaxReadyProgram`). -/
+abbrev FrontFlags := Lib.Maps.PTree.t (Bool × Bool × Bool × Bool)
+
+def reportPipeline (configuration : Config.CompilerConfig) (inlining : Inlining.InliningConfig)
+    (source : Csyntax.program) (fresh : SimplExpr.FreshIdentContext) :
+    Except String (RTL.program × FrontFlags) := do
   let options := configuration.options
   let clight ← reportResult (SimplExpr.transl_program fresh source)
   let clight ← reportResult (SimplLocals.transf_program configuration clight)
@@ -23,6 +32,24 @@ def reportRTL (configuration : Config.CompilerConfig) (inlining : Inlining.Inlin
   let cminor ← reportResult (Cminorgen.transl_program csharp)
   let selected ← reportResult (Selection.sel_program configuration (selectionFor configuration) cminor)
   let rtl ← reportResult (RTLgen.transl_program selected)
+  let defmap := prog_defmap cminor
+  let sourceDefmap := prog_defmap (Ctypes.program_of_program source)
+  let flags : FrontFlags := cminor.prog_defs.foldl (fun flags (identifier, definition) =>
+    match definition with
+    | .Gfun (.Internal function) =>
+        let variadic := match Lib.Maps.PTree.get identifier (prog_defmap rtl) with
+          | some (.Gfun (.Internal rtlFunction)) =>
+              Allocator.BuiltinShapesPipeline.variadicNoinlineFun inlining identifier rtlFunction
+          | _ => true
+        let csyntax := match Lib.Maps.PTree.get identifier sourceDefmap with
+          | some (.Gfun (.Internal sourceFunction)) =>
+              Allocator.BuiltinShapesSimplExpr.cyStmtReady sourceDefmap
+                sourceFunction.fn_callconv.cc_vararg.isSome sourceFunction.fn_body
+          | _ => true
+        Lib.Maps.PTree.set identifier
+          (Allocator.BuiltinShapesPipeline.cminorFunReady defmap function,
+            SelectionSupportedOps.cminorStmtOK function.fn_body, variadic, csyntax) flags
+    | _ => flags) (Lib.Maps.PTree.empty _)
   let rtl := if options.optimTailcalls then Tailcall.transf_program configuration rtl else rtl
   let rtl ← reportResult (Inlining.transf_program inlining rtl)
   let rtl := Renumber.transf_program rtl
@@ -30,7 +57,12 @@ def reportRTL (configuration : Config.CompilerConfig) (inlining : Inlining.Inlin
     Renumber.transf_program (Constprop.transf_program configuration rtl) else rtl
   let rtl ← reportResult (if options.optimCSE then CSE.transf_program configuration rtl else .OK rtl)
   let rtl ← reportResult (if options.optimRedundancy then Deadcode.transf_program configuration rtl else .OK rtl)
-  reportResult (Unusedglob.transform_program rtl)
+  let rtl ← reportResult (Unusedglob.transform_program rtl)
+  pure (rtl, flags)
+
+def reportRTL (configuration : Config.CompilerConfig) (inlining : Inlining.InliningConfig)
+    (source : Csyntax.program) (fresh : SimplExpr.FreshIdentContext) : Except String RTL.program :=
+  Prod.fst <$> reportPipeline configuration inlining source fresh
 
 /-- Diagnostic: per-function, per-round unspillable register demand (no allocation change). -/
 def demandReport (configuration : Config.CompilerConfig) (inlining : Inlining.InliningConfig)
@@ -50,10 +82,16 @@ def demandReport (configuration : Config.CompilerConfig) (inlining : Inlining.In
 def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlining.InliningConfig)
     (context : Allocator.AllocationContext)
     (source : Csyntax.program) (fresh : SimplExpr.FreshIdentContext) : Except String Json := do
-  let rtl ← reportRTL configuration inlining source fresh
+  let (rtl, flags) ← reportPipeline configuration inlining source fresh
   let mut reports := #[]
   for (identifier, definition) in rtl.prog_defs do
     if let .Gfun (.Internal function) := definition then
+      let front := match Lib.Maps.PTree.get identifier flags with
+        | some (ready, ok, variadic, csyntax) => [("cminorReady", toJson ready),
+            ("cminorOK", toJson ok), ("variadicNoinline", toJson variadic),
+            ("csyntaxReady", toJson csyntax)]
+        | none => [("cminorReady", Json.null), ("cminorOK", Json.null),
+            ("variadicNoinline", Json.null), ("csyntaxReady", Json.null)]
       let (target, stats) ← Allocator.allocate configuration context function
       let types ← reportResult (RTLtyping.type_function configuration function)
       let _ ← reportResult (Allocation.check_function configuration function target types)
@@ -63,6 +101,10 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
         | .error message => [message]
       let ready := Allocator.AsmgenReady.AsmgenReady configuration target
       let supported := Allocator.AsmgenReady.RTLSupported function
+      let builtinsOK := Allocator.BridgeLTL.LTLBuiltinsOK target
+      let builtinsReady := Allocator.BridgeAllocation.rtlBuiltinsReadyB function types
+      let shapesReady := Allocator.BuiltinReadiness.shapesReadyB function
+      let basesReady := Allocator.BuiltinReadiness.basesReadyB function types
       let unready := match Allocator.AsmgenReady.firstUnready configuration target with
         | some (pc, _) => toJson (Allocator.regKey pc)
         | none => Json.null
@@ -80,7 +122,7 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
         block.foldl (fun count instruction => match instruction with
           | .Lop .Omove _ _ => count + 1
           | _ => count) count) 0
-      reports := reports.push (.mkObj [
+      reports := reports.push (Json.mkObj ([
         ("identifier", toJson (Allocator.regKey identifier)),
         ("spills", toJson stats.spills), ("reloads", toJson stats.reloads),
         ("moves", toJson moves), ("stackWords", toJson stats.stackWords),
@@ -88,7 +130,9 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
         ("coalesced", toJson stats.coalesced), ("movesRemoved", toJson stats.movesRemoved),
         ("monotonicityProblems", toJson probe), ("budgetProblems", toJson budget),
         ("asmgenReady", toJson ready), ("rtlSupported", toJson supported), ("firstUnready", unready), ("downstream", downstream),
-        ("bridgeCompatible", bridge)])
+        ("bridgeCompatible", bridge), ("ltlBuiltinsOK", toJson builtinsOK),
+        ("rtlBuiltinsReady", toJson builtinsReady),
+        ("builtinShapesReady", toJson shapesReady), ("builtinBasesOK", toJson basesReady)] ++ front))
   return .arr reports
 
 end CompCert4Lean.Prototype
