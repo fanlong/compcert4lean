@@ -1509,6 +1509,19 @@ theorem il_bsave (sp : IndexSet) (D g : XFunction) (N : Nat) (ef : external_func
       · exact absurd (hv ▸ hv') hn
   · exact .inl (lb_builtin_use g hef hw)
 
+/-- Killing equations first keeps `ILc`: fewer equations, same code and variables. -/
+theorem il_kills {sp : IndexSet} {D g : XFunction} {N : Nat} {x : XInstruction} (ds : List Nat)
+    {m : SpillM Unit} (h : Run m (fun s _ s' => ILc sp D g N x s s')) :
+    Run (do ds.forM killValue; m) (fun s _ s' => ILc sp D g N x s s') := by
+  refine (Run.bind (kills ds) fun _ => h).mono fun s _ s' ⟨_, s0, h0, h1⟩ => ?_
+  obtain ⟨hc, hv, he⟩ := h0
+  intro hI hN
+  have hI0 : Inv sp s0 := fun e hm => by
+    rw [hv]; exact hI e (he e hm).1
+  obtain ⟨hI', hs', c, hcode, hsh, hg⟩ := h1 hI0 (by rw [hv]; exact hN)
+  refine ⟨hI', by rw [← hv]; exact hs', c, by rw [hcode, hc], hsh, fun L A hA hG w hw => ?_⟩
+  exact Good.mono (fun e hm => ⟨e, (he e hm).1, rfl, rfl⟩) (Sub.refl _) (hg L A hA hG w hw)
+
 theorem bgen_core {sp : IndexSet} {D g : XFunction} {N : Nat} {ef : external_function}
     (hef : ∀ k t ty, ef ≠ .EF_debug k t ty) {args : List (builtin_arg Nat)} {res : builtin_res Nat}
     (hargs : ∀ v ∈ params_of_builtin_args args, v < N)
@@ -1610,7 +1623,7 @@ theorem il_builtin (sp : IndexSet) (D g : XFunction) (N age : Nat) (ef : externa
   refine il_trim ?_
   cases ef <;> dsimp only
   case EF_annot => exact il_bsave sp D g N _ args res hres
-  case EF_debug => exact il_bsave sp D g N _ args res hres
+  case EF_debug => exact il_kills _ (il_bsave sp D g N _ args res hres)
   all_goals exact il_bgen sp D g N _ (by intro _ _ _ h; cases h) args res hargs
 
 /-- **One instruction.** Rewriting `x` keeps alive what `x` reads, through the equations. -/
