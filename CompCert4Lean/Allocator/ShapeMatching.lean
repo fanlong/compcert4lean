@@ -1045,4 +1045,728 @@ theorem pair_entrypoints_total {f : RTL.function} {X : XFunction} {tf : LTL.func
   erw [check_succ_branch f.fn_entrypoint []]
   rfl
 
+/-! ## Composing faithful rewrites -/
+
+theorem faithful_refl (t : Tok) : Faithful t [t] := by
+  cases t <;> first
+    | exact allMv_cons.mpr ⟨rfl, allMv_nil⟩
+    | exact .inr ⟨[], [], allMv_nil, allMv_nil, rfl⟩
+    | exact ⟨[], [], allMv_nil, allMv_nil, rfl⟩
+    | exact ⟨[], allMv_nil, rfl⟩
+    | rfl
+
+theorem Pieces.refl : ∀ ts : List Tok, Pieces ts ts
+  | [] => .nil
+  | t :: ts => by simpa using Pieces.cons (faithful_refl t) (Pieces.refl ts)
+
+/-- Moves, then `t`, then moves, rewritten faithfully. -/
+private theorem around {pre post o : List Tok} {t : Tok} (hpre : AllMv pre) (hpost : AllMv post)
+    (h : Pieces (pre ++ t :: post) o) :
+    ∃ cpre ct cpost, o = cpre ++ ct ++ cpost ∧ AllMv cpre ∧ Faithful t ct ∧ AllMv cpost := by
+  obtain ⟨o1, o2, o3, o4, rfl, h1, h2, h3, h4⟩ := Pieces.split3 (tail := []) (by simpa using h)
+  cases h4
+  exact ⟨o1, o2, o3, by simp, h1.allMv hpre, h2, h3.allMv hpost⟩
+
+theorem faithful_trans {t : Tok} {o c : List Tok} (hf : Faithful t o) (hp : Pieces o c) :
+    Faithful t c := by
+  cases t
+  case mv => exact hp.allMv hf
+  case op | load =>
+    rcases hf with hf | ⟨pre, post, hpre, hpost, rfl⟩
+    · exact .inl (hp.allMv hf)
+    · obtain ⟨cpre, ct, cpost, rfl, h1, h2, h3⟩ := around hpre hpost hp
+      rcases h2 with h2 | ⟨p2, q2, hp2, hq2, rfl⟩
+      · exact .inl (allMv_append.mpr ⟨allMv_append.mpr ⟨h1, h2⟩, h3⟩)
+      · exact .inr ⟨cpre ++ p2, q2 ++ cpost, allMv_append.mpr ⟨h1, hp2⟩,
+          allMv_append.mpr ⟨hq2, h3⟩, by simp⟩
+  case builtin =>
+    obtain ⟨pre, post, hpre, hpost, rfl⟩ := hf
+    obtain ⟨cpre, ct, cpost, rfl, h1, ⟨p2, q2, hp2, hq2, rfl⟩, h3⟩ := around hpre hpost hp
+    exact ⟨cpre ++ p2, q2 ++ cpost, allMv_append.mpr ⟨h1, hp2⟩,
+      allMv_append.mpr ⟨hq2, h3⟩, by simp⟩
+  case branch =>
+    have hf : o = _ := hf
+    subst hf
+    exact hp.single
+  all_goals
+    obtain ⟨pre, hpre, rfl⟩ := hf
+    obtain ⟨o1, o2, o4, rfl, h1, ⟨p2, hp2, rfl⟩, h4⟩ := Pieces.split2 hp
+    cases h4
+    exact ⟨o1 ++ p2, allMv_append.mpr ⟨h1.allMv hpre, hp2⟩, by simp⟩
+
+theorem Pieces.trans {a b c : List Tok} (hab : Pieces a b) (hbc : Pieces b c) : Pieces a c := by
+  induction hab generalizing c with
+  | nil => cases hbc; exact .nil
+  | cons hf _ ih =>
+      obtain ⟨c1, c2, rfl, h1, h2⟩ := hbc.split
+      exact .cons (faithful_trans hf h1) (ih h2)
+
+/-! ## Block-wise rewriting -/
+
+/-- `X'` rewrites each block of `X` in place, faithfully, keeping its source
+node, the entry index, the signature and the frame size. -/
+structure BlockRel (X X' : XFunction) : Prop where
+  size : X'.blocks.size = X.blocks.size
+  block : ∀ (k : Nat) (b : XBlock), X.blocks[k]? = some b → ∃ b' : XBlock, X'.blocks[k]? = some b' ∧ b'.source = b.source ∧
+    Pieces (b.instructions.map xtok) (b'.instructions.map xtok)
+  entry : X'.entry = X.entry
+  sig : X'.signature = X.signature
+  stacksize : X'.stacksize = X.stacksize
+
+theorem BlockRel.refl (X : XFunction) : BlockRel X X :=
+  ⟨rfl, fun _ b h => ⟨b, h, rfl, Pieces.refl _⟩, rfl, rfl, rfl⟩
+
+private theorem mem_blocks {X : XFunction} {b : XBlock} (h : b ∈ X.blocks.toList) :
+    ∃ k : Nat, X.blocks[k]? = some b := by
+  obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem h
+  exact ⟨k, by simp [Array.getElem?_eq_getElem (by simpa using hk)]⟩
+
+private theorem blocks_mem {X : XFunction} {b : XBlock} {k : Nat} (h : X.blocks[k]? = some b) :
+    b ∈ X.blocks.toList := by
+  obtain ⟨hlt, rfl⟩ := Array.getElem?_eq_some_iff.mp h
+  exact Array.mem_toList_iff.mpr (Array.getElem_mem hlt)
+
+theorem BlockRel.trans {X Y Z : XFunction} (h1 : BlockRel X Y) (h2 : BlockRel Y Z) : BlockRel X Z where
+  size := h2.size.trans h1.size
+  block k b hb := by
+    obtain ⟨b1, hb1, hs1, hp1⟩ := h1.block k b hb
+    obtain ⟨b2, hb2, hs2, hp2⟩ := h2.block k b1 hb1
+    exact ⟨b2, hb2, hs2.trans hs1, hp1.trans hp2⟩
+  entry := h2.entry.trans h1.entry
+  sig := h2.sig.trans h1.sig
+  stacksize := h2.stacksize.trans h1.stacksize
+
+theorem XShapedFn.of_rel {f : RTL.function} {X X' : XFunction} (hx : XShapedFn f X)
+    (hr : BlockRel X X') : XShapedFn f X' where
+  shape blk' hblk' i hi := by
+    obtain ⟨k, hk⟩ := mem_blocks hblk'
+    have hlt : k < X.blocks.size := hr.size ▸ (Array.getElem?_eq_some_iff.mp hk).1
+    obtain ⟨b, hb⟩ : ∃ b, X.blocks[k]? = some b := ⟨_, Array.getElem?_eq_getElem hlt⟩
+    obtain ⟨b', hb', hs, hp⟩ := hr.block k b hb
+    rw [hk] at hb'
+    cases hb'
+    exact tshaped_of_pieces i hp (hx.shape b (blocks_mem hb) i (hs ▸ hi))
+  cover pc i hi := by
+    obtain ⟨b, hb, rfl⟩ := hx.cover pc i hi
+    obtain ⟨k, hk⟩ := mem_blocks hb
+    obtain ⟨b', hb', hs, _⟩ := hr.block k b hk
+    exact ⟨b', blocks_mem hb', hs⟩
+  entryShape blk' hblk' hnone := by
+    obtain ⟨k, hk⟩ := mem_blocks hblk'
+    have hlt : k < X.blocks.size := hr.size ▸ (Array.getElem?_eq_some_iff.mp hk).1
+    obtain ⟨b, hb⟩ : ∃ b, X.blocks[k]? = some b := ⟨_, Array.getElem?_eq_getElem hlt⟩
+    obtain ⟨b', hb', hs, hp⟩ := hr.block k b hb
+    rw [hk] at hb'
+    cases hb'
+    have := hx.entryShape b (blocks_mem hb) (hs ▸ hnone)
+    exact tshaped_of_pieces (.Inop f.fn_entrypoint) hp this
+  entry := by
+    obtain ⟨e, he, hnone⟩ := hx.entry
+    obtain ⟨b', hb', hs, _⟩ := hr.block _ e he
+    exact ⟨b', hr.entry ▸ hb', hs ▸ hnone⟩
+  sig := hr.sig.trans hx.sig
+  stacksize := hr.stacksize.trans hx.stacksize
+
+/-! ## Dead-code elimination -/
+
+theorem eliminateInstruction_faithful (F : XFunction) (x : XInstruction) (after : IndexSet) :
+    Faithful (xtok x) ((eliminateInstruction F x after).map xtok) := by
+  cases x
+  case builtin ef args res =>
+    cases ef <;> simp only [eliminateInstruction] <;> exact faithful_refl _
+  all_goals simp only [eliminateInstruction]
+  all_goals first
+    | exact faithful_refl _
+    | (split <;> first | exact faithful_refl _ | exact .inl allMv_nil | exact allMv_nil)
+
+/-- An invariant of a `for` loop in `Id` whose body only yields. -/
+theorem forIn_id_inv {α σ : Type} (P : List α → σ → Prop) (f : α → σ → Id (ForInStep σ))
+    (hstep : ∀ pre x s, P pre s → ∃ s', f x s = .yield s' ∧ P (pre ++ [x]) s') :
+    ∀ (xs pre : List α) (s : σ), P pre s → P (pre ++ xs) (Id.run (forIn xs s f))
+  | [], pre, s, hp => by simpa using hp
+  | x :: xs, pre, s, hp => by
+      obtain ⟨s', hs', hp'⟩ := hstep pre x s hp
+      have := forIn_id_inv P f hstep xs (pre ++ [x]) s' hp'
+      simp only [List.append_assoc, List.singleton_append] at this
+      simp only [List.forIn_cons, bind, hs'] at this ⊢
+      exact this
+
+theorem eliminate_foldr_pieces (F : XFunction) (xs : List XInstruction) (init : IndexSet) :
+    Pieces (xs.map xtok) ((xs.foldr (fun instruction (after, code) =>
+        (liveBefore F instruction after, eliminateInstruction F instruction after ++ code))
+      (init, [])).2.map xtok) := by
+  induction xs with
+  | nil => exact .nil
+  | cons x xs ih =>
+      simp only [List.foldr_cons, List.map_cons, List.map_append]
+      exact .cons (eliminateInstruction_faithful F x _) ih
+
+theorem eliminateDeadCode_rel (F : XFunction) (l : Liveness) :
+    BlockRel F (eliminateDeadCode F l).1 := by
+  unfold eliminateDeadCode
+  simp only [Id.run, bind, pure]
+  rw [Std.Legacy.Range.forIn_eq_forIn_range']
+  refine (fun h => ⟨h.1, h.2, rfl, rfl, rfl⟩) (forIn_id_inv (α := Nat) (fun _ (st : Array XBlock × Nat) => st.1.size = F.blocks.size ∧
+      ∀ (k : Nat) (b : XBlock), F.blocks[k]? = some b → ∃ b' : XBlock, st.1[k]? = some b' ∧
+        b'.source = b.source ∧ Pieces (b.instructions.map xtok) (b'.instructions.map xtok))
+    _ ?_ _ [] (F.blocks, 0) ⟨rfl, fun k b h => ⟨b, h, rfl, Pieces.refl _⟩⟩)
+  · intro pre index st ⟨hsize, hblocks⟩
+    split
+    · rename_i block hblock
+      refine ⟨_, rfl, ?_, ?_⟩
+      · simp [hsize]
+      · intro k b hb
+        obtain ⟨b', hb', hs, hp⟩ := hblocks k b hb
+        by_cases hk : k = index
+        · subst hk
+          rw [hblock] at hb'
+          cases hb'
+          exact ⟨_, Array.getElem?_setIfInBounds_self_of_lt (Array.getElem?_eq_some_iff.mp hblock).1,
+            hs, hp.trans (eliminate_foldr_pieces F _ _)⟩
+        · refine ⟨b', ?_, hs, hp⟩
+          simp [Ne.symm hk, hb']
+    · exact ⟨_, rfl, hsize, hblocks⟩
+
+/-! ## Spill insertion -/
+
+/-- `m` appends to the spill code only instructions whose tokens satisfy `Q`
+(given the result). -/
+def Emits {α : Type} (m : SpillM α) (Q : α → List Tok → Prop) : Prop :=
+  ∀ s a s', m.run s = .ok (a, s') → ∃ o, s'.code.toList = s.code.toList ++ o ∧ Q a (o.map xtok)
+
+theorem Emits.pure {α : Type} (a : α) : Emits (pure a : SpillM α) (fun b o => b = a ∧ o = []) := by
+  intro s b s' h
+  simp only [StateT.run_pure] at h
+  cases h
+  exact ⟨[], by simp, rfl, rfl⟩
+
+theorem Emits.mono {α : Type} {m : SpillM α} {Q Q' : α → List Tok → Prop} (h : Emits m Q)
+    (hq : ∀ a o, Q a o → Q' a o) : Emits m Q' := by
+  intro s a s' hm
+  obtain ⟨o, ho, hq'⟩ := h s a s' hm
+  exact ⟨o, ho, hq a _ hq'⟩
+
+theorem Emits.bind {α β : Type} {m : SpillM α} {k : α → SpillM β} {Q : α → List Tok → Prop}
+    {R : α → β → List Tok → Prop} (hm : Emits m Q) (hk : ∀ a, Emits (k a) (R a)) :
+    Emits (m >>= k) (fun b o => ∃ a o1 o2, o = o1 ++ o2 ∧ Q a o1 ∧ R a b o2) := by
+  intro s b s' h
+  simp only [StateT.run_bind] at h
+  cases hr : StateT.run m s with
+  | error e => rw [hr] at h; cases h
+  | ok r =>
+  rw [hr] at h
+  obtain ⟨a, s1⟩ := r
+  obtain ⟨o1, h1, q1⟩ := hm s a s1 hr
+  obtain ⟨o2, h2, q2⟩ := hk a s1 b s' h
+  exact ⟨o1 ++ o2, by rw [h2, h1, List.append_assoc], a, _, _, by simp, q1, q2⟩
+
+/-- Code unchanged. -/
+def Silent {α : Type} (m : SpillM α) : Prop := Emits m (fun _ o => o = [])
+/-- Only moves appended. -/
+def MovesOnly {α : Type} (m : SpillM α) : Prop := Emits m (fun _ o => AllMv o)
+
+theorem Silent.movesOnly {α : Type} {m : SpillM α} (h : Silent m) : MovesOnly m :=
+  h.mono fun _ _ h => h ▸ allMv_nil
+
+theorem MovesOnly.bind {α β : Type} {m : SpillM α} {k : α → SpillM β} (hm : MovesOnly m)
+    (hk : ∀ a, MovesOnly (k a)) : MovesOnly (m >>= k) :=
+  (Emits.bind hm hk).mono fun _ _ ⟨_, _, _, h, h1, h2⟩ => h ▸ allMv_append.mpr ⟨h1, h2⟩
+
+theorem silent_pure {α : Type} (a : α) : Silent (pure a : SpillM α) :=
+  (Emits.pure a).mono fun _ _ h => h.2
+
+theorem movesOnly_pure {α : Type} (a : α) : MovesOnly (pure a : SpillM α) := (silent_pure a).movesOnly
+
+theorem silent_modify (f : SpillState → SpillState) (hf : ∀ s, (f s).code = s.code) :
+    Silent (modify f : SpillM Unit) := by
+  intro s a s' h
+  simp only [StateT.run_modify] at h
+  cases h
+  exact ⟨[], by simp [hf], rfl⟩
+
+theorem emits_emitSpill (x : XInstruction) :
+    Emits (emitSpill x) (fun _ o => o = [xtok x]) := by
+  intro s a s' h
+  simp only [emitSpill, StateT.run_modify] at h
+  cases h
+  exact ⟨[x], by simp, rfl⟩
+
+theorem silent_killValue (v : Nat) : Silent (killValue v) :=
+  silent_modify _ fun _ => rfl
+
+theorem silent_rememberValue (v t : Nat) : Silent (rememberValue v t) :=
+  silent_modify _ fun _ => rfl
+
+theorem silent_spillTemporary (v : Nat) : Silent (spillTemporary v) := by
+  intro s a s' h
+  simp only [spillTemporary, StateT.run_bind, StateT.run_get, pure_bind] at h
+  split at h
+  · simp only [StateT.run_bind, StateT.run_set, pure_bind, StateT.run_pure] at h
+    cases h
+    exact ⟨[], by simp, rfl⟩
+  · cases h
+
+theorem silent_get : Silent (get : SpillM SpillState) := by
+  intro s a s' h
+  simp only [StateT.run_get] at h
+  cases h
+  exact ⟨[], by simp, rfl⟩
+
+theorem movesOnly_emitSpill {x : XInstruction} (hx : xtok x = .mv) : MovesOnly (emitSpill x) :=
+  (emits_emitSpill x).mono fun _ _ h => h ▸ by simp [AllMv, hx]
+
+theorem movesOnly_reloadValue (spilled : IndexSet) (v : Nat) : MovesOnly (reloadValue spilled v) := by
+  unfold reloadValue
+  split
+  · exact movesOnly_pure _
+  · refine MovesOnly.bind silent_get.movesOnly fun state => ?_
+    split
+    · exact MovesOnly.bind (silent_modify (fun state => { state with reloadsReused := state.reloadsReused + 1 }) fun _ => rfl).movesOnly fun _ => movesOnly_pure _
+    · exact MovesOnly.bind (silent_spillTemporary v).movesOnly fun t =>
+        MovesOnly.bind (movesOnly_emitSpill rfl) fun _ =>
+          MovesOnly.bind (silent_rememberValue v t).movesOnly fun _ => movesOnly_pure _
+
+theorem Emits.bind' {α β : Type} {m : SpillM α} {k : α → SpillM β} {Q : α → List Tok → Prop}
+    {R : α → β → List Tok → Prop} (hm : Emits m Q) (hk : ∀ a, (∃ o, Q a o) → Emits (k a) (R a)) :
+    Emits (m >>= k) (fun b o => ∃ a o1 o2, o = o1 ++ o2 ∧ Q a o1 ∧ R a b o2) := by
+  intro s b s' h
+  simp only [StateT.run_bind] at h
+  cases hr : StateT.run m s with
+  | error e => rw [hr] at h; cases h
+  | ok r =>
+  rw [hr] at h
+  obtain ⟨a, s1⟩ := r
+  obtain ⟨o1, h1, q1⟩ := hm s a s1 hr
+  obtain ⟨o2, h2, q2⟩ := hk a ⟨_, q1⟩ s1 b s' h
+  exact ⟨o1 ++ o2, by rw [h2, h1, List.append_assoc], a, _, _, by simp, q1, q2⟩
+
+theorem movesOnly_mapM {α β : Type} (f : α → SpillM β) (hf : ∀ a, MovesOnly (f a)) :
+    ∀ l : List α, MovesOnly (l.mapM f)
+  | [] => by simpa using movesOnly_pure _
+  | a :: l => by
+      simp only [List.mapM_cons]
+      exact MovesOnly.bind (hf a) fun _ => MovesOnly.bind (movesOnly_mapM f hf l) fun _ =>
+        movesOnly_pure _
+
+theorem movesOnly_forM_emitSpill : ∀ l : List XInstruction, (∀ x ∈ l, xtok x = .mv) →
+    MovesOnly (l.forM emitSpill)
+  | [], _ => by simpa using movesOnly_pure _
+  | x :: l, h => by
+      unfold List.forM
+      exact MovesOnly.bind (movesOnly_emitSpill (h x (by simp))) fun _ =>
+        movesOnly_forM_emitSpill l fun y hy => h y (by simp [hy])
+
+/-- Saving emits nothing and returns spill instructions only. -/
+def SaveSpec {α : Type} (m : SpillM (α × List XInstruction)) : Prop :=
+  Emits m (fun r o => o = [] ∧ ∀ x ∈ r.2, xtok x = .mv)
+
+theorem Emits.silent_bind {α β : Type} {m : SpillM α} {k : α → SpillM β}
+    {R : β → List Tok → Prop} (hm : Silent m) (hk : ∀ a, Emits (k a) R) : Emits (m >>= k) R :=
+  (Emits.bind hm hk).mono fun _ _ ⟨_, _, _, h, h1, h2⟩ => by subst h h1; simpa using h2
+
+theorem saveValue_spec (spilled : IndexSet) (v : Nat) : SaveSpec (saveValue spilled v) := by
+  unfold saveValue
+  refine Emits.silent_bind (silent_killValue v) fun _ => ?_
+  split
+  · exact (Emits.pure _).mono fun r o ⟨h1, h2⟩ => ⟨h2, by simp [h1]⟩
+  · refine Emits.silent_bind (silent_spillTemporary v) fun t => ?_
+    refine Emits.silent_bind (silent_rememberValue v t) fun _ => ?_
+    exact (Emits.pure _).mono fun r o ⟨h1, h2⟩ => ⟨h2, by simp [h1, xtok]⟩
+
+theorem movesOnly_reloadBuiltin (spilled : IndexSet) :
+    ∀ a, MovesOnly (reloadBuiltin spilled a)
+  | .BA v => by
+      unfold reloadBuiltin
+      exact MovesOnly.bind (movesOnly_reloadValue spilled v) fun _ => movesOnly_pure _
+  | .BA_splitlong hi lo => by
+      unfold reloadBuiltin
+      exact MovesOnly.bind (movesOnly_reloadBuiltin spilled hi) fun _ =>
+        MovesOnly.bind (movesOnly_reloadBuiltin spilled lo) fun _ => movesOnly_pure _
+  | .BA_addptr l r => by
+      unfold reloadBuiltin
+      exact MovesOnly.bind (movesOnly_reloadBuiltin spilled l) fun _ =>
+        MovesOnly.bind (movesOnly_reloadBuiltin spilled r) fun _ => movesOnly_pure _
+  | .BA_int _ | .BA_long _ | .BA_float _ | .BA_single _ | .BA_loadstack .. | .BA_addrstack _
+  | .BA_loadglobal .. | .BA_addrglobal .. => by unfold reloadBuiltin; exact movesOnly_pure _
+
+theorem Emits.save_bind {α β : Type} {m : SpillM (α × List XInstruction)}
+    {k : α × List XInstruction → SpillM β} {R : β → List Tok → Prop} (hm : SaveSpec m)
+    (hk : ∀ p, (∀ x ∈ p.2, xtok x = .mv) → Emits (k p) R) : Emits (m >>= k) R :=
+  (Emits.bind' hm fun p ⟨_, _, h⟩ => hk p h).mono fun _ _ ⟨_, _, _, h, ⟨h1, _⟩, h2⟩ => by
+    subst h h1; simpa using h2
+
+theorem saveBuiltin_spec (spilled : IndexSet) : ∀ r, SaveSpec (saveBuiltin spilled r)
+  | .BR v => by
+      unfold saveBuiltin
+      refine Emits.save_bind (saveValue_spec spilled v) fun ⟨t, c⟩ hc => ?_
+      exact (Emits.pure _).mono fun r o ⟨h1, h2⟩ => ⟨h2, by simpa [h1] using hc⟩
+  | .BR_none => by unfold saveBuiltin; exact (Emits.pure _).mono fun r o ⟨h1, h2⟩ => ⟨h2, by simp [h1]⟩
+  | .BR_splitlong hi lo => by
+      unfold saveBuiltin
+      refine Emits.save_bind (saveBuiltin_spec spilled hi) fun ⟨t, c⟩ hc => ?_
+      refine Emits.save_bind (saveBuiltin_spec spilled lo) fun ⟨t', c'⟩ hc' => ?_
+      exact (Emits.pure _).mono fun r o ⟨h1, h2⟩ => ⟨h2, by
+        subst h1; intro x hx; rcases List.mem_append.mp hx with hx | hx
+        · exact hc x hx
+        · exact hc' x hx⟩
+
+theorem faithful_moves_pre {t : Tok} (hnb : ∀ s, t ≠ .branch s) {pre o : List Tok} (hpre : AllMv pre)
+    (h : Faithful t o) : Faithful t (pre ++ o) := by
+  cases t
+  case mv => exact allMv_append.mpr ⟨hpre, h⟩
+  case op | load =>
+    rcases h with h | ⟨p, q, hp, hq, rfl⟩
+    · exact .inl (allMv_append.mpr ⟨hpre, h⟩)
+    · exact .inr ⟨pre ++ p, q, allMv_append.mpr ⟨hpre, hp⟩, hq, by simp⟩
+  case builtin =>
+    obtain ⟨p, q, hp, hq, rfl⟩ := h
+    exact ⟨pre ++ p, q, allMv_append.mpr ⟨hpre, hp⟩, hq, by simp⟩
+  case branch s => exact absurd rfl (hnb s)
+  all_goals
+    obtain ⟨p, hp, rfl⟩ := h
+    exact ⟨pre ++ p, allMv_append.mpr ⟨hpre, hp⟩, by simp⟩
+
+def PostOk : Tok → Prop
+  | .mv | .op .. | .load .. | .builtin _ => True
+  | _ => False
+
+theorem faithful_post {t : Tok} (hpo : PostOk t) {post o : List Tok} (hpost : AllMv post)
+    (h : Faithful t o) : Faithful t (o ++ post) := by
+  cases t <;> simp only [PostOk] at hpo
+  case mv => exact allMv_append.mpr ⟨h, hpost⟩
+  case op | load =>
+    rcases h with h | ⟨p, q, hp, hq, rfl⟩
+    · exact .inl (allMv_append.mpr ⟨h, hpost⟩)
+    · exact .inr ⟨p, q ++ post, hp, allMv_append.mpr ⟨hq, hpost⟩, by simp⟩
+  case builtin =>
+    obtain ⟨p, q, hp, hq, rfl⟩ := h
+    exact ⟨p, q ++ post, hp, allMv_append.mpr ⟨hq, hpost⟩, by simp⟩
+
+/-- `m` appends output faithful to the token `t`. -/
+def EmitsF {α : Type} (m : SpillM α) (t : Tok) : Prop := Emits m (fun _ o => Faithful t o)
+
+theorem EmitsF.moves_bind {α β : Type} {m : SpillM α} {k : α → SpillM β} {t : Tok}
+    (hnb : ∀ s, t ≠ .branch s) (hm : MovesOnly m) (hk : ∀ a, EmitsF (k a) t) : EmitsF (m >>= k) t :=
+  (Emits.bind hm hk).mono fun _ _ ⟨_, _, _, h, h1, h2⟩ => h ▸ faithful_moves_pre hnb h1 h2
+
+theorem EmitsF.bind_moves {α β : Type} {m : SpillM α} {k : α → SpillM β} {t : Tok}
+    (hpo : PostOk t) (hm : EmitsF m t) (hk : ∀ a, MovesOnly (k a)) : EmitsF (m >>= k) t :=
+  (Emits.bind hm hk).mono fun _ _ ⟨_, _, _, h, h1, h2⟩ => h ▸ faithful_post hpo h2 h1
+
+theorem EmitsF.bind_silent {α β : Type} {m : SpillM α} {k : α → SpillM β} {t : Tok}
+    (hm : EmitsF m t) (hk : ∀ a, Silent (k a)) : EmitsF (m >>= k) t :=
+  (Emits.bind hm hk).mono fun _ _ ⟨_, _, _, h, h1, h2⟩ => by subst h h2; simpa using h1
+
+theorem EmitsF.emitSpill {x : XInstruction} {t : Tok} (hx : xtok x = t) : EmitsF (emitSpill x) t :=
+  (emits_emitSpill x).mono fun _ _ h => by subst h hx; exact faithful_refl _
+
+theorem EmitsF.of_moves {α : Type} {m : SpillM α} (hm : MovesOnly m) : EmitsF m .mv := hm
+
+theorem emits_throw {α : Type} (msg : String) (Q : α → List Tok → Prop) :
+    Emits (throw msg : SpillM α) Q := by
+  intro s a s' h
+  cases h
+
+def MovesR {α : Type} (m : SpillM α) (P : α → Prop) : Prop := Emits m (fun a o => AllMv o ∧ P a)
+
+theorem MovesR.mono {α : Type} {m : SpillM α} {P Q : α → Prop} (h : MovesR m P)
+    (hpq : ∀ a, P a → Q a) : MovesR m Q :=
+  Emits.mono h fun a _ ⟨h1, h2⟩ => ⟨h1, hpq a h2⟩
+
+theorem MovesR.pure {α : Type} (a : α) : MovesR (pure a : SpillM α) (· = a) :=
+  (Emits.pure a).mono fun _ _ ⟨h1, h2⟩ => ⟨h2 ▸ allMv_nil, h1⟩
+
+theorem MovesR.bind {α β : Type} {m : SpillM α} {k : α → SpillM β} {P : α → Prop}
+    {R : α → β → Prop} (hm : MovesR m P) (hk : ∀ a, P a → MovesR (k a) (R a)) :
+    MovesR (m >>= k) (fun b => ∃ a, P a ∧ R a b) :=
+  (Emits.bind' hm fun a ⟨_, _, h⟩ => hk a h).mono fun _ _ ⟨a, _, _, h, ⟨h1, p⟩, ⟨h2, r⟩⟩ =>
+    ⟨h ▸ allMv_append.mpr ⟨h1, h2⟩, a, p, r⟩
+
+theorem MovesOnly.movesR {α : Type} {m : SpillM α} (h : MovesOnly m) : MovesR m (fun _ => True) :=
+  h.mono fun _ _ h => ⟨h, trivial⟩
+
+theorem movesR_mapM {α β : Type} (f : α → SpillM β) (hf : ∀ a, MovesOnly (f a)) :
+    ∀ l : List α, MovesR (l.mapM f) (fun r => r.length = l.length)
+  | [] => by
+      simp only [List.mapM_nil]
+      exact (MovesR.pure _).mono fun _ h => by simp [h]
+  | a :: l => by
+      simp only [List.mapM_cons]
+      exact (MovesR.bind (hf a).movesR fun b _ => MovesR.bind (movesR_mapM f hf l) fun bs _ =>
+        MovesR.pure (b :: bs)).mono fun _ ⟨_, _, _, h, h2⟩ => by subst h2; simp [h]
+
+theorem EmitsF.movesR_bind {α β : Type} {m : SpillM α} {k : α → SpillM β} {t : Tok} {P : α → Prop}
+    (hnb : ∀ s, t ≠ .branch s) (hm : MovesR m P) (hk : ∀ a, P a → EmitsF (k a) t) :
+    EmitsF (m >>= k) t :=
+  (Emits.bind' hm fun a ⟨_, _, h⟩ => hk a h).mono fun _ _ ⟨_, _, _, h, ⟨h1, _⟩, h2⟩ =>
+    h ▸ faithful_moves_pre hnb h1 h2
+
+theorem movesOnly_map {α β : Type} (f : α → β) {m : SpillM α} (hm : MovesOnly m) :
+    MovesOnly (f <$> m) := by
+  rw [← bind_pure_comp]
+  exact MovesOnly.bind hm fun _ => movesOnly_pure _
+
+theorem silent_forM_killValue : ∀ l : List Nat, Silent (l.forM killValue)
+  | [] => by simpa using silent_pure _
+  | v :: l => by
+      unfold List.forM
+      exact Emits.silent_bind (silent_killValue v) fun _ => silent_forM_killValue l
+
+theorem spillInstruction_faithful (spilled : IndexSet) (maxAge : Nat) (x : XInstruction) :
+    EmitsF (spillInstruction spilled maxAge x) (xtok x) := by
+  unfold spillInstruction
+  refine Emits.silent_bind (silent_modify _ fun _ => rfl) fun _ => ?_
+  cases x
+  all_goals simp only
+  all_goals show EmitsF _ _
+  case move src dst =>
+    split
+    · exact EmitsF.of_moves (MovesOnly.bind (movesOnly_reloadValue spilled src) fun t =>
+        MovesOnly.bind (movesOnly_emitSpill rfl) fun _ =>
+          MovesOnly.bind (silent_killValue dst).movesOnly fun _ => (silent_rememberValue dst t).movesOnly)
+    · exact EmitsF.of_moves (MovesOnly.bind (movesOnly_emitSpill rfl) fun _ =>
+        (silent_killValue dst).movesOnly)
+  case reload => exact emits_throw _ _
+  case spill => exact emits_throw _ _
+  case parmove =>
+    exact EmitsF.of_moves (MovesOnly.bind (movesOnly_emitSpill rfl) fun _ =>
+      (silent_forM_killValue _).movesOnly)
+  case load chunk addr args dst =>
+    refine EmitsF.movesR_bind (by intro _ h; cases h)
+      (movesR_mapM (reloadValue spilled) (movesOnly_reloadValue spilled) args) fun args' _ => ?_
+    refine Emits.save_bind (saveValue_spec spilled dst) fun ⟨d, after⟩ hafter => ?_
+    exact EmitsF.bind_moves trivial (EmitsF.emitSpill rfl) fun _ =>
+      movesOnly_forM_emitSpill after hafter
+  case store chunk addr args src =>
+    refine EmitsF.movesR_bind (by intro _ h; cases h)
+      (movesR_mapM (reloadValue spilled) (movesOnly_reloadValue spilled) args) fun args' _ => ?_
+    refine EmitsF.moves_bind (by intro _ h; cases h) (movesOnly_reloadValue spilled src) fun _ => ?_
+    exact EmitsF.emitSpill rfl
+  case branch => exact EmitsF.emitSpill rfl
+  case cond =>
+    refine EmitsF.movesR_bind (by intro _ h; cases h)
+      (movesR_mapM (reloadValue spilled) (movesOnly_reloadValue spilled) _) fun _ _ => ?_
+    exact EmitsF.emitSpill rfl
+  case jumptable =>
+    exact EmitsF.moves_bind (by intro _ h; cases h) (movesOnly_reloadValue spilled _) fun _ =>
+      EmitsF.emitSpill rfl
+  case ret =>
+    exact EmitsF.bind_silent (EmitsF.emitSpill rfl) fun _ => silent_modify _ fun _ => rfl
+  case call =>
+    split
+    · exact EmitsF.moves_bind (by intro _ h; cases h)
+        (movesOnly_map _ (movesOnly_reloadValue spilled _)) fun _ =>
+          EmitsF.bind_silent (EmitsF.emitSpill rfl) fun _ => silent_modify _ fun _ => rfl
+    · exact EmitsF.moves_bind (by intro _ h; cases h) (movesOnly_pure _) fun _ =>
+          EmitsF.bind_silent (EmitsF.emitSpill rfl) fun _ => silent_modify _ fun _ => rfl
+  case tailcall =>
+    split
+    · exact EmitsF.moves_bind (by intro _ h; cases h)
+        (movesOnly_map _ (movesOnly_reloadValue spilled _)) fun _ =>
+          EmitsF.bind_silent (EmitsF.emitSpill rfl) fun _ => silent_modify _ fun _ => rfl
+    · exact EmitsF.moves_bind (by intro _ h; cases h) (movesOnly_pure _) fun _ =>
+          EmitsF.bind_silent (EmitsF.emitSpill rfl) fun _ => silent_modify _ fun _ => rfl
+  case builtin ef args res =>
+    split
+    all_goals try (rename_i h; cases h; done)
+    · exact EmitsF.emitSpill rfl
+    · exact EmitsF.emitSpill rfl
+    · rename_i heq
+      cases heq
+      refine EmitsF.moves_bind (by intro _ h; cases h)
+        (movesOnly_mapM _ (movesOnly_reloadBuiltin spilled) _) fun _ => ?_
+      refine Emits.save_bind (saveBuiltin_spec spilled _) fun ⟨r, after⟩ hafter => ?_
+      refine EmitsF.bind_moves trivial (EmitsF.emitSpill rfl) fun _ =>
+        MovesOnly.bind (movesOnly_forM_emitSpill after hafter) fun _ => ?_
+      split
+      · exact (silent_modify (fun state => { state with equations := [] }) fun _ => rfl).movesOnly
+      · exact movesOnly_pure _
+  case op operation as res =>
+    have nb : ∀ s, Tok.op operation as.length ≠ .branch s := by intro _ h; cases h
+    split
+    · rename_i first rest heq
+      have nb' : ∀ s, Tok.op operation (rest.length + 1) ≠ .branch s := by intro _ h; cases h
+      show EmitsF _ (.op operation (rest.length + 1))
+      split
+      · refine EmitsF.movesR_bind nb'
+          (movesR_mapM (reloadValue spilled) (movesOnly_reloadValue spilled) rest) fun rest' hl => ?_
+        exact EmitsF.bind_silent (EmitsF.emitSpill (by simp [xtok, hl])) fun _ => silent_killValue _
+      · refine Emits.silent_bind (silent_spillTemporary _) fun t => ?_
+        refine EmitsF.movesR_bind nb'
+          (movesR_mapM (reloadValue spilled) (movesOnly_reloadValue spilled) rest) fun rest' hl => ?_
+        refine EmitsF.moves_bind nb' (movesOnly_emitSpill rfl) fun _ => ?_
+        exact EmitsF.bind_moves trivial (EmitsF.emitSpill (by simp [xtok, hl])) fun _ =>
+          MovesOnly.bind (movesOnly_emitSpill rfl) fun _ =>
+            MovesOnly.bind (silent_killValue _).movesOnly fun _ => (silent_rememberValue _ _).movesOnly
+      · refine Emits.silent_bind (silent_killValue _) fun _ => ?_
+        refine Emits.silent_bind (silent_rememberValue _ _) fun _ => ?_
+        refine EmitsF.moves_bind nb' (movesOnly_emitSpill rfl) fun _ => ?_
+        refine EmitsF.movesR_bind nb'
+          (movesR_mapM (reloadValue spilled) (movesOnly_reloadValue spilled) rest) fun rest' hl => ?_
+        exact EmitsF.bind_silent (EmitsF.emitSpill (by simp [xtok, hl])) fun _ => silent_killValue _
+      · refine Emits.silent_bind (silent_spillTemporary _) fun t => ?_
+        refine Emits.silent_bind (silent_rememberValue _ _) fun _ => ?_
+        refine EmitsF.moves_bind nb' (movesOnly_emitSpill rfl) fun _ => ?_
+        refine EmitsF.movesR_bind nb'
+          (movesR_mapM (reloadValue spilled) (movesOnly_reloadValue spilled) rest) fun rest' hl => ?_
+        exact EmitsF.bind_moves trivial (EmitsF.emitSpill (by simp [xtok, hl])) fun _ =>
+          MovesOnly.bind (movesOnly_emitSpill rfl) fun _ =>
+            MovesOnly.bind (silent_killValue _).movesOnly fun _ =>
+              MovesOnly.bind (silent_killValue _).movesOnly fun _ => (silent_rememberValue _ _).movesOnly
+    · refine EmitsF.movesR_bind (by intro _ h; cases h)
+        (movesR_mapM (reloadValue spilled) (movesOnly_reloadValue spilled) _) fun args' hl => ?_
+      refine Emits.save_bind (saveValue_spec spilled res) fun ⟨d, after⟩ hafter => ?_
+      exact EmitsF.bind_moves trivial (EmitsF.emitSpill (by simp [xtok, hl])) fun _ =>
+        movesOnly_forM_emitSpill after hafter
+
+theorem forM_spill_pieces (spilled : IndexSet) (maxAge : Nat) :
+    ∀ l : List XInstruction,
+      Emits (l.forM (spillInstruction spilled maxAge)) (fun _ o => Pieces (l.map xtok) o)
+  | [] => by
+      unfold List.forM
+      exact (Emits.pure _).mono fun _ _ ⟨_, h⟩ => h ▸ Pieces.nil
+  | x :: l => by
+      unfold List.forM
+      exact (Emits.bind (spillInstruction_faithful spilled maxAge x) fun _ =>
+        forM_spill_pieces spilled maxAge l).mono fun _ _ ⟨_, _, _, h, h1, h2⟩ => h ▸ .cons h1 h2
+
+/-- Blocks rewritten in place from `original`. -/
+def BlocksFrom (original : XFunction) (blocks : Array XBlock) : Prop :=
+  blocks.size = original.blocks.size ∧ ∀ (k : Nat) (b : XBlock), original.blocks[k]? = some b →
+    ∃ b' : XBlock, blocks[k]? = some b' ∧ b'.source = b.source ∧
+      Pieces (b.instructions.map xtok) (b'.instructions.map xtok)
+
+theorem spillTraversal_blocks (original : XFunction) (spilled : IndexSet) (maxAge : Nat)
+    (pending : List (Nat × List Equation)) (visited : IndexSet) (blocks : Array XBlock)
+    (state : SpillState) (r) (hb : BlocksFrom original blocks) :
+    spillTraversal original spilled maxAge pending visited blocks state = .ok r →
+      BlocksFrom original r.1 := by
+  fun_induction spillTraversal original spilled maxAge pending visited blocks state generalizing r
+  case case1 => intro h; cases h; exact hb
+  case case2 ih => exact ih r hb
+  case case3 => intro h; cases h
+  case case4 index _ _ _ block hblock st ih =>
+    intro h
+    simp only [bind, Except.bind] at h
+    split at h
+    · cases h
+    rename_i p hp
+    obtain ⟨_, st'⟩ := p
+    refine ih st' r ?_ ?_
+    · obtain ⟨hsize, hblocks⟩ := hb
+      have hlt := (Array.getElem?_eq_some_iff.mp hblock).1
+      refine ⟨by simp [hsize], fun k b hk => ?_⟩
+      by_cases hki : k = index
+      · subst hki
+        rw [hblock] at hk
+        cases hk
+        refine ⟨_, Array.getElem?_setIfInBounds_self_of_lt (by simpa [hsize] using hlt), rfl, ?_⟩
+        obtain ⟨o, ho, hpieces⟩ := forM_spill_pieces spilled maxAge block.instructions st () st' hp
+        simpa [st, ho] using hpieces
+      · obtain ⟨b', hb', hs, hpc⟩ := hblocks k b hk
+        exact ⟨b', by simp [Ne.symm hki, hb'], hs, hpc⟩
+    · simpa using h
+
+theorem insertSpills_rel (original : XFunction) (spilled : IndexSet) (round : Nat) {r}
+    (h : insertSpills original spilled round = .ok r) : BlockRel original r.1 := by
+  unfold insertSpills at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  rename_i p hp
+  obtain ⟨blocks, state, _⟩ := p
+  simp only [pure, Except.pure, Except.ok.injEq] at h
+  subst h
+  have := spillTraversal_blocks original spilled _ _ {} original.blocks _ _
+    ⟨rfl, fun _ b h => ⟨b, h, rfl, Pieces.refl _⟩⟩ hp
+  exact ⟨this.1, this.2, rfl, rfl, rfl⟩
+
+/-- The XTL function `allocationRounds` hands to `emitLTL` is `original`
+rewritten block-wise. -/
+theorem allocationRounds_spec (cfg : Config.CompilerConfig) (ctx : AllocationContext)
+    (original : XFunction) (dead : Nat) :
+    ∀ fuel round spilled {tf stats},
+      allocationRounds cfg ctx original dead fuel round spilled = .ok (tf, stats) →
+      ∃ X col r, BlockRel original X ∧ emitLTL X col = .ok (tf, r)
+  | 0, _, _, _, _, h => by cases h
+  | fuel + 1, round, spilled, tf, stats, h => by
+      unfold allocationRounds at h
+      by_cases hr : (round == 0) = true
+      · simp only [hr, ↓reduceIte, pure_bind] at h
+        have hX : BlockRel original original := BlockRel.refl _
+        simp only [bind, Except.bind] at h
+        split at h
+        · cases h
+        split at h
+        · cases h
+        rename_i col _
+        split at h
+        · cases h
+        split at h
+        · split at h
+          · cases h
+          rename_i q hq
+          obtain ⟨res, removed, words⟩ := q
+          simp only [pure, Except.pure, Except.ok.injEq] at h
+          cases h
+          exact ⟨_, col, _, hX, hq⟩
+        · split at h
+          · cases h
+          · exact allocationRounds_spec cfg ctx original dead fuel _ _ h
+      · simp only [hr, Bool.false_eq_true, ↓reduceIte] at h
+        cases hins : insertSpills original spilled round with
+        | error e => rw [hins] at h; cases h
+        | ok p =>
+        rw [hins] at h
+        obtain ⟨X, reused⟩ := p
+        have hX := insertSpills_rel original spilled round hins
+        simp only [bind, Except.bind] at h
+        split at h
+        · cases h
+        split at h
+        · cases h
+        rename_i col _
+        split at h
+        · cases h
+        split at h
+        · split at h
+          · cases h
+          rename_i q hq
+          obtain ⟨res, removed, words⟩ := q
+          simp only [pure, Except.pure, Except.ok.injEq] at h
+          cases h
+          exact ⟨_, col, _, hX, hq⟩
+        · split at h
+          · cases h
+          · exact allocationRounds_spec cfg ctx original dead fuel _ _ h
+
+/-- What shape matching and entry pairing need of an allocation `tf` of `f`:
+every RTL instruction pairs with its emitted block, with the instruction's
+successors, the entry block pairs, and frame size and signature agree. -/
+def PairsWith (f : RTL.function) (tf : LTL.function) : Prop :=
+  (∀ pc i, PTree.get pc f.fn_code = some i → ∃ sh, PTree.get pc (pair_codes f tf) = some sh ∧
+      successors_block_shape sh = RTL.successors_instr i) ∧
+    (∃ mv, pair_entrypoints f tf = some mv) ∧ f.fn_stacksize = tf.fn_stacksize ∧
+      f.fn_sig = tf.fn_sig
+
+/-- **Shape matching and entry pairing for allocator output.** -/
+theorem allocate_pairs_of_build (cfg : Config.CompilerConfig) (ctx : AllocationContext)
+    (f : RTL.function) {tf : LTL.function} {stats : AllocationStats}
+    (hbuild : ∀ types X, buildXTL cfg f types = .ok X → XShapedFn f X)
+    (h : allocate cfg ctx f = .ok (tf, stats)) :
+    PairsWith f tf := by
+  have key : ∀ X0 types l, buildXTL cfg f types = .ok X0 →
+      allocationRounds cfg ctx (eliminateDeadCode X0 l).1 (eliminateDeadCode X0 l).2 40 0 ∅ =
+        .ok (tf, stats) → PairsWith f tf := fun X0 types l hb hr => by
+    obtain ⟨X, col, r, hrel, hem⟩ := allocationRounds_spec cfg ctx _ _ 40 0 ∅ hr
+    have hx := (hbuild types X0 hb).of_rel ((eliminateDeadCode_rel X0 l).trans hrel)
+    have he := emitLTL_spec X col hem
+    exact ⟨pair_codes_total hx he, pair_entrypoints_total hx he⟩
+  unfold allocate at h
+  simp only [bind, Except.bind] at h
+  repeat' (split at h)
+  all_goals first
+    | (cases h; done)
+    | exact key _ _ _ (by assumption) h
+
 end CompCert4Lean.Allocator.ShapeMatching
