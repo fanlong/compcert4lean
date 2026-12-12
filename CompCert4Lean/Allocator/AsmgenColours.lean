@@ -59,7 +59,7 @@ def XC (cfg : CompCert4Lean.Config.CompilerConfig) (X : XFunction) : XInstructio
       vclass X d = registerClass (type_of_operation op).2 ∧
       BuiltinFacts.ConsX as (operationConstraints op).1 ∧
       (∀ m, (operationConstraints op).2 = some m → d = machineIndex m) ∧
-      (twoAddress op = true → as ≠ [])
+      (twoAddress op = true → as ≠ []) ∧ NotSlot X d
   | .load ch a as d => (∀ v ∈ d :: as, NoFP0.Good X v) ∧
       as.map (vclass X) = (type_of_addressing a).map registerClass ∧
       loadClass (CompCert4Lean.Backend.Stacking.simplify_load ch) = some (vclass X d)
@@ -254,7 +254,7 @@ include hmach in
 theorem opX_of {op : operation} {as : List Nat} {d : Nat} {ras : List mreg} {rd : mreg}
     (hx : XC cfg X (.op op as d)) (hras : as.mapM (allocatedRegister col) = .ok ras)
     (hrd : allocatedRegister col d = .ok rd) : OpX op ras rd := by
-  obtain ⟨hg, hs, hm, hcl, hcd, hcons, hres, hne⟩ := hx
+  obtain ⟨hg, hs, hm, hcl, hcd, hcons, hres, hne, -⟩ := hx
   have h2 := mapM_forall2 hras
   obtain ⟨hne0, hmc⟩ := regs_of hcf (fun v hv => hg v (List.mem_cons_of_mem _ hv)) h2
   rw [hcl] at hmc
