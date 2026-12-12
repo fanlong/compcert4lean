@@ -443,6 +443,7 @@ import CompCert4Lean.Allocator.EmissionObligations
 #print axioms CompCert4Lean.Cfrontend.SimplLocalsReady.transf_program_ready
 #print axioms CompCert4Lean.Cfrontend.SimplExprReady.transl_program_ready
 #print axioms CompCert4Lean.Prototype.FrontendSuccess.frontend_succeeds_source
+#print axioms CompCert4Lean.Prototype.FrontendInputs.cmReadyOut_of_source
 #print axioms CompCert4Lean.Prototype.FrontendInputs.frontend_inputs
 #print axioms CompCert4Lean.Prototype.FrontendInputs.pipeline_complete_source
 #print axioms CompCert4Lean.Backend.RTLgenSucceeds.transl_program_succeeds
