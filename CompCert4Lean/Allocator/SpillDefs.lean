@@ -469,9 +469,9 @@ end
 def EqsLt (V0 : Nat) (s : SpillState) : Prop :=
   ∀ e ∈ s.equations, V0 ≤ e.temporary → e.temporary < s.variables.size
 
-theorem run_eqsLt (spilled : IndexSet) (maxAge V0 : Nat) :
+theorem run_eqsLt (spilled : IndexSet) (maxAge V0 : Nat) (b : Bool) :
     ∀ (L : List XInstruction) (t0 t1 : SpillState), (∀ J ∈ L, ∀ x ∈ instrVars J, x < V0) →
-      (L.forM (spillInstruction spilled maxAge)).run t0 = .ok ((), t1) → EqsLt V0 t0 → EqsLt V0 t1
+      (L.forM (spillStep spilled maxAge b)).run t0 = .ok ((), t1) → EqsLt V0 t0 → EqsLt V0 t1
   | [], t0, t1, _, h, h0 => by
       have h' : (pure () : SpillM Unit).run t0 = .ok ((), t1) := h
       simp only [Pure.pure] at h'
@@ -479,10 +479,20 @@ theorem run_eqsLt (spilled : IndexSet) (maxAge V0 : Nat) :
       exact h0
   | J :: rest, t0, t1, hL, h, h0 => by
       obtain ⟨s', hJ, hrest⟩ := SpillWindows.run_forM_cons h
-      have hw := spillInstruction_wb (V0 := V0) (W := t0.variables.size) (C := t0.code.toList)
-        spilled maxAge J (hL J (List.mem_cons_self ..)) t0 rfl rfl h0 t0 rfl () s' hJ
-      exact run_eqsLt spilled maxAge V0 rest s' t1 (fun J' h' => hL J' (List.mem_cons_of_mem _ h'))
-        hrest hw.eqs
+      obtain ⟨s1, hJ1, rfl⟩ := SpillStep.spillStep_run hJ
+      have h0' : EqsLt V0 (SpillStep.clearIf b t0) := by
+        cases b
+        · exact h0
+        · intro e he; simp at he
+      have hw := spillInstruction_wb (V0 := V0) (W := (SpillStep.clearIf b t0).variables.size)
+        (C := (SpillStep.clearIf b t0).code.toList) spilled maxAge J (hL J (List.mem_cons_self ..))
+        _ rfl rfl h0' _ rfl () s1 hJ1
+      have h1 : EqsLt V0 (SpillStep.clearIf b s1) := by
+        cases b
+        · exact hw.eqs
+        · intro e he; simp at he
+      exact run_eqsLt spilled maxAge V0 b rest _ t1 (fun J' h' => hL J' (List.mem_cons_of_mem _ h'))
+        hrest h1
 
 /-- **Every block's incoming fresh equation temporaries exist**, for the visit order of
 `SpillOrder.insertSpills_ordered`. -/
@@ -512,7 +522,7 @@ theorem ordered_eqsLt {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
           intro e he hV
           rw [hE] at he
           exact Nat.lt_of_lt_of_le (this e he hV) (hle p j hp hj hlt)
-      exact ⟨h1, run_eqsLt spilled maxAge _ _ _ _ (hO j b0 hb0) hrun h1⟩
+      exact ⟨h1, run_eqsLt spilled maxAge _ _ _ _ _ (hO j b0 hb0) hrun h1⟩
   exact fun j hj => key _ j rfl hj
 
 end CompCert4Lean.Allocator.SpillDefs

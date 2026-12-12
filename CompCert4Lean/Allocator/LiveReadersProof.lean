@@ -1441,6 +1441,26 @@ theorem step (maxAge : Nat) (J : XInstruction) :
           exact stepR_shrink hc hv (fun e h => (he e h).1) h
       | _ => exact builtin_gen (by simp)
 
+theorem stepR_post {J : XInstruction} {s s1 s1' : SpillState} (hc : s1'.code = s1.code)
+    (hv : s1'.variables = s1.variables) (he : ∀ e ∈ s1'.equations, e ∈ s1.equations)
+    (h : StepR F spilled V0 J s () s1) : StepR F spilled V0 J s () s1' := by
+  intro hE hV hJ ht
+  obtain ⟨hE1, hsz, seg, hseg, hw⟩ := h hE hV hJ ht
+  refine ⟨fun e h => hv ▸ hE1 e (he e h), hv ▸ hsz, seg, by rw [hc, hseg], fun X A hX => ?_⟩
+  exact hw X A fun v hv' hx => (hX v hv' hx).mono (fun _ h => h) fun e' he' _ => ⟨e', he e' he', rfl, rfl⟩
+
+/-- `step` for `spillStep`: clearing the equations around a window keeps it. -/
+theorem stepB (maxAge : Nat) (b : Bool) (J : XInstruction) :
+    Run (spillStep spilled maxAge b J) (StepR F spilled V0 J) := by
+  intro s u s' h
+  obtain ⟨s1, h1, rfl⟩ := SpillStep.spillStep_run h
+  have h2 := step (F := F) (spilled := spilled) (V0 := V0) maxAge J _ () s1 h1
+  cases b
+  · exact h2
+  · have h3 : StepR F spilled V0 J s () s1 := stepR_shrink (sk := SpillStep.clearIf true s) rfl rfl
+      (fun e h => by simp [SpillStep.clearIf] at h) h2
+    exact stepR_post (s1 := s1) rfl rfl (fun e h => by simp [SpillStep.clearIf] at h) h3
+
 end Step
 
 /-! ## A block -/
@@ -1461,8 +1481,8 @@ theorem append_cut {seg D P Q : List XInstruction} {y : XInstruction} (h : seg +
 /-- **A block of windows.** Running the original code `c` appends `D`. Original variables live
 before `c` (against `S`) are represented before `D` (against `A`) when those of `S` are at the
 end. If every instruction of `c` is live, the fresh readers of `D` are live. -/
-theorem block (maxAge : Nat) : ∀ (c : List XInstruction) (s s' : SpillState),
-    (c.forM (spillInstruction spilled maxAge)).run s = .ok ((), s') → ET s →
+theorem block (maxAge : Nat) (b : Bool) : ∀ (c : List XInstruction) (s s' : SpillState),
+    (c.forM (spillStep spilled maxAge b)).run s = .ok ((), s') → ET s →
     V0 ≤ s.variables.size → (∀ J ∈ c, (∀ x ∈ instrVars J, x < V0) ∧ TwoOK J) →
     ET s' ∧ s.variables.size ≤ s'.variables.size ∧
     ∃ D, s'.code.toList = s.code.toList ++ D ∧ ∀ S A : IndexSet,
@@ -1478,9 +1498,9 @@ theorem block (maxAge : Nat) : ∀ (c : List XInstruction) (s s' : SpillState),
       intro _ P y Q hc; simp at hc
   | J :: c, s, s', h, hE, hV, hc => by
       obtain ⟨sm, h1, h2⟩ := SpillWindows.run_forM_cons h
-      obtain ⟨hEm, hsm, seg, hseg, hwin⟩ := step (F := F) (V0 := V0) maxAge J s () sm h1 hE hV
+      obtain ⟨hEm, hsm, seg, hseg, hwin⟩ := stepB (F := F) (V0 := V0) maxAge b J s () sm h1 hE hV
         (hc J (by simp)).1 (hc J (by simp)).2
-      obtain ⟨hE', hs', D, hD, hblk⟩ := block maxAge c sm s' h2 hEm (Nat.le_trans hV hsm)
+      obtain ⟨hE', hs', D, hD, hblk⟩ := block maxAge b c sm s' h2 hEm (Nat.le_trans hV hsm)
         fun J' hJ' => hc J' (by simp [hJ'])
       refine ⟨hE', Nat.le_trans hsm hs', seg ++ D, by rw [hD, hseg, List.append_assoc], ?_⟩
       intro S A hS
@@ -1557,7 +1577,7 @@ theorem sem_entry (hO : SpillExpansion.OrigVars O) (hext : XTLFixed.Ext O.variab
     have hET : ∀ j, j < O.blocks.size → ET (fr.runs j).1 := fun j hj e he =>
       (fr.eqsLt hO hj).1 e he (fr.fresh j hj e he)
     obtain ⟨-, -, D, hD, hblk⟩ := block (F := F) (spilled := spilled) (V0 := O.variables.size)
-      maxAge b0.instructions _ _ hrun (hET i hi) hV1
+      maxAge _ b0.instructions _ _ hrun (hET i hi) hV1
       (fun J hJ => ⟨hO i b0 hb0 J hJ, hTwo i b0 hb0 J hJ⟩)
     rw [hc0] at hD; simp only [Array.toList_empty, List.nil_append] at hD
     have hsuccs := SpillExpansion.successors_eq hcfg hb hb0
@@ -1843,7 +1863,7 @@ theorem liveReaders
   rw [hb] at hb'; cases hb'
   have hET : ET (fr.runs i).1 := fun e he => (fr.eqsLt hOrig hi).1 e he (fr.fresh i hi e he)
   obtain ⟨-, -, D, hD, hblk⟩ := block (F := F) (spilled := spilled) (V0 := O.variables.size)
-    maxAge b0.instructions _ _ hrun hET hV1 (fun J hJ => ⟨hOrig i b0 hb0 J hJ, hTwoO i b0 hb0 J hJ⟩)
+    maxAge _ b0.instructions _ _ hrun hET hV1 (fun J hJ => ⟨hOrig i b0 hb0 J hJ, hTwoO i b0 hb0 J hJ⟩)
   rw [hc0] at hD; simp only [List.nil_append] at hD
   have h0 := eliminateDeadCode_blocks f0 L0 i
   obtain ⟨bf, hbf, rfl⟩ : ∃ bf, f0.blocks[i]? = some bf ∧ b0 = eliminatedBlock f0 L0 i bf := by

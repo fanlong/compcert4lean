@@ -1206,18 +1206,27 @@ section
 variable (hT0 : FixTy V0) (hsp : ∀ v, spilled.contains v = true → NotR V0 v)
 include hT0 hsp
 
-theorem hs_forM_spill (maxAge : Nat) : ∀ l : List XInstruction,
-    HS cfg V0 (fun V => (∀ x ∈ l, CX cfg V x) ∧ MachV V) (l.forM (spillInstruction spilled maxAge))
+omit hT0 hsp in
+theorem hs_spillStep {maxAge : Nat} {x : XInstruction} {P Q : Array Variable → Prop} (b : Bool)
+    (h : HS cfg V0 P (spillInstruction spilled maxAge x) fun _ => Q) :
+    HS cfg V0 P (spillStep spilled maxAge b x) fun _ => Q := by
+  unfold spillStep
+  split
+  · exact HS.seq (hs_clear P) (HS.seq h (hs_clear Q))
+  · exact h
+
+theorem hs_forM_spill (maxAge : Nat) (b : Bool) : ∀ l : List XInstruction,
+    HS cfg V0 (fun V => (∀ x ∈ l, CX cfg V x) ∧ MachV V) (l.forM (spillStep spilled maxAge b))
       fun _ _ => True
   | [] => by unfold List.forM; exact hs_pure fun _ _ => trivial
   | x :: l => by
       unfold List.forM
       refine HS.seq (Q := fun V => (∀ y ∈ l, CX cfg V y) ∧ MachV V)
-        (HS.weaken (HS.frame (F := fun V => (∀ y ∈ l, CX cfg V y) ∧ MachV V)
+        (hs_spillStep b (HS.weaken (HS.frame (F := fun V => (∀ y ∈ l, CX cfg V y) ∧ MachV V)
           (fun _ _ hV h => ⟨cxs_mono l _ _ hV h.1, machV_mono _ _ hV h.2⟩)
           (hs_spillInstruction hT0 hsp maxAge x))
           (fun V h => ⟨⟨h.1 x List.mem_cons_self, h.2⟩, fun y hy => h.1 y (List.mem_cons_of_mem _ hy), h.2⟩)
-          fun _ _ h => h.2) (hs_forM_spill maxAge l)
+          fun _ _ h => h.2)) (hs_forM_spill maxAge b l)
 
 end
 
@@ -1245,7 +1254,7 @@ theorem insertSpills_cx {original g : XFunction} {spilled : IndexSet} {round n :
       have hsi : SI cfg original.variables s0 := ⟨hS0.1, hI0, fun x hx => by simp [hc0] at hx, hS0.2.2⟩
       have hmem : block ∈ original.blocks.toList := by
         simp only [Array.mem_toList_iff]; exact Array.mem_of_getElem? hblock
-      obtain ⟨hs1, hE, -⟩ := hs_forM_spill (cfg := cfg) hT0 hsp (roundAge round) block.instructions s0 () s1 hsi
+      obtain ⟨hs1, hE, -⟩ := hs_forM_spill (cfg := cfg) hT0 hsp (roundAge round) _ block.instructions s0 () s1 hsi
         ⟨fun x hx' => (hx block hmem x hx').mono (Prefix.of_ext hS0.1), machV_mono _ _ hS0.1 hm⟩ hrun
       exact ⟨⟨hs1.ext, hs1.code, hs1.tys⟩, hE, hs1.eqs⟩)
     ⟨XTLFixed.Ext.refl _, fun x hx => by simp at hx, fun i y hi hle => by
@@ -1268,6 +1277,6 @@ theorem insertSpills_cx {original g : XFunction} {spilled : IndexSet} {round n :
   have hsi : SI cfg original.variables s0 := ⟨hS0.1, hI0, fun x hx => by simp [hc0] at hx, hS0.2.2⟩
   have hmem : b0 ∈ original.blocks.toList := by
     simp only [Array.mem_toList_iff]; exact Array.mem_of_getElem? hb0
-  obtain ⟨hs1, -, -⟩ := hs_forM_spill (cfg := cfg) hT0 hsp _ b0.instructions s0 () s1 hsi
+  obtain ⟨hs1, -, -⟩ := hs_forM_spill (cfg := cfg) hT0 hsp _ _ b0.instructions s0 () s1 hsi
     ⟨fun x hx' => (hx b0 hmem x hx').mono (Prefix.of_ext hS0.1), machV_mono _ _ hS0.1 hm⟩ hrun
   exact (hs1.code x hxb).mono (Prefix.of_ext hR)

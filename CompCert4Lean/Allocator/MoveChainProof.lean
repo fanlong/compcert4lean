@@ -118,25 +118,41 @@ theorem spill_move {spilled : IndexSet} {maxAge : Nat} {u d : Nat} {s s' : Spill
     have := OperandChainsProof.run_kill h1; subst this
     exact .inl rfl
 
+theorem step_branch {spilled : IndexSet} {maxAge : Nat} {b : Bool} {n : RTL.node}
+    {s s' : SpillState} (h : (spillStep spilled maxAge b (.branch n)).run s = .ok ((), s')) :
+    s'.code = s.code.push (.branch n) := by
+  obtain ⟨s1, h1, rfl⟩ := SpillStep.spillStep_run h
+  have := spill_branch h1
+  cases b <;> exact this
+
+theorem step_move {spilled : IndexSet} {maxAge : Nat} {b : Bool} {u d : Nat} {s s' : SpillState}
+    (h : (spillStep spilled maxAge b (.move u d)).run s = .ok ((), s')) :
+    s'.code = s.code.push (.move u d) ∨ (∃ T, s'.code = (s.code.push (.reload u T)).push (.spill T d)) ∨
+      ∃ T, s'.code = s.code.push (.spill T d) := by
+  obtain ⟨s1, h1, rfl⟩ := SpillStep.spillStep_run h
+  have := spill_move h1
+  cases b <;> exact this
+
 theorem forM_cons_run {l : List XInstruction} {y : XInstruction} {spilled : IndexSet} {maxAge : Nat}
-    {s0 s1 : SpillState} (h : ((y :: l).forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1)) :
-    ∃ s, (spillInstruction spilled maxAge y).run s0 = .ok ((), s) ∧
-      (l.forM (spillInstruction spilled maxAge)).run s = .ok ((), s1) := by
+    {b : Bool} {s0 s1 : SpillState}
+    (h : ((y :: l).forM (spillStep spilled maxAge b)).run s0 = .ok ((), s1)) :
+    ∃ s, (spillStep spilled maxAge b y).run s0 = .ok ((), s) ∧
+      (l.forM (spillStep spilled maxAge b)).run s = .ok ((), s1) := by
   obtain ⟨_, s, h1, h2⟩ := OperandChainsProof.run_bind (show
-    (spillInstruction spilled maxAge y >>= fun _ =>
-      l.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) from h)
+    (spillStep spilled maxAge b y >>= fun _ =>
+      l.forM (spillStep spilled maxAge b)).run s0 = .ok ((), s1) from h)
   exact ⟨s, h1, h2⟩
 
-theorem forM_nil_run {spilled : IndexSet} {maxAge : Nat} {s0 s1 : SpillState}
-    (h : (([] : List XInstruction).forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1)) :
+theorem forM_nil_run {spilled : IndexSet} {maxAge : Nat} {b : Bool} {s0 s1 : SpillState}
+    (h : (([] : List XInstruction).forM (spillStep spilled maxAge b)).run s0 = .ok ((), s1)) :
     s1 = s0 :=
   (OperandChainsProof.run_pure h).2
 
 /-- The spill round of `[move u dv, branch n]` or `[branch n]`. -/
-theorem spill_omove {spilled : IndexSet} {maxAge : Nat} {u dv : Nat} {n : RTL.node}
+theorem spill_omove {spilled : IndexSet} {maxAge : Nat} {b : Bool} {u dv : Nat} {n : RTL.node}
     {s0 s1 : SpillState} (hc : s0.code = #[]) :
     ∀ (l : List XInstruction), (l = [.branch n] ∨ l = [.move u dv, .branch n]) →
-      (l.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) →
+      (l.forM (spillStep spilled maxAge b)).run s0 = .ok ((), s1) →
       (l = [.branch n] ∧ s1.code.toList = [.branch n]) ∨ s1.code.toList = [.move u dv, .branch n] ∨
         (∃ T, s1.code.toList = [.reload u T, .spill T dv, .branch n]) ∨
         ∃ T, s1.code.toList = [.spill T dv, .branch n] := by
@@ -144,13 +160,13 @@ theorem spill_omove {spilled : IndexSet} {maxAge : Nat} {u dv : Nat} {n : RTL.no
   rcases hl with rfl | rfl
   · obtain ⟨s, h1, h2⟩ := forM_cons_run hrun
     have := forM_nil_run h2; subst this
-    rw [spill_branch h1, hc]
+    rw [step_branch h1, hc]
     exact .inl ⟨rfl, rfl⟩
   · obtain ⟨s, h1, h2⟩ := forM_cons_run hrun
     obtain ⟨s', h3, h4⟩ := forM_cons_run h2
     have := forM_nil_run h4; subst this
-    rw [spill_branch h3]
-    rcases spill_move h1 with h | ⟨T, h⟩ | ⟨T, h⟩ <;> rw [h, hc]
+    rw [step_branch h3]
+    rcases step_move h1 with h | ⟨T, h⟩ | ⟨T, h⟩ <;> rw [h, hc]
     · exact .inr (.inl rfl)
     · exact .inr (.inr (.inl ⟨T, rfl⟩))
     · exact .inr (.inr (.inr ⟨T, rfl⟩))
@@ -195,9 +211,9 @@ theorem final_move {cfg : Config.CompilerConfig} {context : AllocationContext}
   have hDentry : D.entry = t.initial.entry := eliminateDeadCode_entry _ _
   obtain ⟨⟨round, spilled, reused, hround⟩, -⟩ := EntryLayoutProof.trace_round ht
   obtain ⟨bD, hbD, hsrc, hrel, hent⟩ : ∃ bD, D.blocks[i]? = some bD ∧ b.source = bD.source ∧
-      (b.instructions = bD.instructions ∨ ∃ (s0 s1 : SpillState) (maxAge : Nat),
+      (b.instructions = bD.instructions ∨ ∃ (s0 s1 : SpillState) (maxAge : Nat) (iso : Bool),
         t.ranges.parents.size ≤ s0.variables.size ∧ s0.code = #[] ∧
-        (bD.instructions.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) ∧
+        (bD.instructions.forM (spillStep spilled maxAge iso)).run s0 = .ok ((), s1) ∧
         b.instructions = s1.code.toList) ∧ t.function.entry = t.initial.entry := by
     by_cases h0 : round = 0
     · subst h0
@@ -225,7 +241,7 @@ theorem final_move {cfg : Config.CompilerConfig} {context : AllocationContext}
             (fun _ => trivial) (fun _ _ _ _ _ => trivial) (fun _ _ => trivial)
             (fun _ _ _ _ _ _ => trivial)
             (fun _ _ _ s0 s1 _ hS0 _ _ hrun =>
-              ⟨Nat.le_trans hS0 (grows_forM_spill _ _ _ s0 () s1 hrun), trivial, trivial⟩)
+              ⟨Nat.le_trans hS0 (grows_forM_step _ _ _ _ s0 () s1 hrun), trivial, trivial⟩)
             (by simp only [D, eliminateDeadCode_variables]; exact hN0) hround
           obtain ⟨visited, hd⟩ := hall i b hb
           unfold SpillTraversal.Done at hd
@@ -235,7 +251,7 @@ theorem final_move {cfg : Config.CompilerConfig} {context : AllocationContext}
           have hlastD : D.blocks[D.entry]? ≠ none := by
             rw [hDb, hDentry, hentry, hlast]; simp
           obtain ⟨blk, hblk'⟩ := Option.ne_none_iff_exists'.1 hlastD
-          refine ⟨bD, rfl, hcfg.1, .inr ⟨s0, s1, _, hS0, hc0, hrun, hins⟩, ?_⟩
+          refine ⟨bD, rfl, hcfg.1, .inr ⟨s0, s1, _, _, hS0, hc0, hrun, hins⟩, ?_⟩
           rw [(insertSpills_entry hblk' hround).1, hDentry]
   obtain ⟨bX, hbX, rfl⟩ : ∃ bX, t.initial.blocks[i]? = some bX ∧
       bD = LivenessSound.eliminatedBlock t.initial t.initialLiveness i bX := by
@@ -356,7 +372,7 @@ theorem final_move {cfg : Config.CompilerConfig} {context : AllocationContext}
           refine .inl ⟨rfl, .inr ?_⟩
           simp only [Bool.or_eq_true, not_or] at h2
           exact Bool.eq_false_iff.2 h2.1
-    rcases hrel with hrel | ⟨s0, s1, maxAge, -, hc0, hrun, hins⟩
+    rcases hrel with hrel | ⟨s0, s1, maxAge, iso, -, hc0, hrun, hins⟩
     · rw [hrel]
       rcases hcases with h | h
       · exact .inl h

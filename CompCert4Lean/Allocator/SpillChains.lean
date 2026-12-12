@@ -318,6 +318,19 @@ theorem spill_shape (spilled : IndexSet) (maxAge V0 : Nat) (J : XInstruction)
           subst e2
           exact tail _ (eq_pure _) s _ _ _ (by exact rfl) h
 
+/-- `spill_shape` for `spillStep`. -/
+theorem spillStep_shape (spilled : IndexSet) (maxAge V0 : Nat) (b : Bool) (J : XInstruction)
+    (hJ : ∀ x ∈ instrVars J, x < V0) :
+    ShapeWebsProof.Run (spillStep spilled maxAge b J) (fun s _ s' => SegShape V0 J s s') := by
+  intro s u s' h
+  obtain ⟨s1, h1, rfl⟩ := SpillStep.spillStep_run h
+  obtain ⟨o, z, h2, h3, h4, h5, h6, h7⟩ := spill_shape spilled maxAge V0 J hJ _ () s1 h1
+  refine ⟨o, z, ?_, h3, h4, h5, h6, fun he => ?_⟩
+  · cases b <;> simpa [SpillStep.clearIf] using h2
+  · cases b
+    · exact h7 he
+    · rfl
+
 /-! ## Liveness through code that does not define a variable -/
 
 theorem liveBefore_keep (f : XFunction) (ins : XInstruction) (S : IndexSet) (x : Nat)
@@ -425,7 +438,7 @@ theorem frame_of {O F : XFunction} {spilled : IndexSet} {round n : Nat}
   obtain ⟨rec, ord, hsz, hall, hle, hinj⟩ := SpillOrder.insertSpills_ordered
     (fun E => ∀ e ∈ E, V ≤ e.temporary) (fun _ he => by simp at he)
     (fun index block _ s0 s1 hs0 hc hP hr => by
-      have := SpillLiveness.forM_spill_track (V := V) spilled (SpillTraversal.roundAge round)
+      have := SpillLiveness.forM_spill_track (V := V) spilled (SpillTraversal.roundAge round) (touchesOutside block)
         block.instructions [] s0 ⟨hinvOf s0 hs0 hP, by simp [hc]⟩
       rw [hr] at this
       exact fun e he => (this.1.2 e he).elim id False.elim) h
@@ -462,7 +475,7 @@ abbrev Window (i : Nat) (pre : List XInstruction) (J : XInstruction)
 theorem Frame.window_of {i : Nat} {b0 : XBlock} {pre : List XInstruction} {J : XInstruction}
     {rest : List XInstruction} {s : SpillState} (hb0 : O.blocks[i]? = some b0)
     (hsplit : b0.instructions = pre ++ J :: rest)
-    (hpre : (pre.forM (spillInstruction spilled maxAge)).run (fr.runs i).1 = .ok ((), s)) :
+    (hpre : (pre.forM (spillStep spilled maxAge (SpillStep.blockTouches O i))).run (fr.runs i).1 = .ok ((), s)) :
     ∃ Fpre seg Fpost s', Window fr i pre J rest Fpre seg Fpost s s' := by
   let V := O.variables.size
   have hinvOf : ∀ s : SpillState, V ≤ s.variables.size → (∀ e ∈ s.equations, V ≤ e.temporary) →
@@ -471,26 +484,26 @@ theorem Frame.window_of {i : Nat} {b0 : XBlock} {pre : List XInstruction} {J : X
   obtain ⟨b0', b, hb0', hb, hc, hrun, hcode, hv1, hv2, -⟩ := fr.ran i hj
   have hPj := fr.fresh i hj
   rw [hb0] at hb0'; cases hb0'
-  rw [hsplit] at hrun
+  rw [← SpillStep.blockTouches_eq hb0, hsplit] at hrun
   obtain ⟨s1, hpre1, hrest⟩ := SpillWindows.run_forM_append pre (J :: rest) hrun
   rw [hpre] at hpre1; cases hpre1
   obtain ⟨s', hJ, hpost⟩ := SpillWindows.run_forM_cons hrest
-  have h0 := SpillLiveness.forM_spill_track (V := V) spilled maxAge pre [] (fr.runs i).1
+  have h0 := SpillLiveness.forM_spill_track (V := V) spilled maxAge (SpillStep.blockTouches O i) pre [] (fr.runs i).1
     ⟨hinvOf _ hv1 hPj, by simp [hc]⟩
   rw [hpre] at h0
-  have h1 := SpillLiveness.spillInstruction_track (V := V) (C := s.code.toList) spilled maxAge J s
+  have h1 := SpillLiveness.spillStep_track (V := V) (C := s.code.toList) spilled maxAge (SpillStep.blockTouches O i) J s
     (SpillLiveness.Track.start h0.1)
   rw [hJ] at h1
   obtain ⟨hinv1, seg, hseg, -⟩ := h1
-  have h2 := SpillLiveness.forM_spill_track (V := V) spilled maxAge rest s'.code.toList s'
+  have h2 := SpillLiveness.forM_spill_track (V := V) spilled maxAge (SpillStep.blockTouches O i) rest s'.code.toList s'
     ⟨hinv1, rfl⟩
   rw [hpost] at h2
   obtain ⟨-, N, hN, hsegs⟩ := h2
   have hs0s : (fr.runs i).1.variables.size ≤ s.variables.size :=
-    SpillIncoming.run_size_le spilled maxAge pre _ _ hpre
-  have hss' : s.variables.size ≤ s'.variables.size := SpillWindows.spill_size_le spilled maxAge J s s' hJ
+    SpillIncoming.run_size_le spilled maxAge _ pre _ _ hpre
+  have hss' : s.variables.size ≤ s'.variables.size := SpillWindows.spill_size_le spilled maxAge _ J s s' hJ
   have hs's1 : s'.variables.size ≤ (fr.runs i).2.variables.size :=
-    SpillIncoming.run_size_le spilled maxAge rest _ _ hpost
+    SpillIncoming.run_size_le spilled maxAge _ rest _ _ hpost
   refine ⟨s.code.toList, seg, N, s', ⟨⟨b0, hb0, hsplit⟩, ⟨b, hb, ?_⟩, hJ, ⟨rfl, hseg⟩,
     ⟨(fr.runs i).2, hpost, ?_⟩, hsegs, Nat.le_trans hv1 hs0s, hss', Nat.le_trans hs's1 hv2⟩, hpre⟩
   · rw [hcode, hN, hseg]
@@ -504,8 +517,9 @@ theorem Frame.window_of_position {i : Nat} {b : XBlock} {A B : List XInstruction
   have hj := fr.lt_of_F hb
   obtain ⟨b0, b', hb0, hb', hc, hrun, hbc, -⟩ := fr.ran i hj
   rw [hb] at hb'; cases hb'
+  rw [← SpillStep.blockTouches_eq hb0] at hrun
   have key : ∀ (L pre : List XInstruction) (t : SpillState), b0.instructions = pre ++ L →
-      (pre.forM (spillInstruction spilled maxAge)).run (fr.runs i).1 = .ok ((), t) →
+      (pre.forM (spillStep spilled maxAge (SpillStep.blockTouches O i))).run (fr.runs i).1 = .ok ((), t) →
       t.code.toList.length ≤ A.length →
       ∃ pre J rest Fpre seg Fpost s s' a c, Window fr i pre J rest Fpre seg Fpost s s' ∧
         seg = a ++ ins :: c ∧ A = Fpre ++ a ∧ B = c ++ Fpost := by
@@ -539,13 +553,13 @@ theorem Frame.end_le {i : Nat} {pre : List XInstruction} {J : XInstruction}
     {rest Fpre seg Fpost : List XInstruction} {s s1 : SpillState}
     (hw : Window fr i pre J rest Fpre seg Fpost s s1) :
     s1.variables.size ≤ (fr.runs i).2.variables.size :=
-  SpillIncoming.run_size_le spilled maxAge rest _ _ (expansion_rest fr.rec_ok hw.exp hw.run).2.1
+  SpillIncoming.run_size_le spilled maxAge _ rest _ _ (expansion_rest fr.rec_ok hw.exp hw.run).2.1
 
 theorem Frame.start_le {i : Nat} {pre : List XInstruction} {J : XInstruction}
     {rest Fpre seg Fpost : List XInstruction} {s s1 : SpillState}
     (hw : Window fr i pre J rest Fpre seg Fpost s s1) :
     (fr.runs i).1.variables.size ≤ s.variables.size :=
-  SpillIncoming.run_size_le spilled maxAge pre _ _ hw.run
+  SpillIncoming.run_size_le spilled maxAge _ pre _ _ hw.run
 
 theorem Frame.before_le {i i' : Nat} {pre pre' : List XInstruction} {J J' : XInstruction}
     {rest Fpre seg Fpost rest' Fpre' seg' Fpost' : List XInstruction} {s s1 t t1 : SpillState}
@@ -566,7 +580,7 @@ theorem Frame.before_le {i i' : Nat} {pre pre' : List XInstruction} {J J' : XIns
     rw [hw.run] at h1; cases h1
     obtain ⟨u', h3, h4⟩ := SpillWindows.run_forM_cons h2
     rw [hw.exp.run] at h3; cases h3
-    exact SpillIncoming.run_size_le spilled maxAge m _ _ h4
+    exact SpillIncoming.run_size_le spilled maxAge _ m _ _ h4
 
 theorem Frame.same_pre {i i' : Nat} {pre pre' : List XInstruction} {J J' : XInstruction}
     {rest Fpre seg Fpost rest' Fpre' seg' Fpost' : List XInstruction} {s s1 t t1 : SpillState}
@@ -649,7 +663,7 @@ include hO hpred hcfg hL
 theorem Frame.live_temps {x i : Nat} (hV : O.variables.size ≤ x) {b0 b : XBlock}
     {pre rest : List XInstruction} {t : SpillState} (hb0 : O.blocks[i]? = some b0)
     (hb : F.blocks[i]? = some b) (hsplit : b0.instructions = pre ++ rest)
-    (ht : (pre.forM (spillInstruction spilled maxAge)).run (fr.runs i).1 = .ok ((), t))
+    (ht : (pre.forM (spillStep spilled maxAge (SpillStep.blockTouches O i))).run (fr.runs i).1 = .ok ((), t))
     (hx : x ∈ (b.instructions.drop t.code.toList.length).foldr (liveBefore F)
       (L.after[i]?.getD {})) :
     x ∈ temps t.equations ∧ x < t.variables.size := by
@@ -657,19 +671,19 @@ theorem Frame.live_temps {x i : Nat} (hV : O.variables.size ≤ x) {b0 b : XBloc
   obtain ⟨b0', b', hb0', hb', -, hrun, hbc, -⟩ := fr.ran i hj
   rw [hb0] at hb0'; cases hb0'
   rw [hb] at hb'; cases hb'
-  rw [hsplit] at hrun
+  rw [← SpillStep.blockTouches_eq hb0, hsplit] at hrun
   obtain ⟨t', h1, h2⟩ := SpillWindows.run_forM_append pre rest hrun
   rw [ht] at h1; cases h1
   have hrestV : ∀ J ∈ rest, ∀ y ∈ instrVars J, y < O.variables.size := fun J hJ =>
     hO i b0 hb0 J (by rw [hsplit]; exact List.mem_append_right _ hJ)
   have hpreV : ∀ J ∈ pre, ∀ y ∈ instrVars J, y < O.variables.size := fun J hJ =>
     hO i b0 hb0 J (by rw [hsplit]; exact List.mem_append_left _ hJ)
-  obtain ⟨-, hbf⟩ := block_fresh F spilled maxAge O.variables.size rest t (fr.runs i).2 hrestV h2
+  obtain ⟨-, hbf⟩ := block_fresh F spilled maxAge O.variables.size _ rest t (fr.runs i).2 hrestV h2
   have hmem := visStart_sub maxAge rest _ (hbf (L.after[i]?.getD {})
     (fun y hy hVy => temps_trim 3 maxAge _ (live_after fr.rec_ok hpred hcfg hO
       ((LiveLeast.analyzeLiveness_live hL i y).2 hy) hVy)) x (by rw [← hbc]; exact hx) hV)
   refine ⟨hmem, ?_⟩
-  have hE := run_eqsLt spilled maxAge _ pre _ _ hpreV ht (fr.eqsLt hO hj).1
+  have hE := run_eqsLt spilled maxAge _ _ pre _ _ hpreV ht (fr.eqsLt hO hj).1
   obtain ⟨e, he, rfl⟩ := List.mem_map.1 hmem
   exact hE e he hV
 
@@ -679,7 +693,7 @@ theorem Frame.chain_cut {x : Nat} (hV : O.variables.size ≤ x) :
     ∀ n i, fr.ord i = n → ∀ m (pre : List XInstruction), pre.length = m →
       ∀ (b0 b : XBlock) (rest : List XInstruction) (t : SpillState),
       O.blocks[i]? = some b0 → F.blocks[i]? = some b → b0.instructions = pre ++ rest →
-      (pre.forM (spillInstruction spilled maxAge)).run (fr.runs i).1 = .ok ((), t) →
+      (pre.forM (spillStep spilled maxAge (SpillStep.blockTouches O i))).run (fr.runs i).1 = .ok ((), t) →
       x ∈ (b.instructions.drop t.code.toList.length).foldr (liveBefore F) (L.after[i]?.getD {}) →
       ∃ i0 pre0 J0 rest0 Fpre0 seg0 Fpost0 s0 s0',
         Window fr i0 pre0 J0 rest0 Fpre0 seg0 Fpost0 s0 s0' ∧ CrossingCount.In s0 s0' x ∧
@@ -712,6 +726,7 @@ theorem Frame.chain_cut {x : Nat} (hV : O.variables.size ≤ x) :
       obtain ⟨bp0, bp', hbp0, hbp', -, hrunp, hbcp, -⟩ := fr.ran p hp
       rw [hbp] at hbp0; cases hbp0
       rw [hbpF] at hbp'; cases hbp'
+      rw [← SpillStep.blockTouches_eq hbp] at hrunp
       refine ihn (fr.ord p) (by omega) p rfl _ bp.instructions rfl bp bpF [] (fr.runs p).2 hbp hbpF
         (by simp) hrunp ?_
       rw [hbcp, List.drop_length]; exact hafter
@@ -735,7 +750,7 @@ theorem Frame.chain_cut {x : Nat} (hV : O.variables.size ≤ x) :
     · exact ⟨i, pre1, J1, rest, Fpre1, seg1, Fpost1, t1, t, hw, ⟨hin, hlt⟩, hx⟩
     · have hJ1 : ∀ y ∈ instrVars J1, y < O.variables.size :=
         hO i b0 hb0 J1 (by rw [hsplit1]; exact List.mem_append_right _ (List.mem_cons_self ..))
-      obtain ⟨o, z, hcode, hq, -, -, hzf, hzt⟩ := spill_shape spilled maxAge _ J1 hJ1 t1 () t h3
+      obtain ⟨o, z, hcode, hq, -, -, hzf, hzt⟩ := spillStep_shape spilled maxAge _ _ J1 hJ1 t1 () t h3
       cases hex : isExit J1
       · have hz := hzf hex
         subst hz
@@ -743,9 +758,9 @@ theorem Frame.chain_cut {x : Nat} (hV : O.variables.size ≤ x) :
           rw [hc2, hc1, List.append_nil] at hcode; exact List.append_cancel_left hcode
         have hpreV : ∀ J ∈ pre1, ∀ y ∈ instrVars J, y < O.variables.size := fun J hJ =>
           hO i b0 hb0 J (by rw [hsplit1]; exact List.mem_append_left _ hJ)
-        have hE1 := run_eqsLt spilled maxAge _ pre1 _ _ hpreV h1 (fr.eqsLt hO hj).1
-        have hwb := spillInstruction_wb (V0 := O.variables.size) (W := t1.variables.size)
-          (C := t1.code.toList) spilled maxAge J1 hJ1 t1 rfl rfl hE1 t1 rfl () t h3
+        have hE1 := run_eqsLt spilled maxAge _ _ pre1 _ _ hpreV h1 (fr.eqsLt hO hj).1
+        have hwb := CrossingCount.spillStep_wb (V0 := O.variables.size) (W := t1.variables.size)
+          (C := t1.code.toList) spilled maxAge _ J1 hJ1 t1 rfl rfl hE1 t1 rfl () t h3
         have hsegOf : segOf t1.code.toList t = seg1 := by
           simp only [segOf, hc2, hc1, List.drop_left]
         have hx' : x ∈ (seg1 ++ Fpost1).foldr (liveBefore F) (L.after[i]?.getD {}) := by
@@ -788,7 +803,7 @@ theorem Frame.eq_chain {x : Nat} (hV : O.variables.size ≤ x) :
     ∀ n i, fr.ord i = n → ∀ m (pre : List XInstruction), pre.length = m →
       ∀ (b0 : XBlock) (rest : List XInstruction) (t : SpillState),
       O.blocks[i]? = some b0 → b0.instructions = pre ++ rest →
-      (pre.forM (spillInstruction spilled maxAge)).run (fr.runs i).1 = .ok ((), t) →
+      (pre.forM (spillStep spilled maxAge (SpillStep.blockTouches O i))).run (fr.runs i).1 = .ok ((), t) →
       x ∈ temps t.equations →
       ∃ i0 pre0 J0 rest0 Fpre0 seg0 Fpost0 s0 s0',
         Window fr i0 pre0 J0 rest0 Fpre0 seg0 Fpost0 s0 s0' ∧ CrossingCount.In s0 s0' x := by
@@ -809,6 +824,7 @@ theorem Frame.eq_chain {x : Nat} (hV : O.variables.size ≤ x) :
     · have hp : p < O.blocks.size := (Array.getElem?_eq_some_iff.1 hbp).1
       obtain ⟨bp0, -, hbp0, -, -, hrunp, -⟩ := fr.ran p hp
       rw [hbp] at hbp0; cases hbp0
+      rw [← SpillStep.blockTouches_eq hbp] at hrunp
       rw [hE] at hx
       exact ihn (fr.ord p) (by omega) p rfl _ bp.instructions rfl bp [] (fr.runs p).2 hbp
         (by simp) hrunp hx
@@ -839,7 +855,11 @@ theorem Frame.eq_chain {x : Nat} (hV : O.variables.size ≤ x) :
         rcases CrossingCount.Win.mention hw hO hE0 h hV with h | h
         · exact ⟨i, pre1, J1, rest, Fpre1, seg1, Fpost1, t1, t, hw, h⟩
         · exact back (temps_trim 3 maxAge _ (temps_vis_trim maxAge J1 _ h))
-    · exact back (temps_trim 3 maxAge _ (List.mem_map.2 ⟨e, hK.subset he, rfl⟩))
+    · refine back ?_
+      have h := temps_trim 3 maxAge _ (List.mem_map.2 ⟨e, hK.subset he, rfl⟩)
+      cases hb : SpillStep.blockTouches O i
+      · rw [hb] at h; exact h
+      · rw [hb] at h; simp [temps, SpillStep.clearIf] at h
 
 omit fr hO in
 theorem registerTemps_vars {ins : XInstruction} {x : Nat} (h : x ∈ Provenance.registerTemps ins) :
@@ -906,7 +926,7 @@ theorem Frame.mention_live {i : Nat} {pre : List XInstruction} {J : XInstruction
   obtain ⟨-, hwb, -, hsegOf⟩ := CrossingCount.Win.facts hw hO hE0
   have hJ : ∀ y ∈ instrVars J, y < O.variables.size :=
     hO i b0 hb0 J (by rw [hsplit]; exact List.mem_append_right _ (List.mem_cons_self ..))
-  obtain ⟨o, z, hcode, hq, hmz, hz1, -, -⟩ := spill_shape spilled maxAge _ J hJ s () s' hw.exp.run
+  obtain ⟨o, z, hcode, hq, hmz, hz1, -, -⟩ := spillStep_shape spilled maxAge _ _ J hJ s () s' hw.exp.run
   have hoz : seg = o ++ z := by
     rw [hw.exp.code.2, hw.exp.code.1.symm, List.append_assoc] at hcode
     exact List.append_cancel_left hcode

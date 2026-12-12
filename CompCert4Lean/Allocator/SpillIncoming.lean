@@ -8,7 +8,7 @@ set_option autoImplicit false
 
 `spillTraversal` starts each block either from no equations or from the equations its unique
 predecessor ended with. `insertSpills_incoming` records, for every block of a spill round's
-result, the run `(s0, s1)` of `spillInstruction` that rewrote it (`Ran`), and states that `s0`'s
+result, the run `(s0, s1)` of `spillStep` that rewrote it (`Ran`), and states that `s0`'s
 equations are `[]` or exactly the end equations of the recorded run of a predecessor `p`, the
 block's only one. `SpillTraversal.insertSpills_runs` cannot express this, since its invariant
 only sees the holds.
@@ -18,12 +18,12 @@ namespace CompCert4Lean.Allocator.SpillIncoming
 
 open CompCert4Lean.Allocator LivenessSound
 
-/-- Block `j` of `blocks` is the run `r` of `spillInstruction` over the original block, with
+/-- Block `j` of `blocks` is the run `r` of `spillStep` over the original block, with
 at least the original variables at its start and at most `V` at its end. -/
 def RunIn (O : XFunction) (spilled : IndexSet) (maxAge : Nat) (blocks : Array XBlock) (V j : Nat)
     (r : SpillState × SpillState) : Prop :=
   ∃ b0 b, O.blocks[j]? = some b0 ∧ blocks[j]? = some b ∧ r.1.code = #[] ∧
-    (b0.instructions.forM (spillInstruction spilled maxAge)).run r.1 = .ok ((), r.2) ∧
+    (b0.instructions.forM (spillStep spilled maxAge (touchesOutside b0))).run r.1 = .ok ((), r.2) ∧
     b.instructions = r.2.code.toList ∧ O.variables.size ≤ r.1.variables.size ∧
     r.2.variables.size ≤ V ∧ r.1.variables.size ≤ r.2.variables.size
 
@@ -31,7 +31,7 @@ def RunIn (O : XFunction) (spilled : IndexSet) (maxAge : Nat) (blocks : Array XB
 def Ran (O F : XFunction) (spilled : IndexSet) (maxAge j : Nat) (r : SpillState × SpillState) :
     Prop :=
   ∃ b0 b, O.blocks[j]? = some b0 ∧ F.blocks[j]? = some b ∧ r.1.code = #[] ∧
-    (b0.instructions.forM (spillInstruction spilled maxAge)).run r.1 = .ok ((), r.2) ∧
+    (b0.instructions.forM (spillStep spilled maxAge (touchesOutside b0))).run r.1 = .ok ((), r.2) ∧
     b.instructions = r.2.code.toList ∧ O.variables.size ≤ r.1.variables.size ∧
     r.2.variables.size ≤ F.variables.size ∧ r.1.variables.size ≤ r.2.variables.size
 
@@ -41,12 +41,12 @@ theorem ran_of_runIn {O F : XFunction} {spilled : IndexSet} {maxAge j : Nat}
 
 /-! ## Runs only add variables -/
 
-theorem run_size_le (spilled : IndexSet) (maxAge : Nat) (L : List XInstruction)
-    (s0 s1 : SpillState) (h : (L.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1)) :
+theorem run_size_le (spilled : IndexSet) (maxAge : Nat) (b : Bool) (L : List XInstruction)
+    (s0 s1 : SpillState) (h : (L.forM (spillStep spilled maxAge b)).run s0 = .ok ((), s1)) :
     s0.variables.size ≤ s1.variables.size := by
   have hpr : IncomingProof.PR (fun _ => True) s0.variables.size (IncomingProof.VarsG fun _ => True)
-      (L.forM (spillInstruction spilled maxAge)) (fun _ => True) :=
-    IncomingProof.pr_forM_mem L fun x _ =>
+      (L.forM (spillStep spilled maxAge b)) (fun _ => True) :=
+    IncomingProof.pr_forM_mem L fun x _ => IncomingProof.pr_spillStep b <|
       IncomingProof.pr_spill_good (fun _ _ => trivial) spilled maxAge x (fun _ _ => trivial)
   exact (hpr s0 ⟨Nat.le_refl _, fun _ _ => trivial, fun _ _ _ _ => trivial⟩ () s1 h).1.1
 
@@ -81,7 +81,7 @@ theorem spillTraversal_incomingP (P : List Equation → Prop) (hpred : PredWF O)
     (hP : ∀ (index : Nat) (block : XBlock), O.blocks[index]? = some block →
       ∀ (s0 s1 : SpillState), O.variables.size ≤ s0.variables.size → s0.code = #[] →
       P s0.equations →
-      (block.instructions.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) →
+      (block.instructions.forM (spillStep spilled maxAge (touchesOutside block))).run s0 = .ok ((), s1) →
       P s1.equations) :
     ∀ (pending : List (Nat × List Equation)) (visited : IndexSet) (blocks : Array XBlock)
       (state : SpillState) (rec : Nat → SpillState × SpillState) (blocks' : Array XBlock)
@@ -131,7 +131,7 @@ theorem spillTraversal_incomingP (P : List Equation → Prop) (hpred : PredWF O)
           have : p ≠ index := by rintro rfl; rw [hnew] at hp; cases hp
           simp [rec1, this]
         have hs01 : s0.variables.size ≤ s1.variables.size :=
-          run_size_le spilled maxAge _ s0 s1 hr
+          run_size_le spilled maxAge _ _ s0 s1 hr
         have hP0 : P equations := (hpend (index, equations) (by simp)).2
         have hP1 : P s1.equations := hP index block hblock s0 s1 hgrow rfl hP0 hr
         have hlt : index < blocks.size := by
@@ -221,8 +221,8 @@ theorem insertSpills_incomingP {O F : XFunction} {spilled : IndexSet} {round n :
     (hP : ∀ (index : Nat) (block : XBlock), O.blocks[index]? = some block →
       ∀ (s0 s1 : SpillState), O.variables.size ≤ s0.variables.size → s0.code = #[] →
       P s0.equations →
-      (block.instructions.forM (spillInstruction spilled (SpillTraversal.roundAge round))).run s0 =
-        .ok ((), s1) → P s1.equations)
+      (block.instructions.forM (spillStep spilled (SpillTraversal.roundAge round)
+        (touchesOutside block))).run s0 = .ok ((), s1) → P s1.equations)
     (hpred : PredWF O) (h : insertSpills O spilled round = .ok (F, n)) :
     ∃ rec : Nat → SpillState × SpillState, F.blocks.size = O.blocks.size ∧
       ∀ j, j < O.blocks.size →
@@ -255,7 +255,7 @@ theorem insertSpills_incomingP {O F : XFunction} {spilled : IndexSet} {round n :
     exact .inr ⟨hs, p, bp, hbp, hjp, ⟨b', hb'⟩, hE⟩
 
 /-- **A block's incoming equations are `[]` or its unique predecessor's end equations.** Every
-block of a spill round's result is the recorded run `rec j` of `spillInstruction` over its
+block of a spill round's result is the recorded run `rec j` of `spillStep` over its
 original block, and that run starts from no equations or from exactly the equations the recorded
 run of a predecessor `p` (its only one) ended with. -/
 theorem insertSpills_incoming {O F : XFunction} {spilled : IndexSet} {round n : Nat}

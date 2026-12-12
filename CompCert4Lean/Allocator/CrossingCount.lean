@@ -83,7 +83,7 @@ structure Win (O F : XFunction) (spilled : IndexSet) (maxAge : Nat)
     (rec : Nat → SpillState × SpillState) (i : Nat) (pre : List XInstruction) (J : XInstruction)
     (rest Fpre seg Fpost : List XInstruction) (s s' : SpillState) : Prop where
   exp : SpillWindows.Expansion O F spilled maxAge i pre J rest Fpre seg Fpost s s'
-  run : (pre.forM (spillInstruction spilled maxAge)).run (rec i).1 = .ok ((), s)
+  run : (pre.forM (spillStep spilled maxAge (SpillStep.blockTouches O i))).run (rec i).1 = .ok ((), s)
 
 /-- `x` was created by the window running from `s` to `s'`. -/
 def In (s s' : SpillState) (x : Nat) : Prop := s.variables.size ≤ x ∧ x < s'.variables.size
@@ -113,23 +113,48 @@ variable {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
   {rec : Nat → SpillState × SpillState} {i : Nat} {pre : List XInstruction} {J : XInstruction}
   {rest Fpre seg Fpost : List XInstruction} {s s' : SpillState}
 
+/-- `spillInstruction_wb` for `spillStep`. -/
+theorem spillStep_wb {V0 W : Nat} {C : List XInstruction} (spilled : IndexSet) (maxAge : Nat)
+    (b : Bool) (J : XInstruction) (hJ : ∀ x ∈ instrVars J, x < V0) (s0 : SpillState)
+    (hC : C = s0.code.toList) (hW : W = s0.variables.size)
+    (hE : ∀ e ∈ s0.equations, V0 ≤ e.temporary → e.temporary < s0.variables.size) :
+    Provenance.Hoare (· = s0) (spillStep spilled maxAge b J) (fun _ => WB V0 W C []) := by
+  rintro s rfl u s' hr
+  obtain ⟨s1, h1, rfl⟩ := SpillStep.spillStep_run hr
+  have hc : (SpillStep.clearIf b s).code = s.code ∧
+      (SpillStep.clearIf b s).variables = s.variables ∧
+      ∀ e ∈ (SpillStep.clearIf b s).equations, e ∈ s.equations := by
+    cases b <;> simp [SpillStep.clearIf]
+  obtain ⟨hc1, hc2, hc3⟩ := hc
+  have := spillInstruction_wb spilled maxAge J hJ _ (by rw [hc1]) (by rw [hc2])
+    (fun e he hV => by rw [hc2]; exact hE e (hc3 e he) hV) _ rfl () s1 h1
+  subst hC hW
+  cases b
+  · exact this
+  · exact this.clear
+
 /-- The window facts: the run invariants `WB` and `FT` at its end. -/
 theorem Win.facts (hw : Win O F spilled maxAge rec i pre J rest Fpre seg Fpost s s')
     (hO : OrigVars O) (hE : EqsLt O.variables.size (rec i).1) :
     EqsLt O.variables.size s ∧
     WB O.variables.size s.variables.size Fpre [] s' ∧
-    FT O.variables.size s.variables.size (trimEquations 3 maxAge s.equations)
-      (fun x => x ∈ temps (vis maxAge J s.equations)) Fpre [] [] s' ∧
+    FT O.variables.size s.variables.size
+      (trimEquations 3 maxAge (SpillStep.clearIf (SpillStep.blockTouches O i) s).equations)
+      (fun x => x ∈ temps (vis maxAge J (SpillStep.clearIf (SpillStep.blockTouches O i) s).equations))
+      Fpre [] [] s' ∧
     segOf Fpre s' = seg := by
   obtain ⟨b0, hb0, hsplit⟩ := hw.exp.orig
   have hpreV : ∀ J' ∈ pre, ∀ x ∈ instrVars J', x < O.variables.size := fun J' h =>
     hO i b0 hb0 J' (by rw [hsplit]; exact List.mem_append_left _ h)
   have hJV : ∀ x ∈ instrVars J, x < O.variables.size :=
     hO i b0 hb0 J (by rw [hsplit]; exact List.mem_append_right _ (List.mem_cons_self ..))
-  have hEs := run_eqsLt spilled maxAge _ pre _ _ hpreV hw.run hE
+  have hEs := run_eqsLt spilled maxAge _ _ pre _ _ hpreV hw.run hE
   have hC : Fpre = s.code.toList := hw.exp.code.1.symm
-  refine ⟨hEs, spillInstruction_wb spilled maxAge J hJV s hC rfl hEs s rfl () s' hw.exp.run,
-    spillInstruction_ft (V0 := O.variables.size) spilled maxAge J hJV s hC rfl rfl
+  have hwb : WB O.variables.size s.variables.size Fpre [] s' := by
+    rw [hC]
+    exact spillStep_wb spilled maxAge _ J hJV s rfl rfl hEs s rfl () s' hw.exp.run
+  refine ⟨hEs, hwb,
+    spillStep_ft (V0 := O.variables.size) spilled maxAge _ J hJV s hC rfl rfl
       (fun _ => Iff.rfl) s rfl () s' hw.exp.run, ?_⟩
   simp only [segOf, hw.exp.code.2, List.drop_left]
 
@@ -146,7 +171,7 @@ theorem Win.mention (hw : Win O F spilled maxAge rec i pre J rest Fpre seg Fpost
   rcases instrVars_cases ins hxi with hu | hd | hs
   · have := usesOK_mem [] _ hft.uses ins (by rw [hseg]; exact hins) x hu hV
     rcases this with h | h
-    · exact .inr h
+    · exact .inr (SpillExpansion.temps_vis_clearIf maxAge J _ s h)
     · rw [List.nil_append, hseg] at h
       obtain ⟨k, hk, hxk⟩ := List.mem_flatMap.1 h
       exact .inl (hwb.defs x (by rw [hseg]; exact List.mem_flatMap.2 ⟨k, hk, hxk⟩) hV)

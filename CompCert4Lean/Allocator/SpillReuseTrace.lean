@@ -69,7 +69,7 @@ theorem trace_reuse {cfg : Config.CompilerConfig} {context : AllocationContext}
           ∃ (b0 : XBlock) (s0 s1 : SpillState),
             (eliminateDeadCode t.initial t.initialLiveness).1.blocks[j]? = some b0 ∧
             s0.code = #[] ∧ t.initial.variables.size ≤ s0.variables.size ∧
-            (b0.instructions.forM (spillInstruction spilled (roundAge round))).run s0 =
+            (b0.instructions.forM (spillStep spilled (roundAge round) (touchesOutside b0))).run s0 =
               .ok ((), s1) ∧
             b.instructions = s1.code.toList ∧
             Reuse origin t.initial.variables.size s0.equations

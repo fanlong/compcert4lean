@@ -1,5 +1,6 @@
 import CompCert4Lean.Allocator.SpillingWF
 import CompCert4Lean.Allocator.XTLBuildWF
+import CompCert4Lean.Allocator.SpillStep
 
 /-!
 # Spill rounds keep the LTL emitter's shape facts
@@ -444,8 +445,9 @@ theorem spillTraversal_shape (original : XFunction) (spilled : IndexSet) (maxAge
           ⟨Extends.refl _, fun e he => Or.inl (hentry e he), by simp [start]⟩
         have hforM : SOutcome spillErrors (ShapeAt state.variables original.variables.size NoAllow)
             (fun _ s => ShapeAt state.variables original.variables.size NoAllow s)
-            (block.instructions.forM (spillInstruction spilled maxAge)) :=
+            (block.instructions.forM (spillStep spilled maxAge (touchesOutside block))) :=
           SOutcome.forM _ _ fun instruction hinstruction =>
+            SpillStep.soutcome_spillStep (fun _ h => ⟨h.1, by simp, h.2.2⟩) <|
             spillInstruction_shape hext.1 spilled maxAge instruction
               ((hwf.2 block hmem).2 instruction hinstruction)
               (InsShapeIn.mono (hshape block hmem instruction hinstruction) hext)

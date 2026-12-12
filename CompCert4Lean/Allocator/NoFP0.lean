@@ -1,6 +1,7 @@
 import CompCert4Lean.Allocator.EmissionLocations
 import CompCert4Lean.Allocator.ColoringProper
 import CompCert4Lean.Allocator.LivenessSound
+import CompCert4Lean.Allocator.SpillStep
 
 /-!
 # The allocator never emits `FP0` (completeness plan §5.7)
@@ -1628,13 +1629,18 @@ theorem retS_spillInstruction (spilled : IndexSet) (maxAge : Nat) (x : XInstruct
         retS_emitSpill (notF_cons ht notF_nil)
   | ret _ => exact RetS.seq (retS_emitSpill hx) retS_clear
 
-theorem retS_forM_spill (spilled : IndexSet) (maxAge : Nat) :
-    ∀ l : List XInstruction, Refs l → RetS (l.forM (spillInstruction spilled maxAge)) (fun _ => True)
+theorem retS_spillStep (spilled : IndexSet) (maxAge : Nat) (b : Bool) (x : XInstruction)
+    (hx : NotF (xrefs x)) : RetS (spillStep spilled maxAge b x) (fun _ => True) :=
+  fun _ _ _ hs hr => ⟨SpillStep.spillStep_inv SI (fun _ h => ⟨h.size, h.bad, by simp, h.code⟩)
+    (fun t t' ht hr' => (retS_spillInstruction spilled maxAge x hx t () t' ht hr').1) hs hr, trivial⟩
+
+theorem retS_forM_spill (spilled : IndexSet) (maxAge : Nat) (b : Bool) :
+    ∀ l : List XInstruction, Refs l → RetS (l.forM (spillStep spilled maxAge b)) (fun _ => True)
   | [], _ => by unfold List.forM; exact retS_pure trivial
   | x :: l, h => by
       unfold List.forM
-      exact RetS.seq (retS_spillInstruction spilled maxAge x (h x List.mem_cons_self))
-        (retS_forM_spill spilled maxAge l (fun y hy => h y (List.mem_cons_of_mem _ hy)))
+      exact RetS.seq (retS_spillStep spilled maxAge b x (h x List.mem_cons_self))
+        (retS_forM_spill spilled maxAge b l (fun y hy => h y (List.mem_cons_of_mem _ hy)))
 
 def EqsOk (eqs : List Equation) : Prop := ∀ e ∈ eqs, e.value ≠ iF ∧ e.temporary ≠ iF
 
@@ -1659,7 +1665,7 @@ theorem spillTraversal_good (original : XFunction) (spilled : IndexSet) (maxAge 
     obtain ⟨_, st'⟩ := q
     have hsi : SI st := ⟨hs.1, hs.2, hp (index, eqs) List.mem_cons_self, by simp [st, Refs]⟩
     have hrefs := ho block (Array.mem_of_getElem? hblock)
-    have h' := retS_forM_spill spilled maxAge block.instructions hrefs st () st' hsi hq
+    have h' := retS_forM_spill spilled maxAge _ block.instructions hrefs st () st' hsi hq
     refine ih st' r ?_ ?_ ⟨h'.1.size, h'.1.bad⟩ (by simpa using h)
     · intro p hpm
       simp only [List.mem_append, List.mem_filterMap] at hpm

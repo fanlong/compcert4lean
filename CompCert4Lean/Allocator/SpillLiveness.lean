@@ -811,18 +811,28 @@ theorem Segs.append_left {V : Nat} : ∀ {L1 L2 N : List XInstruction}, Segs V (
       obtain ⟨N1, N2, rfl, h1, h2⟩ := Segs.append_left h
       exact ⟨seg ++ N1, N2, by simp, .cons hg h1, h2⟩
 
-theorem forM_spill_track (spilled : IndexSet) (maxAge : Nat) :
+/-- `spillInstruction_track` for a step of a block. -/
+theorem spillStep_track (spilled : IndexSet) (maxAge : Nat) (b : Bool) (ins : XInstruction) :
+    SOutcome spillErrors (Track V NoAllow C (fun _ => False) (fun _ => False))
+      (fun _ => Track V NoAllow C (LKill ins) (LUse ins)) (spillStep spilled maxAge b ins) := by
+  unfold spillStep
+  split
+  · exact SOutcome.bind clear_track fun _ =>
+      SOutcome.bind (spillInstruction_track spilled maxAge ins) fun _ => clear_track
+  · exact spillInstruction_track spilled maxAge ins
+
+theorem forM_spill_track (spilled : IndexSet) (maxAge : Nat) (b : Bool) :
     ∀ (L C : List XInstruction),
       SOutcome spillErrors (fun s => Inv V NoAllow s ∧ s.code.toList = C)
         (fun _ s => Inv V NoAllow s ∧ ∃ N, s.code.toList = C ++ N ∧ Segs V L N)
-        (L.forM (spillInstruction spilled maxAge))
+        (L.forM (spillStep spilled maxAge b))
   | [], C => fun s hs => ⟨hs.1, [], by simp [hs.2], .nil⟩
   | i :: L, C => by
       simp only [List.forM]
-      refine SOutcome.bind (SOutcome.mono (spillInstruction_track (V := V) (C := C) spilled maxAge i)
+      refine SOutcome.bind (SOutcome.mono (spillStep_track (V := V) (C := C) spilled maxAge b i)
         (fun s hs => ⟨hs.1, [], by simp [hs.2], GK.nil V⟩) (fun _ h => h) fun _ _ h => h) fun _ => ?_
       refine SOutcome.of_forall fun s ⟨hi, seg, hs, hg⟩ => ?_
-      refine SOutcome.mono (forM_spill_track spilled maxAge L (C ++ seg)) (fun _ h => h ▸ ⟨hi, hs⟩)
+      refine SOutcome.mono (forM_spill_track spilled maxAge b L (C ++ seg)) (fun _ h => h ▸ ⟨hi, hs⟩)
         (fun _ h => h) fun _ _ ⟨hi', N, hN, hseg⟩ => ⟨hi', seg ++ N, by simp [hN], .cons hg hseg⟩
 
 /-! ## Dead-code elimination -/
@@ -963,7 +973,7 @@ theorem spillTraversal_segs (original : XFunction) (spilled : IndexSet) (maxAge 
         let start : SpillState := { state with equations, code := #[] }
         have hstart : Inv original.variables.size NoAllow start ∧ start.code.toList = [] :=
           ⟨⟨hsize, fun e he => Or.inl (hentry e he)⟩, by simp [start]⟩
-        refine Outcome.bind (forM_spill_track spilled maxAge block.instructions [] start hstart)
+        refine Outcome.bind (forM_spill_track spilled maxAge (touchesOutside block) block.instructions [] start hstart)
           fun result hresult => ?_
         obtain ⟨_, final⟩ := result
         obtain ⟨hinv, N, hN, hseg⟩ := hresult

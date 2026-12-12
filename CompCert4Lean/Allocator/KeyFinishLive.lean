@@ -678,10 +678,10 @@ theorem final_block {cfg : CompilerConfig} {context : AllocationContext} {f : RT
     (hb : t.function.blocks[i]? = some b) :
     ∃ bX, t.initial.blocks[i]? = some bX ∧ b.source = bX.source ∧
       (b.instructions = eliminateBlock t.initial bX.instructions (t.initialLiveness.after[i]?.getD {}) ∨
-        ∃ (s0 s1 : SpillState) (spilled : IndexSet) (maxAge : Nat),
+        ∃ (s0 s1 : SpillState) (spilled : IndexSet) (maxAge : Nat) (iso : Bool),
           Inv t.initial.variables.size NoAllow s0 ∧ s0.code = #[] ∧
           ((eliminateBlock t.initial bX.instructions (t.initialLiveness.after[i]?.getD {})).forM
-            (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) ∧
+            (spillStep spilled maxAge iso)).run s0 = .ok ((), s1) ∧
           b.instructions = s1.code.toList) := by
   let V := t.initial.variables.size
   let D := (eliminateDeadCode t.initial t.initialLiveness).1
@@ -689,9 +689,9 @@ theorem final_block {cfg : CompilerConfig} {context : AllocationContext} {f : RT
       (eliminatedBlock t.initial t.initialLiveness j) := fun j => eliminateDeadCode_blocks _ _ j
   obtain ⟨⟨round, spilled, reused, hround⟩, -⟩ := EntryLayoutProof.trace_round ht
   obtain ⟨bD, hbD, hsrc, hrel⟩ : ∃ bD, D.blocks[i]? = some bD ∧ b.source = bD.source ∧
-      (b.instructions = bD.instructions ∨ ∃ (s0 s1 : SpillState) (maxAge : Nat),
+      (b.instructions = bD.instructions ∨ ∃ (s0 s1 : SpillState) (maxAge : Nat) (iso : Bool),
         Inv V NoAllow s0 ∧ s0.code = #[] ∧
-        (bD.instructions.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) ∧
+        (bD.instructions.forM (spillStep spilled maxAge iso)).run s0 = .ok ((), s1) ∧
         b.instructions = s1.code.toList) := by
     by_cases h0 : round = 0
     · subst h0
@@ -719,7 +719,8 @@ theorem final_block {cfg : CompilerConfig} {context : AllocationContext} {f : RT
             (fun _ => trivial) (fun _ _ _ _ _ => trivial) (fun _ _ => trivial)
             (fun _ _ _ _ _ h => h)
             (fun _ blk _ s0 s1 _ hS0 hc0 hI0 hrun => by
-              have := forM_spill_track (V := V) spilled (SpillTraversal.roundAge round) blk.instructions [] s0
+              have := forM_spill_track (V := V) spilled (SpillTraversal.roundAge round)
+                (touchesOutside blk) blk.instructions [] s0
                 ⟨⟨hS0, fun e he => .inl (hI0 e he)⟩, by simp [hc0]⟩
               rw [hrun] at this
               obtain ⟨hinv, -⟩ := this
@@ -735,16 +736,16 @@ theorem final_block {cfg : CompilerConfig} {context : AllocationContext} {f : RT
             rcases hinc with h | ⟨h, -⟩
             · rw [h]; intro e he; cases he
             · exact h
-          exact ⟨bD, rfl, hcfg.1, .inr ⟨s0, s1, _, ⟨hS0, fun e he => .inl (hIE e he)⟩, hc0, hrun, hins⟩⟩
+          exact ⟨bD, rfl, hcfg.1, .inr ⟨s0, s1, _, _, ⟨hS0, fun e he => .inl (hIE e he)⟩, hc0, hrun, hins⟩⟩
   rw [hDb] at hbD
   cases hX : t.initial.blocks[i]? with
   | none => rw [hX] at hbD; cases hbD
   | some bX =>
       rw [hX] at hbD; cases hbD
       refine ⟨bX, rfl, hsrc, ?_⟩
-      rcases hrel with h | ⟨s0, s1, maxAge, h1, h2, h3, h4⟩
+      rcases hrel with h | ⟨s0, s1, maxAge, iso, h1, h2, h3, h4⟩
       · exact .inl h
-      · exact .inr ⟨s0, s1, spilled, maxAge, h1, h2, h3, h4⟩
+      · exact .inr ⟨s0, s1, spilled, maxAge, iso, h1, h2, h3, h4⟩
 
 /-- Code made only of moves was appended, and the variables grew. -/
 def MvApp (s s' : SpillState) : Prop :=
@@ -909,6 +910,21 @@ theorem run_spill_builtin (sp : IndexSet) (age : Nat) (ef : external_function)
         | exact fin _ hclr
         | (refine fin _ ?_; split <;> first | exact hclr | exact hnil)
 
+theorem run_step_call (sp : IndexSet) (age : Nat) (iso : Bool) (sg : signature)
+    (tgt : Sum Nat ident) (args rs : List Nat) :
+    Run (spillStep sp age iso (.call sg tgt args rs)) (fun s _ s' =>
+      ∃ s1 tgt', MvApp s s1 ∧ s'.code.toList = s1.code.toList ++ [.call sg tgt' args rs]) :=
+  Run.spillStep (run_spill_call sp age sg tgt args rs) fun _ _ h => by cases iso <;> exact h
+
+theorem run_step_builtin (sp : IndexSet) (age : Nat) (iso : Bool) (ef : external_function)
+    (args : List (builtin_arg Nat)) (res : builtin_res Nat)
+    (hd : X86.Machregs.destroyed_by_builtin ef ≠ []) :
+    Run (spillStep sp age iso (.builtin ef args res)) (fun s _ s' =>
+      ∃ s1 args' res' after, MvApp s s1 ∧
+        s'.code.toList = s1.code.toList ++ [.builtin ef args' res'] ++ after ∧
+        SaveR s1.variables.size res res' after) :=
+  Run.spillStep (run_spill_builtin sp age ef args res hd) fun _ _ h => by cases iso <;> exact h
+
 /-- What the spill rewriting of a call or builtin `x0` emits: the rewritten `y`, then `T`. -/
 def SpillCore (V : Nat) : XInstruction → XInstruction → List XInstruction → Prop
   | .call sg _ args rs, y, T => (∃ tgt', y = .call sg tgt' args rs) ∧ T = []
@@ -938,10 +954,10 @@ theorem elim_core (f : XFunction) (Y : IndexSet) {x0 : XInstruction} (h : CallOr
 theorem final_core {V : Nat} {f0 : XFunction} {A : IndexSet} {b : XBlock} {c1 R' : List XInstruction}
     {x0 : XInstruction} (hx0 : CallOrBuiltin x0)
     (hrel : b.instructions = eliminateBlock f0 (c1 ++ x0 :: R') A ∨
-        ∃ (s0 s1 : SpillState) (spilled : IndexSet) (maxAge : Nat),
+        ∃ (s0 s1 : SpillState) (spilled : IndexSet) (maxAge : Nat) (iso : Bool),
           Inv V NoAllow s0 ∧ s0.code = #[] ∧
           ((eliminateBlock f0 (c1 ++ x0 :: R') A).forM
-            (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) ∧
+            (spillStep spilled maxAge iso)).run s0 = .ok ((), s1) ∧
           b.instructions = s1.code.toList) :
     ∃ P y T N2, b.instructions = P ++ y :: (T ++ N2) ∧ Segs V (eliminateBlock f0 R' A) N2 ∧
       SpillCore V x0 y T := by
@@ -951,7 +967,7 @@ theorem final_core {V : Nat} {f0 : XFunction} {A : IndexSet} {b : XBlock} {c1 R'
     rw [ElimOperandsProof.eliminateBlock_append, SlotShape.eliminateBlock_cons, elim_core f0 _ hx0,
       List.foldr_cons, List.append_assoc]
   rw [hE] at hrel
-  rcases hrel with h | ⟨s0, s1, spilled, age, hinv0, hc0, hrun, hb⟩
+  rcases hrel with h | ⟨s0, s1, spilled, age, iso, hinv0, hc0, hrun, hb⟩
   · exact ⟨eliminateBlock f0 c1 (liveBefore f0 x0 (R'.foldr (liveBefore f0) A)), x0, [],
       eliminateBlock f0 R' A, by rw [h]; simp, Segs.refl _ _, spillCore_refl V hx0⟩
   rw [forM_append', forM_append'] at hrun
@@ -961,22 +977,22 @@ theorem final_core {V : Nat} {f0 : XFunction} {A : IndexSet} {b : XBlock} {c1 R'
   obtain ⟨_, sA, hx, hp⟩ := run_bind hx
   obtain ⟨-, hsA⟩ := run_pure hp
   subst hsA
-  have t1 := forM_spill_track (V := V) spilled age
+  have t1 := forM_spill_track (V := V) spilled age iso
     (eliminateBlock f0 c1 (liveBefore f0 x0 (R'.foldr (liveBefore f0) A))) [] s0 ⟨hinv0, by simp [hc0]⟩
   rw [h1] at t1
   obtain ⟨hinv1, -⟩ := t1
-  have t2 := spillInstruction_track (V := V) (C := sE.code.toList) spilled age x0 sE
+  have t2 := spillStep_track (V := V) (C := sE.code.toList) spilled age iso x0 sE
     ⟨hinv1, [], by simp, GK.nil V⟩
   rw [hx] at t2
   obtain ⟨hinv2, -⟩ := t2
-  have t3 := forM_spill_track (V := V) spilled age (eliminateBlock f0 R' A) sA.code.toList sA
+  have t3 := forM_spill_track (V := V) spilled age iso (eliminateBlock f0 R' A) sA.code.toList sA
     ⟨hinv2, rfl⟩
   rw [h2] at t3
   obtain ⟨-, N2, hN2, hseg⟩ := t3
   rcases hx0 with ⟨sg, tgt, args, rs, rfl⟩ | ⟨ef, args, res, rfl, hd⟩
-  · obtain ⟨sM, tg, -, hcode⟩ := run_spill_call spilled age sg tgt args rs sE () sA hx
+  · obtain ⟨sM, tg, -, hcode⟩ := run_step_call spilled age iso sg tgt args rs sE () sA hx
     exact ⟨sM.code.toList, _, [], N2, by rw [hb, hN2, hcode]; simp, hseg, ⟨tg, rfl⟩, rfl⟩
-  · obtain ⟨sM, a', r', af, hmv, hcode, hsv⟩ := run_spill_builtin spilled age ef args res hd sE () sA hx
+  · obtain ⟨sM, a', r', af, hmv, hcode, hsv⟩ := run_step_builtin spilled age iso ef args res hd sE () sA hx
     exact ⟨sM.code.toList, _, af, N2, by rw [hb, hN2, hcode]; simp, hseg,
       a', r', _, rfl, Nat.le_trans hinv1.1 hmv.1, hsv⟩
 

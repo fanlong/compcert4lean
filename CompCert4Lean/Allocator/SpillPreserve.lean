@@ -57,8 +57,8 @@ theorem spillTraversal_preserves (original : XFunction) (spilled : IndexSet) (ma
       obtain ⟨_, st'⟩ := p
       dsimp only at h
       have hst' : CodeP (Q index) st' := by
-        have hp := pres_forM_mem (I := CodeP (Q index)) _ block.instructions
-          (hx index block hblock)
+        have hp := pres_forM_mem (I := CodeP (Q index)) (spillStep spilled maxAge (touchesOutside block))
+          block.instructions fun x hx' => pres_spillStep (fun _ h => h) (hx index block hblock x hx')
         rw [pres_unfold] at hp
         exact hp st (fun y hy => by simp [st] at hy) _ _ hrun
       have hb' : BlocksQ Q (blocks.set! index { block with instructions := st'.code.toList }) := by
