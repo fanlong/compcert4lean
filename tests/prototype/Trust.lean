@@ -176,6 +176,7 @@ import CompCert4Lean.Allocator.EmissionObligations
 #print axioms CompCert4Lean.Cfrontend.FrontendForms.cminorgen_succeeds
 #print axioms CompCert4Lean.Cfrontend.FrontendForms.stackFitsB_sound
 #print axioms CompCert4Lean.Cfrontend.FrontendHelpers.selectionPremises_of_source
+#print axioms CompCert4Lean.Cfrontend.FrontendHelpers.selectionPremises_of_source_prototype
 #print axioms CompCert4Lean.Cfrontend.FrontendHelpers.get_helpers_succeeds
 #print axioms CompCert4Lean.Cfrontend.FrontendHelpers.noHelperRefsB_sound
 #print axioms CompCert4Lean.Cfrontend.FrontendHelpers.helperUniqueB_sound
