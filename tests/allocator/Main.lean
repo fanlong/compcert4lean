@@ -950,6 +950,30 @@ def testParallelCycleAnyClass : Except String Unit := do
           "parallel move cycle copies a float through the integer temporary"
     | _ => pure ()
 
+/-- A `Tany64` colour slot (two coalesced copy sources of different classes share it) feeding a
+float and an integer register while in a cycle: no single register temporary suits both, so
+the cycle break saves the slot to a fresh `Tany64` save slot instead, and every load out of it
+targets its destination register directly. -/
+def testParallelCycleAnyMixed : Except String Unit := do
+  let any0 := loc.S .Local (number 0) .Tany64
+  let sources := [any0, any0, .R .X0]
+  let destinations := [loc.R .X0, .R .AX, any0]
+  let (code, next) ← resolveParallelMoves sources destinations .R11 .X15 4
+  checkParallel sources destinations
+  require (next ≥ 6) "Tany64 cycle break did not take a save slot"
+  require (code.any fun
+      | .Lsetstack .R11 .Local offset .Tany64 => offset != number 0
+      | _ => false) "Tany64 cycle break no longer saves the slot through the integer temporary"
+  for instruction in code do
+    match instruction with
+    | .Lop .Omove [source] destination =>
+        require (machineClass source == machineClass destination)
+          "parallel move copies between register classes"
+    | .Lgetstack _ _ type register | .Lsetstack register _ _ type =>
+        require (type == .Tany64 || machineClass register == registerClass type)
+          "parallel move copies a stack value through a register of the wrong class"
+    | _ => pure ()
+
 /-- `count` live `Olowlong` pairs. A two-address preference coalesces each `Tlong` source with its
 `Tint` result, so under register pressure a type-mixed class lands on a stack slot (in an
 intermediate round), which `classTypes` widens to `Tany64`. -/
@@ -985,6 +1009,7 @@ def tests : Except String (List (String × AllocationStats)) := do
   testParallelSaveType
   testParallelSaveCopyClass
   testParallelCycleAnyClass
+  testParallelCycleAnyMixed
   testCycleTempAnyFanout
   testMixedSlots
   testAnnotationResults

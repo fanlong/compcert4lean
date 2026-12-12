@@ -142,6 +142,38 @@ theorem emitParallelCopy_locs' (Q : loc → Prop) {a b : loc} {t1 t2 : mreg} {c 
     ∀ i ∈ c, LocsQ Q i :=
   emitParallelCopy_locs Q ha hb h1 h2 h
 
+theorem movesQ_anyPending {Q : loc → Prop} (hS : ∀ ofs ty, Q (S Local ofs ty)) {t : mreg}
+    {s : loc} {moves : List (loc × loc)} {n : Nat} (hm : MovesQ Q moves) :
+    MovesQ Q (anyPending t s moves n) := by
+  unfold anyPending
+  refine movesQ_replace ?_ (hS _ _)
+  split
+  · exact movesQ_replace hm (hS _ _)
+  · exact hm
+
+theorem anySaveCode_locs {Q : loc → Prop} (hS : ∀ ofs ty, Q (S Local ofs ty)) {t : mreg}
+    {s : loc} {moves : List (loc × loc)} {n : Nat} (ht : Q (.R t)) (hs : Q s) :
+    ∀ i ∈ anySaveCode t s moves n, LocsQ Q i := by
+  intro i hi
+  unfold anySaveCode at hi
+  simp only [List.mem_append] at hi
+  rcases hi with hi | hi
+  · split at hi
+    · simp only [List.mem_singleton] at hi; subst hi
+      intro l hl; simp [emittedLocations] at hl; rcases hl with rfl | rfl
+      · exact ht
+      · exact hS _ _
+    · cases hi
+  · split at hi
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hi
+      rcases hi with rfl | rfl <;> intro l hl <;> simp [emittedLocations] at hl <;>
+        rcases hl with rfl | rfl
+      · exact ht
+      · exact hs
+      · exact ht
+      · exact hS _ _
+    · cases hi
+
 theorem parallelMoves_locs (Q : loc → Prop) (hS : ∀ ofs ty, Q (S Local ofs ty)) (t1 t2 : mreg)
     (h1 : Q (.R t1)) (h2 : Q (.R t2)) (moves : List (loc × loc)) (n : Nat)
     (code : List LTL.instruction) (hs : MovesSafe t1 t2 moves) (r : List LTL.instruction × Nat)
@@ -192,6 +224,15 @@ theorem parallelMoves_locs (Q : loc → Prop) (hS : ∀ ofs ty, Q (S Local ofs t
     rcases hi with hi | hi
     · exact hc i hi
     · exact emitMove_locs' Q (by assumption) hsrc (q_cycle h1 h2 _ _) i hi
+  case case12 =>
+    rename_i ih
+    have hsrc := (hm _ (List.mem_of_find?_eq_some ‹List.find? _ _ = some _›)).1
+    refine ih r (movesQ_anyPending hS hm) ?_ h
+    intro i hi
+    simp only [List.mem_append] at hi
+    rcases hi with hi | hi
+    · exact hc i hi
+    · exact anySaveCode_locs hS h1 hsrc i hi
 
 theorem resolveParallelMoves_locs (Q : loc → Prop) (hS : ∀ ofs ty, Q (S Local ofs ty))
     {ss ds : List loc} {t1 t2 : mreg} {n : Nat} {r}

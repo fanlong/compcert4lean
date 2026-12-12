@@ -764,6 +764,9 @@ theorem parallelMoves_moves (t1 t2 : mreg) (moves : List (loc × loc)) (n : Nat)
        repeat' apply allMoves_append
        all_goals first
          | exact hc
+         | -- the pieces of `anySaveCode`
+           (split <;> intro x hx <;> simp at hx <;>
+             first | (subst hx; rfl) | (rcases hx with rfl | rfl <;> rfl))
          | exact emitMove_moves (by assumption)
          | exact emitParallelCopy_moves (by assumption))
 
