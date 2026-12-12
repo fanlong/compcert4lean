@@ -1,4 +1,5 @@
 import CompCert4Lean.Prototype.SwitchBound
+import CompCert4Lean.Cfrontend.CsyntaxTy
 
 /-!
 # The prototype switch compiler's trees pass `validate_switch`
@@ -8,6 +9,11 @@ jumptable or a balanced tree of `CTiflt` tests ending in short `CTifeq`
 chains. `compileSwitch_valid` proves that its output passes Selection's
 `validate_switch` whenever every case key lies in `[0, modulus)` and
 `2^30 ≤ modulus` (true of both switch widths).
+
+`sel_switch_ok` turns that into success of Selection's `sel_stmt` on a switch
+whose keys are in range, and `frontend_switches_valid` composes it with
+`CsyntaxTy.cminor_switch_keys`: on the Cminor program the frontend produces from
+a checked CompCert C program, every switch passes `validate_switch`.
 -/
 
 namespace CompCert4Lean.Prototype.SwitchValid
@@ -688,5 +694,70 @@ theorem selectionFor_validates (configuration : Config.CompilerConfig) (m : Z) (
     rcases hm with rfl | rfl
     · rw [intOfZ_int_modulus]; decide
     · rw [intOfZ_int64_modulus]; decide)
+
+/-! ## From the source to Selection -/
+
+open Cfrontend.ClightTy (SwKeys modOf)
+open Flocq.IEEE754.Binary (BinaryNormalizeCertificate)
+open Lib.IEEE754_extra (Bexact_inverse_certificate)
+
+/-- `sel_stmt` with the prototype oracle succeeds on a switch whose case keys lie in
+`[0, modulus)`: the `validate_switch` failure is unreachable. -/
+theorem sel_switch_ok
+    [BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
+    [BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
+    [Bexact_inverse_certificate (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
+    [Bexact_inverse_certificate (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
+    [Backend.SplitLong.helper_functions]
+    (configuration cfg : Config.CompilerConfig) (dm ki env) (isLong : Bool) (e)
+    (cases : List (Z × Nat)) (dfl : Nat) (k)
+    (h : ∀ p ∈ cases, 0 ≤ intOfZ p.1 ∧ intOfZ p.1 < intOfZ (modOf isLong)) :
+    ∃ s', Backend.Selection.sel_stmt cfg (selectionFor configuration) dm ki env
+      (.Sswitch isLong e cases dfl) k = .OK s' := by
+  cases isLong
+  · simp only [Backend.Selection.sel_stmt,
+      selectionFor_validates configuration _ dfl cases (Or.inl rfl) h, ↓reduceIte]
+    exact ⟨_, rfl⟩
+  · simp only [Backend.Selection.sel_stmt,
+      selectionFor_validates configuration _ dfl cases (Or.inr rfl) h, ↓reduceIte]
+    exact ⟨_, rfl⟩
+
+/-- Every switch of a Cminor statement passes Selection's `validate_switch` with
+oracle `oracle`. -/
+def SwValid (oracle : Backend.Selection.SelectionOracle) : Backend.Cminor.stmt → Prop
+  | .Sseq s1 s2 | .Sifthenelse _ s1 s2 => SwValid oracle s1 ∧ SwValid oracle s2
+  | .Sloop s | .Sblock s | .Slabel _ s => SwValid oracle s
+  | .Sswitch isLong _ cases dfl =>
+      validate_switch (modOf isLong) dfl cases
+        (Backend.Selection.compile_switch oracle (modOf isLong) dfl cases) = true
+  | _ => True
+
+theorem swValid_of_keys (configuration : Config.CompilerConfig) :
+    ∀ s : Backend.Cminor.stmt, SwKeys s → SwValid (selectionFor configuration) s
+  | .Sseq s1 s2, h | .Sifthenelse _ s1 s2, h =>
+      ⟨swValid_of_keys configuration s1 h.1, swValid_of_keys configuration s2 h.2⟩
+  | .Sloop s, h | .Sblock s, h | .Slabel _ s, h => swValid_of_keys configuration s h
+  | .Sswitch isLong _ cases dfl, h =>
+      selectionFor_validates configuration _ dfl cases
+        (by cases isLong <;> simp [modOf]) h
+  | .Sskip, _ | .Sassign .., _ | .Sstore .., _ | .Scall .., _ | .Stailcall .., _
+  | .Sbuiltin .., _ | .Sexit _, _ | .Sreturn _, _ | .Sgoto _, _ => trivial
+
+/-- On the Cminor program the frontend produces from a CompCert C program that
+passes the source checks, every switch passes Selection's `validate_switch`
+with the prototype oracle. -/
+theorem frontend_switches_valid (configuration : Config.CompilerConfig) {ctx cfg}
+    {p : Cfrontend.Csyntax.program} {p1 p2 : Cfrontend.Clight.program}
+    {q : Cfrontend.Csharpminor.program} {r : Backend.Cminor.program}
+    (hok : Cfrontend.CsyntaxOk.programOk p = true) (hty : Cfrontend.CsyntaxTy.programTy p = true)
+    (hfi : Cfrontend.FrontendFresh.FreshIdents ctx p)
+    (e0 : Cfrontend.SimplExpr.transl_program ctx p = .OK p1)
+    (e1 : Cfrontend.SimplLocals.transf_program cfg p1 = .OK p2)
+    (e2 : Cfrontend.Cshmgen.transl_program p2 = .OK q)
+    (e3 : Cfrontend.Cminorgen.transl_program q = .OK r) :
+    ∀ i g, (i, Common.AST.globdef.Gfun (Common.AST.Internal g)) ∈ r.prog_defs →
+      SwValid (selectionFor configuration) g.fn_body := fun i g hm =>
+  swValid_of_keys configuration _
+    (Cfrontend.CsyntaxTy.cminor_switch_keys hok hty hfi e0 e1 e2 e3 i g hm)
 
 end CompCert4Lean.Prototype.SwitchValid
