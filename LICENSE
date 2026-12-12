@@ -24,11 +24,12 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     LivenessSound.lean, LivenessRounds.lean, InterferenceSound.lean,
     ColoringSound.lean, ColoringProper.lean, AnnotationEdges.lean,
     XTLFixed.lean, TraceConflicts.lean, SlotSeparation.lean,
-    ConventionsFacts.lean, AsmgenReady.lean, AsmgenUnfold.lean,
-    AsmgenPipeline.lean, AsmgenSupport.lean, AsmgenProgram.lean,
-    AsmgenDebugvar.lean, BridgeCompat.lean, BridgeShapes.lean,
-    AsmgenBuiltins.lean, BridgeLinear.lean, Errors.lean, ErrorsOnly.lean,
-    WellFormed.lean, XTLWF.lean, XTLBuildWF.lean, SpillingWF.lean, LTLWF.lean,
+    SlotShape.lean, ConventionsFacts.lean, AsmgenReady.lean,
+    AsmgenUnfold.lean, AsmgenPipeline.lean, AsmgenSupport.lean,
+    AsmgenProgram.lean, AsmgenDebugvar.lean, BridgeCompat.lean,
+    BridgeShapes.lean, AsmgenBuiltins.lean, BridgeLinear.lean, Errors.lean,
+    ErrorsOnly.lean, WellFormed.lean, XTLWF.lean, XTLBuildWF.lean,
+    SpillingWF.lean, LTLWF.lean,
     the allocator README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
     step; the solver it iterates keeps the INRIA terms), AllocationBounds.lean

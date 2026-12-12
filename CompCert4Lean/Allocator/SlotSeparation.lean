@@ -414,18 +414,29 @@ theorem pend_of_live (f : XFunction) {S : IndexSet} (hS : OFree f S) :
 def DefOK (f : XFunction) : XInstruction → (Nat → Prop) → Prop
   | .move _ d, P | .reload _ d, P | .spill _ d, P =>
       registerNode f d = false → outB f d = true ∧ ∀ v, P v → v = d
-  | .parmove _ ds it ft, P =>
-      registerNode f it = true ∧ registerNode f ft = true ∧
-        (∀ d ∈ ds, registerNode f d = false → outB f d = true) ∧ (∀ v, P v → v ∈ ds) ∧
+  | .parmove srcs ds it ft, P =>
+      registerNode f it = true ∧ registerNode f ft = true ∧ srcs.length = ds.length ∧
+        (∀ d ∈ ds, registerNode f d = false → outB f d = true ∧ ∀ v, P v → v ∈ ds) ∧
         ∀ d ∈ ds, ∀ d' ∈ ds, d ≠ d' → SlotR f d d'
   | .op _ _ r, _ | .load _ _ _ r, _ => registerNode f r = true
   | .builtin _ _ res, _ => ∀ r ∈ params_of_builtin_res res, registerNode f r = true
   | _, _ => True
 
+/-- Every instruction's definitions meet `DefOK`, given the pending set after it. -/
+def GoodAll (f : XFunction) : List XInstruction → Prop
+  | [] => True
+  | i :: rest => DefOK f i (Pend f rest) ∧ GoodAll f rest
+
+theorem goodAll_split {f : XFunction} : ∀ {is : List XInstruction} (pre : List XInstruction)
+    {ins : XInstruction} {post : List XInstruction}, GoodAll f is → is = pre ++ ins :: post →
+    DefOK f ins (Pend f post)
+  | _, [], _, _, h, rfl => h.1
+  | _, _ :: pre, _, _, h, rfl => goodAll_split pre h.2 rfl
+
 /-- A block needs no outgoing-slot variable from outside, and every instruction's definitions
 meet `DefOK`. -/
 def SlotList (f : XFunction) (is : List XInstruction) : Prop :=
-  (∀ v, ¬ Pend f is v) ∧ ∀ pre ins post, is = pre ++ ins :: post → DefOK f ins (Pend f post)
+  (∀ v, ¬ Pend f is v) ∧ GoodAll f is
 
 theorem outB_true {f : XFunction} {x : Nat} (h : outB f x = true) :
     ∃ d t, (variableInfo f x).fixed = some (.S .Outgoing d t) := by
@@ -456,7 +467,7 @@ theorem slotBlocks_of (f : XFunction)
   · cases hov : outB f v
     · rfl
     · exact absurd (pend_of_live f hS _ v hv hov) ((h i b hb).1 v)
-  · have hd := (h i b hb).2 pre ins post hs
+  · have hd := goodAll_split pre (h i b hb).2 hs
     have hp := pend_of_live f hS post
     generalize post.foldr (liveBefore f) S = A at hp
     -- A defined stack-fixed variable is an outgoing one; a live outgoing one is pending.
@@ -471,16 +482,16 @@ theorem slotBlocks_of (f : XFunction)
       intro o ho
       exact key d o (fun hdr => (hd hdr).1) fun hob hdr => (hd hdr).2 o (hp o (mem_erase'.1 ho).2 hob)
     case parmove srcs ds it ft =>
-      obtain ⟨hit, hft, hdo, hP, hpair⟩ := hd
+      obtain ⟨hit, hft, _, hdo, hpair⟩ := hd
       refine ⟨fun d hdm o ho => ?_, fun d hdm o ho => ?_, fun o _ => slotR_of_reg hit,
         fun o _ => slotR_of_reg hft⟩
       · rcases List.mem_cons.1 hdm with rfl | hdm
         · exact slotR_of_reg hit
         rcases List.mem_cons.1 hdm with rfl | hdm
         · exact slotR_of_reg hft
-        refine key d o (hdo d hdm) fun hob _ => ?_
+        refine key d o (fun hdr => (hdo d hdm hdr).1) fun hob hdr => ?_
         obtain ⟨hoA, hods⟩ := (mem_setRemove _ _ _).1 ho
-        exact absurd (hP o (hp o hoA hob)) hods
+        exact absurd ((hdo d hdm hdr).2 o (hp o hoA hob)) hods
       · intro hdr hor hne
         exact hpair d hdm o ((mem_setOfList _ _).1 ho) hne hdr hor hne
     case op o args r =>
