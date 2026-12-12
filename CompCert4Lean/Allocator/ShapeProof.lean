@@ -341,4 +341,100 @@ theorem trace_block_code {cfg : CompilerConfig} {context : AllocationContext} {f
   obtain ⟨a, c, he⟩ := (TraceConflicts.trace_final h).2.2.2
   exact emitLTL_block he (trace_sources_unique h) hb
 
+/-! ## Chaining moves -/
+
+theorem track_moves_append (env : regenv) : ∀ (m1 m2 : List move) (e : eqs),
+    track_moves env (m1 ++ m2) e =
+      match track_moves env m2 e with
+      | none => none
+      | some e1 => track_moves env m1 e1
+  | [], m2, e => by simp only [List.nil_append, track_moves]; cases track_moves env m2 e <;> rfl
+  | .MV s d :: m1, m2, e => by
+      simp only [List.cons_append, track_moves, track_moves_append env m1 m2 e]
+      cases track_moves env m2 e <;> rfl
+  | .MVmakelong a b d :: m1, m2, e => by
+      simp only [List.cons_append, track_moves, track_moves_append env m1 m2 e]
+      cases track_moves env m2 e <;> rfl
+  | .MVlowlong a d :: m1, m2, e => by
+      simp only [List.cons_append, track_moves, track_moves_append env m1 m2 e]
+      cases track_moves env m2 e <;> rfl
+  | .MVhighlong a d :: m1, m2, e => by
+      simp only [List.cons_append, track_moves, track_moves_append env m1 m2 e]
+      cases track_moves env m2 e <;> rfl
+
+theorem extractsAs_nil : ExtractsAs [] [] := fun _ _ => ⟨rfl, rfl⟩
+
+theorem extractsAs_append {c1 c2 : List LTL.instruction} {m1 m2 : List move}
+    (h1 : ExtractsAs c1 m1) (h2 : ExtractsAs c2 m2) : ExtractsAs (c1 ++ c2) (m1 ++ m2) := by
+  intro accu rest
+  rw [List.append_assoc, (h1 accu _).1, (h1 accu _).2, (h2 _ rest).1, (h2 _ rest).2,
+    List.reverse_append, List.append_assoc]
+  exact ⟨rfl, rfl⟩
+
+theorem liveAt_split {t : Trace} {i : Nat} {pre : List XInstruction} {x : XInstruction}
+    {rest : List XInstruction} :
+    liveAt t i (pre ++ x :: rest) pre.length =
+        liveBefore t.function x (rest.foldr (liveBefore t.function) (t.liveness.after[i]?.getD {})) ∧
+      liveAt t i (pre ++ x :: rest) (pre.length + 1) =
+        rest.foldr (liveBefore t.function) (t.liveness.after[i]?.getD {}) := by
+  simp only [liveAt]
+  constructor
+  · rw [List.drop_left]; rfl
+  · rw [show pre ++ x :: rest = (pre ++ [x]) ++ rest by simp,
+      show pre.length + 1 = (pre ++ [x]).length by simp, List.drop_left]
+
+open EntryPremises in
+/-- **A run of moves**: below the key map after a run of move-like instructions, the moves emitted
+for them track to below the key map before it. -/
+theorem moves_segment {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
+    (hms : MoveStepFacts cfg context f) (hside : MoveSideFacts cfg context f) {t : Trace} (ht : allocateTrace cfg context f = .ok t)
+    (env : regenv) {origin : Array (List Nat)} {ins : RTL.instruction} {i : Nat} {b : XBlock}
+    (hb : t.function.blocks[i]? = some b) (hne : i ≠ t.function.entry)
+    {K : Nat → Nat → List Nat} (hK : KeyTrace env t origin f.fn_sig ins i b.instructions K) :
+    ∀ (seg pre post : List XInstruction), b.instructions = pre ++ seg ++ post →
+      (∀ x ∈ seg, ShapeMatching.xtok x = .mv) →
+      ∀ slot c slot', allocatedStackWords t.coloring ≤ slot → EmitsAll t.coloring seg slot c slot' →
+      ∃ mv, ExtractsAs c mv ∧ ∀ e,
+        Below t (K (pre.length + seg.length)) (liveAt t i b.instructions (pre.length + seg.length)) e →
+        ∃ e', track_moves env mv e = some e' ∧
+          Below t (K pre.length) (liveAt t i b.instructions pre.length) e'
+  | [], pre, post, _, _, slot, c, slot', _, hem => by
+      cases hem
+      exact ⟨[], extractsAs_nil, fun e he => ⟨e, rfl, by simpa using he⟩⟩
+  | x :: seg, pre, post, hsplit, hmv, slot, c, slot', hslot, hem => by
+      cases hem with
+      | cons _ _ _ middle _ cx crest hx hrest =>
+      have hsplit' : b.instructions = pre ++ x :: (seg ++ post) := by simpa using hsplit
+      obtain ⟨mvx, hex, hstep⟩ := hms t ht env i b hb hne pre x (seg ++ post) hsplit'
+        (hmv x List.mem_cons_self) slot cx middle hslot hx
+        (hside t ht i b hb hne pre x (seg ++ post) hsplit' (hmv x List.mem_cons_self) slot hslot)
+      have hsplit2 : b.instructions = (pre ++ [x]) ++ seg ++ post := by simpa using hsplit
+      obtain ⟨mvr, her, hrestT⟩ := moves_segment hms hside ht env hb hne hK seg (pre ++ [x]) post hsplit2
+        (fun y hy => hmv y (List.mem_cons_of_mem _ hy)) middle crest slot'
+        (Nat.le_trans hslot (EntryBlockProof.emitInstruction_slot _ _ _ _ hx)) hrest
+      refine ⟨mvx ++ mvr, extractsAs_append hex her, fun e he => ?_⟩
+      have hlen : (pre ++ [x]).length + seg.length = pre.length + (x :: seg).length := by
+        simp; omega
+      obtain ⟨e1, he1, hb1⟩ := hrestT e (by rw [hlen]; exact he)
+      obtain ⟨hl0, hl1⟩ := liveAt_split (t := t) (i := i) (pre := pre) (x := x) (rest := seg ++ post)
+      rw [← hsplit'] at hl0 hl1
+      have hp : pre.length < b.instructions.length := by rw [hsplit']; simp
+      have hxp : b.instructions[pre.length] = x := by simp [hsplit']
+      have hloc := hK.step pre.length hp
+      rw [hxp] at hloc
+      have hflow : KeyFlow x (K pre.length) (K (pre.length + 1)) (liveAt t i b.instructions (pre.length + 1)) := by
+        have := hmv x List.mem_cons_self
+        cases x <;> simp_all [ShapeMatching.xtok, LocalKeys]
+      have hty1 := hK.types (pre.length + 1) (by omega)
+      have hty0 := hK.types pre.length (by omega)
+      rw [hl1] at hflow hty1
+      rw [hl0] at hty0
+      have hb1' : Below t (K (pre.length + 1))
+          ((seg ++ post).foldr (liveBefore t.function) (t.liveness.after[i]?.getD {})) e1 := by
+        rw [← hl1]; simpa using hb1
+      obtain ⟨e2, he2, hb2⟩ := hstep (K pre.length) (K (pre.length + 1)) e1 hflow hty1 hty0 hb1'
+      refine ⟨e2, ?_, by rw [hl0]; exact hb2⟩
+      rw [track_moves_append, he1]
+      exact he2
+
 end CompCert4Lean.Allocator.ShapeProof
