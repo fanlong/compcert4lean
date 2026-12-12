@@ -580,7 +580,7 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.ShapeProof.builtin_field
 #print axioms CompCert4Lean.Allocator.CallSitesProof.callSites
 #print axioms CompCert4Lean.Allocator.TailTargetsProof.tailTargets
-#print axioms CompCert4Lean.Allocator.BudgetAssembly.budget_of_open
+#print axioms CompCert4Lean.Allocator.BudgetAssembly.budget_obligation
 #print axioms CompCert4Lean.Allocator.KeyFinish.finish_field
 #print axioms CompCert4Lean.Allocator.KeyFinish.dead_field
 #print axioms CompCert4Lean.Allocator.KeyFinish.step_field

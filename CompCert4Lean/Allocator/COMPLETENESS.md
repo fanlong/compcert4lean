@@ -10,11 +10,13 @@ The final theorem is stated and proved in `RegallocComplete.lean`
 (`regalloc_complete`; `regalloc_complete_driver` at the driver's
 configurations; `pipeline_complete` for `transf_rtl_program`;
 `AsmgenComplete.pipeline_complete_csyntax` from CompCert C). What remains
-open is exactly its hypothesis structures. `Obligations` has two fields:
+open is exactly its hypothesis structures. `Obligations` has one field:
 `degenerate` (every spill round's interference graph has an empty unspillable
-K-core; colourability follows, `SpillPickProof.findColoring_ok_of_degenerate`)
-and `budget` (`BudgetAssembly.OpenBudget`: `keys`, `callKeys`, `slotFlow` and the other
-`KeyFinish` premises; the rest of `BudgetObligation` and the entry condition are proved). Emission is
+K-core; colourability follows, `SpillPickProof.findColoring_ok_of_degenerate`).
+`BudgetObligation` is proved (`BudgetAssembly.budget_obligation`, under
+`SimpleBuiltins`; its last open premises, `debugKeys` and `slotFlow`, are
+`DebugKeysProof.debugKeys` and `SlotFlowBuild.slotFlow`), so `OpenBudget` and the
+`budget` field are gone; the entry condition is proved. Emission is
 proved (`EmitReady.emissionObligation`). For the pipeline, `AsmgenObligation`
 is built by `asmgenObligation_of` from `ReadyPremises` (`RTLSupported`, proved
 on the Csyntax path; `noAny32`, `shared` open) and `FunctionPremises`
@@ -638,7 +640,7 @@ builtins-aarch64.c, builtins-powerpc.c, extasm.c and funct1.c.
 | `builtinFits context env f` | both | `builtinOverflow`, run by `allocate` (`allocate_requires_builtinFits`) | 7,849/7,849 | hypothesis (necessary) |
 | `Obligations.degenerate` | both | `tests/allocator/demand.py` (`initialCore`) | max `initialCore` 0 over 9,259 rounds (small tests O0+O2, track (B) on `2084017`) | open (owner a241bcc, track (B)); colourability proved from it (`SpillPickProof.findColoring_ok_of_degenerate`); false for the current allocator on `Jump.lean` (integration-6 section) |
 | `EmissionObligation` | both | — | — | proved (`EmitReady.emissionObligation`; no longer an `Obligations` field) |
-| `Obligations.budget` (`OpenBudget`) | both | `checkAllocation` (`budgetProblems`), `monotonicityProbe` (`monotonicityProblems`) | 0/7,849 problems each | `BudgetAssembly.budget_of_open` proves every `BudgetObligation` field: `pairs`, `split_long`, `xtl_edge` (`XTLEdge.xtl_edge`), the shape fields from `ShapeProof.Premises` with `MoveSideFacts` proved (`IncomingProof`, `TempsDeadProof`, `DstsNodupProof`), `move` (`MoveBlock.move_ok`). Open, as stated in `RegallocComplete.Obligations`: `keys` (`ShapeKeys`) and `callKeys` (`CallKeys`), owner alloc-shapes (aad2534, `KeyTraceProof`); `slotFlow` (`KeyTypesStart.SlotFlowAll`; `BudgetAssembly.keysFit` proves `KeysFit` from it, `KeyTypesShapes.terminalAll` and `KeyTypesEnd.endTypedAll`); `MoveKeys` is `MoveKeysProof.moveKeys_of` with `MoveRootsProof.moveRoots` and `MoveChainProof.moveChain` proved |
+| `BudgetObligation` (was `Obligations.budget`, `OpenBudget`) | both | `checkAllocation` (`budgetProblems`), `monotonicityProbe` (`monotonicityProblems`) | 0/7,849 problems each | proved: `BudgetAssembly.budget_obligation` (formerly `budget_of_open`), with `keys`, `callKeys`, `debugKeys` (`DebugKeysProof.debugKeys`) and `slotFlow` (`SlotFlowBuild.slotFlow`) all proved, so `OpenBudget` is removed. History: `pairs`, `split_long`, `xtl_edge` (`XTLEdge.xtl_edge`), the shape fields from `ShapeProof.Premises` with `MoveSideFacts` proved (`IncomingProof`, `TempsDeadProof`, `DstsNodupProof`), `move` (`MoveBlock.move_ok`). Open, as stated in `RegallocComplete.Obligations`: `keys` (`ShapeKeys`) and `callKeys` (`CallKeys`), owner alloc-shapes (aad2534, `KeyTraceProof`); `slotFlow` (`KeyTypesStart.SlotFlowAll`; `BudgetAssembly.keysFit` proves `KeysFit` from it, `KeyTypesShapes.terminalAll` and `KeyTypesEnd.endTypedAll`); `MoveKeys` is `MoveKeysProof.moveKeys_of` with `MoveRootsProof.moveRoots` and `MoveChainProof.moveChain` proved |
 | entry condition | both | — | — | proved (`EntryShapes.entry_obligation` from E1 `entryBlockFacts`, E4 `EntryLiveRoots.entryLiveRootsFacts`, E7 `entryLayoutFacts`); no longer a premise |
 | `wt_program cfg src` | `pipeline_complete` | `type_function` per function | 7,849/7,849 | discharged from Cminor under `SelectionPremises` (`selection_rtlgen_wt`, used by `pipeline_complete_csyntax`) |
 | `RuntimeCallsAgree src` | `pipeline_complete` | — | — | discharged with the previous row |
@@ -786,7 +788,8 @@ were kept. No other glue was needed.
 * `builtinFits context env f` for the inferred `env` (widened from `asmFits`,
   see below);
 * `O : Obligations cfg context f`, with fields `degenerate` and `budget`
-  (`OpenBudget`).
+  (`OpenBudget`). (Since alloc-webs `slotFlow`, only `degenerate`: see the
+  last section.)
 
 `AsmgenComplete.pipeline_complete_csyntax` additionally takes the frontend and
 pass results `h0`–`h5`, `hq`; `CsyntaxReadyProgram` (`hready`);
@@ -808,7 +811,7 @@ corpus test).
 | `Obligations.degenerate` | `Degenerate.Degenerate` of every round's interference graph | a241bcc (track (B)); false for the current allocator (`Jump.lean` below) |
 | `OpenBudget.keys` | `ShapeKeys` | alloc-shapes (aad2534, `KeyTraceProof`) |
 | `OpenBudget.callKeys` | `CallPremises.CallKeys` | alloc-shapes (aad2534, `KeyTraceProof`) |
-| `OpenBudget.slotFlow` | `KeyTypesStart.SlotFlowAll` under `SimpleBuiltins` (the open part of `KeyFinish.KeysFit`; `BudgetAssembly.keysFit` adds `terminalAll` and `endTypedAll`) | alloc-webs (af511b) |
+| `OpenBudget.slotFlow` | `KeyTypesStart.SlotFlowAll` under `SimpleBuiltins` | proved since (`SlotFlowBuild.slotFlow`, alloc-webs); `OpenBudget` removed |
 | `OpenReady.noAny32` | `AsmgenNoAny32.NoAny32` | a06153c |
 | `OpenReady.shared` | `AsmgenFinal.ParmovesShared` | ac1c75 (alloc-parmove; false in general, below) |
 | `FunctionPremises` | enumeration, `FrameFits`, `CodeFits` (checks `enumerateB`, `frameB`, `codeB`) | alloc-function-premises; corpus 7,849/7,849 each (`enumerateOK`, `frameFits`, `codeFits`; largest frame 2,144, code 3,267) |
@@ -869,3 +872,21 @@ whose contents are the paths). Corpus report: 438 entries, 426 units, 7,849
 functions, every field 7,849/7,849 (including `enumerateOK`, `frameFits`,
 `codeFits`), 0 budget and 0 monotonicity problems, at most 5 rounds; the same
 six sources stop in the frontend.
+
+## alloc-webs: `slotFlow` and `debugKeys` proved, `OpenBudget` removed (2026-12-12)
+
+- `SlotFlowBuild.slotFlow : KeyFinish.SimpleBuiltins f → KeyTypesStart.SlotFlowAll cfg context f env`
+  (new files `SlotFlowProof.lean`, `SlotFlowBuild.lean`). It bounds the value types along a block
+  (`SlotFlowProof.St`): a variable that is not machine-fixed holds values within its own type, and
+  a machine register holds what the block's moves and core gave it. `makeBlock` code is moves from
+  unfixed variables, then the core and its result move (`makeBlock_bshape`), dead-code elimination
+  keeps that shape (`dce_typedL`), and every instruction of a spill round, clears and debug kills
+  included, keeps the bound (`spill_st`, `spillBlock_st`). Equations carried across blocks are
+  typed through `insertSpills_runs` (`spillBlock_eo`, using `MovesTyped` for moves between spilled
+  variables).
+- `DebugKeysProof.debugKeys` (debug-keys `b92ff47`).
+- `OpenBudget` is removed: `BudgetAssembly.budget_obligation` (formerly `budget_of_open`) takes only
+  `win64 cfg = false`, the typing and `SimpleBuiltins`. `RegallocComplete.Obligations` keeps the
+  single field `degenerate`, so the hypotheses of `regalloc_complete` are the premises above
+  (System V profile, `reservedAdmissible`, a well-typing, `builtinFits`, `SimpleBuiltins`) and
+  `Obligations.degenerate`.
