@@ -19,9 +19,12 @@ def targetUses : Sum Nat ident → List Nat
 
 def liveBefore (function : XFunction) (instruction : XInstruction) (after : IndexSet) : IndexSet :=
   match instruction with
-  | .move source destination | .reload source destination | .spill source destination =>
+  | .move source destination | .reload source destination =>
       if after.contains destination || fixedStack function source then
         (after.erase destination).insert source else after
+  -- A spill always reads its source; `|| true` keeps the shape of the move case for proofs.
+  | .spill source destination =>
+      if after.contains destination || true then (after.erase destination).insert source else after
   | .parmove sources destinations _ _ => addUses sources (setRemove destinations after)
   | .op _ arguments destination | .load _ _ arguments destination =>
       if after.contains destination then addUses arguments (after.erase destination) else after
