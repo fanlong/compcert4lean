@@ -13,8 +13,9 @@ configurations; `pipeline_complete` for `transf_rtl_program`;
 open is exactly its hypothesis structures. `Obligations` has two fields:
 `degenerate` (every spill round's interference graph has an empty unspillable
 K-core; colourability follows, `SpillPickProof.findColoring_ok_of_degenerate`)
-and `budget` (`BudgetAssembly.OpenBudget`: `keys`, `callKeys`, `slotFlow` and the other
-`KeyFinish` premises; the rest of `BudgetObligation` and the entry condition are proved). Emission is
+and `budget` (`BudgetAssembly.OpenBudget`: `slotFlow` and `debugKeys`; the rest of
+`BudgetObligation`, the key trace (including `LiveDestProof.liveDest`) and the entry
+condition are proved). Emission is
 proved (`EmitReady.emissionObligation`). For the pipeline, `AsmgenObligation`
 is built by `asmgenObligation_of` from `ReadyPremises` (`RTLSupported`, proved
 on the Csyntax path; `noAny32`, `shared` open) and `FunctionPremises`
@@ -638,7 +639,7 @@ builtins-aarch64.c, builtins-powerpc.c, extasm.c and funct1.c.
 | `builtinFits context env f` | both | `builtinOverflow`, run by `allocate` (`allocate_requires_builtinFits`) | 7,849/7,849 | hypothesis (necessary) |
 | `Obligations.degenerate` | both | `tests/allocator/demand.py` (`initialCore`) | max `initialCore` 0 over 9,259 rounds (small tests O0+O2, track (B) on `2084017`) | open (owner a241bcc, track (B)); colourability proved from it (`SpillPickProof.findColoring_ok_of_degenerate`); false for the current allocator on `Jump.lean` (integration-6 section) |
 | `EmissionObligation` | both | — | — | proved (`EmitReady.emissionObligation`; no longer an `Obligations` field) |
-| `Obligations.budget` (`OpenBudget`) | both | `checkAllocation` (`budgetProblems`), `monotonicityProbe` (`monotonicityProblems`) | 0/7,849 problems each | `BudgetAssembly.budget_of_open` proves every `BudgetObligation` field: `pairs`, `split_long`, `xtl_edge` (`XTLEdge.xtl_edge`), the shape fields from `ShapeProof.Premises` with `MoveSideFacts` proved (`IncomingProof`, `TempsDeadProof`, `DstsNodupProof`), `move` (`MoveBlock.move_ok`). Open, as stated in `RegallocComplete.Obligations`: `keys` (`ShapeKeys`) and `callKeys` (`CallKeys`), owner alloc-shapes (aad2534, `KeyTraceProof`); `slotFlow` (`KeyTypesStart.SlotFlowAll`; `BudgetAssembly.keysFit` proves `KeysFit` from it, `KeyTypesShapes.terminalAll` and `KeyTypesEnd.endTypedAll`); `MoveKeys` is `MoveKeysProof.moveKeys_of` with `MoveRootsProof.moveRoots` and `MoveChainProof.moveChain` proved |
+| `Obligations.budget` (`OpenBudget`) | both | `checkAllocation` (`budgetProblems`), `monotonicityProbe` (`monotonicityProblems`) | 0/7,849 problems each | `BudgetAssembly.budget_of_open` proves every `BudgetObligation` field: `pairs`, `split_long`, `xtl_edge` (`XTLEdge.xtl_edge`), the shape fields from `ShapeProof.Premises` with `MoveSideFacts` proved (`IncomingProof`, `TempsDeadProof`, `DstsNodupProof`), `move` (`MoveBlock.move_ok`). `ShapeKeys` and `CallKeys` are `KeyFinish.shapeKeys_of` / `callKeys_of` from the proved key-trace premises (`RootDefs`, `DefChains`, `DefWebs`, `StartChains`, `ClobberDead`, `Terminal`, `KilledDead`, `CallShapes`, and `CoreFacts` from `CoreFactsProof.coreArgs` and `LiveDestProof.liveDest`). Open, as stated in `BudgetAssembly.OpenBudget`: `debugKeys` (`KeyFinish.DebugKeys`, owner aad2534) and `slotFlow` (`KeyTypesStart.SlotFlowAll`; `BudgetAssembly.keysFit` proves `KeysFit` from it, `KeyTypesShapes.terminalAll` and `KeyTypesEnd.endTypedAll`); `MoveKeys` is `MoveKeysProof.moveKeys_of` with `MoveRootsProof.moveRoots` and `MoveChainProof.moveChain` proved |
 | entry condition | both | — | — | proved (`EntryShapes.entry_obligation` from E1 `entryBlockFacts`, E4 `EntryLiveRoots.entryLiveRootsFacts`, E7 `entryLayoutFacts`); no longer a premise |
 | `wt_program cfg src` | `pipeline_complete` | `type_function` per function | 7,849/7,849 | discharged from Cminor under `SelectionPremises` (`selection_rtlgen_wt`, used by `pipeline_complete_csyntax`) |
 | `RuntimeCallsAgree src` | `pipeline_complete` | — | — | discharged with the previous row |

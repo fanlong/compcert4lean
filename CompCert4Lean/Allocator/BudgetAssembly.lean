@@ -18,6 +18,7 @@ import CompCert4Lean.Allocator.KilledDeadProof
 import CompCert4Lean.Allocator.CallShapesProof
 import CompCert4Lean.Allocator.KeyTypesShapes
 import CompCert4Lean.Allocator.KeyTypesEnd
+import CompCert4Lean.Allocator.LiveDestProof
 
 /-!
 # `BudgetObligation` from the proved fields and the remaining premises
@@ -45,11 +46,6 @@ open CompCert4Lean.Config (CompilerConfig)
 /-- The premises `BudgetObligation` still rests on. -/
 structure OpenBudget (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
     (env : regenv) : Prop where
-  /-- An operation's or load's destination is live after it in the final liveness
-  (`CoreFactsProof.LiveDest`, the open part of `KeyFinish.CoreFacts`; the rest is
-  `CoreFactsProof.coreArgs`). Owner: aa078b6, pending the coordinator's choice between a
-  lower-bound proof and an allocator change. -/
-  liveDest : CoreFactsProof.LiveDest cfg context f
   /-- A move into a slot-coloured variable carries a value of the variable's own type
   (`KeyTypesStart.SlotFlowAll`, the open part of `KeyFinish.KeysFit`; `keysFit` proves the rest).
   Owner: af511b (alloc-webs). -/
@@ -78,7 +74,7 @@ theorem shapeKeys {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.
     (KeyFinishProof.defChains cfg context f) (KeyFinishLive.clobberDead cfg context f)
     (KeyFinishLive.terminal cfg context f)
     (ShapeWebsProof.defWebs cfg context f) (OperandChainsProof.writtenOperands' cfg context f)
-    (StartChainsProof.startChains cfg context f) (KilledDeadProof.killedDead cfg context f) (CoreFactsProof.coreFacts_of O.liveDest) (keysFit hsimple O)
+    (StartChainsProof.startChains cfg context f) (KilledDeadProof.killedDead cfg context f) (CoreFactsProof.coreFacts_of (LiveDestProof.liveDest cfg context f)) (keysFit hsimple O)
 
 /-- `CallKeys` from the open premises (`KeyFinish.callKeys_of`) and the proved ones. -/
 theorem callKeys {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
