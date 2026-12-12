@@ -1,5 +1,11 @@
 # Allocator completeness: plan
 
+**Status: complete (integration 10, 2026-12-12).** The final theorems are in
+`FinalComplete.lean` (`regalloc_complete_final`, `regalloc_complete_driver_final`,
+`pipeline_complete_final`, `pipeline_complete_csyntax_final`), with no `Obligations`
+premise and only `propext`, `Classical.choice` and `Quot.sound`. The premises and the
+failure-site audit are in the last section and the census of `COMPLETENESS.md`.
+
 Status of each failure site and the results of finished items are tracked in
 `COMPLETENESS.md` beside this file. Section numbers (§) here are the ones
 cited there and in commit messages.
@@ -42,16 +48,14 @@ There is no size hypothesis (§1.5 chose a fuel-free validator solver). A coroll
 4. **Clobber-model audit.** Compare `graphDestroyed`/`TargetConstraints` against the validator's `destroyed_by_*` and `can_undef`. The validator's sets become the spec for §5.2. Fix any divergence now.
 5. **Validator fuel — decided: option (b).** Kildall `analyze` (`Allocation.lean:1948`) runs under `PrimIter.num_iterations = 10^12` (`Lib/Iteration.lean:72`). Replace it, for `Allocation` only, with a fuel-free backward solver terminating via a lattice-height bound (finite equation universe over f's registers/locations). Prove it satisfies the `fixpoint_allnodes_solution` spec, the only solver fact `Allocproof.lean` uses (`:6559`). Other Kildall users keep the shared solver. Start with the lattice-height lemma.
 
-## §2 Colorability (research)
+## §2 Colorability (research) — DONE
 
 Status: §1.2 showed §2.1 is false only for inline asm exceeding the pool; fixed by the
 `asmFits` precondition (now a theorem premise) plus clearing reload reuse after asm.
 The Briggs coalescing guard (unspillable ranges contain only temporaries) is in.
 Colourability is proved from `Degenerate` (`SpillPickProof.findColoring_ok_of_degenerate`);
-`Obligations.degenerate` is open (track (B), integration 9 in `COMPLETENESS.md`). Proved
-toward it: SpillOrder/SpillDefs (I1, I2), MemberOrigin (I4–I6), the (D3) equation facts, the
-D2 clears (`d6bd3a6`, v3 `spillStep`) and, on alloc-degenerate, `LiveReaders`. Remaining: D1
-(6 of 10 kinds proved on branches), D2, `hK`, `hirr` and `hbound`.
+`Obligations.degenerate` is proved (`RoundDegenerate.obligations` from `D1Kinds.d1_all`;
+integration 10 in `COMPLETENESS.md`). §2 is DONE.
 
 1. **Unspillable nodes always receive a register.** Discharges `Coloring.lean:351` and the spill-temporary check at `Allocator.lean:43-44`.
    - The spec must account for coalesced ranges: select sees the union of colored neighbors over a range (`Coloring.lean:331`), including precolored and inline-asm clobber conflicts (`Analyses.lean:244`). A pointwise demand bound is not sufficient.

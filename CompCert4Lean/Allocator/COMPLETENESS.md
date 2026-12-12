@@ -6,7 +6,10 @@ plan, whose section numbers (§) are cited below, is in `COMPLETENESS-PLAN.md`.
 This file tracks every way `allocate` can fail today, and how each is to be
 discharged.
 
-The final theorem is stated and proved in `RegallocComplete.lean`
+The final theorems are in `FinalComplete.lean` (`regalloc_complete_final`,
+`regalloc_complete_driver_final`, `pipeline_complete_final`,
+`pipeline_complete_csyntax_final`; last section). They are the theorems of
+`RegallocComplete.lean`
 (`regalloc_complete`; `regalloc_complete_driver` at the driver's
 configurations; `pipeline_complete` for `transf_rtl_program`;
 `AsmgenComplete.pipeline_complete_csyntax` from CompCert C). What remains
@@ -22,8 +25,7 @@ and `FinalComplete` states the theorems without `Obligations` (last section).
 proved (`EmitReady.emissionObligation`). For the pipeline, `AsmgenObligation`
 is built by `asmgenObligation_of` from `ReadyPremises` (`RTLSupported` and
 `NoAny32`, both proved on the Csyntax path) and `FunctionPremises` (executable
-checks). That file is the machine-checked gap list; the integration-9 section
-below lists every hypothesis with its owner.
+checks). The final section lists every premise of the final theorems.
 `BudgetObligation` is in `BudgetObligations.lean`: one field per block shape
 the validator pairs (the cases of `ShapeObligation`), the XTL edge
 correspondence, shape pairing (`PairsWith`) and the entry moves;
@@ -34,29 +36,42 @@ to one RTL register).
 Status values: **open**, **hypothesis** (becomes a theorem premise),
 **proved unreachable**, **removed** (code deleted or made total).
 
+Final audit (integration 10): every row below is **proved unreachable** or a
+**hypothesis**, and each hypothesis names its premise in
+`FinalComplete.regalloc_complete_final` or
+`FinalComplete.pipeline_complete_csyntax_final`. These rows are exceptions:
+- **removed** (9 rows; no failure site remains): `Coloring.lean:266`/`:588`,
+  `SplitRanges.lean:81`, `Spilling.lean:218`, `Analyses.lean:49`, `LTL.lean:37`,
+  `XTL.lean:208`, `XTL.lean:219`, `LTL.lean:43`, `LTL.lean:81`;
+- `XTL.lean:219` is removed by a `modify` whose in-range fact is argued, not
+  proved. An out-of-range `modify` would be a silent no-op. The final theorems
+  hold regardless, because the validator checks the output;
+- **silent** (`SplitRanges.lean:30`): there is no error branch, so neither
+  status applies.
+
 ## (h) Theorem hypotheses
 
 | Site | Message | Plan | Status |
 | --- | --- | --- | --- |
-| `Allocator.lean:119` | allocator requires the System V x86-64 profile | premise `¬ win64 cfg` | hypothesis |
-| `Allocator.lean` | a builtin needs more registers than its class pool has (`builtinFits`, widened from `asmFits` in `2084017`) | premise `builtinFits ctx env f` | hypothesis (necessary) |
-| `Allocator.lean:120` | invalid reserved-register allocation context | premise `reservedAdmissible ctx` (§2.2) | hypothesis |
-| `Allocator.lean:123` | register allocator received ill-typed RTL | premise `wt_function`; `type_function_complete` (§3.1, proved) makes this unreachable under it; pipeline discharge (§3.2) open | proved unreachable (under `wt_function`) |
-| `AllocationTransfer.remove_equations_builtin_res` (validator) | `check_function` rejects every RTL builtin with a `BR_splitlong` result (as upstream `Allocation.v`); RTL typing accepts it | premise `KeyFinish.SimpleBuiltins f` (every `Ibuiltin` result is `BR _` or `BR_none`); discharged in the pipeline corollary from `BuiltinShapes` (selection never emits `BR_splitlong`); regression `tests/allocator` `splitlongResult` | hypothesis |
-| `BridgeCompat.builtinCompatible` (Asm bridge) | builtin rejected by the bridge: `BA_addptr` base register not integer-class | premise `BuiltinReadiness.BasesReady f env` (checker `basesReadyB`, report field `builtinBasesOK`); corpus 7849/7849; principal typing is proved (`BuiltinBasesPrincipal.basesReady_of_typing`: `BasesReady` for any well-typing of `f` gives it for the inferred `env`), so what remains is an environment-free invariant: some well-typing gives `BA_addptr` bases an integer class, carried from Selection through the RTL passes (RTL typing leaves `BA_addptr` subarguments unconstrained, as upstream) | hypothesis |
+| `Allocator.lean:119` | allocator requires the System V x86-64 profile | premise `¬ win64 cfg` | hypothesis: `hwin` of `FinalComplete.regalloc_complete_final` and of `FinalComplete.pipeline_complete_csyntax_final` |
+| `Allocator.lean` | a builtin needs more registers than its class pool has (`builtinFits`, widened from `asmFits` in `2084017`) | premise `builtinFitsStrict ctx env f` (implies `builtinFits`, `builtinFits_of_strict`) | hypothesis: `hasm` of `FinalComplete.regalloc_complete_final`; in `FinalComplete.pipeline_complete_csyntax_final` it is `hasm : inlineAsmFits` (strengthened), from which `BuiltinFitsPipeline.pipeline_builtinFitsStrict` derives `builtinFitsStrict`. Necessary except for inline asm clobbering `ST0` at full float demand |
+| `Allocator.lean:120` | invalid reserved-register allocation context | premise `reservedAdmissible ctx` (§2.2) | hypothesis: `hres` of `FinalComplete.regalloc_complete_final` and of `FinalComplete.pipeline_complete_csyntax_final` (dropped in `regalloc_complete_driver_final`) |
+| `Allocator.lean:123` | register allocator received ill-typed RTL | premise `wt_function`; `type_function_complete` (§3.1, proved) makes this unreachable under it; discharged on the pipeline (`selection_rtlgen_wt`, `rtlPrefix_wt_of_agree_discharged`) | proved unreachable: under `hwt` of `FinalComplete.regalloc_complete_final`; unconditionally in `FinalComplete.pipeline_complete_csyntax_final` |
+| `AllocationTransfer.remove_equations_builtin_res` (validator) | `check_function` rejects every RTL builtin with a `BR_splitlong` result (as upstream `Allocation.v`); RTL typing accepts it | premise `KeyFinish.SimpleBuiltins f` (every `Ibuiltin` result is `BR _` or `BR_none`); discharged in the pipeline corollary from `BuiltinShapes` (selection never emits `BR_splitlong`); regression `tests/allocator` `splitlongResult` | hypothesis: `hsimple` of `FinalComplete.regalloc_complete_final`; discharged in `FinalComplete.pipeline_complete_csyntax_final` (`simpleBuiltins_of_shapes`) |
+| `BridgeCompat.builtinCompatible` (Asm bridge) | builtin rejected by the bridge: `BA_addptr` base register not integer-class | premise `BuiltinReadiness.BasesReady f env` (checker `basesReadyB`, report field `builtinBasesOK`); corpus 7849/7849; principal typing is proved (`BuiltinBasesPrincipal.basesReady_of_typing`: `BasesReady` for any well-typing of `f` gives it for the inferred `env`), so what remains is an environment-free invariant: some well-typing gives `BA_addptr` bases an integer class, carried from Selection through the RTL passes (RTL typing leaves `BA_addptr` subarguments unconstrained, as upstream) | hypothesis: `hbases` of `FinalComplete.pipeline_complete_csyntax_final` (the Asm bridge is not part of `regalloc`, so no premise of `FinalComplete.regalloc_complete_final`) |
 
 ## (i) Termination / fuel
 
 | Site | Message | Plan | Status |
 | --- | --- | --- | --- |
-| `Allocator.lean:56` | spill round made no progress (`noProgressError`; replaces "did not converge within 40 rounds") | WF on `original.variables.size - spilled.size`; `SpillLoop.allocationRounds_retry`: on retry some request is unspilled and all requests are original variables, under `SpillReady` (§4.5) (§4.6) | proved unreachable (under `SpillReady`) |
+| `Allocator.lean:56` | spill round made no progress (`noProgressError`; replaces "did not converge within 40 rounds") | WF on `original.variables.size - spilled.size`; `SpillLoop.allocationRounds_retry`: on retry some request is unspilled and all requests are original variables, under `SpillReady` (§4.5) (§4.6) | proved unreachable (`FinalComplete.regalloc_complete_final`; `SpillReady` is discharged inside `regalloc_complete`) |
 | `Coloring.lean:266`, `:588` | coalescing exhausted its worklist bound | WF recursion, measure (active nodes, work+active moves, work moves, frozen) (§4.1) | removed |
 | `SplitRanges.lean:81` | live-range splitting exhausted its worklist bound | WF recursion over use-key count (§4.2) | removed |
-| `SplitRanges.lean:30` | *(silent)* union-find `search` returns current node on fuel-out | search is total (structural); returning a root needs a forest invariant — moved to §5.4 | open |
+| `SplitRanges.lean:30` | *(silent)* union-find `search` returns current node on fuel-out | search is total (structural); returning a root needs a forest invariant — moved to §5.4 | not a failure site (no error branch); `FinalComplete.regalloc_complete_final` holds whatever `search` returns, so the forest invariant is not needed. Neither "proved unreachable" nor "hypothesis" |
 | `Spilling.lean:218` | EBB spill traversal exhausted its bound | (unvisited blocks, pending length) (§4.3) | removed |
 | `Analyses.lean:49` | liveness exhausted its worklist bound | WF recursion; live sets joined monotonically (§4.4) | removed |
 | `LTL.lean:37` | parallel move resolution exhausted its bound | WF recursion; cycle broken at first blocking move (§4.4) | removed |
-| `Backend/Allocation.lean:1990` | allocation analysis diverges (validator, `10^12` fuel) | fuel-free solver `Backend/KildallWF.lean`; `analyze_isSome` (§1.5, option b) | proved unreachable |
+| `Backend/Allocation.lean:1990` | allocation analysis diverges (validator, `10^12` fuel) | fuel-free solver `Backend/KildallWF.lean`; `analyze_isSome` (§1.5, option b) | proved unreachable (`FinalComplete.regalloc_complete_final`: `check_function` returns `.OK ()`) |
 
 `Spilling.lean:116` (`trimEquations`, count 0) is the intentional
 three-equation limit, not fuel.
@@ -79,8 +94,8 @@ three-equation limit, not fuel.
 | `LTL.lean:43` | invalid parallel move index | removed |
 | `LTL.lean:59` | empty unresolved parallel move | proved unreachable (`blocking_of_not_ready`) |
 | `LTL.lean:177` | invalid allocated function entry | proved unreachable (`emitLTL_outcome`) |
-| `Coloring.lean:367` | missing color for an interference node | hypothesis (`ColorabilityObligation`; in `colorMessages`), open |
-| `Coloring.lean:370` | empty machine register class | hypothesis (`ColorabilityObligation`; in `colorMessages`), open (pools ≥ 9 int / 16 float under `reservedWellFormed`, `registerPool_length_of_reservedWellFormed`; not yet connected) |
+| `Coloring.lean:367` | missing color for an interference node | proved unreachable (`FinalComplete.regalloc_complete_final`: `ColorabilityObligation` from `colorability_of_degenerate` and `RoundDegenerate.obligations`) |
+| `Coloring.lean:370` | empty machine register class | proved unreachable (`FinalComplete.regalloc_complete_final`, as the previous row; pools ≥ 9 int / 16 float under `reservedWellFormed`) |
 
 Plan: invariants preserved by `buildXTL`, DCE and spill rounds, or
 bounds-carrying arrays (§4.5).
@@ -89,7 +104,7 @@ bounds-carrying arrays (§4.5).
 
 | Site | Message | Status |
 | --- | --- | --- |
-| `Coloring.lean:351` | unspillable temporary has no available machine register | proved unreachable under `Obligations.degenerate` (`SpillPickProof.findColoring_ok_of_degenerate`: the spill step picks a spillable node under `Degenerate`, `1f2bd37`, and `SelectBoundProof` gives `selectBound`); `Degenerate` itself is open; the `Jump.lean` counterexample is fixed by fresh call-target reloads (`d98d688`, integration-7 section) |
+| `Coloring.lean:351` | unspillable temporary has no available machine register | proved unreachable under `Obligations.degenerate` (`SpillPickProof.findColoring_ok_of_degenerate`: the spill step picks a spillable node under `Degenerate`, `1f2bd37`, and `SelectBoundProof` gives `selectBound`); `Degenerate` is proved (`RoundDegenerate.obligations`, `D1Kinds.d1_all`), so unconditional in `FinalComplete.regalloc_complete_final` |
 | `Allocator.lean:51` | spill temporary could not be allocated | proved unreachable (`allocate_errors_only`) |
 | `Spilling.lean:15` | machine register required for an allocated operand | proved unreachable (`Provenance.round_spills`; `LTLReady.allocate_errors_ready`) |
 
@@ -112,7 +127,9 @@ bounds-carrying arrays (§4.5).
 All validator rejection paths are §5 of the plan. They include the
 unmatched-block error in `transfer` (`Backend/Allocation.lean:1841`),
 `compat_entry` and the entry-point checks (`:1960-1974`), plus the validator
-fuel listed above.
+fuel listed above. Status: proved unreachable. `FinalComplete.regalloc_complete_final` concludes
+`Allocation.check_function cfg f tf env = .OK ()`, and `FinalComplete.pipeline_complete_csyntax_final` concludes that
+the whole compiler succeeds.
 
 
 ## Decisions
@@ -1178,3 +1195,162 @@ without `Obligations`:
 
 Once `D1Kinds.d1_all` lands, `hall` becomes a theorem and every one of them
 drops the hypothesis.
+
+## Final theorems (integration 10, 2026-12-12)
+
+`FinalComplete.lean`, with `FinalComplete.hall : D1Kinds.D1For fun _ => True :=
+D1Kinds.d1_all`. There is no `Obligations` premise. Each theorem is the
+corresponding `RegallocComplete` / `AsmgenComplete` theorem with `Obligations`
+discharged by `RoundDegenerate.obligations`.
+
+```lean
+theorem regalloc_complete_final (cfg : CompilerConfig) (context : AllocationContext)
+    (f : RTL.function) (hwin : X86_64.Archi.win64 cfg = false)
+    (hres : reservedAdmissible context) (hwt : ∃ env, wt_function cfg f env)
+    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env →
+      BuiltinFitsStrict.builtinFitsStrict context env f = true)
+    (hsimple : KeyFinish.SimpleBuiltins f) :
+    ∃ env tf, RTLtyping.type_function cfg f = .OK env ∧ regalloc cfg context f = .OK tf ∧
+      Allocation.check_function cfg f tf env = .OK ()
+
+theorem regalloc_complete_driver_final (cfg : CompilerConfig)
+    (hcfg : cfg = Prototype.cfg ∨ cfg = Prototype.optimizedCfg) (f : RTL.function)
+    (hwt : ∃ env, wt_function cfg f env)
+    (hasm : ∀ env, RTLtyping.type_function cfg f = .OK env →
+      BuiltinFitsStrict.builtinFitsStrict AllocationContext.empty env f = true)
+    (hsimple : KeyFinish.SimpleBuiltins f) :
+    ∃ env tf, RTLtyping.type_function cfg f = .OK env ∧
+      regalloc cfg AllocationContext.empty f = .OK tf ∧
+      Allocation.check_function cfg f tf env = .OK ()
+
+theorem pipeline_complete_final (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig)
+    (context : AllocationContext) (service : Linearize.EnumerationService)
+    (src q : RTL.program) (hwin : X86_64.Archi.win64 cfg = false)
+    (hres : reservedAdmissible context) (hwt : wt_program cfg src)
+    (hagree : RuntimeCalls.RuntimeCallsAgree src)
+    (hq : rtlPrefix cfg inlineCfg src = .OK q)
+    (hasm : ∀ f, InternalIn q f →
+      ∀ env, RTLtyping.type_function cfg f = .OK env →
+        BuiltinFitsStrict.builtinFitsStrict context env f = true)
+    (hsimple : ∀ f, InternalIn q f → KeyFinish.SimpleBuiltins f)
+    (A : AsmgenObligation cfg context service q) :
+    ∃ asm, transf_rtl_program cfg inlineCfg (regalloc cfg context) service src = .OK asm ∧
+      BridgeCompat.asmProgramCompatible asm = true
+
+theorem pipeline_complete_csyntax_final (cfg : CompilerConfig)
+    (selOracle : Selection.SelectionOracle)
+    (inlineCfg : Inlining.InliningConfig) (context : AllocationContext)
+    (service : Linearize.EnumerationService) (ctx : Cfrontend.SimplExpr.FreshIdentContext)
+    (p : Cfrontend.Csyntax.program) (p0 p1 : Cfrontend.Clight.program)
+    (p2 : Cfrontend.Csharpminor.program) (p3 : Cminor.program) (p4 : CminorSel.program)
+    (src q : RTL.program)
+    (h0 : Cfrontend.SimplExpr.transl_program ctx p = .OK p0)
+    (h1 : Cfrontend.SimplLocals.transf_program cfg p0 = .OK p1)
+    (h2 : Cfrontend.Cshmgen.transl_program p1 = .OK p2)
+    (h3 : Cfrontend.Cminorgen.transl_program p2 = .OK p3)
+    (h4 : Selection.sel_program cfg selOracle p3 = .OK p4)
+    (h5 : RTLgen.transl_program p4 = .OK src)
+    (hq : rtlPrefix cfg inlineCfg src = .OK q)
+    (hready : BuiltinShapesSimplExpr.CsyntaxReadyProgram p)
+    (hok : Cfrontend.CsyntaxOk.programOk p = true) (hty : Cfrontend.CsyntaxTy.programTy p = true)
+    (hfi : Cfrontend.FrontendFresh.FreshIdents ctx p)
+    (hvar : BuiltinShapesInlining.VariadicNoinline inlineCfg src)
+    (hsel : Selectiontyping.SelectionPremises selOracle p3)
+    (hbases : ∀ f env, InternalIn q f → RTLtyping.type_function cfg f = .OK env →
+      BuiltinReadiness.basesReadyB f env = true)
+    (hwin : X86_64.Archi.win64 cfg = false) (hres : reservedAdmissible context)
+    (hasm : ∀ f, InternalIn q f →
+      ∀ env, RTLtyping.type_function cfg f = .OK env →
+        BuiltinFitsPipeline.inlineAsmFits context env f = true)
+    (hfun : ∀ f tf, InternalIn q f → regalloc cfg context f = .OK tf →
+      FunctionPremises cfg service tf) :
+    ∃ asm, transf_c_program cfg selOracle inlineCfg (regalloc cfg context) service ctx p =
+        .OK asm ∧ BridgeCompat.asmProgramCompatible asm = true
+```
+
+### Premises
+
+The goal (plan, Context) is: for every function that reaches allocation in
+the frontend pipeline, `regalloc` succeeds and `Backend.Allocation` accepts its
+output. Its premises are the pass results that make a function reach
+allocation. Every other premise below is an added, stated hypothesis.
+
+`regalloc_complete_final` (one RTL function):
+
+| Premise | Kind | Reason |
+| --- | --- | --- |
+| `hwin : win64 cfg = false` | added | the allocator supports only the System V x86-64 profile (`Allocator.lean:119`) |
+| `hres : reservedAdmissible context` | added | a reservation context must leave the register pools large enough (§2.2); the driver's empty context satisfies it (`regalloc_complete_driver_final` drops it) |
+| `hwt : ∃ env, wt_function cfg f env` | added (RTL level) | the allocator rejects ill-typed RTL; discharged on the pipeline |
+| `hasm : builtinFitsStrict` | added | a builtin that needs more registers than its class pool cannot be allocated, so this is necessary, except that `builtinFitsStrict` also counts `FP0` for inline asm that clobbers `ST0` at full float demand (stricter than necessary there) |
+| `hsimple : SimpleBuiltins f` | added (RTL level) | `check_function` rejects every `BR_splitlong` builtin result, as upstream `Allocation.v` does; discharged on the pipeline |
+
+`regalloc_complete_driver_final`: `hcfg` (one of the two driver
+configurations, which gives `hwin`) in place of `hwin`, with `context =
+AllocationContext.empty` in place of `hres`; otherwise as above.
+
+`pipeline_complete_final` (RTL program): `hq` (`rtlPrefix` succeeds) is a
+goal premise. `hwin`, `hres` and `hasm` / `hsimple` (for each internal
+function of `q`) are as above. The rest are added at RTL level:
+- `hwt : wt_program cfg src` and `hagree : RuntimeCallsAgree src`, both
+  discharged from Cminor in the C theorem;
+- `A : AsmgenObligation`, covering the passes after allocation. Its `ready`
+  part is proved from `ReadyPremises`, and the rest is `FunctionPremises`.
+
+`pipeline_complete_csyntax_final` (CompCert C program):
+
+| Premise | Kind | Reason |
+| --- | --- | --- |
+| `h0`–`h5`, `hq` | goal | the frontend passes SimplExpr to RTLgen and the RTL prefix succeed, so the program's functions reach allocation |
+| `hok : programOk p`, `hty : programTy p` | added (source checks) | the CompCert C checker accepts `p`; from them the frontend and typing facts are derived |
+| `hfi : FreshIdents ctx p` | added (source check) | SimplExpr's fresh-identifier context avoids the program's identifiers |
+| `hready : CsyntaxReadyProgram p` | added (source check) | builtin readiness at the source (`SigReady`: for example no `Xany32` builtin result); carried to RTL, it gives `SimpleBuiltins` (`simpleBuiltins_of_shapes`) |
+| `hvar : VariadicNoinline inlineCfg src` | added | variadic functions are not inlined |
+| `hsel : SelectionPremises selOracle p3` | added | Selection's Cminor premises: helper signatures (`helpers`), per-function `SelPrem`, no helper addresses in global initialisers (`vars`), and the switch oracle's `SwitchOk` |
+| `hbases : basesReadyB` | added | the Asm bridge needs `BA_addptr` bases of integer class; executable check, 7,849/7,849 |
+| `hwin`, `hres` | added | as above |
+| `hasm : inlineAsmFits` | added | the pipeline form of `builtinFitsStrict` (`pipeline_builtinFitsStrict`); necessary except for the `ST0` case above |
+| `hfun : FunctionPremises` | added | after allocation: the Linearize enumeration oracle, `FrameFits` and `CodeFits` resource limits (executable checks, 7,849/7,849) |
+
+`wt_function`/`wt_program`, `RuntimeCallsAgree`, `SimpleBuiltins`,
+`builtinFitsStrict` and `Obligations` are not premises here: they are
+discharged.
+
+### Axioms
+
+`tests/prototype/FinalAxioms.lean` on the integration-10 tip:
+
+```
+'CompCert4Lean.Allocator.FinalComplete.regalloc_complete_final' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'CompCert4Lean.Allocator.FinalComplete.regalloc_complete_driver_final' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'CompCert4Lean.Allocator.FinalComplete.pipeline_complete_final' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'CompCert4Lean.Allocator.FinalComplete.pipeline_complete_csyntax_final' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+```
+
+### Checks
+
+Branch `integration-10` merges alloc-final `ed63a48` (alloc-degenerate
+`5aa6ec8`: `D1Kinds.d1_all`, the four `FinalComplete` theorems, a241's
+`LiveDestProof` `RunIn` port) into `c88bdc4`. The only conflict was in this
+file, resolved by keeping both sides' sections. Checks on the tip (§6):
+`lake build`, `lake build CompCert4Lean.Allocator.EntryBlockProof`,
+`allocatorTests`, `FinalAxioms.lean`, NoSorry (125,268 declarations across 457
+modules), Trust via `check_trust.py` (647 reports for 647 `#print axioms`
+lines, only `propext`, `Classical.choice`, `Quot.sound`),
+RuntimeHelpers/TargetHeader/CodecDecoding/CSESignature/ConstpropLea32,
+`test_interchange.py`, `test_optimization.py`, `test_frontend_checker.py`,
+`test_frontend_premises.py` and `compare.py` all pass. No `sorry` or `admit`
+in tracked sources (the one textual hit is the word "admit" in a docstring,
+`AllocationMonotone.lean:863`). Small tests O0 and O2: 139 pass, 0 fail, 9
+excluded. Assembly is byte-identical to `c88bdc4` at O0 and O2 (486 `.s` files
+each). Corpus report: 438 entries, 426 units, 7,849 functions, every field
+7,849/7,849, 0 budget and 0 monotonicity problems, at most 5 rounds; the same
+six sources stop in the frontend.
