@@ -100,6 +100,8 @@ import CompCert4Lean.Allocator.InterferenceFootprint
 import CompCert4Lean.Allocator.UnspillableOrigin
 import CompCert4Lean.Allocator.BoundaryRegisters
 import CompCert4Lean.Allocator.DegenerateOfPeeling
+import CompCert4Lean.Allocator.LocalCompetitors
+import CompCert4Lean.Allocator.WindowCounts
 import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
 import CompCert4Lean.Allocator.SpillDefs
@@ -427,6 +429,10 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.BoundaryRegisters.round_machine_dead
 #print axioms CompCert4Lean.Allocator.BoundaryRegisters.trace_machine_dead
 #print axioms CompCert4Lean.Allocator.DegenerateOfPeeling.degenerate_of_peel
+#print axioms CompCert4Lean.Allocator.LocalCompetitors.local_neighbours
+#print axioms CompCert4Lean.Allocator.LocalCompetitors.local_foot
+#print axioms CompCert4Lean.Allocator.LocalCompetitors.foot_cases
+#print axioms CompCert4Lean.Allocator.WindowCounts.cut_registers
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_older_prefix
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_length_le
 #print axioms CompCert4Lean.Allocator.SpillExpansion.spillInstruction_ft
