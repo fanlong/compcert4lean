@@ -456,4 +456,156 @@ theorem core (st : RangeState) (m : Nat) (entry : RangeInfo) (he : st.entries[m]
     cases this
     exact hv
 
+/-! ## The fixpoint -/
+
+/-- Every edge is recorded as a predecessor link. -/
+def Links (st : RangeState) : Prop :=
+  ∀ k s, s ∈ (entryOf st k).successors → s < st.entries.size → k ∈ (entryOf st s).predecessors
+
+def FI (st : RangeState) : Prop := RangeOK st ∧ DownP st.parents ∧ Links st
+
+theorem step_stable (st : RangeState) (m : Nat) (hF : FI st) :
+    FI (splitStep m st).1 ∧
+      (entryOf (splitStep m st).1 m).predecessors = (entryOf st m).predecessors ∧
+      ((splitStep m st).2 = true → m < st.entries.size) ∧
+      (∀ k, Stable st.parents (entryOf st) k → k ≠ m →
+        ((splitStep m st).2 = true → m ∉ (entryOf st k).successors) →
+        Stable (splitStep m st).1.parents (entryOf (splitStep m st).1) k) ∧
+      (((splitStep m st).2 = true → m ∉ (entryOf st m).successors) →
+        Stable (splitStep m st).1.parents (entryOf (splitStep m st).1) m) := by
+  obtain ⟨hok, hd, hl⟩ := hF
+  obtain ⟨b1, b2, b3, b4⟩ := splitStep_bound m st hok
+  have hFI : DownP (splitStep m st).1.parents → FI (splitStep m st).1 := fun hd' => by
+    refine ⟨b1, hd', fun k s hs hlt => ?_⟩
+    rw [(b3 k).2.2.1] at hs
+    rw [(b3 s).2.2.2.1]
+    exact hl k s hs (b4 ▸ hlt)
+  cases he : st.entries[m]? with
+  | none =>
+      have hsn := splitStep_none st m he
+      rw [hsn]
+      dsimp only
+      refine ⟨⟨hok, hd, hl⟩, rfl, ?_, fun k hk _ _ => hk, fun _ => stable_empty ?_⟩
+      · intro h; cases h
+      · unfold entryOf; rw [he]; rfl
+  | some entry =>
+      obtain ⟨c1, c2, c3, b, a, c4, cA, cB, cC, cD, cS⟩ := core st m entry he hd hok
+      have hentry : entryOf st m = entry := by unfold entryOf; rw [he]; rfl
+      have hmlt : m < st.entries.size := (Array.getElem?_eq_some_iff.mp he).1
+      have hsub : ∀ s, (s = m → (splitStep m st).2 = false) → ∀ (key i : Nat),
+          (entryOf (splitStep m st).1 s).before[key]? = some i → (entryOf st s).before[key]? = some i := by
+        intro s hs key i hi
+        by_cases hsm : s = m
+        · subst hsm; rw [c4] at hi; rw [hentry]; exact cS (hs rfl) key i hi
+        · rw [c3 s hsm] at hi; exact hi
+      refine ⟨hFI c1, (b3 m).2.2.2.1, fun _ => hmlt, fun k hk hkm hc => ?_, fun hc => ?_⟩
+      · refine stable_mono c2 (c3 k hkm) (fun s hs => hsub s (fun hsm => ?_)) hk
+        subst hsm
+        cases h : (splitStep s st).2
+        · rfl
+        · exact absurd hs (hc h)
+      · unfold Stable
+        rw [c4]
+        refine ⟨fun s hs key i hi => cA s hs key i (hsub s (fun hsm => ?_) key i hi), cB, cC, cD⟩
+        subst hsm
+        cases h : (splitStep s st).2
+        · rfl
+        · rw [hentry] at hc; exact absurd hs (hc h)
+
+def requeue (L : List Nat) (acc : List Nat × IndexSet) : List Nat × IndexSet :=
+  L.foldl (fun acc p => if acc.2.contains p then acc else (p :: acc.1, acc.2.insert p)) acc
+
+theorem requeue_cons (x : Nat) (L : List Nat) (acc : List Nat × IndexSet) :
+    requeue (x :: L) acc = requeue L (if acc.2.contains x then acc else (x :: acc.1, acc.2.insert x)) := rfl
+
+theorem requeue_spec : ∀ (L P : List Nat) (Q : IndexSet), (∀ p, Q.contains p = true → p ∈ P) →
+    (∀ p, (requeue L (P, Q)).2.contains p = true → p ∈ (requeue L (P, Q)).1) ∧
+      (∀ p ∈ P, p ∈ (requeue L (P, Q)).1) ∧ (∀ p ∈ L, p ∈ (requeue L (P, Q)).1)
+  | [], P, Q, h => ⟨h, fun _ h => h, fun p hp => absurd hp List.not_mem_nil⟩
+  | x :: L, P, Q, h => by
+      by_cases hx : Q.contains x = true
+      · have he : requeue (x :: L) (P, Q) = requeue L (P, Q) := by rw [requeue_cons]; simp [hx]
+        rw [he]
+        obtain ⟨r1, r2, r3⟩ := requeue_spec L P Q h
+        refine ⟨r1, r2, fun p hp => ?_⟩
+        rcases List.mem_cons.1 hp with rfl | hp
+        · exact r2 _ (h _ hx)
+        · exact r3 p hp
+      · have he : requeue (x :: L) (P, Q) = requeue L (x :: P, Q.insert x) := by
+          rw [requeue_cons]; simp [hx]
+        rw [he]
+        obtain ⟨r1, r2, r3⟩ := requeue_spec L (x :: P) (Q.insert x) (fun p hp => by
+          rw [Std.TreeSet.contains_insert] at hp
+          rcases Bool.or_eq_true_iff.mp hp with hp | hp
+          · have : x = p := by simpa using hp
+            subst this; exact .head _
+          · exact .tail _ (h p hp))
+        refine ⟨r1, fun p hp => r2 _ (.tail _ hp), fun p hp => ?_⟩
+        rcases List.mem_cons.1 hp with rfl | hp
+        · exact r2 _ (.head _)
+        · exact r3 p hp
+
+theorem splitFixpoint_cons (index : Nat) (pending : List Nat) (queued : IndexSet) (st : RangeState)
+    (hinv : SplitInv st) :
+    splitFixpoint (index :: pending) queued st hinv =
+      if (splitStep index st).2 = true then
+        splitFixpoint (requeue (entryOf (splitStep index st).1 index).predecessors
+            (pending, queued.erase index)).1
+          (requeue (entryOf (splitStep index st).1 index).predecessors (pending, queued.erase index)).2
+          (splitStep index st).1 ((splitStep_spec st hinv index).2.2.1)
+      else splitFixpoint pending (queued.erase index) (splitStep index st).1
+        ((splitStep_spec st hinv index).2.2.1) := by
+  rw [splitFixpoint]
+  rfl
+
+theorem fixpoint_stable : ∀ (bound : Nat) (pending : List Nat) (queued : IndexSet) (st : RangeState)
+    (hinv : SplitInv st), splitPotential st < bound → FI st →
+    (∀ p, queued.contains p = true → p ∈ pending) →
+    (∀ k, k ∉ pending → Stable st.parents (entryOf st) k) →
+    FI (splitFixpoint pending queued st hinv) ∧
+      ∀ k, Stable (splitFixpoint pending queued st hinv).parents
+        (entryOf (splitFixpoint pending queued st hinv)) k
+  | 0, _, _, _, _, hlt, _, _, _ => absurd hlt (Nat.not_lt_zero _)
+  | bound + 1, pending, queued, st, hinv, hlt, hF, hQ, hS => by
+      induction pending generalizing queued st with
+      | nil => rw [splitFixpoint]; exact ⟨hF, fun k => hS k List.not_mem_nil⟩
+      | cons m pending ih =>
+          rw [splitFixpoint_cons]
+          obtain ⟨t1, t2, t3, t4, t5⟩ := step_stable st m hF
+          have hQ' : ∀ p, (queued.erase m).contains p = true → p ∈ pending := by
+            intro p hp
+            rw [Std.TreeSet.contains_erase] at hp
+            obtain ⟨hne, hp⟩ := Bool.and_eq_true_iff.mp hp
+            have hne' : m ≠ p := by simpa using hne
+            rcases List.mem_cons.1 (hQ p hp) with h | h
+            · exact absurd h.symm hne'
+            · exact h
+          have hSk : ∀ k, k ≠ m → k ∉ pending → Stable st.parents (entryOf st) k := fun k h1 h2 =>
+            hS k (fun h => by
+              rcases List.mem_cons.1 h with h | h
+              · exact h1 h
+              · exact h2 h)
+          split
+          · rename_i hc
+            obtain ⟨r1, r2, r3⟩ := requeue_spec (entryOf (splitStep m st).1 m).predecessors pending
+              (queued.erase m) hQ'
+            refine fixpoint_stable bound _ _ _ _
+              (Nat.lt_of_lt_of_le (splitPotential_step_lt st hinv m hc) (Nat.le_of_lt_succ hlt)) t1 r1 ?_
+            intro k hk
+            have hpred : ∀ j, j ∈ (entryOf st m).predecessors →
+                j ∈ (requeue (entryOf (splitStep m st).1 m).predecessors (pending, queued.erase m)).1 :=
+              fun j hj => r3 j (by rw [t2]; exact hj)
+            by_cases hkm : k = m
+            · subst hkm
+              exact t5 (fun _ hs => hk (hpred k (hF.2.2 k k hs (t3 hc))))
+            · exact t4 k (hSk k hkm (fun h => hk (r2 k h))) hkm
+                (fun _ hs => hk (hpred k (hF.2.2 k m hs (t3 hc))))
+          · rename_i hc
+            have hc' : (splitStep m st).2 = false := by simpa using hc
+            refine ih _ _ _ (by rw [splitPotential_step st hinv m hc']; exact hlt) t1 hQ' ?_
+            intro k hk
+            by_cases hkm : k = m
+            · subst hkm; exact t5 (fun h => by rw [hc'] at h; cases h)
+            · exact t4 k (hSk k hkm hk) hkm (fun h => by rw [hc'] at h; cases h)
+
 end CompCert4Lean.Allocator.SplitStable
