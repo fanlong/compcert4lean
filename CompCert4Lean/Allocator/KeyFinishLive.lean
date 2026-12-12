@@ -892,6 +892,77 @@ theorem run_spill_builtin (sp : IndexSet) (age : Nat) (ef : external_function)
     · exact fin _ ((Run.modify _).mono fun s _ s' h => by subst h; rfl)
     · exact fin _ ((Run.pure _).mono fun s _ s' ⟨_, h⟩ => by subst h; rfl)
 
+/-- What the spill rewriting of a call or builtin `x0` emits: the rewritten `y`, then `T`. -/
+def SpillCore (V : Nat) : XInstruction → XInstruction → List XInstruction → Prop
+  | .call sg _ args rs, y, T => (∃ tgt', y = .call sg tgt' args rs) ∧ T = []
+  | .builtin ef _ res, y, T => ∃ args' res' n, y = .builtin ef args' res' ∧ V ≤ n ∧ SaveR n res res' T
+  | _, _, _ => False
+
+def CallOrBuiltin (x0 : XInstruction) : Prop :=
+  (∃ sg tgt args rs, x0 = .call sg tgt args rs) ∨
+    ∃ ef args res, x0 = .builtin ef args res ∧ X86.Machregs.destroyed_by_builtin ef ≠ []
+
+theorem saveR_refl (n : Nat) : ∀ res : builtin_res Nat, SaveR n res res []
+  | .BR _ => .inl ⟨rfl, rfl⟩
+  | .BR_none => ⟨rfl, rfl⟩
+  | .BR_splitlong .. => trivial
+
+theorem spillCore_refl (V : Nat) {x0 : XInstruction} (h : CallOrBuiltin x0) : SpillCore V x0 x0 [] := by
+  rcases h with ⟨sg, tgt, args, rs, rfl⟩ | ⟨ef, args, res, rfl, -⟩
+  · exact ⟨⟨tgt, rfl⟩, rfl⟩
+  · exact ⟨args, res, V, rfl, Nat.le_refl _, saveR_refl V res⟩
+
+theorem elim_core (f : XFunction) (Y : IndexSet) {x0 : XInstruction} (h : CallOrBuiltin x0) :
+    eliminateInstruction f x0 Y = [x0] := by
+  rcases h with ⟨sg, tgt, args, rs, rfl⟩ | ⟨ef, args, res, rfl, hd⟩
+  · rfl
+  · cases ef <;> first | rfl | exact absurd rfl hd
+
+theorem final_core {V : Nat} {f0 : XFunction} {A : IndexSet} {b : XBlock} {c1 R' : List XInstruction}
+    {x0 : XInstruction} (hx0 : CallOrBuiltin x0)
+    (hrel : b.instructions = eliminateBlock f0 (c1 ++ x0 :: R') A ∨
+        ∃ (s0 s1 : SpillState) (spilled : IndexSet) (maxAge : Nat),
+          Inv V NoAllow s0 ∧ s0.code = #[] ∧
+          ((eliminateBlock f0 (c1 ++ x0 :: R') A).forM
+            (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) ∧
+          b.instructions = s1.code.toList) :
+    ∃ P y T N2, b.instructions = P ++ y :: (T ++ N2) ∧ Segs V (eliminateBlock f0 R' A) N2 ∧
+      SpillCore V x0 y T := by
+  have hE : eliminateBlock f0 (c1 ++ x0 :: R') A =
+      eliminateBlock f0 c1 (liveBefore f0 x0 (R'.foldr (liveBefore f0) A)) ++ [x0] ++
+        eliminateBlock f0 R' A := by
+    rw [ElimOperandsProof.eliminateBlock_append, SlotShape.eliminateBlock_cons, elim_core f0 _ hx0,
+      List.foldr_cons, List.append_assoc]
+  rw [hE] at hrel
+  rcases hrel with h | ⟨s0, s1, spilled, age, hinv0, hc0, hrun, hb⟩
+  · exact ⟨eliminateBlock f0 c1 (liveBefore f0 x0 (R'.foldr (liveBefore f0) A)), x0, [],
+      eliminateBlock f0 R' A, by rw [h]; simp, Segs.refl _ _, spillCore_refl V hx0⟩
+  rw [forM_append', forM_append'] at hrun
+  obtain ⟨_, sA, hA, h2⟩ := run_bind hrun
+  obtain ⟨_, sE, h1, hx⟩ := run_bind hA
+  rw [forM_cons', forM_nil'] at hx
+  obtain ⟨_, sA, hx, hp⟩ := run_bind hx
+  obtain ⟨-, hsA⟩ := run_pure hp
+  subst hsA
+  have t1 := forM_spill_track (V := V) spilled age
+    (eliminateBlock f0 c1 (liveBefore f0 x0 (R'.foldr (liveBefore f0) A))) [] s0 ⟨hinv0, by simp [hc0]⟩
+  rw [h1] at t1
+  obtain ⟨hinv1, -⟩ := t1
+  have t2 := spillInstruction_track (V := V) (C := sE.code.toList) spilled age x0 sE
+    ⟨hinv1, [], by simp, GK.nil V⟩
+  rw [hx] at t2
+  obtain ⟨hinv2, -⟩ := t2
+  have t3 := forM_spill_track (V := V) spilled age (eliminateBlock f0 R' A) sA.code.toList sA
+    ⟨hinv2, rfl⟩
+  rw [h2] at t3
+  obtain ⟨-, N2, hN2, hseg⟩ := t3
+  rcases hx0 with ⟨sg, tgt, args, rs, rfl⟩ | ⟨ef, args, res, rfl, hd⟩
+  · obtain ⟨sM, tg, -, hcode⟩ := run_spill_call spilled age sg tgt args rs sE () sA hx
+    exact ⟨sM.code.toList, _, [], N2, by rw [hb, hN2, hcode]; simp, hseg, ⟨tg, rfl⟩, rfl⟩
+  · obtain ⟨sM, a', r', af, hmv, hcode, hsv⟩ := run_spill_builtin spilled age ef args res hd sE () sA hx
+    exact ⟨sM.code.toList, _, af, N2, by rw [hb, hN2, hcode]; simp, hseg,
+      a', r', _, rfl, Nat.le_trans hinv1.1 hmv.1, hsv⟩
+
 end Final
 
 end CompCert4Lean.Allocator.KeyFinishLive
