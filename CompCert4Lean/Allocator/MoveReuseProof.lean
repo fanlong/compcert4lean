@@ -110,6 +110,14 @@ theorem spill_first {spilled : IndexSet} {maxAge : Nat} {u T d : Nat} {m : RTL.n
         simp [hc] at ho
       · dsimp only at h1
         split at h1
+        · -- a move into a machine register outside AX, CX and DX is emitted as a move
+          obtain ⟨_, s2, h3, h1⟩ := OperandChainsProof.run_bind h1
+          have := OperandChainsProof.run_modify h3; subst this
+          obtain ⟨_, s3, h4, h1⟩ := OperandChainsProof.run_bind h1
+          have := OperandChainsProof.run_emit h4; subst this
+          have := OperandChainsProof.run_modify h1; subst this
+          simp [hc] at ho
+        split at h1
         · obtain ⟨r, s2, h3, h1⟩ := OperandChainsProof.run_bind h1
           obtain ⟨_, s3, h4, h1⟩ := OperandChainsProof.run_bind h1
           have := OperandChainsProof.run_emit h4; subst this
