@@ -117,6 +117,19 @@ The approach is inverted: the invariant is defined against the checker's own def
 
 Expect checker-strictness mismatches (e.g. `mregs_for`-style call/builtin constraints) to force allocator changes. Every such change re-runs §6.
 
+## §7 Whole pipeline: frontend success and premises — §7.0 census DONE (table in `COMPLETENESS.md`)
+
+Goal: from a Csyntax program satisfying decidable predicates, every pass up to CminorSel succeeds and `SelectionPremises` holds.
+
+1. **§7.1 `CWellTyped` (L–XL).** Port the Csyntax typing judgement of upstream `Ctyping.v` (the Lean `Ctyping.lean` only has value typing), with completeness side conditions for `sizeof`/field access. Show SimplExpr maps it to a Clight typing and SimplLocals preserves it. Discharges the Cshmgen (i) rows and SimplExpr's bitfield row. Largest track; consider a checker (`typecheck_program`) plus soundness instead of a relational port.
+2. **§7.2 `FreshIdents` (S–M).** `gensym` is monotone from `first_unused_ident`; temporaries are fresh, so SimplLocals' two checks pass.
+3. **§7.3 `SourceForm`, `ExtSigs`, `StackFits` (S each).** Syntactic or computable predicates; `StackFits` needs monotonicity of `assign_variables` under removal.
+4. **§7.4 `type_function` succeeds (L).** Cminor produced from well-typed Clight types every variable consistently; then `type_function_complete`-style reasoning for Cminor's unifier. Depends on §7.1.
+5. **§7.5 Helper premises (M).** `HelpersDeclared`, no `Evar`/`Eaddrof` of a helper and no `Init_addrof` of a helper in Csyntax, transported through the four passes (definition lists are mapped pointwise).
+6. **§7.6 No `Stailcall` (S) — DONE**, `CminorgenPremises.transl_program_noTailcall`.
+7. **§7.7 Switch oracle (premise).** Validation success and table bounds stay a premise on the external switch compiler.
+8. **Builtin signature.** Premise until the guard/premise decision.
+
 ## Dependency order
 
 §1 (all) → §2 → §4.6. In parallel: §3, §4.1–4.5. §5.1 can start after §1.4; §1.5's solver can start now; §5.2–5.10 after §2 freezes the algorithm.

@@ -47,6 +47,8 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     RTLgen establish them, and the remaining RTL passes keep them), and
     DebugvarWF.lean and DebugvarTermination.lean (the fuel-free iteration of
     Debugvar's analysis and its termination proof);
+  - Cfrontend/CminorgenPremises.lean (Selection premises established by
+    Cminorgen);
   - Driver/CompilerTyping.lean, which composes those proofs along the RTL
     pipeline.
   The short round loops replaying the allocator's spill rounds in Demand.lean

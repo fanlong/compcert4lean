@@ -429,3 +429,48 @@ Findings:
   `Asmgen.mk_sel` (decision 1).
 - `Backend/Debugvar.lean`: `join`'s second pattern changed from `_, []` to
   `_ :: _, []` (equivalent) so Lean can generate its equation lemmas.
+
+## §7 Frontend census (2026-12-12): error branches from Csyntax to CminorSel
+
+Every `.Error`/`error` site reachable from `SimplExpr.transl_program`,
+`SimplLocals.transf_program`, `Cshmgen.transl_program`,
+`Cminorgen.transl_program` and `Selection.sel_program`. Pure propagation
+(`| .Error m => .Error m`) is omitted. Classes: (i) a documented rejection,
+decidable from the Csyntax program (predicate given); (ii) unreachable given
+earlier passes' success or typing; (iii) needs a premise.
+
+| Pass | Site | Trigger | Class | Predicate / argument |
+| --- | --- | --- | --- | --- |
+| SimplExpr | `transl_expr` `Eloc` | runtime-only form | (i) | `SourceForm p`: no `Eloc`, `Eparen`, or non-numeric `Eval` in any function body (syntactic) |
+| SimplExpr | `transl_expr` `Eval` (`Vundef`/`Vptr`) | runtime-only form | (i) | `SourceForm p` |
+| SimplExpr | `transl_expr` `Eparen` | runtime-only form | (i) | `SourceForm p` |
+| SimplExpr | `is_bitfield_access` unknown composite / field, non-composite `Efield` | assignment or `++`/`--` through a bad field | (i) | `CWellTyped p` (§7.1): `Efield r f` has `r : Tstruct/Tunion id`, `id ∈ prog_comp_env`, `f` a member |
+| SimplLocals | `transf_function` `assertion_failed` | a parameter name is also a temporary | (i) | `FreshIdents ctx p`: every identifier of `p` is below `first_unused_ident ctx`, so SimplExpr's temporaries (`gensym`) are fresh |
+| SimplLocals | `check_temp` (`Sset`, `Scall`, `Sbuiltin` result) | temporary collides with a lifted local | (i) | `FreshIdents ctx p` |
+| Cshmgen | `sizeof`/`alignof` "incomplete type" (`Esizeof`, `Ealignof`, pointer `+`/`-`, struct copy, local variable) | incomplete type | (i) | `CWellTyped p` with completeness side conditions |
+| Cshmgen | `make_cast` default | cast between non-scalar types | (i) | `CWellTyped p` |
+| Cshmgen | `make_notbool`/`make_neg`/`make_absfloat`/`make_notint` default | operator on a bad operand type | (i) | `CWellTyped p` |
+| Cshmgen | `make_binarith`, `make_binarith_int`, `make_shl`, `make_shr` default | bad operand types | (i) | `CWellTyped p` |
+| Cshmgen | `make_extract_bitfield`, `make_store_bitfield` | bitfield position/width out of carrier | (ii) | composite layout (`Ctypes.field_offset` yields in-range `Bits`) |
+| Cshmgen | `make_load` `By_nothing` | load at `void` type | (i) | `CWellTyped p` |
+| Cshmgen | `make_store` non-`By_value`/`By_copy` | assignment to array/function/void | (i) | `CWellTyped p` |
+| Cshmgen | `make_field_access` undefined struct/union, missing field, non-composite | bad field access | (i) | `CWellTyped p` |
+| Cshmgen | `transl_expr` addrof bitfield | `&bitfield` | (i) | `CWellTyped p` |
+| Cshmgen | `transl_lvalue` other | address/assignment of a non-lvalue | (ii)/(i) | SimplExpr emits lvalue forms where `CWellTyped p` has lvalues |
+| Cshmgen | `transl_arglist` arity | fewer arguments than parameters | (i) | `CWellTyped p` |
+| Cshmgen | `transl_statement` call of non-function | callee type not `Tfunction`/pointer to it | (i) | `CWellTyped p` |
+| Cshmgen | `transl_statement` switch on non-integer | | (i) | `CWellTyped p` |
+| Cshmgen | `transl_fundef` "wrong external signature" | `ef_sig ef ≠ signature_of_type args res cc` | (i) | `ExtSigs p`: decidable on Csyntax `External` definitions |
+| Cminorgen | `transl_function` "stack size exceeded" | addressable locals exceed `Ptrofs.max_unsigned` | (i) | `StackFits p`: aligned sum of all local variable sizes ≤ `Ptrofs.max_unsigned` (sufficient; lifting only removes variables) |
+| Selection | `type_function` (unification/arity failure) | inconsistent Cminor variable types | (ii) | Cshmgen/Cminorgen produce Cminor consistent with Clight types, from `CWellTyped p` (§7.4) |
+| Selection | `sel_stmt` `validate_switch` false (int, long) | switch oracle output rejected | (iii) | oracle premise, merged with `SwitchOk` |
+| Selection | `get_helpers` (15 `lookup_helper`s) | missing or shadowed `__compcert_i64_*` declaration | (i) | `HelpersDeclared p`: decidable on Csyntax externals (defmap entries are preserved by the four passes) |
+
+`SelectionPremises` pushed back:
+
+| Premise | Status |
+| --- | --- |
+| no `Stailcall` | proved: Csharpminor has none, `CminorgenPremises.transl_program_noTailcall` |
+| helpers not address-taken; `helper_unique`; `vars` | to reduce to decidable Csyntax predicates (§7.5) |
+| builtin calls use the builtin's signature | premise, decision pending (guard vs premise). Under `CWellTyped p`, a mismatch needs a cast of a builtin's address or extra variadic arguments |
+| `SwitchOk` | oracle premise (iii) |
