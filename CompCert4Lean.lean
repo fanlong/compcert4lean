@@ -98,6 +98,7 @@ import CompCert4Lean.Allocator.DegenerateBuild
 import CompCert4Lean.Allocator.OpFirstArg
 import CompCert4Lean.Allocator.SpillEmpty
 import CompCert4Lean.Allocator.RoundDegenerate
+import CompCert4Lean.Allocator.FinalComplete
 import CompCert4Lean.Allocator.MemberOrigin
 import CompCert4Lean.Allocator.SpillChains
 import CompCert4Lean.Allocator.SpillStep

@@ -141,6 +141,7 @@ import CompCert4Lean.Allocator.DegenerateBuild
 import CompCert4Lean.Allocator.OpFirstArg
 import CompCert4Lean.Allocator.SpillEmpty
 import CompCert4Lean.Allocator.RoundDegenerate
+import CompCert4Lean.Allocator.FinalComplete
 import CompCert4Lean.Allocator.MemberOrigin
 import CompCert4Lean.Allocator.SpillChains
 import CompCert4Lean.Allocator.SpillStep
@@ -581,6 +582,10 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.RoundDegenerate.degenerate_zero
 #print axioms CompCert4Lean.Allocator.RoundDegenerate.obligations
 #print axioms CompCert4Lean.Allocator.RegallocComplete.spillFix_union
+#print axioms CompCert4Lean.Allocator.FinalComplete.regalloc_complete_final
+#print axioms CompCert4Lean.Allocator.FinalComplete.regalloc_complete_driver_final
+#print axioms CompCert4Lean.Allocator.FinalComplete.pipeline_complete_final
+#print axioms CompCert4Lean.Allocator.FinalComplete.pipeline_complete_csyntax_final
 #print axioms CompCert4Lean.Allocator.MemberOrigin.origVars
 #print axioms CompCert4Lean.Allocator.MemberOrigin.machine_lt
 #print axioms CompCert4Lean.Allocator.MemberOrigin.buildXTL_hp
