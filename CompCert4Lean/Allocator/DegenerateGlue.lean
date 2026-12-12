@@ -1,5 +1,6 @@
 import CompCert4Lean.Allocator.CrossingCount
 import CompCert4Lean.Allocator.SpillChains
+import CompCert4Lean.Allocator.MemberOrigin
 
 set_option autoImplicit false
 
@@ -17,6 +18,7 @@ namespace CompCert4Lean.Allocator.DegenerateGlue
 open CompCert4Lean.Allocator CompCert4Lean.Allocator.Colorability Degenerate DegenerateOfPeeling
 open CrossingCount SpillExpansion SpillDefs LivenessSound InterferenceSound
 open Backend.Locations X86.Machregs
+open CompCert4Lean.Backend
 
 theorem exists_max : ∀ S : List Nat, S ≠ [] → ∃ u ∈ S, ∀ w ∈ S, w ≤ u
   | [], h => absurd rfl h
@@ -169,5 +171,32 @@ theorem degenerate_of_frame (context : AllocationContext) (cfg : Config.Compiler
     (fun u hm hV => fr.window_created hO cfg L hm hV)
     (fun _ _ _ _ _ _ _ _ _ _ hw hin hV hdead =>
       fr.window_local hO hpred hcfg hr hpost hLR hmach hw hin hV hdead) hD2
+
+/-- **(I4, I5) A member is fresh or local.** An unspillable node of a spill round is fresh or a
+parallel-move scratch of `O`, and a scratch is local to its window. -/
+theorem class_of {cfg : Config.CompilerConfig} {source : RTL.function}
+    {types : RTLtyping.regenv} {initial : XFunction}
+    (htypes : RTLtyping.type_function cfg source = .OK types)
+    (hinit : buildXTL cfg source types = .ok initial) (L0 : Liveness) {spilled : IndexSet}
+    {round n : Nat} {F : XFunction}
+    (hround : insertSpills (eliminateDeadCode initial L0).1 spilled round = .ok (F, n))
+    {maxAge : Nat} (fr : SpillChains.Frame (eliminateDeadCode initial L0).1 F spilled maxAge)
+    {L : Liveness} (hL : analyzeLiveness F = .ok L)
+    (hpred : PredWF (eliminateDeadCode initial L0).1) :
+    ∀ u : Nat, Members F (buildInterference cfg F L) u →
+      (eliminateDeadCode initial L0).1.variables.size ≤ u ∨
+        LocalSomewhere (eliminateDeadCode initial L0).1 F spilled maxAge fr.runs L u := by
+  intro u hm
+  rcases MemberOrigin.unsp_origin htypes hinit L0 hround L u hm.2.1 with h | h
+  · exact .inl h
+  · obtain ⟨j, b0, pre, ss, ds, it, ft, post, hb0, hsplit, hu⟩ := h
+    have hj : j < (eliminateDeadCode initial L0).1.blocks.size := (Array.getElem?_eq_some_iff.1 hb0).1
+    obtain ⟨b0', b, hb0', hb, hc, hrun, -⟩ := fr.ran j hj
+    rw [hb0] at hb0'; cases hb0'
+    rw [hsplit] at hrun
+    obtain ⟨s1, hpre1, -⟩ := SpillWindows.run_forM_append pre _ hrun
+    obtain ⟨Fpre, seg, Fpost, s', hw⟩ := fr.window_of hb0 hsplit hpre1
+    exact .inr ⟨j, pre, _, post, Fpre, seg, Fpost, s1, s', hw,
+      MemberOrigin.scratch_local hinit L0 hpred hround hL fr.rec_ok hw.exp hw.run hu⟩
 
 end CompCert4Lean.Allocator.DegenerateGlue

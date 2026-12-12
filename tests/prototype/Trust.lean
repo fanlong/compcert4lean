@@ -456,6 +456,7 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.DegenerateGlue.peel_le_of_competitors
 #print axioms CompCert4Lean.Allocator.DegenerateGlue.degenerate_of_windows
 #print axioms CompCert4Lean.Allocator.DegenerateGlue.degenerate_of_frame
+#print axioms CompCert4Lean.Allocator.DegenerateGlue.class_of
 #print axioms CompCert4Lean.Allocator.MemberOrigin.origVars
 #print axioms CompCert4Lean.Allocator.MemberOrigin.machine_lt
 #print axioms CompCert4Lean.Allocator.MemberOrigin.buildXTL_hp
