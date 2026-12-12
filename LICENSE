@@ -49,7 +49,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     AsmgenXC.lean, AsmgenBuild.lean, AsmgenBuildXTL.lean, ColourSlots.lean, AsmgenSpill.lean,
     FixedTypes.lean, AsmgenRounds.lean, AsmgenNoAny32.lean, AsmgenFinalCF.lean,
     BuiltinEmission.lean, KeyTraceProof.lean, KeyFinish.lean, KeyFinishPremises.lean,
-    KeyFinishField.lean, SpillShape.lean, LTLReady.lean, ClassRespect.lean,
+    KeyFinishField.lean, KeyStep.lean, SpillShape.lean, LTLReady.lean, ClassRespect.lean,
     EmitEdges.lean, EmitReady.lean, CSECondOrSel.lean, SupportedOpsPipeline.lean,
     FunctionChecks.lean, ShapeWebsProof.lean, MoveBlockProof.lean, OperandChains.lean,
     the allocator README, COMPLETENESS.md and COMPLETENESS-PLAN.md;

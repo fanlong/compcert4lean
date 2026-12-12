@@ -91,6 +91,37 @@ def checkFn (cfg : Config.CompilerConfig) (ctx : AllocationContext) (f : RTL.fun
           | .ret _ | .tailcall .. =>
               unless (L (p+1)).toList.isEmpty do out := out ++ [s!"PREM-TERMINAL {tag} pos {p}"]
           | _ => pure ()
+        for p in [:n] do
+          let ms : List mreg × Option Nat := match xs[p]! with
+            | .op op _ d => (destroyed_by_op op, some d)
+            | .load chunk addr _ d => (destroyed_by_load chunk addr, some d)
+            | .store chunk addr _ _ => (destroyed_by_store chunk addr, none)
+            | .cond c _ _ _ => (destroyed_by_cond c, none)
+            | .jumptable _ _ => (destroyed_by_jumptable, none)
+            | _ => ([], none)
+          for m in ms.1 do
+            if (L (p+1)).contains (machineIndex m) && some (machineIndex m) != ms.2 then
+              out := out ++ [s!"PREM-KILLDEAD {tag} pos {p} m={machineIndex m} K={K (p+1) (machineIndex m)}"]
+        for p in [:n] do
+          let lenOk : Bool := match xs[p]!, ins with
+            | .op _ xa _, .Iop _ a _ _ | .load _ _ xa _, .Iload _ _ a _ _ | .cond _ xa _ _, .Icond _ a _ _ =>
+                xa.length == a.length
+            | .store _ _ xa _, .Istore _ _ a _ _ => xa.length == a.length
+            | .call _ _ xa _, .Icall _ _ a _ _ | .tailcall _ _ xa, .Itailcall _ _ a => xa.length == a.length
+            | _, _ => true
+          unless lenOk do out := out ++ [s!"PREM-LEN {tag} pos {p}"]
+          match xs[p]! with
+          | .op _ _ d | .load _ _ _ d =>
+              unless (L (p+1)).contains d do out := out ++ [s!"PREM-DESTLIVE {tag} pos {p}"]
+          | .ret rs =>
+              match ins with
+              | .Ireturn (some _) =>
+                  let ok : Bool := match rs, X86.Conventions1.loc_result f.fn_sig with
+                    | [r], .One m => t.coloring.locations[r]? == some (.R m)
+                    | _, _ => false
+                  unless ok do out := out ++ [s!"PREM-RET {tag} pos {p}"]
+              | _ => pure ()
+          | _ => pure ()
         -- the invariant: live non-result keys of the annotation are in K
         for p in [:n+1] do
           for z in (L p).toList do
