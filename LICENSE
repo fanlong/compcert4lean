@@ -87,7 +87,8 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     (Cshmgen output is well formed for Cminorgen),
     Cfrontend/SimplLocalsReady.lean (SimplLocals preserves it),
     Cfrontend/SimplExprReady.lean (SimplExpr establishes it from a
-    control check on CompCert C);
+    control check on CompCert C), Cfrontend/GlobalsDeclared.lean (the
+    source check that every referenced global is declared);
   - Driver/CompilerTyping.lean, which composes those proofs along the RTL
     pipeline.
   The short round loops replaying the allocator's spill rounds in Demand.lean
