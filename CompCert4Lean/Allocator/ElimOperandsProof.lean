@@ -434,4 +434,191 @@ theorem elim_moves (f : XFunction) : ∀ (M : List XInstruction), (∀ y ∈ M, 
 
 end Chains
 
+
+/-! ## Assembling a block -/
+
+section Assembly
+
+open ShapeKeys OperandChains LivenessSound ShapeMatching
+
+theorem elim_mv (f : XFunction) (A : IndexSet) (x : XInstruction) (hx : xtok x = .mv) :
+    ∀ y ∈ eliminateInstruction f x A, xtok y = .mv := by
+  intro y hy
+  cases x with
+  | move s d =>
+      simp only [eliminateInstruction] at hy
+      split at hy
+      · simp only [List.mem_singleton] at hy; subst hy; rfl
+      · cases hy
+  | reload s d => simp only [eliminateInstruction, List.mem_singleton] at hy; subst hy; rfl
+  | spill s d => simp only [eliminateInstruction, List.mem_singleton] at hy; subst hy; rfl
+  | parmove ss ds it ft =>
+      unfold eliminateInstruction at hy
+      dsimp only at hy
+      generalize List.filter _ _ = pairs at hy
+      split at hy
+      · cases hy
+      · simp only [List.mem_singleton] at hy; subst hy; rfl
+      · simp only [List.mem_singleton] at hy; subst hy; rfl
+  | _ => simp [xtok] at hx
+
+theorem elimBlock_mv (f : XFunction) (A : IndexSet) (M : List XInstruction)
+    (hM : ∀ y ∈ M, xtok y = .mv) : ∀ y ∈ eliminateBlock f M A, xtok y = .mv := by
+  intro y hy
+  obtain ⟨x, hx, A', hy'⟩ := SpillPreserve.mem_eliminateBlock f A M y hy
+  exact elim_mv f A' x (hM x hx) y hy'
+
+theorem elimBlock_tail (f : XFunction) (A : IndexSet) (R : List XInstruction)
+    (hR : ∀ y ∈ R, xtok y = .mv ∨ ∃ n, y = .branch n) :
+    ∀ y ∈ eliminateBlock f R A, xtok y = .mv ∨ ∃ n, y = .branch n := by
+  intro y hy
+  obtain ⟨x, hx, A', hy'⟩ := SpillPreserve.mem_eliminateBlock f A R y hy
+  rcases hR x hx with h | ⟨n, rfl⟩
+  · exact .inl (elim_mv f A' x h y hy')
+  · simp only [eliminateInstruction, List.mem_singleton] at hy'
+    exact .inr ⟨n, hy'⟩
+
+theorem operandPairs_branch (ins : Backend.RTL.instruction) (n : Backend.RTL.node) :
+    operandPairs ins (.branch n) = [] := by
+  cases ins with
+  | Ibuiltin ef _ _ _ => cases ef <;> rfl
+  | Ireturn o => cases o <;> rfl
+  | _ => rfl
+
+theorem operandPairs_mv (ins : Backend.RTL.instruction) (y : XInstruction) (hy : xtok y = .mv) :
+    operandPairs ins y = [] := by
+  cases y <;> simp [xtok] at hy <;>
+  · cases ins with
+    | Ibuiltin ef _ _ _ => cases ef <;> rfl
+    | Ireturn o => cases o <;> rfl
+    | _ => rfl
+
+theorem split_mv {pre post A B : List XInstruction} {x : XInstruction}
+    (h : pre ++ x :: post = A ++ B) (hA : ∀ y ∈ A, xtok y = .mv) (hx : xtok x ≠ .mv) :
+    ∃ B1, pre = A ++ B1 ∧ B = B1 ++ x :: post := by
+  rcases List.append_eq_append_iff.1 h with ⟨a', rfl, h2⟩ | ⟨c', rfl, h2⟩
+  · cases a' with
+    | nil => exact ⟨[], by simp, by simpa using h2.symm⟩
+    | cons y a' =>
+        simp only [List.cons_append, List.cons.injEq] at h2
+        obtain ⟨rfl, -⟩ := h2
+        exact absurd (hA x (by simp)) hx
+  · exact ⟨c', rfl, h2⟩
+
+/-- The goal of `ElimOperands` for the code `c` of one block, reading operands through `U`. -/
+def Goal (ins : Backend.RTL.instruction) (U : Backend.Registers.reg → Nat) (c : List XInstruction) :
+    Prop :=
+  ∀ pre x post, c = pre ++ x :: post → xtok x ≠ .mv → operandPairs ins x ≠ [] →
+    (∀ y ∈ pre, xtok y = .mv) ∧ ∀ p ∈ operandPairs ins x, chain pre p.2 = U p.1
+
+theorem assemble (ins : Backend.RTL.instruction) (U : Backend.Registers.reg → Nat) (f : XFunction)
+    (A : IndexSet) (M R : List XInstruction) (x0 : XInstruction)
+    (hM : ∀ y ∈ M, xtok y = .mv) (hR : ∀ y ∈ R, xtok y = .mv ∨ ∃ n, y = .branch n)
+    (hcore : eliminateInstruction f x0 (R.foldr (liveBefore f) A) = [] ∨
+      (eliminateInstruction f x0 (R.foldr (liveBefore f) A) = [x0] ∧
+        ∀ p ∈ operandPairs ins x0, chain (eliminateBlock f M
+          (liveBefore f x0 (R.foldr (liveBefore f) A))) p.2 = U p.1)) :
+    Goal ins U (eliminateBlock f (M ++ x0 :: R) A) := by
+  intro pre x post h hx hp
+  rw [eliminateBlock_append, SlotShape.eliminateBlock_cons, List.foldr_cons] at h
+  obtain ⟨B1, rfl, hB⟩ := split_mv h.symm (elimBlock_mv f _ M hM) hx
+  have hR' := elimBlock_tail f A R hR
+  have hxR : x ∈ eliminateBlock f R A → False := fun hm => by
+    rcases hR' x hm with h1 | ⟨n, rfl⟩
+    · exact hx h1
+    · exact hp (operandPairs_branch ins n)
+  rcases hcore with he | ⟨he, hch⟩
+  · rw [he, List.nil_append] at hB
+    exact (hxR (by rw [hB]; simp)).elim
+  · rw [he, List.singleton_append] at hB
+    cases B1 with
+    | nil =>
+        simp only [List.nil_append, List.cons.injEq] at hB
+        obtain ⟨rfl, -⟩ := hB
+        exact ⟨by simpa using elimBlock_mv f _ M hM, by simpa using hch⟩
+    | cons b B1 =>
+        simp only [List.cons_append, List.cons.injEq] at hB
+        exact (hxR (by rw [hB.2]; simp)).elim
+
+/-- The core instruction is a debug annotation. -/
+def IsDebug : XInstruction → Prop
+  | .builtin (.EF_debug ..) _ _ => True
+  | _ => False
+
+theorem elim_core (f : XFunction) (L : IndexSet) (x0 : XInstruction) (hx : xtok x0 ≠ .mv)
+    (hd : ¬ IsDebug x0) :
+    eliminateInstruction f x0 L = [] ∨ (eliminateInstruction f x0 L = [x0] ∧
+      ∀ v ∈ instructionUses x0, v ∈ liveBefore f x0 L) := by
+  cases x0 with
+  | move | reload | spill | parmove => exact absurd rfl hx
+  | op o args d =>
+      simp only [eliminateInstruction, liveBefore, instructionUses]
+      by_cases hc : L.contains d = true
+      · simp only [hc, ↓reduceIte]
+        exact .inr ⟨by first | rfl | trivial, fun v hv => (mem_addUses _ _ _).2 (.inr hv)⟩
+      · simp [hc]
+  | load ch ad args d =>
+      simp only [eliminateInstruction, liveBefore, instructionUses]
+      by_cases hc : L.contains d = true
+      · simp only [hc, ↓reduceIte]
+        exact .inr ⟨by first | rfl | trivial, fun v hv => (mem_addUses _ _ _).2 (.inr hv)⟩
+      · simp [hc]
+  | store ch ad args src =>
+      refine .inr ⟨rfl, fun v hv => ?_⟩
+      simp only [instructionUses, List.mem_cons] at hv
+      simp only [liveBefore]
+      rcases hv with rfl | hv
+      · exact (mem_addUses _ _ _).2 (.inl (mem_insert'.2 (.inl rfl)))
+      · exact (mem_addUses _ _ _).2 (.inr hv)
+  | call sg tg args res =>
+      exact .inr ⟨rfl, fun v hv => (mem_addUses _ _ _).2 (.inr hv)⟩
+  | tailcall sg tg args =>
+      exact .inr ⟨rfl, fun v hv => (mem_setOfList _ _).2 hv⟩
+  | builtin ef args res =>
+      cases ef
+      case EF_debug => exact absurd trivial hd
+      all_goals exact .inr ⟨rfl, fun v hv => (mem_addUses _ _ _).2 (.inr hv)⟩
+  | branch n => exact .inr ⟨rfl, fun v hv => by simp [instructionUses] at hv⟩
+  | cond c args t e => exact .inr ⟨rfl, fun v hv => (mem_addUses _ _ _).2 (.inr hv)⟩
+  | jumptable a ts =>
+      refine .inr ⟨rfl, fun v hv => ?_⟩
+      simp only [instructionUses, List.mem_singleton] at hv
+      subst hv; exact mem_insert'.2 (.inl rfl)
+  | ret args => exact .inr ⟨rfl, fun v hv => (mem_setOfList _ _).2 hv⟩
+
+/-- The shape of a block built for a covered or call-like RTL instruction: moves `M` into the
+operands of a core instruction `x0`, then moves and a branch. -/
+def CoreShape (ins : Backend.RTL.instruction) (U : Backend.Registers.reg → Nat)
+    (code : List XInstruction) : Prop :=
+  ∃ M x0 R, code = M ++ x0 :: R ∧ xtok x0 ≠ .mv ∧ ¬ IsDebug x0 ∧
+    (∀ y ∈ R, xtok y = .mv ∨ ∃ n, y = .branch n) ∧
+    (∀ p ∈ operandPairs ins x0, p.2 ∈ instructionUses x0) ∧
+    (((∀ y ∈ M, ∃ s d, y = .move s d) ∧ ∀ p ∈ operandPairs ins x0, chain M p.2 = U p.1) ∨
+      ∃ S D, PS S D M ∧ D.Nodup ∧ (∀ d ∈ D, d ∈ instructionUses x0) ∧
+        ∀ p ∈ operandPairs ins x0, (U p.1, p.2) ∈ S.zip D ∨ (p.2 ∉ D ∧ p.2 = U p.1))
+
+theorem coreShape_goal {ins : Backend.RTL.instruction} {U : Backend.Registers.reg → Nat}
+    {code : List XInstruction} (h : CoreShape ins U code) (f : XFunction) (A : IndexSet) :
+    Goal ins U (eliminateBlock f code A) := by
+  obtain ⟨M, x0, R, rfl, hx, hd, hR, hu, hM⟩ := h
+  have hMmv : ∀ y ∈ M, xtok y = .mv := by
+    rcases hM with ⟨hm, -⟩ | ⟨S, D, hps, -, -, -⟩
+    · intro y hy; obtain ⟨s, d, rfl⟩ := hm y hy; rfl
+    · rcases hps with ⟨rfl, -⟩ | ⟨s, d, rfl, -⟩ | ⟨it, ft, rfl, -⟩ <;> intro y hy <;>
+        simp only [List.mem_singleton, List.not_mem_nil] at hy <;> subst hy <;> rfl
+  refine assemble ins U f A M R x0 hMmv hR ?_
+  rcases elim_core f (R.foldr (liveBefore f) A) x0 hx hd with he | ⟨he, hlive⟩
+  · exact .inl he
+  refine .inr ⟨he, fun p hp => ?_⟩
+  have hpL := hlive p.2 (hu p hp)
+  rcases hM with ⟨hm, hch⟩ | ⟨S, D, hps, hnd, hD, hpairs⟩
+  · rw [(elim_moves f M hm _ p.2 hpL).1]; exact hch p hp
+  · have hps' := elim_PS f hps _ fun d hd => hlive d (hD d hd)
+    obtain ⟨h1, h2⟩ := chain_PS hps' hnd
+    rcases hpairs p hp with hz | ⟨hn, he⟩
+    · exact h1 _ hz
+    · rw [h2 _ hn]; exact he
+
+end Assembly
+
 end CompCert4Lean.Allocator.ElimOperandsProof
