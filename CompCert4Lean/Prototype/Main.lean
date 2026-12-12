@@ -299,6 +299,16 @@ def run (args : List String) : IO UInt32 := do
           match ← diagnoseJson value folder (mode == "--diagnose-allocation") with
           | .error message => IO.eprintln message; return 1
           | .ok target => IO.FS.writeFile output (target.compress ++ "\n"); return 0
+  | ["--unspillable-demand", input, output] =>
+      let text ← IO.FS.readFile input
+      let result := do
+        let input ← Json.parse text
+        let (source, fresh) ← decodeSource input
+        demandReport (← decodeConfiguration input) (← decodeInlining input)
+          (← decodeAllocationContext input) source fresh
+      match result with
+      | .error message => (← IO.getStderr).putStrLn message; return 1
+      | .ok report => IO.FS.writeFile output (report.compress ++ "\n"); return 0
   | ["--allocator-report", input, output] =>
       let text ← IO.FS.readFile input
       let result := do

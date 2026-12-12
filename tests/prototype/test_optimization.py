@@ -10,13 +10,13 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from compile_c import parse_args
-from prototype import BUILD, LEAN, REPO, Bridge, CompileError, compile_source, execute, prepare, reference_flags
+from prototype import BUILD, COMPCERT_ROOT, LEAN, REPO, Bridge, CompileError, compile_source, execute, prepare, reference_flags
 
 
 class OptimizationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = REPO.parent / "CompCert"
+        cls.root = COMPCERT_ROOT
         prepare(cls.root)
         cls.folder = Path(tempfile.mkdtemp(prefix="optimization-", dir=BUILD))
         print(f"Artifacts: {cls.folder}", flush=True)
@@ -91,6 +91,41 @@ class OptimizationTests(unittest.TestCase):
         target = self.folder / "reordered-target.json"
         execute([LEAN, path, target], timeout=30)
         self.assertEqual(json.loads(target.read_text())["program"], expected)
+
+    def test_signature_mismatch_not_inlined(self):
+        # A direct call through an incompatible function type (undefined behaviour
+        # only if executed). Upstream CompCert inlines it at -O2 and then rejects the
+        # ill-typed RTL at register allocation; it must compile like -O0 here.
+        source = self.folder / "mismatch.c"
+        source.write_text("static double g(double x) { return x * 2.0; }\n"
+                          "int h(void) { return ((int (*)(int))g)(3); }\n"
+                          "int main(void) { return 0; }\n")
+        for flag in ["-O0", "-O2"]:
+            folder = self.folder / ("mismatch-" + flag[1:])
+            executable = self.folder / ("mismatch-" + flag[1:] + ".exe")
+            compile_source(parse_args([str(source), flag, "-o", str(executable)]), prepared=True, artifact_dir=folder)
+            execute([executable], timeout=10)
+            self.assertRegex((folder / "output.s").read_text(), r"(call|jmp)\tg\b")
+
+    def test_cse_select_condition_swapped(self):
+        # Upstream CompCert a3606608 (AbsInt/CompCert#619): CSE may combine an
+        # Osel condition into one that Asmgen.mk_sel cannot emit; the combined
+        # condition must be negated and the arms swapped, as Selection does.
+        source = self.folder / "select.c"
+        source.write_text("int f(double a, double b, int x, int y) { int c = a == b; return c == 0 ? x : y; }\n"
+                          "int g(float x) { return (1 ^ (x == 0.0f)) ? 3 : 5; }\n"
+                          "volatile double one = 1.0, two = 2.0;\n"
+                          "volatile float zero = 0.0f, onef = 1.0f;\n"
+                          "int main(void) {\n"
+                          "  if (f(one, one, 7, 9) != 9 || f(one, two, 7, 9) != 7) return 1;\n"
+                          "  if (g(zero) != 5 || g(onef) != 3) return 2;\n"
+                          "  return 0;\n"
+                          "}\n")
+        for flag in ["-O0", "-O2"]:
+            folder = self.folder / ("select-" + flag[1:])
+            executable = self.folder / ("select-" + flag[1:] + ".exe")
+            compile_source(parse_args([str(source), flag, "-o", str(executable)]), prepared=True, artifact_dir=folder)
+            execute([executable], timeout=10)
 
     def test_optimized_printer_snapshot(self):
         folder = self.folder / "printer-profile"
