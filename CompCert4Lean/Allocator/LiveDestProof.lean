@@ -667,4 +667,200 @@ theorem good_keep {sp : IndexSet} {g : XFunction} {E E' : List Equation} {L : In
   · obtain ⟨e0, h0, h1, h2, h3⟩ := he e hm hv ht
     exact .inr ⟨hs, e0, h0, h1, h2 ▸ lb_keep g c ht h3⟩
 
+/-! ## One instruction -/
+
+/-- An operation or a load. -/
+def OpLoad : XInstruction → Prop
+  | .op .. | .load .. => True
+  | _ => False
+
+/-- Where an operation or load sits in the rewriting `c` of `y`: `y` is one too, and the
+operation is either `y` with its unspilled destination, at the end, or `y` into a temporary
+that the spill right after reads. -/
+def OpShape (sp : IndexSet) (y : XInstruction) (c : List XInstruction) : Prop :=
+  ∀ pre z post, c = pre ++ z :: post → OpLoad z → ∃ dy dz, KeyFinish.coreDest y = some dy ∧
+    OpLoad y ∧ KeyFinish.coreDest z = some dz ∧
+    ((sp.contains dy = false ∧ dz = dy ∧ post = []) ∨ post = [.spill dz dy])
+
+theorem opShape_none {sp : IndexSet} {y : XInstruction} {c : List XInstruction}
+    (h : ∀ z ∈ c, ¬ OpLoad z) : OpShape sp y c :=
+  fun pre z post hc hz => absurd hz (h z (by rw [hc]; simp))
+
+theorem opShape_mid {P T pre post : List XInstruction} {x z : XInstruction}
+    (hP : ∀ z ∈ P, ¬ OpLoad z) (hT : ∀ z ∈ T, ¬ OpLoad z) (h : P ++ x :: T = pre ++ z :: post)
+    (hz : OpLoad z) : z = x ∧ post = T := by
+  induction P generalizing pre with
+  | nil =>
+      cases pre with
+      | nil => simp at h; exact ⟨h.1.symm, h.2.symm⟩
+      | cons y pre =>
+          simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
+          exact absurd hz (hT z (by rw [h.2]; simp))
+  | cons y P ih =>
+      cases pre with
+      | nil =>
+          simp only [List.cons_append, List.nil_append, List.cons.injEq] at h
+          exact absurd hz (h.1 ▸ hP y List.mem_cons_self)
+      | cons y' pre =>
+          simp only [List.cons_append, List.cons.injEq] at h
+          exact ih (fun z hz => hP z (List.mem_cons_of_mem _ hz)) h.2
+
+theorem fresh_noOp {n m : Nat} {R : List XInstruction} (h : Fresh n m R) : ∀ z ∈ R, ¬ OpLoad z := by
+  intro z hz
+  obtain ⟨a, u, rfl, -⟩ := h z hz
+  exact id
+
+/-- The rewritten code of `x` keeps what `x` reads live. -/
+def ILc (sp : IndexSet) (D g : XFunction) (N : Nat) (x : XInstruction) (s s' : SpillState) : Prop :=
+  Inv sp s → N ≤ s.variables.size →
+    Inv sp s' ∧ s.variables.size ≤ s'.variables.size ∧ ∃ c, s'.code.toList = s.code.toList ++ c ∧
+      OpShape sp x c ∧
+      ∀ (L A : IndexSet), (∀ w ∈ A, w < N) → (∀ w ∈ A, Good sp s'.equations L w) →
+        ∀ w ∈ liveBefore D x A, Good sp s.equations (LB g c L) w
+
+theorem il_trim {sp : IndexSet} {D g : XFunction} {N age : Nat} {x : XInstruction} {m : SpillM Unit}
+    (h : Run m (fun s _ s' => ILc sp D g N x s s')) :
+    Run (modify (fun state : SpillState => { state with equations := trimEquations 3 age state.equations })
+      >>= fun _ => m) (fun s _ s' => ILc sp D g N x s s') := by
+  refine (Run.bind (run_trim age) fun _ => h).mono fun s _ s' ⟨_, s1, h1, h2⟩ => ?_
+  subst h1
+  intro hI hN
+  have hI1 : Inv sp { s with equations := trimEquations 3 age s.equations } := fun e he => by
+    obtain ⟨e', h1, h2, h3⟩ := mem_trim 3 age _ e he
+    exact ⟨h3 ▸ (hI e' h1).1, h2 ▸ (hI e' h1).2⟩
+  obtain ⟨hI', hs, c, hc, hsh, hg⟩ := h2 hI1 hN
+  exact ⟨hI', hs, c, hc, hsh, fun L A hA hG w hw =>
+    Good.mono (mem_trim 3 age _) (Sub.refl _) (hg L A hA hG w hw)⟩
+
+theorem lb_one (g : XFunction) (y : XInstruction) (L : IndexSet) : LB g [y] L = liveBefore g y L := rfl
+
+theorem lb_spill (g : XFunction) {u d : Nat} {L : IndexSet} : u ∈ LB g [.spill u d] L := by
+  simp only [LB, List.foldr_cons, List.foldr_nil, liveBefore, Bool.or_true, ↓reduceIte]
+  exact mem_insert'.2 (.inl rfl)
+
+theorem lb_move_src (g : XFunction) {a d : Nat} {L : IndexSet}
+    (hc : (L.contains d || fixedStack g a) = true) : a ∈ LB g [.move a d] L := by
+  simp only [LB, List.foldr_cons, List.foldr_nil, liveBefore, hc, ↓reduceIte]
+  exact mem_insert'.2 (.inl rfl)
+
+theorem mem_lb_move {f : XFunction} {a d w : Nat} {A : IndexSet} (h : w ∈ liveBefore f (.move a d) A) :
+    ((A.contains d || fixedStack f a) = true ∧ w = a) ∨ (w ∈ A ∧ w ≠ d) := by
+  simp only [liveBefore] at h
+  split at h
+  · rename_i hc
+    rcases mem_insert'.1 h with rfl | h
+    · exact .inl ⟨hc, rfl⟩
+    · exact .inr ⟨(mem_erase'.1 h).2, (mem_erase'.1 h).1⟩
+  · rename_i hc
+    refine .inr ⟨h, fun hd => hc ?_⟩
+    subst hd; simp [contains_iff.2 h]
+
+theorem mem_lb_def {A : IndexSet} {args : List Nat} {r w : Nat}
+    (h : w ∈ (if A.contains r then addUses args (A.erase r) else A)) :
+    (r ∈ A ∧ w ∈ args) ∨ (w ∈ A ∧ w ≠ r) := by
+  split at h
+  · rename_i hc
+    rcases (mem_addUses _ _ _).1 h with h | h
+    · exact .inr ⟨(mem_erase'.1 h).2, (mem_erase'.1 h).1⟩
+    · exact .inl ⟨contains_iff.1 hc, h⟩
+  · rename_i hc
+    refine .inr ⟨h, fun hd => hc ?_⟩
+    subst hd; exact contains_iff.2 h
+
+theorem lb_def_uses {L : IndexSet} {args : List Nat} {r w : Nat} (hr : r ∈ L) (hw : w ∈ args) :
+    w ∈ (if L.contains r then addUses args (L.erase r) else L) := by
+  rw [if_pos (contains_iff.2 hr)]
+  exact (mem_addUses _ _ _).2 (.inr hw)
+
+/-- An output of reloads is a variable after them. -/
+theorem out_lt {sp : IndexSet} {n : Nat} {s s1 : SpillState} (hI : Inv sp s)
+    (hn : n ≤ s.variables.size) (hs : s.variables.size ≤ s1.variables.size) {a' : Nat}
+    (h : a' < n ∨ (∃ e ∈ s.equations, e.temporary = a') ∨
+      (s.variables.size ≤ a' ∧ a' < s1.variables.size)) : a' < s1.variables.size := by
+  rcases h with h | ⟨e, hm, rfl⟩ | h
+  · omega
+  · have := (hI e hm).1; omega
+  · exact h.2
+
+theorem good_nil {sp : IndexSet} {L : IndexSet} {w : Nat} (h : Good sp [] L w) : w ∈ L := by
+  rcases h with h | ⟨-, e, he, -⟩
+  · exact h
+  · cases he
+
+theorem good_killed {sp : IndexSet} {E : List Equation} {L : IndexSet} {r : Nat}
+    (h : Good sp (killEquation r E) L r) : r ∈ L := by
+  rcases h with h | ⟨-, e, he, hv, -⟩
+  · exact h
+  · exact absurd hv (mem_kill.1 he).2.1
+
+theorem il_move (sp : IndexSet) (D g : XFunction) (N age a d : Nat) (ha : a < N)
+    (hfs : fixedStack g a = fixedStack D a) :
+    Run (spillInstruction sp age (.move a d)) (fun s _ s' => ILc sp D g N (.move a d) s s') := by
+  unfold spillInstruction
+  refine il_trim ?_
+  dsimp only
+  split
+  · rename_i hfo
+    have hspd : sp.contains d = false := by simp at hfo; simpa using hfo.2
+    refine (Run.bind (Run.modify _) fun _ => Run.bind (run_emitSpill _) fun _ =>
+      Run.modify _).mono fun s _ s' ⟨_, s1, h1, _, s2, h2, h3⟩ => ?_
+    subst h1 h2 h3
+    intro hI hN
+    refine ⟨fun e he => by simp at he, Nat.le_refl _, [.move a d], by simp,
+      opShape_none (by simp [OpLoad]), fun L A hA hG w hw => .inl ?_⟩
+    rcases mem_lb_move hw with ⟨hc, rfl⟩ | ⟨hw, hne⟩
+    · apply lb_move_src
+      simp only [Bool.or_eq_true] at hc ⊢
+      rcases hc with hc | hc
+      · exact .inl (contains_iff.2 (good_nil (hG d (contains_iff.1 hc))))
+      · exact .inr (hfs ▸ hc)
+    · exact lb_keep g _ (good_nil (hG w hw)) (by simp [SpillLiveness.LKill, hne])
+  · split
+    · rename_i hfo hboth
+      have hsd : sp.contains d = true := by simp at hboth; exact hboth.2
+      refine (Run.bind (rl_one sp g N a) fun u => Run.bind (run_emitSpill _) fun _ =>
+        Run.bind (run_killValue d) fun _ => run_rememberValue d u).mono
+        fun s _ s' ⟨u, s1, h1, _, s2, h2, _, s3, h3, h4⟩ => ?_
+      subst h2 h3 h4
+      intro hI hN
+      obtain ⟨hI1, hs1, R, hc1, hf1, he1, ho1, hu1⟩ := h1 hI (by simpa using ha) hN
+      have hu : u < s1.variables.size := out_lt hI hN hs1 (ho1 u List.mem_cons_self)
+      refine ⟨fun e he => ?_, hs1, R ++ [.spill u d], by simp [hc1],
+        opShape_none fun z hz => ?_, fun L A hA hG w hw => ?_⟩
+      · simp only [List.mem_cons] at he
+        rcases he with rfl | he
+        · exact ⟨hu, hsd⟩
+        · exact hI1 e (mem_kill.1 he).1
+      · rcases List.mem_append.1 hz with hz | hz
+        · exact fresh_noOp hf1 z hz
+        · simp at hz; subst hz; exact id
+      · rw [lb_append]
+        rcases mem_lb_move hw with ⟨-, rfl⟩ | ⟨hw, hne⟩
+        · exact hu1 _ (fun a' ha' => by simp at ha'; subst ha'; exact lb_spill g) w
+            List.mem_cons_self
+        · refine rl_back hI hf1 he1 (by have := hA w hw; omega) ?_
+          refine good_keep [.spill u d] (by simp [SpillLiveness.LKill, hne])
+            (fun e he hv ht => ?_) (hG w hw)
+          simp only [List.mem_cons] at he
+          rcases he with rfl | he
+          · exact absurd hv.symm hne
+          · obtain ⟨hm, -, htd⟩ := mem_kill.1 he
+            exact ⟨e, hm, hv, rfl, by simp [SpillLiveness.LKill, htd]⟩
+    · refine (Run.bind (run_emitSpill _) fun _ => run_killValue d).mono
+        fun s _ s' ⟨_, s1, h1, h2⟩ => ?_
+      subst h1 h2
+      intro hI hN
+      refine ⟨fun e he => hI e (mem_kill.1 he).1, Nat.le_refl _, [.move a d], by simp,
+        opShape_none (by simp [OpLoad]), fun L A hA hG w hw => ?_⟩
+      rcases mem_lb_move hw with ⟨hc, rfl⟩ | ⟨hw, hne⟩
+      · refine .inl (lb_move_src g ?_)
+        simp only [Bool.or_eq_true] at hc ⊢
+        rcases hc with hc | hc
+        · exact .inl (contains_iff.2 (good_killed (hG d (contains_iff.1 hc))))
+        · exact .inr (hfs ▸ hc)
+      · refine good_keep [.move a d] (by simp [SpillLiveness.LKill, hne])
+          (fun e he hv ht => ?_) (hG w hw)
+        obtain ⟨hm, -, htd⟩ := mem_kill.1 he
+        exact ⟨e, hm, hv, rfl, by simp [SpillLiveness.LKill, htd]⟩
+
 end CompCert4Lean.Allocator.LiveDestProof
