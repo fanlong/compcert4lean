@@ -1,6 +1,8 @@
 import CompCert4Lean.Allocator.EntryPremises
 import CompCert4Lean.Allocator.ColoringSound
 
+set_option autoImplicit false
+
 /-!
 # Variable-layout facts the entry obligation uses (completeness plan §5.8)
 
@@ -12,8 +14,8 @@ coloring that the entry obligation (`EntryObligation`) needs besides `EntryBlock
 * range keys are RTL register keys (positive); no range root is fixed; the entry moves'
   destinations are distinct;
 * a live range of RTL register `r` has `r`'s type;
-* an unfixed variable is colored to a register other than `FP0` or to a local slot of its own
-  type at a nonnegative offset;
+* an unfixed variable is colored to a register other than `FP0` or to a local slot at a
+  nonnegative offset, typed by its own type or (for a type-mixed coalescing class) `Tany64`;
 * a reload temporary in the entry block is an unfixed variable colored to a register;
 * every parameter has a live range (`splitRanges`' `parameters` map).
 -/
@@ -37,7 +39,8 @@ structure EntryLayout (cfg : Config.CompilerConfig) (f : RTL.function) (env : RT
       ∀ r : reg, regKey r = k → (variableInfo t.function x).type = env r
   colour : ∀ x : Nat, x < t.function.variables.size → fixedAt t.function.variables x = none →
     (∃ m, locOf t.coloring x = .R m ∧ m ≠ FP0) ∨
-      ∃ ofs, 0 ≤ intOfZ ofs ∧ locOf t.coloring x = .S .Local ofs (variableInfo t.function x).type
+      ∃ ofs ty, 0 ≤ intOfZ ofs ∧ locOf t.coloring x = .S .Local ofs ty ∧
+        (ty = (variableInfo t.function x).type ∨ ty = .Tany64)
   reload_reg : ∀ (b : XBlock) (s tmp : Nat) (rest : List XInstruction),
     t.function.blocks[t.function.entry]? = some b → b.instructions = .reload s tmp :: rest →
     (∃ m, locOf t.coloring tmp = .R m) ∧ fixedAt t.function.variables tmp = none ∧

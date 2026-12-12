@@ -2,6 +2,9 @@ import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.EntryLayout
 import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.SlotSeparation
+import CompCert4Lean.Allocator.ParMoves
+
+set_option autoImplicit false
 
 /-!
 # The entry obligation, shape by shape (completeness plan §5.8)
@@ -165,12 +168,14 @@ theorem Ctx.pair_types (C : Ctx cfg context f env t eb) {s x key : Nat} (hp : (s
   rw [henv] at hty; cases hty
   refine ⟨?_, hls ▸ hsub⟩
   obtain ⟨_, hxs, hfix, _⟩ := C.range hR
-  rcases C.lay.colour x hxs hfix with ⟨m, hm, _⟩ | ⟨ofs, _, hm⟩
+  rcases C.lay.colour x hxs hfix with ⟨m, hm, _⟩ | ⟨ofs, ty, _, hm, hty⟩
   · rw [hm, type_reg]; exact subtype_any64 _
   · rw [hm]
-    show subtype _ (variableInfo t.function x).type = true
-    rw [(C.lay.range_type x _ hR).2.2 _ rfl]
-    exact subtype_refl _
+    show subtype _ ty = true
+    rcases hty with rfl | rfl
+    · rw [(C.lay.range_type x _ hR).2.2 _ rfl]
+      exact subtype_refl _
+    · exact subtype_any64 _
 
 end
 
@@ -220,12 +225,12 @@ theorem Ctx.colour_avoids (C : Ctx cfg context f env t eb) {x : Nat}
     (hx : x < t.function.variables.size) (hfix : fixedAt t.function.variables x = none) :
     Loc.diff (locOf t.coloring x) (.R FP0) ∧
       ∀ ofs ty, (eb.slot : Int) ≤ intOfZ ofs → Loc.diff (locOf t.coloring x) (.S .Local ofs ty) := by
-  rcases C.lay.colour x hx hfix with ⟨m, hm, hne⟩ | ⟨ofs, hofs, hm⟩
+  rcases C.lay.colour x hx hfix with ⟨m, hm, hne⟩ | ⟨ofs, ty, hofs, hm, -⟩
   · rw [hm]; exact ⟨hne, fun _ _ _ => trivial⟩
   · rw [hm]
     refine ⟨trivial, fun ofs' ty' h => local_diff hofs ?_ h⟩
     have hsz := C.coloring.1
-    have hget : t.coloring.locations[x]? = some (.S .Local ofs (variableInfo t.function x).type) := by
+    have hget : t.coloring.locations[x]? = some (.S .Local ofs ty) := by
       have : x < t.coloring.locations.size := hsz ▸ hx
       rw [Array.getElem?_eq_getElem this]
       unfold locOf at hm
@@ -290,7 +295,7 @@ theorem destroyed_by_move_sub (a b : loc) :
 
 section
 variable {cfg : Config.CompilerConfig} {context : AllocationContext} {f : RTL.function}
-  {env : RTLtyping.regenv} {eb : EntryBlock cfg f t}
+  {env : RTLtyping.regenv}
 
 /-- A fixed variable has no origin. -/
 theorem Ctx.noOrigin_fixed {A : Annotated cfg context f} {eb : EntryBlock cfg f A.trace}
@@ -627,8 +632,8 @@ theorem alloc_reg {c : Coloring} {x : Nat} {m : mreg} (h : allocatedRegister c x
 
 theorem emit_parmove {c : Coloring} {ss ds : List Nat} {it ft n n' : Nat}
     {code : List LTL.instruction} (h : emitInstruction c (.parmove ss ds it ft) n = .ok (code, n')) :
-    ∃ IT FT, locOf c it = .R IT ∧ locOf c ft = .R FT ∧
-      resolveParallelMoves (ss.map (locOf c)) (ds.map (locOf c)) IT FT n = .ok (code, n') := by
+    ∃ IT FT, locOf c it = .R IT ∧ locOf c ft = .R FT ∧ it < c.locations.size ∧
+      ft < c.locations.size ∧ resolveParallelMoves (ss.map (locOf c)) (ds.map (locOf c)) IT FT n = .ok (code, n') := by
   simp only [emitInstruction] at h
   cases hs : ss.mapM (allocatedLocation c) with
   | error _ => simp [hs, bind, Except.bind] at h
@@ -643,8 +648,413 @@ theorem emit_parmove {c : Coloring} {ss ds : List Nat} {it ft n n' : Nat}
   | error _ => simp [hs, hd, hi, hf, bind, Except.bind] at h
   | ok FT =>
   simp only [hs, hd, hi, hf, bind, Except.bind] at h
-  refine ⟨IT, FT, (alloc_reg hi).1, (alloc_reg hf).1, ?_⟩
+  refine ⟨IT, FT, (alloc_reg hi).1, (alloc_reg hf).1, (alloc_reg hi).2, (alloc_reg hf).2, ?_⟩
   rw [← (mapM_alloc ss ls hs).1, ← (mapM_alloc ds ld hd).1]
   exact h
+
+section
+variable {cfg : Config.CompilerConfig} {context : AllocationContext} {f : RTL.function}
+  {env : RTLtyping.regenv}
+
+theorem entryCode_parmove {pairs : List (Nat × Nat)} {it ft : Nat} (h0 : pairs ≠ [])
+    (h1 : ∀ p, pairs ≠ [p]) :
+    entryCode pairs it ft = [.parmove (pairs.map Prod.fst) (pairs.map Prod.snd) it ft] := by
+  unfold entryCode
+  split
+  · exact absurd rfl h0
+  · next s d => exact absurd rfl (h1 (s, d))
+  · rfl
+
+/-- The entry parallel move. -/
+theorem Ctx.case_parmove {A : Annotated cfg context f} {eb : EntryBlock cfg f A.trace}
+    (C : Ctx cfg context f env A.trace eb) (hPT : ParmoveTrack)
+    (hmoves : eb.moves = entryCode eb.pairs eb.integerTemp eb.floatTemp)
+    (h0 : eb.pairs ≠ []) (h1 : ∀ p, eb.pairs ≠ [p]) :
+    ∀ mv, pair_entrypoints f A.trace.target = some mv → ∃ M, track_moves env mv (A.before f.fn_entrypoint) = some M ∧
+      (compat_entry f.fn_params (Conventions.loc_parameters cfg f.fn_sig) M &&
+        can_undef destroyed_at_function_entry M) = true := by
+  have hmv : eb.moves = [.parmove (eb.pairs.map Prod.fst) (eb.pairs.map Prod.snd) eb.integerTemp eb.floatTemp] := by
+    rw [hmoves, entryCode_parmove h0 h1]
+  have hem := eb.emitted
+  rw [hmv] at hem
+  obtain ⟨IT, FT, hIT, hFT, hITlt, hFTlt, hres⟩ := emit_parmove (emitsAll_one hem)
+  have hlen : ((eb.pairs.map Prod.fst).map (locOf A.trace.coloring)).length = ((eb.pairs.map Prod.snd).map (locOf A.trace.coloring)).length := by simp
+  have hinstr : eb.block.instructions =
+      [] ++ XInstruction.parmove (eb.pairs.map Prod.fst) (eb.pairs.map Prod.snd) eb.integerTemp eb.floatTemp :: [.branch f.fn_entrypoint] := by
+    rw [eb.block_code, hmv]; rfl
+  have hpost : [XInstruction.branch f.fn_entrypoint].foldr (liveBefore A.trace.function) (A.trace.liveness.after[A.trace.function.entry]?.getD {}) = (A.trace.liveness.after[A.trace.function.entry]?.getD {}) := rfl
+  have hconf := TraceConflicts.trace_conflicts_of C.ok C.slot _ _ eb.block_get [] _ _ hinstr
+  have hextra := EntryConflicts.trace_extra C.ok C.slot _ _ eb.block_get [] _ _ hinstr
+  rw [hpost] at hconf hextra
+  obtain ⟨hsz, _, hfc, _⟩ := C.coloring
+  obtain ⟨hitf, hftf, hitu, hftu⟩ := eb.temps_fresh
+  -- facts about each pair
+  have hpairs : ∀ p ∈ eb.pairs, ∃ i, ∃ (_ : i < f.fn_params.length), ∃ l,
+      (Conventions.loc_parameters cfg f.fn_sig)[i]? = some (.One l) ∧ locOf A.trace.coloring p.1 = l ∧
+      RangeOf A.trace p.2 (regKey f.fn_params[i]) ∧ fixedAt A.trace.function.variables p.1 = some l := by
+    intro p hp
+    obtain ⟨i, hi, l, hl, hfix, hls, hd, _⟩ := C.pair (s := p.1) (d := p.2) hp
+    exact ⟨i, hi, l, hl, hls, hd ▸ C.paramRoot_range (List.getElem_mem hi), hfix⟩
+  have hdst : ∀ d ∈ (eb.pairs.map Prod.snd), ∃ k, RangeOf A.trace d k := by
+    intro d hd
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hd
+    obtain ⟨i, _, _, _, _, hR, _⟩ := hpairs p hp
+    exact ⟨_, hR⟩
+  have hsrc : ∀ l ∈ ((eb.pairs.map Prod.fst).map (locOf A.trace.coloring)), ∃ (i : Nat) (l' : loc), (Conventions.loc_parameters cfg f.fn_sig)[i]? = some (.One l') ∧ l = l' := by
+    intro l hl
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hl
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hx
+    obtain ⟨i, _, l', hl', hls, _⟩ := hpairs p hp
+    exact ⟨i, l', hl', hls⟩
+  -- destinations are pairwise disjoint
+  have hpw : ((eb.pairs.map Prod.snd).map (locOf A.trace.coloring)).Pairwise Loc.diff := by
+    have hnd : (eb.pairs.map Prod.snd).Nodup := C.lay.pairs_nodup eb
+    rw [List.pairwise_map]
+    refine List.Pairwise.imp_of_mem (fun {a b} ha hb hab => ?_) hnd
+    exact hextra (a, setOfList (eb.pairs.map Prod.snd))
+      (by simp only [EntryConflicts.extraEdges]; exact List.mem_append_left _ (List.mem_map_of_mem ha)) b
+      ((mem_setOfList _ _).2 hb) hab
+  -- names for the pieces
+  have hdfacts : ∀ d ∈ (eb.pairs.map Prod.snd), d < A.trace.function.variables.size ∧
+      fixedAt A.trace.function.variables d = none ∧ d < A.trace.ranges.parents.size := by
+    intro d hd
+    obtain ⟨k, hk⟩ := hdst d hd
+    obtain ⟨h1, h2, h3, _⟩ := C.range hk
+    exact ⟨h2, h3, h1⟩
+  have hsrcAvoid : ∀ l ∈ ((eb.pairs.map Prod.fst).map (locOf A.trace.coloring)),
+      ∀ m ∈ destroyed_at_function_entry, Loc.diff (.R m) l := by
+    intro l hl m hm
+    obtain ⟨i, l', hl', rfl⟩ := hsrc l hl
+    exact param_loc_avoids cfg f.fn_sig C.win hl' m hm
+  have hfp : (∀ l ∈ ((eb.pairs.map Prod.fst).map (locOf A.trace.coloring)) ++
+      ((eb.pairs.map Prod.snd).map (locOf A.trace.coloring)), Loc.diff l (.R FP0)) ∧ FT ≠ FP0 := by
+    refine ⟨fun l hl => ?_, ?_⟩
+    · rcases List.mem_append.1 hl with hl | hl
+      · exact Loc.diff_sym _ _ (hsrcAvoid l hl FP0 (by simp [destroyed_at_function_entry]))
+      · obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hl
+        obtain ⟨h1, h2, _⟩ := hdfacts d hd
+        exact (C.colour_avoids h1 h2).1
+    · have h := (C.colour_avoids (hsz ▸ hFTlt) hftu).1
+      rw [hFT] at h
+      exact h
+  have hslotP : ∀ l ∈ ((eb.pairs.map Prod.fst).map (locOf A.trace.coloring)) ++
+      ((eb.pairs.map Prod.snd).map (locOf A.trace.coloring)), ∀ ofs ty, (eb.slot : Int) ≤ intOfZ ofs →
+      Loc.diff l (.S .Local ofs ty) := by
+    intro l hl ofs ty hle
+    rcases List.mem_append.1 hl with hl | hl
+    · obtain ⟨i, l', hl', rfl⟩ := hsrc l hl
+      rcases param_loc_shape cfg f.fn_sig C.win hl' with ⟨m, rfl⟩ | ⟨o, ty', rfl⟩
+      · trivial
+      · left; intro h; cases h
+    · obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hl
+      obtain ⟨h1, h2, _⟩ := hdfacts d hd
+      exact (C.colour_avoids h1 h2).2 ofs ty hle
+  have hax : (∃ ofs ty, loc.S .Incoming ofs ty ∈ ((eb.pairs.map Prod.fst).map (locOf A.trace.coloring))) →
+      (∀ s ∈ ((eb.pairs.map Prod.fst).map (locOf A.trace.coloring)), Loc.diff s (.R AX) ∧
+        ((∃ m, s = .R m) ∨ ∃ ofs ty, s = .S .Incoming ofs ty)) ∧
+      (∀ d ∈ ((eb.pairs.map Prod.snd).map (locOf A.trace.coloring)), Loc.diff d (.R AX) ∧
+        ((∃ m, d = .R m) ∨ ∃ ofs ty, d = .S .Local ofs ty)) := by
+    intro ⟨ofs0, ty0, hin⟩
+    refine ⟨fun l hl => ?_, fun l hl => ?_⟩
+    · refine ⟨Loc.diff_sym _ _ (hsrcAvoid l hl AX (by simp [destroyed_at_function_entry])), ?_⟩
+      obtain ⟨i, l', hl', rfl⟩ := hsrc l hl
+      exact param_loc_shape cfg f.fn_sig C.win hl'
+    · obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hl
+      obtain ⟨h1, h2, _⟩ := hdfacts d hd
+      refine ⟨?_, ?_⟩
+      · obtain ⟨x, hx, hxl⟩ := List.mem_map.1 hin
+        obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hx
+        obtain ⟨_, _, l', _, hls, _, hfix⟩ := hpairs p hp
+        have hinc : incoming A.trace.function p.1 = true := by
+          rw [hxl] at hls; subst hls
+          unfold incoming variableInfo
+          unfold fixedAt at hfix
+          cases hv : A.trace.function.variables[p.1]? with
+          | none => rw [hv] at hfix; cases hfix
+          | some v => rw [hv] at hfix; simp only [Option.bind_some] at hfix; simp [hfix]
+        have hany : (eb.pairs.map Prod.fst).any (incoming A.trace.function) = true :=
+          List.any_eq_true.2 ⟨p.1, hx, hinc⟩
+        have hmem := hextra (machineIndex temp_for_parent_frame,
+            addUses (eb.pairs.map Prod.snd) (setRemove (eb.pairs.map Prod.snd)
+              (A.trace.liveness.after[A.trace.function.entry]?.getD {})))
+          (by simp only [EntryConflicts.extraEdges, hany, if_true]; simp) d
+          ((mem_addUses _ _ _).2 (.inr hd)) (C.not_machine h1 h2 _)
+        have hmi := ((trace_fixedV C.ok).2 temp_for_parent_frame).1
+        rw [hfc _ (hsz ▸ hmi)] at hmem
+        exact Loc.diff_sym _ _ hmem
+      · rcases C.lay.colour d h1 h2 with ⟨m, hm, _⟩ | ⟨ofs, ty, _, hm, -⟩
+        · exact .inl ⟨m, hm⟩
+        · exact .inr ⟨ofs, ty, hm⟩
+  -- the other live range variables
+  have hnotds : ∀ x, (∀ s, (s, x) ∉ eb.pairs) → x ∉ eb.pairs.map Prod.snd := by
+    intro x hnot hx
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hx
+    exact hnot p.1 hp
+  have hother : ∀ x ∈ A.trace.liveness.before[eb.successor]?.getD {}, ∀ key, RangeOf A.trace x key →
+      (∀ s, (s, x) ∉ eb.pairs) →
+      ∀ y ∈ eb.integerTemp :: eb.floatTemp :: eb.pairs.map Prod.snd, Loc.diff (locOf A.trace.coloring y) (locOf A.trace.coloring x) := by
+    intro x hx key hR hnot y hy
+    obtain ⟨hxp, _, _, _⟩ := C.range hR
+    refine hconf (y, setRemove (eb.pairs.map Prod.snd) (A.trace.liveness.after[A.trace.function.entry]?.getD {}))
+      (by simp only [InterferenceSound.requiredEdges]; exact List.mem_map_of_mem hy) x
+      ((mem_setRemove _ _ _).2 ⟨C.succ_after x hx, hnotds x hnot⟩) ?_
+    rintro rfl
+    rcases List.mem_cons.1 hy with rfl | hy
+    · omega
+    rcases List.mem_cons.1 hy with rfl | hy
+    · omega
+    · exact hnotds _ hnot hy
+  have hdiffd : ∀ x ∈ A.trace.liveness.before[eb.successor]?.getD {}, ∀ key, RangeOf A.trace x key →
+      (∀ s, (s, x) ∉ eb.pairs) →
+      ∀ d ∈ ((eb.pairs.map Prod.snd).map (locOf A.trace.coloring)), Loc.diff (locOf A.trace.coloring x) d := by
+    intro x hx key hR hnot d hd
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.1 hd
+    exact Loc.diff_sym _ _ (hother x hx key hR hnot y (by simp [hy]))
+  have hsafe : ParSafe env ((eb.pairs.map Prod.fst).map (locOf A.trace.coloring))
+      ((eb.pairs.map Prod.snd).map (locOf A.trace.coloring)) IT FT eb.slot (A.before f.fn_entrypoint) := by
+    intro q hq
+    obtain ⟨x, hx, key, _, rfl, hR⟩ := C.eqs_plain hmoves q hq
+    by_cases hd : ∃ s, (s, x) ∈ eb.pairs
+    · obtain ⟨s, hs⟩ := hd
+      obtain ⟨i, hi, hpi⟩ := List.mem_iff_getElem.1 hs
+      refine .inl ⟨i, by simpa using hi, by simpa using hi, ?_, ?_, ?_⟩
+      · show locOf A.trace.coloring x = _
+        simp [hpi]
+      · simp only [List.getElem_map, hpi]; exact (C.pair_types hs hR).1
+      · simp only [List.getElem_map, hpi]; exact (C.pair_types hs hR).2
+    · have hnot : ∀ s, (s, x) ∉ eb.pairs := fun s h => hd ⟨s, h⟩
+      obtain ⟨_, hxs, hxfix, _⟩ := C.range hR
+      have hk : ∀ ins ∈ eb.block.instructions, Keeps x ins := by
+        rw [eb.block_code, hmoves]; exact keeps_entryCode _ hnot
+      have hent := C.entry_avoids (C.live_start (C.succ_after x hx) hk) hxs hxfix
+      have hIT' := hother x hx key hR hnot eb.integerTemp (by simp)
+      have hFT' := hother x hx key hR hnot eb.floatTemp (by simp)
+      rw [hIT] at hIT'; rw [hFT] at hFT'
+      refine .inr ⟨hdiffd x hx key hR hnot, Loc.diff_sym _ _ hIT', Loc.diff_sym _ _ hFT',
+        Loc.diff_sym _ _ (hent AX (by simp [destroyed_at_function_entry])),
+        Loc.diff_sym _ _ (hent FP0 (by simp [destroyed_at_function_entry])),
+        (C.colour_avoids hxs hxfix).2⟩
+  obtain ⟨mv', hex, htr⟩ := hPT.1 env _ _ IT FT eb.slot eb.code eb.slot' hpw hfp hslotP hax hres
+  obtain ⟨M, hM, hren⟩ := htr _ hsafe
+  refine C.finish_plain hmoves hex hM hren ?_ ?_
+  · intro s d hs
+    obtain ⟨i, hi, hpi⟩ := List.mem_iff_getElem.1 hs
+    have h := parPre_dst (srcs := ((eb.pairs.map Prod.fst).map (locOf A.trace.coloring))) hlen hpw i
+      (by simpa using hi)
+    simpa [hpi] using h
+  · intro x hx key hR hnot
+    exact parPre_of_diff (hdiffd x hx key hR hnot)
+
+
+/-! ## The reload/spill shape -/
+
+theorem track_moves_append (env : RTLtyping.regenv) (a b : List move) (e : eqs) :
+    track_moves env (a ++ b) e = (track_moves env b e).bind (track_moves env a) := by
+  induction a with
+  | nil => rw [List.nil_append]; cases track_moves env b e <;> rfl
+  | cons x a ih =>
+      cases hb : track_moves env b e with
+      | none => cases x <;> simp [List.cons_append, track_moves, ih, hb]
+      | some e' => cases x <;> simp [List.cons_append, track_moves, ih, hb]
+
+theorem destroyed_by_move_reg (r : mreg) (l : loc) : ∀ m ∈ destroyed_by_move (.R r) l, m = FP0 := by
+  intro m hm
+  cases l with
+  | R _ => simp [destroyed_by_move, destroyed_by_op] at hm
+  | S _ _ ty => cases ty <;> simp [destroyed_by_move, destroyed_by_setstack] at hm <;> exact hm
+
+theorem diff_reg_of_ne {r : mreg} {l : loc} (h : (loc.R r : loc) ≠ l) : Loc.diff (.R r) l := by
+  cases l with
+  | R r' => exact fun he => h (he ▸ rfl)
+  | S _ _ _ => trivial
+
+/-- The entry block that reloads a stack parameter into a register temporary and spills it to its
+stack-allocated range. -/
+theorem Ctx.case_spill {A : Annotated cfg context f} {eb : EntryBlock cfg f A.trace}
+    (C : Ctx cfg context f env A.trace eb) (hPT : ParmoveTrack) {s d tmp : Nat}
+    (hp : eb.pairs = [(s, d)]) (hmv : eb.moves = [.reload s tmp, .spill tmp d])
+    (htmp : A.trace.ranges.parents.size ≤ tmp) :
+    ∀ mv, pair_entrypoints f A.trace.target = some mv → ∃ M, track_moves env mv (A.before f.fn_entrypoint) = some M ∧
+      (compat_entry f.fn_params (Conventions.loc_parameters cfg f.fn_sig) M &&
+        can_undef destroyed_at_function_entry M) = true := by
+  have hem := eb.emitted
+  rw [hmv] at hem
+  obtain ⟨c1, c2, _, he1, he2, hcode⟩ := emitsAll_two hem
+  obtain ⟨hemit1, _, _⟩ := emit_single (.inr (.inl rfl)) he1
+  obtain ⟨hemit2, _, _⟩ := emit_single (.inr (.inr rfl)) he2
+  obtain ⟨mv1, hex1, htr1⟩ := hPT.2 env _ _ _ hemit1
+  obtain ⟨mv2, hex2, htr2⟩ := hPT.2 env _ _ _ hemit2
+  have hinstr : eb.block.instructions = [.reload s tmp, .spill tmp d, .branch f.fn_entrypoint] := by
+    rw [eb.block_code, hmv]; rfl
+  have hsd : (s, d) ∈ eb.pairs := by rw [hp]; simp
+  obtain ⟨i, hi, l, hl, hfix, hls, hdroot, hkeys⟩ := C.pair hsd
+  obtain ⟨⟨mt, hmt⟩, htfix, htlt⟩ := C.lay.reload_reg _ s tmp _ eb.block_get hinstr
+  have htFP := (C.colour_avoids htlt htfix).1
+  have hRd : RangeOf A.trace d (regKey f.fn_params[i]) := hdroot ▸ C.paramRoot_range (List.getElem_mem hi)
+  have hnt : NoOrigin A.origin tmp := by
+    intro o ho
+    rcases origin_sound A.origin_ok tmp o ho with h | ⟨k, _, hk⟩
+    · exact h
+    · have := (C.range hk).1; omega
+  have hK := reloadSpill_holds (origin := A.origin) s tmp d f.fn_entrypoint (C.noOrigin_fixed hfix) hnt
+  rw [← hinstr] at hK
+  have hcls := entry_eq_class A eb (succ_holdsIn A.origin C.predWF eb (C.lay.entry_preds _ eb.block_get) hK)
+  -- the two classes of entry equations
+  have hclass : ∀ q, EqSet.In q (A.before f.fn_entrypoint).eqs1 → ∃ x key,
+      q = AnnotationEdges.eqOf key (locOf A.trace.coloring x) ∧
+      (((x = d ∨ x = tmp) ∧ RangeOf A.trace d key) ∨
+        (x ∈ A.trace.liveness.before[eb.successor]?.getD {} ∧ RangeOf A.trace x key ∧ x ≠ d)) := by
+    intro q hq
+    obtain ⟨x, hx, key, _, rfl, hR | ⟨rfl, o, ho, hko⟩⟩ := hcls q hq
+    · by_cases hxd : x = d
+      · subst hxd; exact ⟨x, key, rfl, .inl ⟨.inl rfl, hR⟩⟩
+      · exact ⟨x, key, rfl, .inr ⟨hx, hR, hxd⟩⟩
+    · rcases origin_sound A.origin_ok d o ho with rfl | ⟨k, rfl, hk⟩
+      · cases hko
+      · rw [List.mem_singleton] at hko; subst hko
+        exact ⟨x, key, rfl, .inl ⟨.inr rfl, hk⟩⟩
+  -- the other live range variables
+  have hother : ∀ x ∈ A.trace.liveness.before[eb.successor]?.getD {}, ∀ key, RangeOf A.trace x key → x ≠ d →
+      Loc.diff (locOf A.trace.coloring x) (locOf A.trace.coloring d) ∧
+      Loc.diff (locOf A.trace.coloring x) (locOf A.trace.coloring tmp) ∧
+      ∀ m ∈ destroyed_at_function_entry, Loc.diff (locOf A.trace.coloring x) (.R m) := by
+    intro x hx key hR hxd
+    obtain ⟨hxp, hxs, hxfix, _⟩ := C.range hR
+    have hxt : x ≠ tmp := by omega
+    have hxs' : x ≠ s := by rintro rfl; rw [hxfix] at hfix; cases hfix
+    refine ⟨C.move_conflict (pre := [.reload s tmp]) (.inr (.inr rfl)) hinstr (C.succ_after x hx) hxt hxd,
+      C.move_conflict (pre := []) (.inr (.inl rfl)) hinstr ?_ hxs' hxt, fun m hm => ?_⟩
+    · refine keeps_live _ _ _ (fun ins hins => ?_) (C.succ_after x hx)
+      simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hins
+      rcases hins with rfl | rfl
+      · exact hxd
+      · trivial
+    · have hk : ∀ ins ∈ eb.block.instructions, Keeps x ins := by
+        rw [hinstr]; intro ins hins
+        simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hins
+        rcases hins with rfl | rfl | rfl
+        · exact hxt
+        · exact hxd
+        · trivial
+      exact Loc.diff_sym _ _ (C.entry_avoids (C.live_start (C.succ_after x hx) hk) hxs hxfix m hm)
+  have hsub_t : ∀ ty, subtype ty (Loc.type (locOf A.trace.coloring tmp)) = true := by
+    intro ty; rw [hmt, type_reg]; exact subtype_any64 ty
+  -- the spill stage
+  have hsafe2 : MoveSafe env (locOf A.trace.coloring tmp) (locOf A.trace.coloring d) (A.before f.fn_entrypoint) := by
+    intro q hq
+    obtain ⟨x, key, rfl, ⟨hxdt, hR⟩ | ⟨hx, hR, hxd⟩⟩ := hclass q hq
+    · by_cases he : locOf A.trace.coloring x = locOf A.trace.coloring d
+      · exact .inl ⟨he, (C.pair_types hsd hR).1, hsub_t _⟩
+      · have hxt : x = tmp := hxdt.resolve_left (fun h => he (h ▸ rfl))
+        subst x
+        refine .inr ⟨?_, fun m hm => ?_⟩
+        · show Loc.diff (locOf A.trace.coloring tmp) _
+          rw [hmt] at he ⊢; exact diff_reg_of_ne he
+        · show Loc.diff (locOf A.trace.coloring tmp) _
+          rw [hmt] at hm
+          rw [destroyed_by_move_reg _ _ m hm]; exact htFP
+    · obtain ⟨h1, _, h3⟩ := hother x hx key hR hxd
+      exact .inr ⟨h1, fun m hm => h3 m (destroyed_by_move_sub _ _ m hm)⟩
+  obtain ⟨M1, hM1, hren1⟩ := htr2 _ hsafe2
+  -- the reload stage
+  have hsafe1 : MoveSafe env (locOf A.trace.coloring s) (locOf A.trace.coloring tmp) M1 := by
+    intro q' hq'
+    obtain ⟨q, hq, hreg, hkind, hloc⟩ := hren1 q' hq'
+    obtain ⟨x, key, rfl, ⟨hxdt, hR⟩ | ⟨hx, hR, hxd⟩⟩ := hclass q hq
+    · have hl' : q'.eloc = locOf A.trace.coloring tmp := by
+        rw [hloc]
+        rcases hxdt with rfl | rfl
+        · exact if_pos rfl
+        · split <;> rfl
+      rw [hreg, hkind, hl']
+      exact .inl ⟨rfl, hsub_t _, (C.pair_types hsd hR).2⟩
+    · obtain ⟨h1, h2, h3⟩ := hother x hx key hR hxd
+      have hl' : q'.eloc = locOf A.trace.coloring x := by
+        rw [hloc]; exact if_neg (Loc.diff_not_eq _ _ h1)
+      rw [hreg, hkind, hl']
+      exact .inr ⟨h2, fun m hm => h3 m (destroyed_by_move_sub _ _ m hm)⟩
+  obtain ⟨M2, hM2, hren2⟩ := htr1 _ hsafe1
+  -- finish
+  let ρ : loc → loc := fun l =>
+    if (if l = locOf A.trace.coloring d then locOf A.trace.coloring tmp else l) = locOf A.trace.coloring tmp
+    then locOf A.trace.coloring s else (if l = locOf A.trace.coloring d then locOf A.trace.coloring tmp else l)
+  have hρA : ∀ x, (x = d ∨ x = tmp) → ρ (locOf A.trace.coloring x) = locOf A.trace.coloring s := by
+    intro x hx
+    rcases hx with rfl | rfl
+    · simp [ρ]
+    · by_cases h : locOf A.trace.coloring x = locOf A.trace.coloring d <;> simp [ρ, h]
+  have hρB : ∀ x ∈ A.trace.liveness.before[eb.successor]?.getD {}, ∀ key, RangeOf A.trace x key → x ≠ d →
+      ρ (locOf A.trace.coloring x) = locOf A.trace.coloring x := by
+    intro x hx key hR hxd
+    obtain ⟨h1, h2, _⟩ := hother x hx key hR hxd
+    simp [ρ, Loc.diff_not_eq _ _ h1, Loc.diff_not_eq _ _ h2]
+  obtain ⟨hlen, hone⟩ := loc_parameters_shape cfg f.fn_sig C.win
+  have hlenp : f.fn_params.length = (Conventions.loc_parameters cfg f.fn_sig).length := by
+    have h1 := congrArg List.length C.wt.wt_params
+    erw [List.length_map] at h1
+    rw [hlen, ← h1]
+  refine entry_finish (mv' := mv1 ++ mv2) (M := M2) (ρ := ρ) eb.target_code ?_ ?_ ?_ ?_ hlenp ?_ hone
+  · intro accu rest
+    rw [hcode, List.append_assoc, hex1, hex2, List.reverse_append, List.append_assoc]
+  · rw [track_moves_append, hM1]; exact hM2
+  · intro q'' hq''
+    obtain ⟨q', hq', hreg', hkind', hloc'⟩ := hren2 q'' hq''
+    obtain ⟨q, hq, hreg, hkind, hloc⟩ := hren1 q' hq'
+    exact ⟨q, hq, hreg'.trans hreg, hkind'.trans hkind, by rw [hloc', hloc]⟩
+  · intro q hq m hm
+    obtain ⟨x, key, rfl, ⟨hxdt, _⟩ | ⟨hx, hR, hxd⟩⟩ := hclass q hq
+    · show Loc.diff _ (ρ (locOf A.trace.coloring x))
+      rw [hρA x hxdt, hls]; exact param_loc_avoids cfg f.fn_sig C.win hl m hm
+    · show Loc.diff _ (ρ (locOf A.trace.coloring x))
+      rw [hρB x hx key hR hxd]
+      exact Loc.diff_sym _ _ ((hother x hx key hR hxd).2.2 m hm)
+  · intro q hq
+    obtain ⟨x, key, rfl, ⟨hxdt, hR⟩ | ⟨hx, hR, hxd⟩⟩ := hclass q hq
+    · refine ⟨rfl, fun k hk he => ?_⟩
+      have hkey := hkeys key hR
+      subst hkey
+      have hreg : f.fn_params[i] = f.fn_params[k] := by
+        have : PArith.BinPos.Pos.of_nat (regKey f.fn_params[i]) = f.fn_params[k] := he
+        rwa [of_nat_regKey] at this
+      have hki : i = k := (List.Nodup.getElem_inj (norepet_nodup C.wt.wt_norepet)).mp hreg
+      subst hki
+      exact ⟨l, hl, (hρA x hxdt).trans hls⟩
+    · refine ⟨rfl, fun k hk he => ?_⟩
+      obtain ⟨_, _, s', hs'⟩ := C.param_pair hx hR hk he
+      rw [hp] at hs'
+      simp only [List.mem_singleton, Prod.mk.injEq] at hs'
+      exact absurd hs'.2 hxd
+
+end
+
+
+/-! ## The entry obligation -/
+
+/-- **`BudgetObligation.entry`** from E1, E4, E7 and `SlotBlocks` (`ParmoveTrack` is
+`ParMoves.parmoveTrack`). -/
+theorem entry_obligation {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : RTL.function} {env : RTLtyping.regenv} (hwin : X86_64.Archi.win64 cfg = false)
+    (hwt : RTLtyping.wt_function cfg f env) (hE1 : EntryBlockFacts cfg context f)
+    (hE4 : EntryLiveRootsFacts cfg context f) (hE7 : EntryLayoutFacts cfg context f env)
+    (hSB : ∀ t, allocateTrace cfg context f = .ok t → SlotSeparation.SlotBlocks t.function) :
+    ∀ (A : Annotated cfg context f) mv, pair_entrypoints f A.trace.target = some mv →
+      ∃ M, track_moves env mv (A.before f.fn_entrypoint) = some M ∧
+        (compat_entry f.fn_params (Conventions.loc_parameters cfg f.fn_sig) M &&
+          can_undef destroyed_at_function_entry M) = true := by
+  intro A
+  obtain ⟨eb⟩ := hE1 A.trace A.trace_ok
+  have C : Ctx cfg context f env A.trace eb :=
+    { ok := A.trace_ok, lay := hE7 A.trace A.trace_ok,
+      e4 := hE4 A.trace A.trace_ok eb.successor eb.successorBlock eb.successor_get eb.successor_source,
+      win := hwin, wt := hwt,
+      slot := SlotSeparation.trace_slotEdgesSeparated_of A.trace_ok (hSB A.trace A.trace_ok) }
+  have hPT := ParMoves.parmoveTrack
+  rcases eb.moves_shape with hmoves | ⟨s, d, tmp, hp, hmv, htmp, _, _⟩
+  · match hp : eb.pairs with
+    | [] => exact C.case_nil hmoves hp
+    | [(s, d)] => exact C.case_move hPT hmoves hp
+    | p1 :: p2 :: ps =>
+        exact C.case_parmove hPT hmoves (by rw [hp]; simp) (fun p => by rw [hp]; simp)
+  · exact C.case_spill hPT hp hmv htmp
 
 end CompCert4Lean.Allocator.EntryShapes

@@ -470,7 +470,7 @@ theorem assignColors_no_unspillable_error (context : AllocationContext) (functio
                 · cases hy
               · cases hy
             · obtain ⟨d, hd⟩ := lowestSlot_isStack
-                (conflictsOf state colors x) (variableInfo function x).type
+                (conflictsOf state colors x) (classSlotType (classTypes function state.parents) function x)
               intro r h
               unfold conflictsOf at hd
               rw [hd] at h

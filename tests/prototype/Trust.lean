@@ -1,3 +1,7 @@
+import CompCert4Lean.Allocator.LiveLeast
+import CompCert4Lean.Allocator.EntryBlockProof
+import CompCert4Lean.Allocator.EntryLayoutProof
+import CompCert4Lean.Allocator.EntryShapes
 import CompCert4Lean.Allocator.AnnotationEdges
 import CompCert4Lean.Allocator.XTLFixed
 import CompCert4Lean.Allocator.TraceConflicts
@@ -384,12 +388,22 @@ import CompCert4Lean.Allocator.MoveSideProof
 #print axioms CompCert4Lean.Allocator.EntryObligation.can_undef_of
 #print axioms CompCert4Lean.Allocator.EntryConflicts.trace_extra
 #print axioms CompCert4Lean.Allocator.EntryObligation.holdsAtBlocks_finish
+#print axioms CompCert4Lean.Allocator.EntryShapes.entry_obligation
+#print axioms CompCert4Lean.Allocator.SlotSeparation.trace_slotBlocks
+#print axioms CompCert4Lean.Allocator.EntryShapes.Ctx.case_parmove
+#print axioms CompCert4Lean.Allocator.EntryShapes.Ctx.case_spill
 #print axioms CompCert4Lean.Allocator.SpillShape.insertSpills_spec_shape
 #print axioms CompCert4Lean.Allocator.LTLReady.neededSpills_ready
 #print axioms CompCert4Lean.Allocator.LTLReady.emitLTL_ready
 #print axioms CompCert4Lean.Allocator.LTLReady.allocate_errors_ready
 #print axioms CompCert4Lean.Allocator.LTLReady.findColoring_classRespecting
 #print axioms CompCert4Lean.Allocator.LTLReady.buildInterference_emitEdges
+#print axioms CompCert4Lean.Allocator.SpillLiveness.trace_live_original
+#print axioms CompCert4Lean.Allocator.EntryBlockProof.entryBlockFacts
+#print axioms CompCert4Lean.Allocator.ColourTypes.findColoring_slotType
+#print axioms CompCert4Lean.Allocator.ColourTypes.findColoring_nonneg
+#print axioms CompCert4Lean.Allocator.FixedKinds.trace_noLocal
+#print axioms CompCert4Lean.Allocator.EntryLayoutProof.entryLayoutFacts
 #print axioms CompCert4Lean.Allocator.ParMoves.subst_loc_ok
 #print axioms CompCert4Lean.Allocator.ParMoves.track_ok
 #print axioms CompCert4Lean.Allocator.ParMoves.parallelMoves_ok
@@ -403,3 +417,4 @@ import CompCert4Lean.Allocator.MoveSideProof
 #print axioms CompCert4Lean.Allocator.MoveSideProof.trace_ready
 #print axioms CompCert4Lean.Allocator.MoveSideProof.moveRegFacts
 #print axioms CompCert4Lean.Allocator.MoveSideProof.trace_good
+#print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live

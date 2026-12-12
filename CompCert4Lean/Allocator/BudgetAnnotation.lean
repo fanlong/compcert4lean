@@ -132,31 +132,55 @@ def holdsStep (origin : Array (List Nat)) (holds : Holds) : XInstruction → Hol
       (params_of_builtin_res result).foldl (fun holds d => setHolds origin d [] holds) holds
   | _ => holds
 
+/-- Mark the single-predecessor successors of a block as starting with `out`, and queue them. -/
+def pushSingles (blocks : Array XBlock) (out : Holds) (successors : List Nat) (start : Array Holds) :
+    Array Holds :=
+  successors.foldl (fun start successor =>
+    if (blocks[successor]?.map (·.predecessors.length == 1)).getD false then
+      start.set! successor out else start) start
+
+/-- The holds at the end of `block` from `start`. -/
+def blockHolds (origin : Array (List Nat)) (block : XBlock) (start : Holds) : Holds :=
+  block.instructions.foldl (holdsStep origin) start
+
+/-- The successors of `block` with a single predecessor, in order. -/
+def singleSuccessors (blocks : Array XBlock) (block : XBlock) : List Nat :=
+  block.successors.filter fun successor =>
+    (blocks[successor]?.map (·.predecessors.length == 1)).getD false
+
+/-- The worklist behind `holdsAtBlocks`, in `spillTraversal`'s order: visit a block, record its
+end holds, and pass them on to its single-predecessor successors, which are visited next. -/
+def holdsTraversal (blocks : Array XBlock) (origin : Array (List Nat)) (pending : List Nat)
+    (visited : IndexSet) (start finish : Array Holds) : Array Holds × Array Holds :=
+  match pending with
+  | [] => (start, finish)
+  | index :: rest =>
+      if hvisited : visited.contains index then
+        holdsTraversal blocks origin rest visited start finish
+      else
+        match hblock : blocks[index]? with
+        | none => holdsTraversal blocks origin rest visited start finish
+        | some block =>
+            holdsTraversal blocks origin (singleSuccessors blocks block ++ rest) (visited.insert index)
+              (pushSingles blocks (blockHolds origin block (start[index]?.getD {})) block.successors start)
+              (finish.set! index (blockHolds origin block (start[index]?.getD {})))
+termination_by (Measures.unvisited visited blocks.size, pending.length)
+decreasing_by
+  · exact Prod.Lex.right _ (by simp)
+  · exact Prod.Lex.right _ (by simp)
+  · apply Prod.Lex.left
+    apply Measures.unvisited_insert_lt
+    · exact (Array.getElem?_eq_some_iff.mp hblock).1
+    · exact Bool.eq_false_iff.mpr hvisited
+
 /-- `Holds` at the start and end of each block. Values flow only along edges
-into single-predecessor blocks, as reload equations do (`spillTraversal`). -/
-def holdsAtBlocks (t : Trace) (origin : Array (List Nat)) : Array Holds × Array Holds := Id.run do
+into single-predecessor blocks, as reload equations do (`spillTraversal`, same order). -/
+def holdsAtBlocks (t : Trace) (origin : Array (List Nat)) : Array Holds × Array Holds :=
   let blocks := t.function.blocks
-  let mut start : Array Holds := Array.replicate blocks.size {}
-  let mut finish : Array Holds := Array.replicate blocks.size {}
-  let mut visited : IndexSet := {}
   let roots := t.function.entry :: (List.range blocks.size).filter fun index =>
     (blocks[index]?.map (fun block => block.predecessors.length != 1)).getD false
-  let mut pending := roots ++ List.range blocks.size
-  for _ in [:blocks.size + pending.length + 1] do
-    match pending with
-    | [] => break
-    | index :: rest =>
-        pending := rest
-        if visited.contains index then continue
-        visited := visited.insert index
-        let some block := blocks[index]? | continue
-        let out := block.instructions.foldl (holdsStep origin) (start[index]?.getD {})
-        finish := finish.set! index out
-        for successor in block.successors do
-          if (blocks[successor]?.map (·.predecessors.length == 1)).getD false then
-            start := start.set! successor out
-            pending := successor :: pending
-  return (start, finish)
+  holdsTraversal blocks origin (roots ++ List.range blocks.size) {}
+    (Array.replicate blocks.size {}) (Array.replicate blocks.size {})
 
 /-- The equations at one program point: `key = location(x)` for each live variable `x` with a
 location and each RTL key it holds. Variables holding no key relate no RTL register to a
