@@ -118,7 +118,9 @@ import CompCert4Lean.Allocator.ColorabilityProof
 #print axioms CompCert4Lean.Allocator.AsmgenReady.ltlInstrReady_supported
 #print axioms CompCert4Lean.Allocator.AsmgenReady.asmgen_accepts_program
 #print axioms CompCert4Lean.Allocator.AsmgenReady.compiler_tail
-#print axioms CompCert4Lean.Allocator.AsmgenReady.debugvar_preserves
+#print axioms CompCert4Lean.Allocator.AsmgenReady.debugvar_always_preserves
+#print axioms CompCert4Lean.Allocator.AsmgenReady.asmgen_accepts_any_debug
+#print axioms CompCert4Lean.Backend.Debugvar.ana_function_fuel_eq
 #print axioms CompCert4Lean.Allocator.AsmgenReady.pipeline_accepts_program
 #print axioms CompCert4Lean.Allocator.Colorability.assignColors_no_unspillable_error
 #print axioms CompCert4Lean.Allocator.Colorability.registerPool_length_of_reservedWellFormed

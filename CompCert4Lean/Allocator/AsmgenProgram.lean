@@ -1,4 +1,5 @@
 import CompCert4Lean.Allocator.AsmgenPipeline
+import CompCert4Lean.Allocator.AsmgenDebugvar
 import CompCert4Lean.Driver.Compiler
 import CompCert4Lean.Allocator.BridgeCompat
 
@@ -125,8 +126,6 @@ def FunctionHyps (cfg : Cfg) (service : CompCert4Lean.Backend.Linearize.Enumerat
   AsmgenReady cfg f = true ∧
   Succeeds (CompCert4Lean.Backend.Linearize.enumerate service
     (CompCert4Lean.Backend.Tunneling.tunnel_function f)) ∧
-  (∀ lf, linearOf service f = .OK lf →
-    CompCert4Lean.Driver.Compopts.debug cfg = true → DebugvarPreserves cfg lf) ∧
   (∀ lf', ReachesStacking cfg service f lf' → FrameFits cfg lf') ∧
   (∀ lf' mf, ReachesStacking cfg service f lf' →
     CompCert4Lean.Backend.Stacking.transf_function cfg lf' = .OK mf → CodeFits mf)
@@ -134,7 +133,7 @@ def FunctionHyps (cfg : Cfg) (service : CompCert4Lean.Backend.Linearize.Enumerat
 theorem reaches_allLin (cfg : Cfg) (service) (f : LTLFunction) (h : FunctionHyps cfg service f)
     (lf' : LinearFunction) (hr : ReachesStacking cfg service f lf') :
     AllLin cfg lf'.fn_sig lf'.fn_code := by
-  obtain ⟨hready, henum, hdebug, _, _⟩ := h
+  obtain ⟨hready, henum, _, _⟩ := h
   obtain ⟨lf, hlf, hd⟩ := hr
   obtain ⟨lf0, hlf0, _, hall⟩ := linearOf_ok cfg service f hready henum
   have heq : lf0 = lf := by rw [hlf0] at hlf; cases hlf; rfl
@@ -145,7 +144,7 @@ theorem reaches_allLin (cfg : Cfg) (service) (f : LTLFunction) (h : FunctionHyps
     cases hd
     exact hall
   · rw [hdb] at hd
-    obtain ⟨lf'', hdv, _, hall''⟩ := hdebug lf0 hlf0 hdb hall
+    obtain ⟨lf'', hdv, _, hall''⟩ := debugvar_always_preserves cfg lf0 hall
     simp only [ite_true] at hd
     rw [hdv] at hd
     cases hd
@@ -197,7 +196,7 @@ theorem asmgen_accepts_program (cfg : Cfg) (service) (p : CompCert4Lean.Backend.
           obtain ⟨lf0, hlf0, _, hall⟩ := linearOf_ok cfg service f hf.1 hf.2.1
           have heq : lf0 = g := by rw [hlf0] at hl; cases hl; rfl
           subst heq
-          obtain ⟨lf', hdv, _⟩ := hf.2.2.1 lf0 hl hdb hall
+          obtain ⟨lf', hdv, _⟩ := debugvar_always_preserves cfg lf0 hall
           exact ⟨lf', hdv⟩)
         _ h3
       refine ⟨p4, ?_, fun g hg => ?_⟩
@@ -214,7 +213,7 @@ theorem asmgen_accepts_program (cfg : Cfg) (service) (p : CompCert4Lean.Backend.
     (by
       rintro g ⟨f, hf, hr⟩
       obtain ⟨mf, hmf, _⟩ := stacking_asmgen_ok cfg g (reaches_allLin cfg service f hf g hr)
-        (hf.2.2.2.1 g hr) (hf.2.2.2.2 g · hr)
+        (hf.2.2.1 g hr) (hf.2.2.2 g · hr)
       exact ⟨mf, hmf⟩)
     p4 hmem4
   -- Asmgen
@@ -225,7 +224,7 @@ theorem asmgen_accepts_program (cfg : Cfg) (service) (p : CompCert4Lean.Backend.
     (by
       rintro mf ⟨g, f, hf, hr, hmf⟩
       obtain ⟨mf', hmf', hasm⟩ := stacking_asmgen_ok cfg g (reaches_allLin cfg service f hf g hr)
-        (hf.2.2.2.1 g hr) (hf.2.2.2.2 g · hr)
+        (hf.2.2.1 g hr) (hf.2.2.2 g · hr)
       have heq : mf' = mf := by rw [hmf'] at hmf; cases hmf; rfl
       subst heq
       exact hasm)

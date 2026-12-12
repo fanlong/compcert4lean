@@ -10,9 +10,9 @@ takes one location recorded from an existing debug builtin of the function.
 valid. This file proves that invariant through the analysis and the code
 transformation.
 
-What remains is the analysis's convergence: `ana_function` iterates with
-fuel 10^12 (`PrimIter.iterate`) and returns `none` if the fuel runs out. That
-is the single hypothesis `DebugvarConverges`.
+The analysis always converges (`Debugvar.ana_function_isSome`, by
+well-founded iteration), so Debugvar keeps every ready function ready:
+`debugvar_always_preserves`.
 -/
 
 namespace CompCert4Lean.Allocator.AsmgenReady
@@ -281,18 +281,31 @@ theorem top_ok : OptOK cfg sig (some top) := by
 theorem ana_function_ok (lf : LinearFunction) (hc : AllLin cfg sig lf.fn_code) (lm : labelmap)
     (h : ana_function cfg lf = some lm) : LmOK cfg sig lm := by
   unfold ana_function at h
-  refine CompCert4Lean.Lib.Iteration.PrimIter.iterate_prop labelmap labelmap (ana_iter cfg lf.fn_code)
-    (LmOK cfg sig) (LmOK cfg sig) ?_ _ lm h ?_
-  · intro a ha
-    unfold ana_iter
-    by_cases hflag : (ana_code cfg (a.1, false) (some top) lf.fn_code).2 = true
-    · simp only [hflag, ite_true]
-      exact ana_code_ok _ _ _ hc ha top_ok
-    · simp only [hflag]
-      exact ha
-  · intro l s hs
-    rw [CompCert4Lean.Lib.Maps.PTree.gempty] at hs
-    cases hs
+  cases h
+  have key : ∀ a, LmOK cfg sig a → LmOK cfg sig (Termination.iterate cfg lf.fn_code a) := by
+    intro a
+    induction a using (Termination.ord_wf lf.fn_code).induction with
+    | _ a ih =>
+        intro ha
+        rw [Termination.iterate_unfold]
+        split
+        · rename_i b hb
+          unfold ana_iter at hb
+          dsimp only at hb
+          split at hb
+          · cases hb
+          · cases hb; exact ha
+        · rename_i a' ha'
+          refine ih a' (Termination.ana_iter_ord cfg lf.fn_code a a' ha') ?_
+          unfold ana_iter at ha'
+          dsimp only at ha'
+          split at ha'
+          · cases ha'; exact ana_code_ok _ _ _ hc ha top_ok
+          · cases ha'
+  apply key
+  intro l s hs
+  rw [CompCert4Lean.Lib.Maps.PTree.gempty] at hs
+  cases hs
 
 theorem skip_debug_setvar_ok (lm : labelmap) (hlm : LmOK cfg sig lm) :
     ∀ (before : Option avail) (c : List LinearInstr), AllLin cfg sig c → OptOK cfg sig before →
@@ -416,5 +429,27 @@ theorem debug_hyp_of_converges (cfg : Cfg) (service) (f : LTLFunction)
     ∀ lf, linearOf service f = .OK lf →
       CompCert4Lean.Driver.Compopts.debug cfg = true → DebugvarPreserves cfg lf :=
   fun lf hlf hd => debugvar_preserves cfg lf (h lf hlf hd)
+
+end CompCert4Lean.Allocator.AsmgenReady
+
+namespace CompCert4Lean.Allocator.AsmgenReady
+
+/-- Debugvar keeps every ready function ready. -/
+theorem debugvar_always_preserves (cfg : Cfg) (lf : LinearFunction) : DebugvarPreserves cfg lf :=
+  debugvar_preserves cfg lf (CompCert4Lean.Backend.Debugvar.ana_function_isSome cfg lf)
+
+/-- `asmgen_accepts` without its Debugvar hypothesis. -/
+theorem asmgen_accepts_any_debug (cfg : Cfg) (service) (f : LTLFunction)
+    (hready : AsmgenReady cfg f = true)
+    (henum : Succeeds (CompCert4Lean.Backend.Linearize.enumerate service
+      (CompCert4Lean.Backend.Tunneling.tunnel_function f)))
+    (hframe : ∀ lf', ReachesStacking cfg service f lf' → FrameFits cfg lf')
+    (hsize : ∀ lf' mf, ReachesStacking cfg service f lf' →
+      CompCert4Lean.Backend.Stacking.transf_function cfg lf' = .OK mf → CodeFits mf) :
+    ∃ lf', ReachesStacking cfg service f lf' ∧
+      ∃ mf, CompCert4Lean.Backend.Stacking.transf_function cfg lf' = .OK mf ∧
+        Succeeds (CompCert4Lean.X86.Asmgen.transf_function mf) :=
+  asmgen_accepts cfg service f hready henum (fun lf _ _ => debugvar_always_preserves cfg lf)
+    hframe hsize
 
 end CompCert4Lean.Allocator.AsmgenReady
