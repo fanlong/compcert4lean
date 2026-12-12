@@ -7,7 +7,7 @@ set_option autoImplicit false
 /-!
 # Operands at block start (`StartChains`, `ShapeWebs.StartArgs`)
 
-`StartChains`: in a non-entry block of the final round, the move chain of an operand of the
+`StartChains`: in a covered or call-like non-entry block of the final round, the move chain of an operand of the
 block's core instruction (`OperandChains.chain`), when the instructions before the core never
 write its end, holds the operand's RTL register in the annotation's holds at the start of the
 block. `ShapeWebs.StartArgs` is the special case of a chain of length zero (`startArgs_of`).
@@ -26,7 +26,8 @@ def StartChains (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.fu
   ∀ t origin, allocateTrace cfg context f = .ok t → rangeOrigins t = .ok origin →
     ∀ (i : Nat) (b : XBlock), t.function.blocks[i]? = some b → i ≠ t.function.entry →
     ∀ ins, PTree.get b.source f.fn_code = some ins →
-    ∀ pre x post, b.instructions = pre ++ x :: post →
+      (ShapeKeys.Covered ins ∨ CallPremises.CallLike ins) →
+    ∀ pre x post, b.instructions = pre ++ x :: post → ShapeMatching.xtok x ≠ .mv →
     ∀ p ∈ OperandChains.operandPairs ins x,
       (∀ y ∈ pre, OperandChains.chain pre p.2 ∉ SlotSeparation.instrDefs y) →
       regKey p.1 ∈ holdsOf origin ((holdsAtBlocks t origin).1[i]?.getD {})
@@ -60,7 +61,9 @@ theorem startArgs_of {cfg : CompilerConfig} {context : AllocationContext} {f : R
     (h : StartChains cfg context f) : ShapeWebs.StartArgs cfg context f := by
   intro t origin ht ho i b hb hi ins hins hcov pre x post hsplit p hp hnd
   have hc := chain_of_nodef pre p.2 hnd
-  have := h t origin ht ho i b hb hi ins hins pre x post hsplit p
+  have hx : ShapeMatching.xtok x ≠ .mv := fun hm => by
+    cases x <;> simp [ShapeMatching.xtok] at hm <;> cases ins <;> simp [ShapeWebs.argPairs] at hp
+  have := h t origin ht ho i b hb hi ins hins (.inl hcov) pre x post hsplit hx p
     (by rw [operandPairs_covered hcov]; exact hp) (by rw [hc]; exact hnd)
   rwa [hc] at this
 

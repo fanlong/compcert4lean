@@ -141,4 +141,135 @@ theorem insertSpills_reuseF (t : Trace) (origin : Array (List Nat)) {original g 
 
 end Edge
 
+
+
+section Assembly
+
+open OperandChains OperandChainsProof TraceConflicts SpillLiveness LivenessSound
+
+/-- **Definitions survive spilling (statement).** Every variable an original instruction defines
+is defined by the code its rewriting emits. -/
+def DefsAppear : Prop :=
+  ∀ (spilled : IndexSet) (maxAge : Nat) (s0 s1 : SpillState) (xs : List XInstruction),
+    (xs.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) →
+    ∀ x ∈ xs, ∀ v ∈ xtlDefs x, ∃ y ∈ s1.code.toList, v ∈ xtlDefs y
+
+/-- **Operand roots are current (statement).** In a covered or call-like non-entry block of the
+dead-code-eliminated first XTL, the range root an operand of the core instruction is read from is
+`Current` at the block. -/
+def UseCurrent (cfg : Config.CompilerConfig) (context : AllocationContext) (f : RTL.function) :
+    Prop :=
+  ∀ t origin, allocateTrace cfg context f = .ok t → rangeOrigins t = .ok origin →
+    ∀ (i : Nat) (b : XBlock), (eliminateDeadCode t.initial t.initialLiveness).1.blocks[i]? = some b →
+      i ≠ t.initial.entry →
+    ∀ ins, PTree.get b.source f.fn_code = some ins →
+      (ShapeKeys.Covered ins ∨ CallPremises.CallLike ins) →
+    ∀ pre x post, b.instructions = pre ++ x :: post → ShapeMatching.xtok x ≠ .mv →
+    ∀ p ∈ operandPairs ins x, Current t origin i (useRoot t i p.1)
+
+theorem mem_holdsOf {origin : Array (List Nat)} {k c : Nat} (h : k ∈ origin[c]?.getD [])
+    (H : Holds) : k ∈ holdsOf origin H c := by
+  unfold holdsOf
+  cases hc : origin[c]? with
+  | none => rw [hc] at h; cases h
+  | some l =>
+      rw [hc] at h
+      cases l with
+      | nil => cases h
+      | cons k' l => exact h
+
+theorem holdsOf_nonroot {origin : Array (List Nat)} {c : Nat} (h : NonRoot origin c) (H : Holds) :
+    holdsOf origin H c = H.getD c [] := by
+  unfold holdsOf
+  cases hc : origin[c]? with
+  | none => rfl
+  | some l =>
+      cases l with
+      | nil => rfl
+      | cons k l => exact absurd hc (h k l)
+
+/-- **`StartChains` from its two pieces.** -/
+theorem startChains_of {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : RTL.function} (hDA : DefsAppear) (hUC : UseCurrent cfg context f) :
+    StartArgs.StartChains cfg context f := by
+  intro t origin ht ho i b hb hi ins hins hcov pre x post hsplit hx p hp _
+  have hEl := ElimOperandsProof.elimOperands cfg context f
+  have hEC := StartCurrentProof.edgeCurrent cfg context f
+  obtain ⟨types, htypes, hinit, -, instrs, hsplitT⟩ := SpillLiveness.trace_initial ht
+  have hwt := RTLtyping.type_function_correct cfg f _ htypes
+  obtain ⟨hwf0, hno0, hpred0, -, hsh0⟩ := Outcome.of_ok (buildXTL_spec cfg f types hwt) hinit
+  let X1 := (eliminateDeadCode t.initial t.initialLiveness).1
+  obtain ⟨hwf1, -, hvars1, -⟩ := eliminateDeadCode_wf t.initial t.initialLiveness hwf0 hno0
+  have hsh1 : LTLReady.EmitShape X1 := LTLReady.eliminateDeadCode_emitShape _ _ hsh0
+  have hpred1 : LivenessSound.PredWF X1 :=
+    LivenessSound.predWF_of_sameCFG (LivenessSound.sameCFG_eliminateDeadCode _ _) hpred0
+  have hX1 : ShapeMatching.XShapedFn f X1 :=
+    (ShapeMatching.buildXTL_shaped cfg f types hinit).of_rel (ShapeMatching.eliminateDeadCode_rel _ _)
+  have hent1 : X1.entry = t.initial.entry := rfl
+  have hne : operandPairs ins x ≠ [] := fun h => by rw [h] at hp; cases hp
+  rcases (TraceConflicts.trace_final ht).1 with he | ⟨sp, rd, n, hs⟩
+  · rw [he] at hb hi
+    obtain ⟨hch, hor⟩ := (hEl t origin ht ho i b hb hi ins hins hcov pre x post hsplit hx hne).2 p hp
+    rw [hch]; exact mem_holdsOf hor _
+  -- the spill round
+  obtain ⟨-, -, -, -, hsrc⟩ := ShapeWebsProof.trace_parts ht
+  obtain ⟨R, P, I, entry, -, code, hsplit0, -, -, hentry0, -, hlast0, hRV, -⟩ :=
+    EntryBlockProof.buildXTL_entry hinit
+  rw [hsplitT] at hsplit0
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hsplit0
+  obtain ⟨hR0, -, -⟩ := hsplit0
+  subst hR0
+  obtain ⟨owner, hown, hgood⟩ := RangeOrigins.splitLiveRanges_owned hsplitT
+  have hpsize : t.ranges.parents.size ≤ t.initial.variables.size := hown.sizes ▸ hRV
+  have hdefs : ∀ (j : Nat) (b : XBlock), X1.blocks[j]? = some b →
+      ∀ ins ∈ b.instructions, ∀ x ∈ xtlDefs ins, x < X1.variables.size := by
+    intro j b hb ins hins x hx
+    have hmem : b ∈ X1.blocks.toList := by
+      rw [Array.mem_toList_iff]; exact Array.mem_of_getElem? hb
+    exact (hwf1.2 b hmem).2 ins hins |>.1 x (SpillReuseTrace.xtlDefs_sub_instrVars ins x hx)
+  have hroot : ∀ x, X1.variables.size ≤ x → NonRoot origin x := by
+    intro x hx k l hxl
+    rw [hvars1] at hx
+    rcases EntryObligation.origin_sound ho x _ hxl with hn | ⟨k', hk', hR⟩
+    · cases hn
+    · have := SpillReuseTrace.rangeOf_lt hown hgood hR
+      omega
+  have hsingle : ∀ p, SpillTraversal.Single X1 p → p ≠ t.initial.entry := by
+    intro p hp' hpe
+    subst hpe
+    unfold SpillTraversal.Single at hp'
+    rw [eliminateDeadCode_blocks, hentry0, hlast0] at hp'
+    simp [eliminatedBlock] at hp'
+  have hreuse := insertSpills_reuseF t origin hpred1 hdefs hroot
+    (fun s0 s1 xs hr => hDA _ _ s0 s1 xs hr) (Current t origin)
+    (fun q b0 hb0 j hj v hv => by
+      obtain ⟨h1, h2, h3⟩ := hEC t origin ht ho q b0 hb0 j hj v hv
+      exact ⟨(Classical.em (SpillTraversal.Single X1 q)).elim
+        (fun hq => (h1 (hsingle q hq)).imp (fun h _ => h) id) (fun hq => .inl fun h => absurd h hq),
+        h2, h3⟩) hs
+  obtain ⟨b0, s0, s1, hb0, hc0, hS0, hrun, hins', hR⟩ := hreuse i b hb
+  have hrel := ShapeMatching.insertSpills_rel _ _ _ hs
+  have hent2 : t.function.entry = X1.entry := hrel.entry
+  obtain ⟨b'', hb'', hsrcb, -⟩ := hrel.block i b0 hb0
+  rw [hb] at hb''; cases hb''
+  have hi1 : i ≠ t.initial.entry := by rw [← hent1, ← hent2]; exact hi
+  have hins0 : PTree.get b0.source f.fn_code = some ins := by rw [← hsrcb]; exact hins
+  have hT := hX1.shape b0 (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hb0)) ins hins0
+  have hEq : ∀ e ∈ s0.equations, X1.variables.size ≤ e.temporary ∧
+      e.temporary < s0.variables.size := fun e he => ⟨(hR e he).1, (hR e he).2.1⟩
+  have := block_chains hwf1 hsh1 hb0 hT (useRoot t i)
+    (fun r => regKey r ∈ (origin[useRoot t i r]?.getD []) ∧ Current t origin i (useRoot t i r))
+    (fun pre x post h1 h2 h3 => by
+      obtain ⟨hm, hc⟩ := hEl t origin ht ho i b0 hb0 hi1 ins hins0 hcov pre x post h1 h2 h3
+      exact ⟨hm, fun p hp => ⟨(hc p hp).1, (hc p hp).2,
+        hUC t origin ht ho i b0 hb0 hi1 ins hins0 hcov pre x post h1 h2 p hp⟩⟩)
+    hc0 hS0 hEq hrun pre x post (hins' ▸ hsplit) hx p hp
+  obtain ⟨⟨hG, hcur⟩, hch | ⟨⟨e, he, het, hev⟩, -⟩⟩ := this
+  · rw [hch]; exact mem_holdsOf hG _
+  · have hok := (hR e he).2.2 (hev ▸ hcur)
+    rw [← het, holdsOf_nonroot (hroot _ (hR e he).1)]
+    have := hok _ (hev ▸ hG)
+    exact this
+
+end Assembly
 end CompCert4Lean.Allocator.StartChainsProof
