@@ -14,7 +14,7 @@ field has two cases:
 
 The allocator statements used here are scoped to move blocks:
 
-* `MoveShape`: the block is only moves and the branch;
+* `MoveShape` (proved here, `moveShape`): the block is only moves and the branch;
 * `MoveRoots`: the range roots it defines originate from `dst`;
 * `MoveChain`: a variable live after the block that holds `dst`'s key in the end holds received
   `src`'s key along the moves.
@@ -71,15 +71,116 @@ theorem lost_src {origin : Array (List Nat)} {xs : List XInstruction} {src dst :
     subst this
     simp [selfMove, X86.Op.is_move_operation]
 
+/-! ## `MoveShape`
+
+`makeBlock` turns an RTL move into moves and the branch, and the later stages keep moves as
+moves (`ShapeMatching.Pieces`). -/
+
+section Shape
+
+open ShapeMatching
+
+/-- The tokens of a block of RTL move are moves and the branch, as for `Inop`. -/
+def MoveTok (f : RTL.function) (b : XBlock) : Prop :=
+  ∀ src dst s, PTree.get b.source f.fn_code = some (.Iop .Omove [src] dst s) →
+    TShaped (.Inop s) (b.instructions.map xtok)
+
+theorem ret_makeBlock_move (cfg : CompilerConfig) (sg : Common.AST.signature)
+    (types : RTLtyping.regenv) (ranges : RangeState) (info : RangeInfo) (i : RTL.instruction) :
+    Ret (makeBlock cfg sg types ranges info i) (fun xs => ∀ src dst s,
+      i = .Iop .Omove [src] dst s → TShaped (.Inop s) (xs.map xtok)) := by
+  by_cases hi : ∃ src dst s, i = .Iop .Omove [src] dst s
+  · obtain ⟨src, dst, s, rfl⟩ := hi
+    unfold makeBlock
+    simp only
+    split
+    · refine Ret.bind (ret_moveList _ _) fun r hr => ret_pure ?_
+      intro src' dst' s' h
+      cases h
+      exact ⟨r.map xtok, hr, by simp [xtok]⟩
+    · exact Ret.bind (ret_throw _ (fun _ => False)) fun _ h => h.elim
+  · exact Ret.mono (ret_any _) fun _ _ src dst s h => absurd ⟨src, dst, s, h⟩ hi
+
+theorem buildXTL_moveTok (cfg : CompilerConfig) (f : RTL.function) (types : RTLtyping.regenv)
+    {X : XFunction} (h : buildXTL cfg f types = .ok X) : ∀ b ∈ X.blocks.toList, MoveTok f b := by
+  unfold buildXTL at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  rename_i v hv
+  have hins := splitLiveRanges_instructions hv
+  obtain ⟨ranges, params, ins⟩ := v
+  simp only at hins
+  subst hins
+  split at h
+  · cases h
+  rename_i w hw
+  simp only [pure, Except.pure, Except.ok.injEq] at h
+  subst h
+  refine (Ret.bind (P := fun arr : Array XBlock => ∀ b ∈ arr, MoveTok f b)
+    (Q := fun arr : Array XBlock => ∀ b ∈ arr.toList, MoveTok f b) ?_ ?_ _ _ _ hw)
+  · rw [Std.Legacy.Range.forIn'_eq_forIn'_range']
+    refine (forIn'_ret (fun _ (arr : Array XBlock) => ∀ b ∈ arr, MoveTok f b) _ [] _ _ ?_
+      (by simp)).mono fun _ h => h
+    intro x hx arr pre hshape
+    simp only
+    refine Ret.bind (ret_makeBlock_move _ _ _ _ _ _) fun code hc => ret_pure ⟨_, rfl, ?_⟩
+    intro b hb
+    rcases Array.mem_push.mp hb with hb | rfl
+    · exact hshape b hb
+    · intro src dst s hget
+      refine hc src dst s ?_
+      have hmem : (PTree.elements f.fn_code).toArray[x]'(by
+          have h' := hx
+          simp [List.mem_range'_1] at h'
+          exact Nat.lt_of_lt_of_eq h' rfl) ∈ PTree.elements f.fn_code := by
+        simp
+      have h2 := PTree.elements_complete_proof _ _ _ hmem
+      exact Option.some.inj (h2.symm.trans hget)
+  · intro arr hshape
+    split
+    · refine Ret.bind (ret_any _) fun _ _ => Ret.bind (ret_parallel _ _) fun code hc =>
+        ret_pure fun b hb => ?_
+      rcases Array.mem_push.mp (Array.mem_toList_iff.mp hb) with hb | rfl
+      · obtain ⟨b0, hb0, hs, hi⟩ := mem_modify_same (g := fun first =>
+          { first with predecessors := arr.size :: first.predecessors }) (fun _ => ⟨rfl, rfl⟩) hb
+        intro src dst s hget
+        rw [hi]; exact hshape b0 hb0 src dst s (hs ▸ hget)
+      · intro src dst s hget
+        exact absurd ((entryNode_fresh f.fn_code).symm.trans hget) (by simp)
+    · exact ret_throw _ _
+
+/-- **`MoveShape`.** -/
+theorem moveShape (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) :
+    MoveShape cfg context f := by
+  intro t origin ht _ i b hb _ src dst s hget
+  obtain ⟨types, hinit⟩ := SlotBuild.trace_initial ht
+  have hr := ShapeProof.trace_rel ht
+  have hlt : i < t.initial.blocks.size := hr.size ▸ (Array.getElem?_eq_some_iff.mp hb).1
+  obtain ⟨b0, hb0⟩ : ∃ b0, t.initial.blocks[i]? = some b0 := ⟨_, Array.getElem?_eq_getElem hlt⟩
+  obtain ⟨b', hb', hs, hp⟩ := hr.block i b0 hb0
+  rw [hb] at hb'; cases hb'
+  have h0 := buildXTL_moveTok cfg f types hinit b0 (ShapeProof.mem_of_get hb0) src dst s
+    (hs ▸ hget)
+  obtain ⟨ms, hms, he⟩ := tshaped_of_pieces (.Inop s) hp h0
+  intro y hy
+  have hy' : xtok y ∈ ms ++ [.branch s] := he ▸ List.mem_map_of_mem hy
+  rcases List.mem_append.mp hy' with h | h
+  · exact .inl (hms _ h)
+  · rw [List.mem_singleton] at h
+    right; exact ⟨s, by cases y <;> simp_all [xtok]⟩
+
+end Shape
+
 /-- **`MoveKeys`**, from the move blocks' allocator facts and the key types. -/
 theorem moveKeys_of {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
     {env : RTLtyping.regenv} (htype : RTLtyping.type_function cfg f = .OK env)
-    (hshape : MoveShape cfg context f) (hroots : MoveRoots cfg context f)
+    (hroots : MoveRoots cfg context f)
     (hchain : MoveChain cfg context f) (hty : KeysFit cfg context f env) :
     MoveKeys cfg context f env := by
   intro t origin ht ho i b hb hi src dst s hget
   let ins : RTL.instruction := .Iop .Omove [src] dst s
-  have hsh := hshape t origin ht ho i b hb hi src dst s hget
+  have hsh := moveShape cfg context f t origin ht ho i b hb hi src dst s hget
   have hne : b.instructions ≠ [] := by
     have hT' : ShapeMatching.TShaped ins (b.instructions.map ShapeMatching.xtok) :=
       (ShapeProof.trace_xshaped ht).shape b (ShapeProof.mem_of_get hb) ins hget

@@ -601,3 +601,4 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.StartCurrentProof.entryShape
 #print axioms CompCert4Lean.Allocator.StartCurrentProof.edgeCurrent
 #print axioms CompCert4Lean.Allocator.MoveKeysProof.moveKeys_of
+#print axioms CompCert4Lean.Allocator.MoveKeysProof.moveShape
