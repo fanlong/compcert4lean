@@ -46,7 +46,7 @@ theorem spillTraversal_incomingN (P : List Equation → Nat → Prop)
       (state' : SpillState) (visited' : IndexSet),
       blocks.size = O.blocks.size → O.variables.size ≤ state.variables.size →
       (∀ j, visited.contains j = true →
-        RunIn O spilled maxAge blocks state.variables.size j (rec j) ∧
+        RunIn O spilled maxAge blocks state.variables j (rec j) ∧
         Link O visited rec j (rec j).1.equations ∧ P (rec j).1.equations (rec j).1.variables.size) →
       (∀ e ∈ pending, Link O visited rec e.1 e.2 ∧ P e.2 state.variables.size) →
       spillTraversal O spilled maxAge pending visited blocks state = .ok (blocks', state', visited') →
@@ -55,7 +55,7 @@ theorem spillTraversal_incomingN (P : List Equation → Nat → Prop)
         (∀ j, visited.contains j = true → visited'.contains j = true) ∧
         (∀ e ∈ pending, visited'.contains e.1 = true) ∧
         (∀ j, visited'.contains j = true →
-          RunIn O spilled maxAge blocks' state'.variables.size j (rec' j) ∧
+          RunIn O spilled maxAge blocks' state'.variables j (rec' j) ∧
           Link O visited' rec' j (rec' j).1.equations ∧ P (rec' j).1.equations (rec' j).1.variables.size)
   | [], visited, blocks, state, rec, blocks', state', visited', hsize, _, hdone, _, h => by
       rw [spillTraversal] at h
@@ -90,12 +90,13 @@ theorem spillTraversal_incomingN (P : List Equation → Nat → Prop)
           simp [rec1, this]
         have hs01 : s0.variables.size ≤ s1.variables.size :=
           run_size_le spilled maxAge _ _ s0 s1 hr
+        have he01 : XTLFixed.Ext s0.variables s1.variables := run_ext spilled maxAge _ _ s0 s1 hr
         have hP0 : P equations state.variables.size := (hpend (index, equations) (by simp)).2
         have hP1 : P s1.equations s1.variables.size := hP index block hblock s0 s1 hgrow rfl hP0 hr
         have hlt : index < blocks.size := by
           rw [hsize]; exact (Array.getElem?_eq_some_iff.1 hblock).1
         have hdone' : ∀ j, (visited.insert index).contains j = true →
-            RunIn O spilled maxAge (blocks.set! index newb) s1.variables.size j (rec1 j) ∧
+            RunIn O spilled maxAge (blocks.set! index newb) s1.variables j (rec1 j) ∧
             Link O (visited.insert index) rec1 j (rec1 j).1.equations ∧
               P (rec1 j).1.equations (rec1 j).1.variables.size := by
           intro j hj
@@ -103,14 +104,14 @@ theorem spillTraversal_incomingN (P : List Equation → Nat → Prop)
           · subst hji
             have hr1 : rec1 j = (s0, s1) := by simp [rec1]
             rw [hr1]
-            refine ⟨⟨block, newb, hblock, ?_, rfl, hr, rfl, hgrow, Nat.le_refl _, hs01⟩,
+            refine ⟨⟨block, newb, hblock, ?_, rfl, hr, rfl, hgrow, Nat.le_refl _, hs01, fun _ _ => rfl⟩,
               link_mono j hrec (hpend (j, equations) (by simp)).1, hP0⟩
             simp [Array.set!_eq_setIfInBounds, hlt]
           · have hjv : visited.contains j = true := by
               simpa [Measures.contains_insert, Ne.symm hji] using hj
             obtain ⟨hrun, hlink, hPj⟩ := hdone j hjv
             rw [hrec j hjv]
-            refine ⟨runIn_mono ?_ hs01 hrun, link_mono index hrec hlink, hPj⟩
+            refine ⟨runIn_mono ?_ he01 hrun, link_mono index hrec hlink, hPj⟩
             simp [Array.set!_eq_setIfInBounds, Ne.symm hji]
         have hpend' : ∀ e ∈ (block.successors.filterMap fun successor =>
               match O.blocks[successor]? with
