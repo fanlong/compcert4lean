@@ -55,6 +55,7 @@ import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 import CompCert4Lean.Allocator.ColorabilityProof
 import CompCert4Lean.Allocator.ColoringInvariants
 import CompCert4Lean.Allocator.ProvenanceProof
+import CompCert4Lean.Allocator.SelectBoundProof
 import CompCert4Lean.Allocator.SpillProvenance
 import CompCert4Lean.Allocator.SpillLoop
 import CompCert4Lean.Allocator.Errors
@@ -75,8 +76,8 @@ import CompCert4Lean.Allocator.CallPremises
 import CompCert4Lean.Allocator.CallSitesProof
 import CompCert4Lean.Allocator.EntryPremises
 import CompCert4Lean.Allocator.SpillLiveness
-import CompCert4Lean.Allocator.EntryBlockProof
 import CompCert4Lean.Allocator.ColourTypes
+import CompCert4Lean.Allocator.EntryBlockProof
 import CompCert4Lean.Allocator.FixedKinds
 import CompCert4Lean.Allocator.EntryLayoutProof
 import CompCert4Lean.Allocator.SplitStable
