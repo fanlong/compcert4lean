@@ -51,6 +51,7 @@ import CompCert4Lean.Allocator.BuiltinShapesInlining
 import CompCert4Lean.Allocator.BuiltinShapesRTLgen
 import CompCert4Lean.Allocator.BuiltinShapesSelection
 import CompCert4Lean.Allocator.BuiltinShapesPipeline
+import CompCert4Lean.Allocator.BuiltinBasesPrincipal
 import CompCert4Lean.Cfrontend.CminorgenSupportedOps
 import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 
@@ -255,6 +256,7 @@ import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 #print axioms CompCert4Lean.Allocator.BuiltinShapesPipeline.cminorReady_of_check
 #print axioms CompCert4Lean.Allocator.BuiltinShapesPipeline.cminorOK_of_check
 #print axioms CompCert4Lean.Allocator.BuiltinShapesPipeline.variadicNoinline_of_check
+#print axioms CompCert4Lean.Allocator.BuiltinBasesPrincipal.basesReady_of_typing
 #print axioms CompCert4Lean.Cfrontend.CshmgenSupportedOps.transl_program_ok
 #print axioms CompCert4Lean.Cfrontend.CminorgenSupportedOps.transl_program_ok
 #print axioms CompCert4Lean.Allocator.Colorability.assignColors_no_unspillable_error
