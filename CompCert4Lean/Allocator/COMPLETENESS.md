@@ -15,8 +15,10 @@ open is exactly its hypothesis structures: `ColorabilityObligation` (no
 `AsmgenObligation`. That file is the machine-checked gap list.
 `BudgetObligation` is in `BudgetObligations.lean`: one field per block shape
 the validator pairs (the cases of `ShapeObligation`), the XTL edge
-correspondence, shape pairing (`PairsWith`), the annotation succeeding and the
-entry moves; `budget_of_obligations` builds the `AllocationBudget` from them.
+correspondence, shape pairing (`PairsWith`) and the entry moves;
+`budget_of_obligations` builds the `AllocationBudget` from them. The annotation
+always succeeds (`RangeOrigins.trace_annotation_ok`: every live range belongs
+to one RTL register).
 
 Status values: **open**, **hypothesis** (becomes a theorem premise),
 **proved unreachable**, **removed** (code deleted or made total).

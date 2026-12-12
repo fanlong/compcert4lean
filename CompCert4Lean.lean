@@ -40,6 +40,7 @@ import CompCert4Lean.Allocator.XTLWF
 import CompCert4Lean.Allocator.XTLBuildWF
 import CompCert4Lean.Allocator.LTLWF
 import CompCert4Lean.Allocator.ErrorsOnly
+import CompCert4Lean.Allocator.RangeOrigins
 import CompCert4Lean.Allocator.BudgetObligations
 import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Prototype.AllocationReport
