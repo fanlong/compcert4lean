@@ -319,13 +319,13 @@ theorem trimF (maxAge : Nat) (F : Array XInstruction → Array Variable → Prop
   SOutcome.modify' fun s ⟨h, hf⟩ =>
     ⟨h.frame rfl rfl fun e he => trimEquations_mem 3 maxAge s.equations e he, hf⟩
 
-theorem clearF (F : Array XInstruction → Array Variable → Prop) :
+theorem clearF (PK' Low' : List Nat) (F : Array XInstruction → Array Variable → Prop) :
     SOutcome spillErrors (fun s => InvF origin V H B m Pend PK Low s ∧ F s.code s.variables)
-      (fun _ s => InvF origin V H B m Pend [] Low s ∧ F s.code s.variables)
+      (fun _ s => InvF origin V H B m Pend PK' Low' s ∧ F s.code s.variables)
       (modify fun state => { state with equations := [] } : SpillM Unit) :=
   SOutcome.modify' fun s ⟨h, hf⟩ =>
-    ⟨(h.frame (s' := { s with equations := [] }) rfl rfl fun e he => by simp at he).pk_drop
-      fun e he => by simp at he, hf⟩
+    ⟨((h.frame (s' := { s with equations := [] }) rfl rfl fun e he => by simp at he).pk_drop
+      fun e he => by simp at he).low_drop fun e he => by simp at he, hf⟩
 
 theorem killF (value : Nat) (F : Array XInstruction → Array Variable → Prop) :
     SOutcome spillErrors (fun s => InvF origin V H B m Pend PK Low s ∧ F s.code s.variables)
@@ -631,9 +631,9 @@ theorem saveBuiltinF (spilled : IndexSet) :
       · rcases hP with rfl | rfl
         · simp at hp
         · simp only [List.mem_singleton] at hp; subst hp; simp [params_of_builtin_res]
-      · rcases hP with rfl | rfl
+      · rcases hP with rfl | hP1
         · trivial
-        · exact ⟨by simp, trivial⟩
+        · rw [hP1]; exact ⟨by simp, trivial⟩
   | .BR_none, _, Pend, E0 => by
       unfold saveBuiltin
       exact SOutcome.pure fun _ ⟨hs, hE⟩ => ⟨[], by simpa using hs, rfl, fun _ h => by simp at h,
@@ -825,5 +825,363 @@ theorem emit_spill_okF (hroot : ∀ x, V ≤ x → NonRoot origin x) (t v : Nat)
       rw [hH]; exact step_spill (hroot _ ht)⟩
 
 end Prims
+
+/-! ## One instruction -/
+
+section Instruction
+
+variable {origin : Array (List Nat)} {V : Nat} {H : Holds} {B : Nat → Prop} {m : Nat}
+
+theorem kills_unpk {Pend : List (Nat × Nat)} {PK Low : List Nat} :
+    ∀ ds : List Nat, SOutcome spillErrors (InvF origin V H B m Pend (ds ++ PK) Low)
+      (fun _ s => InvF origin V H B m Pend PK Low s) (ds.forM killValue)
+  | [] => SOutcome.pure fun _ h => h
+  | d :: ds => by
+      simp only [List.forM]
+      exact SOutcome.bind (SOutcome.mono (kill_unpk' (PK := ds ++ PK) d (fun _ _ => True))
+        (fun _ h => ⟨h, trivial⟩) (fun _ h => h) fun _ _ h => h.1) fun _ => kills_unpk ds
+
+theorem InvF.empty {Pend : List (Nat × Nat)} {PK Low PK' Low' : List Nat} {s : SpillState}
+    (h : InvF origin V H B m Pend PK Low s) (hn : PK = [] ∧ Low = []) :
+    InvF origin V H B m Pend PK' Low' s := by
+  obtain ⟨rfl, rfl⟩ := hn
+  exact (h.pk_drop fun _ _ _ hm => by simp at hm).low_drop fun _ _ hm => by simp at hm
+
+theorem noEq_of_kill {P' : List (Nat × Nat)} {vals : List Nat} {E : List Equation} {d : Nat}
+    (hk : KillP P' vals E) (hd : d ∈ vals) : NoEq V (P' ++ []) d E := by
+  intro e he _ hn hed
+  obtain ⟨q, hq, hqt⟩ := hk e he (hed ▸ hd)
+  exact hn ⟨q, by simp [hq], hqt⟩
+
+theorem spillInstruction_invF (hroot : ∀ x, V ≤ x → NonRoot origin x) (spilled : IndexSet)
+    (maxAge : Nat) (ins : XInstruction) (hdefs : ∀ x ∈ xtlDefs ins, x < V) :
+    SOutcome spillErrors (InvF origin V H B m [] [] []) (fun _ => InvF origin V H B m [] [] [])
+      (spillInstruction spilled maxAge ins) := by
+  unfold spillInstruction
+  refine SOutcome.bind (SOutcome.mono (trimF maxAge (fun _ _ => True))
+    (fun _ h => ⟨h, trivial⟩) (fun _ h => h) fun _ _ h => h.1) fun _ => ?_
+  have low : ∀ {P : List (Nat × Nat)}, ∀ x ∈ xtlDefs ins, x < V ∨ Pends P x := fun x hx =>
+    .inl (hdefs x hx)
+  cases ins with
+  | move source destination =>
+      have hd : destination < V := hdefs _ (by simp [xtlDefs])
+      refine SOutcome.mono (P := InvF origin V H B m [] [destination] []) ?_
+        (fun _ h => h.pk_mono (by simp)) (fun _ h => h) fun _ _ h => h
+      refine SOutcome.ite (fun hboth => ?_) fun _ => ?_
+      · simp only [Bool.and_eq_true] at hboth
+        refine SOutcome.bind (reloadValueF hroot spilled source) fun temporary => ?_
+        refine SOutcome.of_forall fun s ⟨hs, ht⟩ => ?_
+        have hV : V ≤ temporary ∧ temporary < s.variables.size := by
+          rcases ht with ⟨_, h⟩ | ⟨h1, h2⟩
+          · rw [hboth.1] at h; cases h
+          · rcases h1 with h1 | h1
+            · exact ⟨h1, h2 h1⟩
+            · simp at h1
+        refine SOutcome.bind (SOutcome.mono (emit_spill_okF (H := H) (m := m) (B := B)
+          (Pend := []) (PK := [destination]) (Low := []) hroot temporary destination hd (by simp)
+          hV.1) (fun s' h => by subst h; exact ⟨hs, hV.2⟩) (fun _ h => h) fun _ _ h => h) fun _ => ?_
+        refine SOutcome.bind (kill_unpk' destination (SpillOKF origin H destination temporary))
+          fun _ => ?_
+        exact SOutcome.mono (rememberF destination temporary
+          (SpillOKF origin H destination temporary) (by simp))
+          (fun _ ⟨hs, hF⟩ => ⟨hs, hF, .inl hV.1, fun _ => ⟨hF.1, fun _ _ _ => hF.2⟩⟩)
+          (fun _ h => h) fun _ _ h => h.1
+      · refine SOutcome.bind (emit_okF hroot _ low fun d hd => .inr (by
+          simp only [hitVars, xtlDefs, List.mem_singleton] at hd; simp [hd])) fun _ => ?_
+        exact SOutcome.mono (kill_unpk' destination (fun _ _ => True)) (fun _ h => ⟨h, trivial⟩)
+          (fun _ h => h) fun _ _ h => h.1
+  | reload | spill => exact SOutcome.throw (by simp [spillErrors])
+  | parmove sources destinations integerTemp floatTemp =>
+      refine SOutcome.mono (P := InvF origin V H B m [] (destinations ++ []) []) ?_
+        (fun _ h => h.pk_mono (by simp)) (fun _ h => h) fun _ _ h => h
+      refine SOutcome.bind (emit_okF hroot _ low fun d hd => .inr (by
+        simp only [hitVars, xtlDefs] at hd; simp [hd])) fun _ => ?_
+      exact kills_unpk destinations
+  | op operation arguments result =>
+      have hd : result < V := hdefs _ (by simp [xtlDefs])
+      have hres : ∀ d ∈ hitVars (.op operation arguments result), d ∈ [result] := by
+        intro d hd; simpa [hitVars, xtlDefs] using hd
+      dsimp only
+      split
+      · rename_i first rest htwo
+        refine SOutcome.mono (P := InvF origin V H B m [] [result] []) ?_
+          (fun _ h => h.pk_mono (by simp)) (fun _ h => h) fun _ _ h => h
+        split
+        · -- neither spilled
+          refine SOutcome.bind (reloadValuesF hroot spilled rest) fun rest' => ?_
+          refine SOutcome.bind (emit_okF hroot _ low fun d hd => .inr (by
+            simp only [hitVars, xtlDefs, List.mem_singleton] at hd; simp [hd])) fun _ => ?_
+          exact SOutcome.mono (kill_unpk' result (fun _ _ => True)) (fun _ h => ⟨h, trivial⟩)
+            (fun _ h => h) fun _ _ h => h.1
+        · -- result spilled, first not
+          refine SOutcome.of_forall fun s0 hs0 => ?_
+          refine SOutcome.bind (SOutcome.mono (spillTemporaryF result (HofF origin H s0)
+            s0.equations) (fun s h => by subst h; exact ⟨hs0, rfl, rfl⟩) (fun _ h => h)
+            fun _ _ h => h) fun temporary => ?_
+          refine SOutcome.of_forall fun s ⟨hs, _, _, hV, hlt, hab, _⟩ => ?_
+          refine SOutcome.mono (P := InvF origin V H B m [(temporary, result)] [result] []) ?_
+            (fun _ h => by subst h; exact hs.pend hV hlt hab) (fun _ h => h) fun _ _ h => h
+          have hpend : Pends [(temporary, result)] temporary := ⟨_, List.mem_singleton_self _, rfl⟩
+          have htd : ∀ y, xtlDefs y = [temporary] → ∀ x ∈ xtlDefs y,
+              x < V ∨ Pends [(temporary, result)] x := fun y hy x hx => by
+            rw [hy, List.mem_singleton] at hx; exact .inr (hx ▸ hpend)
+          refine SOutcome.bind (reloadValuesF hroot spilled rest) fun rest' => ?_
+          refine SOutcome.bind (emit_okF hroot _ (htd _ rfl) fun d hd => .inl (by
+            simp only [hitVars, xtlDefs, List.mem_singleton] at hd; subst hd; exact hroot _ hV))
+            fun _ => ?_
+          refine SOutcome.bind (emit_okF hroot _ (htd _ rfl) fun d hd => .inl (by
+            simp only [hitVars, xtlDefs, List.mem_singleton] at hd; subst hd; exact hroot _ hV))
+            fun _ => ?_
+          refine SOutcome.bind (SOutcome.mono (emit_spill_okF (H := H) (m := m) (B := B)
+            (Pend := [(temporary, result)]) (Low := []) hroot temporary result hd (by simp) hV)
+            (fun s' h => ⟨h, (h.2.2.1 _ (List.mem_singleton_self _)).2⟩) (fun _ h => h)
+            fun _ _ h => h) fun _ => ?_
+          refine SOutcome.bind (kill_unpk' result (SpillOKF origin H result temporary)) fun _ => ?_
+          refine SOutcome.mono (rememberF result temporary
+            (SpillOKF origin H result temporary) (by simp))
+            (fun _ ⟨hs, hF⟩ => ⟨hs, hF, .inl hV, fun _ => ⟨hF.1, fun _ _ _ => hF.2⟩⟩)
+            (fun _ h => h) fun _ _ h => ?_
+          exact InvF.unpend (P' := [(temporary, result)]) h.1 fun p hp _ _ _ => by
+            simp only [List.mem_singleton] at hp; subst hp; exact h.2.2
+        · -- first spilled, result not
+          refine SOutcome.mono (P := InvF origin V H B m [] [result] [result]) ?_
+            (fun _ h => h.low_drop (by simp)) (fun _ h => h) fun _ _ h => h
+          refine SOutcome.bind (SOutcome.mono (killF' result (fun _ _ => True))
+            (fun _ h => ⟨h, trivial⟩) (fun _ h => h) fun _ _ h => h) fun _ => ?_
+          refine SOutcome.bind (SOutcome.mono (rememberF first result (fun _ _ => True)
+            (by simp)) (fun _ h => ⟨h.1, trivial, .inr (by simp), fun hV => by omega⟩)
+            (fun _ h => h) fun _ _ h => h.1) fun _ => ?_
+          refine SOutcome.bind (emit_okF hroot _ low fun d hd => .inr (by
+            simp only [hitVars, xtlDefs, List.mem_singleton] at hd; simp [hd])) fun _ => ?_
+          refine SOutcome.bind (reloadValuesF hroot spilled rest) fun rest' => ?_
+          refine SOutcome.bind (emit_okF hroot _ low fun d hd => .inr (by
+            simp only [hitVars, xtlDefs, List.mem_singleton] at hd; simp [hd])) fun _ => ?_
+          exact SOutcome.mono (kill_unpk result (fun _ _ => True)) (fun _ h => ⟨h, trivial⟩)
+            (fun _ h => h) fun _ _ h => h.1.low_drop fun e he hl => by
+              simp only [List.mem_singleton] at hl; exact absurd hl (h.2.2 e he).2
+        · -- both spilled
+          refine SOutcome.of_forall fun s0 hs0 => ?_
+          refine SOutcome.bind (SOutcome.mono (spillTemporaryF result (HofF origin H s0)
+            s0.equations) (fun s h => by subst h; exact ⟨hs0, rfl, rfl⟩) (fun _ h => h)
+            fun _ _ h => h) fun temporary => ?_
+          refine SOutcome.of_forall fun s ⟨hs, _, _, hV, hlt, hab, _⟩ => ?_
+          refine SOutcome.mono (P := InvF origin V H B m [(temporary, first)] [result] []) ?_
+            (fun _ h => by subst h; exact hs.pend hV hlt hab) (fun _ h => h) fun _ _ h => h
+          have hpend : Pends [(temporary, first)] temporary := ⟨_, List.mem_singleton_self _, rfl⟩
+          have htd : ∀ y, xtlDefs y = [temporary] → ∀ x ∈ xtlDefs y,
+              x < V ∨ Pends [(temporary, first)] x := fun y hy x hx => by
+            rw [hy, List.mem_singleton] at hx; exact .inr (hx ▸ hpend)
+          refine SOutcome.bind (SOutcome.mono (rememberF first temporary (fun _ _ => True)
+            (by simp)) (fun s' h => ⟨h, trivial, .inl hV, fun _ =>
+              ⟨(h.2.2.1 _ (List.mem_singleton_self _)).2, fun hn => absurd hpend hn⟩⟩)
+            (fun _ h => h) fun _ _ h => h.1) fun _ => ?_
+          refine SOutcome.bind (emit_okF hroot _ (htd _ rfl) fun d hd => .inl (by
+            simp only [hitVars, xtlDefs, List.mem_singleton] at hd; subst hd; exact hroot _ hV))
+            fun _ => ?_
+          refine SOutcome.bind (reloadValuesF hroot spilled rest) fun rest' => ?_
+          refine SOutcome.bind (emit_okF hroot _ (htd _ rfl) fun d hd => .inl (by
+            simp only [hitVars, xtlDefs, List.mem_singleton] at hd; subst hd; exact hroot _ hV))
+            fun _ => ?_
+          refine SOutcome.bind (SOutcome.mono (emit_spill_okF (H := H) (m := m) (B := B)
+            (Pend := [(temporary, first)]) (Low := []) hroot temporary result hd (by simp) hV)
+            (fun s' h => ⟨h, (h.2.2.1 _ (List.mem_singleton_self _)).2⟩) (fun _ h => h)
+            fun _ _ h => h) fun _ => ?_
+          refine SOutcome.bind (kill_unpk' result (SpillOKF origin H result temporary)) fun _ => ?_
+          refine SOutcome.bind (SOutcome.mono (killF temporary (SpillOKF origin H result temporary))
+            (Q' := fun _ s => InvF origin V H B m [] [] [] s ∧ SpillOKF origin H result temporary
+              s.code s.variables)
+            (fun _ h => h) (fun _ h => h) fun _ _ h =>
+              ⟨InvF.unpend (P' := [(temporary, first)]) h.1 fun p hp ⟨e, he, het⟩ => by
+                simp only [List.mem_singleton] at hp; subst hp
+                exact absurd het (h.2.2 e he).2, h.2.1⟩) fun _ => ?_
+          exact SOutcome.mono (rememberF result temporary
+            (SpillOKF origin H result temporary) (by simp))
+            (fun _ ⟨hs, hF⟩ => ⟨hs, hF, .inl hV, fun _ => ⟨hF.1, fun _ _ _ => hF.2⟩⟩)
+            (fun _ h => h) fun _ _ h => h.1
+      · refine SOutcome.bind (reloadValuesF hroot spilled _) fun arguments' => ?_
+        refine SOutcome.of_forall fun s1 hs1 => ?_
+        refine SOutcome.bind (SOutcome.mono (saveValueF spilled result hd [] s1.equations)
+          (fun _ h => by subst h; exact ⟨hs1, rfl⟩) (fun _ h => h) fun _ _ h => h) fun r => ?_
+        obtain ⟨r, after⟩ := r
+        refine SOutcome.of_forall fun s ⟨P', hs, hc, hn, hr, hP, hk, _⟩ => ?_
+        dsimp only at hc hr ⊢
+        subst hc
+        refine SOutcome.mono (P := fun s' => InvF origin V H B m (P' ++ []) [] [] s' ∧
+          s'.equations = s.equations) ?_ (fun _ h => by subst h; exact ⟨hs, rfl⟩)
+          (fun _ h => h) fun _ _ h => h
+        have hNo : ∀ p ∈ P', NoEq V (P' ++ []) p.2 s.equations := fun p hp => by
+          rcases hP with rfl | hP1
+          · simp at hp
+          · rw [hP1, List.mem_singleton] at hp; subst hp
+            exact noEq_of_kill hk (List.mem_singleton_self _)
+        refine SOutcome.bind (emit_okE hroot _ ?_ s.equations ?_) fun _ =>
+          finish_saveF hroot P' hn s.equations hNo ?_
+        · intro x hx
+          simp only [xtlDefs, List.mem_singleton] at hx
+          subst hx
+          rcases hr with hr | hr
+          · exact .inl (hr ▸ hd)
+          · obtain ⟨p, hp, hpt⟩ := hr
+            exact .inr ⟨p, List.mem_append_left _ hp, hpt⟩
+        · intro d hd'
+          simp only [hitVars, xtlDefs, List.mem_singleton] at hd'
+          subst hd'
+          rcases hr with hr | ⟨p, hp, hpt⟩
+          · exact .inr (.inr (hr ▸ noEq_of_kill hk (List.mem_singleton_self _)))
+          · exact .inl (hroot _ (hpt ▸ (hn p hp).1))
+        · rcases hP with rfl | hP1
+          · trivial
+          · rw [hP1]; exact ⟨by simp, trivial⟩
+  | load chunk address arguments destination =>
+      have hd : destination < V := hdefs _ (by simp [xtlDefs])
+      refine SOutcome.bind (reloadValuesF hroot spilled arguments) fun arguments' => ?_
+      refine SOutcome.of_forall fun s1 hs1 => ?_
+      refine SOutcome.bind (SOutcome.mono (saveValueF spilled destination hd [] s1.equations)
+        (fun _ h => by subst h; exact ⟨hs1, rfl⟩) (fun _ h => h) fun _ _ h => h) fun r => ?_
+      obtain ⟨r, after⟩ := r
+      refine SOutcome.of_forall fun s ⟨P', hs, hc, hn, hr, hP, hk, _⟩ => ?_
+      dsimp only at hc hr ⊢
+      subst hc
+      refine SOutcome.mono (P := fun s' => InvF origin V H B m (P' ++ []) [] [] s' ∧
+        s'.equations = s.equations) ?_ (fun _ h => by subst h; exact ⟨hs, rfl⟩)
+        (fun _ h => h) fun _ _ h => h
+      have hNo : ∀ p ∈ P', NoEq V (P' ++ []) p.2 s.equations := fun p hp => by
+        rcases hP with rfl | hP1
+        · simp at hp
+        · rw [hP1, List.mem_singleton] at hp; subst hp
+          exact noEq_of_kill hk (List.mem_singleton_self _)
+      refine SOutcome.bind (emit_okE hroot _ ?_ s.equations ?_) fun _ =>
+        finish_saveF hroot P' hn s.equations hNo ?_
+      · intro x hx
+        simp only [xtlDefs, List.mem_singleton] at hx
+        subst hx
+        rcases hr with hr | hr
+        · exact .inl (hr ▸ hd)
+        · obtain ⟨p, hp, hpt⟩ := hr
+          exact .inr ⟨p, List.mem_append_left _ hp, hpt⟩
+      · intro d hd'
+        simp only [hitVars, xtlDefs, List.mem_singleton] at hd'
+        subst hd'
+        rcases hr with hr | ⟨p, hp, hpt⟩
+        · exact .inr (.inr (hr ▸ noEq_of_kill hk (List.mem_singleton_self _)))
+        · exact .inl (hroot _ (hpt ▸ (hn p hp).1))
+      · rcases hP with rfl | hP1
+        · trivial
+        · rw [hP1]; exact ⟨by simp, trivial⟩
+  | store chunk address arguments source =>
+      refine SOutcome.bind (reloadValuesF hroot spilled arguments) fun _ => ?_
+      refine SOutcome.bind (reloadValueF hroot spilled source) fun _ => ?_
+      exact SOutcome.mono (emit_okF hroot _ (by simp [xtlDefs]) (by simp [hitVars, xtlDefs]))
+        (fun _ h => h.1) (fun _ h => h) fun _ _ h => h
+  | call sign target arguments results =>
+      dsimp only
+      refine SOutcome.bind (SOutcome.mono (clearF results [] (fun _ _ => True))
+        (fun _ h => ⟨h, trivial⟩) (fun _ h => h) fun _ _ h => h.1) fun _ => ?_
+      have hhit : ∀ (t : Nat ⊕ Common.AST.ident), ∀ d ∈ hitVars (.call sign t arguments results),
+          NonRoot origin d ∨ d ∈ results := fun t d hd => .inr (by simpa [hitVars, xtlDefs] using hd)
+      cases target with
+      | inl value =>
+          refine SOutcome.bind (SOutcome.map (Q := fun _ => InvF origin V H B m [] results [])
+            (reloadValueF hroot spilled value) fun _ _ h => h.1) fun t => ?_
+          refine SOutcome.bind (emit_okF hroot _ low (hhit _)) fun _ => ?_
+          exact SOutcome.mono (clearF [] [] (fun _ _ => True)) (fun _ h => ⟨h, trivial⟩)
+            (fun _ h => h) fun _ _ h => h.1
+      | inr symbol =>
+          refine SOutcome.bind (SOutcome.pure (Q := fun _ => InvF origin V H B m [] results [])
+            fun _ h => h) fun t => ?_
+          refine SOutcome.bind (emit_okF hroot _ low (hhit _)) fun _ => ?_
+          exact SOutcome.mono (clearF [] [] (fun _ _ => True)) (fun _ h => ⟨h, trivial⟩)
+            (fun _ h => h) fun _ _ h => h.1
+  | tailcall sign target arguments =>
+      dsimp only
+      refine SOutcome.bind (SOutcome.mono (clearF [] [] (fun _ _ => True))
+        (fun _ h => ⟨h, trivial⟩) (fun _ h => h) fun _ _ h => h.1) fun _ => ?_
+      cases target with
+      | inl value =>
+          refine SOutcome.bind (SOutcome.map (Q := fun _ => InvF origin V H B m [] [] [])
+            (reloadValueF hroot spilled value) fun _ _ h => h.1) fun t => ?_
+          refine SOutcome.bind (emit_okF hroot _ (by simp [xtlDefs]) (by simp [hitVars, xtlDefs]))
+            fun _ => ?_
+          exact SOutcome.mono (clearF [] [] (fun _ _ => True)) (fun _ h => ⟨h, trivial⟩)
+            (fun _ h => h) fun _ _ h => h.1
+      | inr symbol =>
+          refine SOutcome.bind (SOutcome.pure (Q := fun _ => InvF origin V H B m [] [] [])
+            fun _ h => h) fun t => ?_
+          refine SOutcome.bind (emit_okF hroot _ (by simp [xtlDefs]) (by simp [hitVars, xtlDefs]))
+            fun _ => ?_
+          exact SOutcome.mono (clearF [] [] (fun _ _ => True)) (fun _ h => ⟨h, trivial⟩)
+            (fun _ h => h) fun _ _ h => h.1
+  | builtin external arguments result =>
+      have hres : ∀ y ∈ params_of_builtin_res result, y < V := fun y hy =>
+        hdefs y (by simpa [xtlDefs] using hy)
+      cases external
+      all_goals dsimp only
+      case EF_annot | EF_debug =>
+          refine SOutcome.of_forall fun s1 hs1 => ?_
+          refine SOutcome.bind (SOutcome.mono (saveBuiltinF spilled result hres [] s1.equations)
+            (fun _ h => by subst h; exact ⟨hs1, rfl⟩) (fun _ h => h) fun _ _ h => h) fun r => ?_
+          obtain ⟨r, after⟩ := r
+          refine SOutcome.of_forall fun s ⟨P', hs, hc, hn, hp, hv, hk, _, ho⟩ => ?_
+          dsimp only at hc hp ⊢
+          subst hc
+          refine SOutcome.mono (P := fun s' => InvF origin V H B m (P' ++ []) [] [] s' ∧
+            s'.equations = s.equations) ?_ (fun _ h => by subst h; exact ⟨hs, rfl⟩)
+            (fun _ h => h) fun _ _ h => h
+          refine SOutcome.bind (emit_okE hroot _ (fun x hx => ?_) s.equations (fun d hd => ?_))
+            fun _ => finish_saveF hroot P' hn s.equations
+              (fun p hq => noEq_of_kill hk (hv p hq)) ho
+          · simp only [xtlDefs] at hx
+            rcases hp x hx with h | ⟨p, hq, hpt⟩
+            · exact .inl (hres x h)
+            · exact .inr ⟨p, List.mem_append_left _ hq, hpt⟩
+          · simp only [hitVars, xtlDefs] at hd
+            rcases hp d hd with h | ⟨p, hq, hpt⟩
+            · exact .inr (.inr (noEq_of_kill hk h))
+            · exact .inl (hroot _ (hpt ▸ (hn p hq).1))
+      all_goals try
+          refine SOutcome.bind (SOutcome.mono (clearF [] [] (fun _ _ => True))
+            (fun _ h => ⟨h, trivial⟩) (fun _ h => h) fun _ _ h => h.1) fun _ => ?_
+      all_goals
+          refine SOutcome.bind (reloadBuiltinsF hroot spilled arguments) fun arguments' => ?_
+          refine SOutcome.of_forall fun s1 hs1 => ?_
+          refine SOutcome.bind (SOutcome.mono (saveBuiltinF spilled result hres [] s1.equations)
+            (fun _ h => by subst h; exact ⟨hs1, rfl⟩) (fun _ h => h) fun _ _ h => h) fun r => ?_
+          obtain ⟨r, after⟩ := r
+          refine SOutcome.of_forall fun s ⟨P', hs, hc, hn, hp, hv, hk, _, ho⟩ => ?_
+          dsimp only at hc hp ⊢
+          subst hc
+          refine SOutcome.mono (P := fun s' => InvF origin V H B m (P' ++ []) [] [] s' ∧
+            s'.equations = s.equations) ?_ (fun _ h => by subst h; exact ⟨hs, rfl⟩)
+            (fun _ h => h) fun _ _ h => h
+          refine SOutcome.bind (emit_okE hroot _ (fun x hx => ?_) s.equations (fun d hd => ?_))
+            fun _ => ?_
+          · simp only [xtlDefs] at hx
+            rcases hp x hx with h | ⟨p, hq, hpt⟩
+            · exact .inl (hres x h)
+            · exact .inr ⟨p, List.mem_append_left _ hq, hpt⟩
+          · simp only [hitVars, xtlDefs] at hd
+            rcases hp d hd with h | ⟨p, hq, hpt⟩
+            · exact .inr (.inr (noEq_of_kill hk h))
+            · exact .inl (hroot _ (hpt ▸ (hn p hq).1))
+          refine SOutcome.bind (finish_saveF hroot P' hn s.equations
+            (fun p hq => noEq_of_kill hk (hv p hq)) ho) fun _ => ?_
+          first
+            | exact SOutcome.pure fun _ h => h
+            | exact SOutcome.mono (clearF [] [] (fun _ _ => True)) (fun _ h => ⟨h, trivial⟩)
+                (fun _ h => h) fun _ _ h => h.1
+  | cond condition arguments ifTrue ifFalse =>
+      refine SOutcome.bind (reloadValuesF hroot spilled arguments) fun _ => ?_
+      exact emit_okF hroot _ (by simp [xtlDefs]) (by simp [hitVars, xtlDefs])
+  | jumptable argument targets =>
+      refine SOutcome.bind (reloadValueF hroot spilled argument) fun _ => ?_
+      exact SOutcome.mono (emit_okF hroot _ (by simp [xtlDefs]) (by simp [hitVars, xtlDefs]))
+        (fun _ h => h.1) (fun _ h => h) fun _ _ h => h
+  | ret arguments =>
+      refine SOutcome.bind (emit_okF hroot _ low (by simp [hitVars, xtlDefs])) fun _ => ?_
+      exact SOutcome.mono (clearF [] [] (fun _ _ => True)) (fun _ h => ⟨h, trivial⟩)
+        (fun _ h => h) fun _ _ h => h.1
+  | branch node => exact emit_okF hroot _ low (by simp [hitVars, xtlDefs])
+
+end Instruction
 
 end CompCert4Lean.Allocator.FilteredReuse
