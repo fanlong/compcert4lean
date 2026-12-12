@@ -128,6 +128,12 @@ import CompCert4Lean.Allocator.OArity
 import CompCert4Lean.Allocator.D1Lsc
 import CompCert4Lean.Allocator.D1Op
 import CompCert4Lean.Allocator.D1Call
+import CompCert4Lean.Allocator.D1BuiltinCount
+import CompCert4Lean.Allocator.D1BuiltinLeaves
+import CompCert4Lean.Allocator.D1BuiltinNbrs
+import CompCert4Lean.Allocator.D1BuiltinWindow
+import CompCert4Lean.Allocator.D1BuiltinReload
+import CompCert4Lean.Allocator.D1Builtin
 import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
 import CompCert4Lean.Allocator.SpillDefs
@@ -525,6 +531,18 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.D1Op.d1_op
 #print axioms CompCert4Lean.Allocator.D1Call.d1_call
 #print axioms CompCert4Lean.Allocator.D1Call.d1_tailcall
+#print axioms CompCert4Lean.Allocator.D1Builtin.cover_operands
+#print axioms CompCert4Lean.Allocator.D1Builtin.cover_clobbers_class
+#print axioms CompCert4Lean.Allocator.D1Builtin.orig_builtin
+#print axioms CompCert4Lean.Allocator.D1Builtin.nbr_builtin
+#print axioms CompCert4Lean.Allocator.D1Builtin.builtin_window
+#print axioms CompCert4Lean.Allocator.D1Builtin.annot_window
+#print axioms CompCert4Lean.Allocator.D1Builtin.reload_functional
+#print axioms CompCert4Lean.Allocator.D1Builtin.fresh_pushed
+#print axioms CompCert4Lean.Allocator.D1Builtin.rlsf_pos
+#print axioms CompCert4Lean.Allocator.D1Builtin.fits_strict_at
+#print axioms CompCert4Lean.Allocator.D1Builtin.d1_builtin_reload
+#print axioms CompCert4Lean.Allocator.D1Builtin.builtin_member
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_older_prefix
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_length_le
 #print axioms CompCert4Lean.Allocator.SpillExpansion.spillInstruction_ft
