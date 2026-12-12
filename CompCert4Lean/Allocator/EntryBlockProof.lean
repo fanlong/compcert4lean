@@ -1,0 +1,365 @@
+import CompCert4Lean.Allocator.EntryPremises
+import CompCert4Lean.Allocator.LivenessRounds
+import CompCert4Lean.Allocator.TraceConflicts
+
+/-!
+# The entry block of a successful allocation (E1)
+
+`entryBlockFacts`: the data-level entry-block facts `EntryPremises.EntryBlockFacts`.
+-/
+
+namespace CompCert4Lean.Allocator.EntryBlockProof
+
+open CompCert4Lean.Backend CompCert4Lean.Backend.Registers CompCert4Lean.Backend.Locations
+open CompCert4Lean.Common.AST
+open CompCert4Lean.Allocator BudgetAnnotation XTLFixed EntryPremises LivenessSound
+
+/-! ## Running the build monad -/
+
+theorem run_bind {σ α β : Type} {m : StateT σ (Except String) α} {f : α → StateT σ (Except String) β}
+    {s s'' : σ} {b : β} (h : (m >>= f).run s = .ok (b, s'')) :
+    ∃ a s', m.run s = .ok (a, s') ∧ (f a).run s' = .ok (b, s'') := by
+  simp only [StateT.run, bind, StateT.bind, Except.bind] at h
+  split at h
+  · cases h
+  · rename_i p hp; exact ⟨p.1, p.2, hp, h⟩
+
+theorem run_pure {σ α : Type} {a b : α} {s s' : σ}
+    (h : (pure a : StateT σ (Except String) α).run s = .ok (b, s')) : b = a ∧ s' = s := by
+  simp only [StateT.run, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  exact ⟨h.1.symm, h.2.symm⟩
+
+theorem run_throw {σ α : Type} {e : String} {b : α} {s s' : σ}
+    (h : (throw e : StateT σ (Except String) α).run s = .ok (b, s')) : False := by
+  simp [StateT.run, throw, throwThe, MonadExceptOf.throw, StateT.lift] at h
+  cases h
+
+theorem run_lift {σ α : Type} {e : Except String α} {b : α} {s s' : σ}
+    (h : (monadLift e : StateT σ (Except String) α).run s = .ok (b, s')) : e = .ok b ∧ s' = s := by
+  cases e <;> simp [StateT.run, monadLift, MonadLift.monadLift, StateT.lift, Except.bind, bind,
+    pure, Except.pure] at h
+  obtain ⟨rfl, rfl⟩ := h; exact ⟨rfl, rfl⟩
+
+/-- `v'` keeps `v` as a prefix. -/
+def Prefix (v v' : Array Variable) : Prop := v.size ≤ v'.size ∧ ∀ i < v.size, v'[i]? = v[i]?
+
+theorem Prefix.refl (v : Array Variable) : Prefix v v := ⟨Nat.le_refl _, fun _ _ => rfl⟩
+
+theorem Prefix.trans {a b c : Array Variable} (h1 : Prefix a b) (h2 : Prefix b c) : Prefix a c :=
+  ⟨Nat.le_trans h1.1 h2.1, fun i hi => (h2.2 i (by have := h1.1; omega)).trans (h1.2 i hi)⟩
+
+theorem Prefix.push (v : Array Variable) (x : Variable) : Prefix v (v.push x) :=
+  ⟨by simp, fun i hi => by rw [Array.getElem?_push]; simp [Nat.ne_of_lt hi]⟩
+
+theorem Prefix.of_ext {v v' : Array Variable} (h : Ext v v') : Prefix v v' := ⟨h.1, h.2.1⟩
+
+theorem Prefix.fixedAt {v v' : Array Variable} (h : Prefix v v') {i : Nat} {l : loc}
+    (hi : XTLFixed.fixedAt v i = some l) : XTLFixed.fixedAt v' i = some l := by
+  unfold XTLFixed.fixedAt at hi ⊢
+  rw [h.2 i (fixedAt_lt hi)]; exact hi
+
+theorem locEqual_eq {a b : loc} (h : locEqual a b = true) : a = b := by
+  unfold locEqual at h; split at h
+  · assumption
+  · cases h
+
+theorem fixed_loop_hit (l : loc) (L : List (loc × Nat)) (s : BuildState) (r : Option Nat × Unit)
+    (h : forIn (m := StateT BuildState (Except String)) L ((none : Option Nat), ())
+      (fun x _ => if locEqual x.1 l = true then StateT.pure (ForInStep.done (some x.2, ()))
+        else StateT.pure (ForInStep.yield (none, ()))) s = .ok (r, s)) :
+    ∀ k, r.1 = some k → ∃ p ∈ L, locEqual p.1 l = true ∧ p.2 = k := by
+  induction L with
+  | nil => intro k hk; simp [forIn, StateT.pure, pure, Except.pure] at h; subst h; cases hk
+  | cons x L ih =>
+      rw [List.forIn_cons] at h
+      by_cases hx : locEqual x.1 l = true
+      · simp [hx, bind, StateT.bind, StateT.pure, pure, Except.bind, Except.pure] at h
+        intro k hk; subst h; cases hk
+        exact ⟨x, by simp, hx, rfl⟩
+      · simp only [hx, Bool.false_eq_true, ite_false, bind, StateT.bind] at h
+        intro k hk
+        obtain ⟨p, hp, h1, h2⟩ := ih h k hk
+        exact ⟨p, List.mem_cons_of_mem _ hp, h1, h2⟩
+
+theorem run_fixed (l : loc) {s s' : BuildState} {v : Nat} (hs : BInv s)
+    (h : (fixed l).run s = .ok (v, s')) :
+    XTLFixed.fixedAt s'.variables v = some l ∧ Prefix s.variables s'.variables ∧ BInv s' := by
+  have hp := pres_fixed l
+  unfold Pres at hp
+  have hinv := hp s hs v s' h
+  obtain ⟨locs, hfl, hcov1, hcov2, hinj, hmach⟩ := hs
+  simp only [fixed, StateT.run, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+    Except.bind, Except.pure, hfl, Option.isNone_some, Bool.false_eq_true, ite_false] at h
+  rw [← Array.forIn_toList] at h
+  obtain ⟨r, hr, hn⟩ := fixed_loop l locs.toList s
+  rw [hr] at h
+  dsimp only at h
+  cases hr1 : r.1 with
+  | some k =>
+      rw [hr1] at h
+      simp [StateT.pure, pure, Except.pure] at h
+      obtain ⟨rfl, rfl⟩ := h
+      refine ⟨?_, Prefix.refl _, hinv⟩
+      obtain ⟨p, hp, h1, h2⟩ := fixed_loop_hit l locs.toList s r hr k hr1
+      rw [← h2, ← locEqual_eq h1]; exact hcov1 p hp
+  | none =>
+      rw [hr1] at h
+      simp [StateT.bind, StateT.pure, set, StateT.set, pure, Except.pure] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨fixedAt_push_size _ _, Prefix.push _ _, hinv⟩
+
+theorem run_fixedPairs : ∀ (L : List (rpair loc)) {s s' : BuildState} {vs : List Nat}, BInv s →
+    (fixedPairs L).run s = .ok (vs, s') →
+    vs.length = L.length ∧ Prefix s.variables s'.variables ∧ BInv s' ∧
+      ∀ i < L.length, ∃ l v, L[i]? = some (.One l) ∧ vs[i]? = some v ∧
+        XTLFixed.fixedAt s'.variables v = some l
+  | [], s, s', vs, hs, h => by
+      unfold fixedPairs at h
+      obtain ⟨rfl, rfl⟩ := run_pure h
+      exact ⟨rfl, Prefix.refl _, hs, fun i hi => by simp at hi⟩
+  | x :: L, s, s', vs, hs, h => by
+      unfold fixedPairs at h
+      rw [List.mapM_cons] at h
+      obtain ⟨v, s1, h1, h⟩ := run_bind h
+      obtain ⟨rest, s2, h2, h⟩ := run_bind h
+      obtain ⟨rfl, rfl⟩ := run_pure h
+      cases x with
+      | Twolong => exact (run_throw h1).elim
+      | One l =>
+          obtain ⟨hv, hp1, hs1⟩ := run_fixed l hs h1
+          obtain ⟨hlen, hp2, hs2, hrest⟩ := run_fixedPairs L hs1 h2
+          refine ⟨by simp [hlen], hp1.trans hp2, hs2, fun i hi => ?_⟩
+          cases i with
+          | zero => exact ⟨l, v, rfl, rfl, hp2.fixedAt hv⟩
+          | succ i =>
+              obtain ⟨l', v', h1', h2', h3'⟩ := hrest i (by simpa using hi)
+              exact ⟨l', v', by simpa using h1', by simpa using h2', h3'⟩
+
+theorem run_fresh (t : typ) {s s' : BuildState} {v : Nat} (h : (fresh t).run s = .ok (v, s')) :
+    Prefix s.variables s'.variables := by
+  simp [fresh, StateT.run, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, set,
+    StateT.set, pure, StateT.pure, Except.bind, Except.pure] at h
+  obtain ⟨rfl, rfl⟩ := h
+  exact Prefix.push _ _
+
+/-- What `parallel` builds: nothing, one move unless the pair is trivial, or a parallel move. -/
+theorem run_parallel (a b : List Nat) {s s' : BuildState} {code : List XInstruction}
+    (h : (parallel a b).run s = .ok (code, s')) :
+    a.length = b.length ∧ Prefix s.variables s'.variables ∧
+      ((a = [] ∧ code = []) ∨ (∃ x y, a = [x] ∧ b = [y] ∧ code = if x = y then [] else [.move x y]) ∨
+        (2 ≤ a.length ∧ ∃ it ft, code = [.parmove a b it ft])) := by
+  unfold parallel at h
+  dsimp only at h
+  split at h
+  · rename_i hc
+    have hlen : a.length = b.length := by simpa using hc
+    refine ⟨hlen, ?_⟩
+    split at h
+    · obtain ⟨rfl, rfl⟩ := run_pure h; exact ⟨Prefix.refl _, .inl ⟨rfl, rfl⟩⟩
+    · rename_i x y
+      obtain ⟨hm, rfl⟩ := run_lift h
+      refine ⟨Prefix.refl _, .inr (.inl ⟨x, y, rfl, rfl, ?_⟩)⟩
+      unfold moveList at hm
+      by_cases hxy : x = y <;> simp_all [Except.pure, pure, bind, Except.bind]
+    · rename_i hnil hone
+      obtain ⟨it, s2, h2, h⟩ := run_bind h
+      obtain ⟨ft, s3, h3, h⟩ := run_bind h
+      obtain ⟨rfl, rfl⟩ := run_pure h
+      refine ⟨(run_fresh _ h2).trans (run_fresh _ h3), .inr (.inr ⟨?_, it, ft, rfl⟩)⟩
+      match a, b, hlen with
+      | [], [], _ => exact (hnil rfl rfl).elim
+      | [x], [y], _ => exact (hone x y rfl rfl).elim
+      | _ :: _ :: _, _, _ => simp
+  · obtain ⟨u, s1, h1, _⟩ := run_bind h
+    exact (run_throw h1).elim
+
+/-- A loop that pushes one element per list member. -/
+theorem run_pushLoop {σ β γ : Type} :
+    ∀ (L : List Nat) (g : (a : Nat) → a ∈ L → StateT σ (Except String) γ)
+      (mk : (a : Nat) → a ∈ L → γ → β) (init r : Array β) (s s' : σ),
+      (forIn' L init fun a h acc => do
+          let c ← g a h
+          pure (ForInStep.yield (acc.push (mk a h c)))).run s = .ok (r, s') →
+      r.size = init.size + L.length ∧ (∀ k < init.size, r[k]? = init[k]?) ∧
+        ∀ k (hk : k < L.length), ∃ c, r[init.size + k]? = some (mk L[k] (List.getElem_mem hk) c)
+  | [], g, mk, init, r, s, s', h => by
+      simp only [List.forIn'_nil] at h
+      obtain ⟨rfl, rfl⟩ := run_pure h
+      exact ⟨rfl, fun _ _ => rfl, fun k hk => by simp at hk⟩
+  | a :: L, g, mk, init, r, s, s', h => by
+      rw [List.forIn'_cons] at h
+      obtain ⟨step, s1, h1, h⟩ := run_bind h
+      obtain ⟨c, s0, h0, h1⟩ := run_bind h1
+      obtain ⟨rfl, rfl⟩ := run_pure h1
+      dsimp only at h
+      obtain ⟨hsize, hkeep, hnew⟩ := run_pushLoop L (fun a h => g a (List.mem_cons_of_mem _ h))
+        (fun a h => mk a (List.mem_cons_of_mem _ h)) _ r s1 s' h
+      simp only [Array.size_push] at hsize hkeep hnew
+      refine ⟨by simp [hsize]; omega, fun k hk => ?_, fun k hk => ?_⟩
+      · rw [hkeep k (by omega), Array.getElem?_push]; simp [Nat.ne_of_lt hk]
+      · cases k with
+        | zero =>
+            refine ⟨c, ?_⟩
+            rw [hkeep _ (by omega), Array.getElem?_push]; simp
+        | succ k =>
+            obtain ⟨c', hc'⟩ := hnew k (by simpa using hk)
+            exact ⟨c', by rw [show init.size + (k + 1) = init.size + 1 + k by omega]; simpa using hc'⟩
+
+theorem inv_pushLoop {σ β γ : Type} {Inv : σ → Prop} :
+    ∀ (L : List Nat) (g : (a : Nat) → a ∈ L → StateT σ (Except String) γ)
+      (mk : (a : Nat) → a ∈ L → γ → β) (init r : Array β) (s s' : σ),
+      (∀ a h, Pres Inv (g a h)) →
+      (forIn' L init fun a h acc => do
+          let c ← g a h
+          pure (ForInStep.yield (acc.push (mk a h c)))).run s = .ok (r, s') → Inv s → Inv s' := by
+  intro L g mk init r s s' hg h hs
+  have hp : Pres Inv (forIn' L init fun a h acc => do
+      let c ← g a h
+      pure (ForInStep.yield (acc.push (mk a h c)))) :=
+    pres_forIn' _ _ _ fun a h _ => pres_bind (hg a h) fun _ => pres_pure _ _
+  unfold Pres at hp
+  exact hp s hs _ _ h
+
+/-! ## The entry block `buildXTL` builds -/
+
+theorem buildXTL_entry {cfg : Config.CompilerConfig} {src : RTL.function} {types : RTLtyping.regenv}
+    {f : XFunction} (h : buildXTL cfg src types = .ok f) :
+    ∃ (ranges : RangeState) (parameters : IndexMap) (instructions : Array (RTL.node × RTL.instruction))
+      (entry : Nat) (locations : List Nat) (code : List XInstruction),
+      splitLiveRanges src types = .ok (ranges, parameters, instructions) ∧
+      instructions.toList.findIdx? (fun pair => regKey pair.1 == regKey src.fn_entrypoint) = some entry ∧
+      f.blocks.size = instructions.size + 1 ∧ f.entry = instructions.size ∧
+      (∀ k (hk : k < instructions.size), ∃ b, f.blocks[k]? = some b ∧ b.source = instructions[k].1) ∧
+      f.blocks[instructions.size]? = some
+        { source := Foundation.Numbers.Rocq.Coq.PArith.BinPos.Pos.of_nat
+            (1 + instructions.foldl (fun highest pair => max highest (regKey pair.1)) 0)
+          instructions := code ++ [.branch src.fn_entrypoint], successors := [entry] } ∧
+      locations.length = (Conventions.loc_parameters cfg src.fn_sig).length ∧
+      (∀ i < (Conventions.loc_parameters cfg src.fn_sig).length, ∃ l v,
+        (Conventions.loc_parameters cfg src.fn_sig)[i]? = some (.One l) ∧ locations[i]? = some v ∧
+          XTLFixed.fixedAt f.variables v = some l) ∧
+      let destinations := src.fn_params.map fun r => rangeRoot ranges.parents ((parameters[regKey r]?).getD 0)
+      locations.length = destinations.length ∧
+      ((locations = [] ∧ code = []) ∨
+        (∃ x y, locations = [x] ∧ destinations = [y] ∧ code = if x = y then [] else [.move x y]) ∨
+        (2 ≤ locations.length ∧ ∃ it ft, code = [.parmove locations destinations it ft])) := by
+  unfold buildXTL at h
+  obtain ⟨r, hr, h⟩ := ex_bind_eq_ok h
+  obtain ⟨R, P, I⟩ := r
+  have hV := splitLiveRanges_ext hr
+  dsimp only at h
+  obtain ⟨a, hx, h⟩ := ex_bind_eq_ok h
+  obtain ⟨blocks, st⟩ := a
+  simp only [pure, Except.pure, Except.ok.injEq] at h
+  subst h
+  rw [Std.Legacy.Range.forIn'_eq_forIn'_range'] at hx
+  obtain ⟨loopBlocks, s1, h1, hx⟩ := run_bind hx
+  have hloop := run_pushLoop _ _ _ _ _ _ _ h1
+  have hb1 : BInv s1 := inv_pushLoop _ _ _ _ _ _ _ (fun _ _ => pres_makeBlock ..) h1 (binv_init hV)
+  obtain ⟨hlsize, -, hlnew⟩ := hloop
+  simp only [List.length_range', Std.Legacy.Range.size, Array.size_empty, Nat.zero_add, Nat.sub_zero,
+    Nat.add_sub_cancel, Nat.div_one, List.getElem_range', Nat.one_mul] at hlsize hlnew
+  split at hx
+  · rename_i entry hentry
+    obtain ⟨locations, s2, h2, hx⟩ := run_bind hx
+    obtain ⟨code, s3, h3, hx⟩ := run_bind hx
+    obtain ⟨rfl, rfl⟩ := run_pure hx
+    obtain ⟨hl1, hp2, hb2, hl2⟩ := run_fixedPairs _ hb1 h2
+    obtain ⟨hl3, hp3, hl4⟩ := run_parallel _ _ h3
+    refine ⟨R, P, I, entry, locations, code, hr, hentry, ?_, ?_, ?_, ?_, hl1,
+      fun i hi => ?_, hl3, hl4⟩
+    · simp [hlsize]
+    · simp [hlsize]
+    · intro k hk
+      obtain ⟨c, hc⟩ := hlnew k hk
+      have hks : k < loopBlocks.size := by omega
+      simp only [Array.getElem?_push, Array.size_modify, Nat.ne_of_lt hks, ↓reduceIte,
+        Array.getElem?_modify, hc]
+      split <;> exact ⟨_, rfl, rfl⟩
+    · rw [Array.getElem?_push]; simp [hlsize]
+    · obtain ⟨l, v, h1, h2, h3⟩ := hl2 i hi
+      exact ⟨l, v, h1, h2, hp3.fixedAt h3⟩
+  · exact (run_throw hx).elim
+
+/-! ## The entry block through a spill round -/
+
+/-- A visited block is never rewritten again. -/
+theorem spillTraversal_keep (original : XFunction) (spilled : IndexSet) (maxAge : Nat)
+    (pending : List (Nat × List Equation)) (visited : IndexSet) (blocks : Array XBlock)
+    (state : SpillState) (r : Array XBlock × SpillState × IndexSet) (k : Nat)
+    (hk : visited.contains k = true)
+    (h : spillTraversal original spilled maxAge pending visited blocks state = .ok r) :
+    r.1[k]? = blocks[k]? := by
+  fun_induction spillTraversal original spilled maxAge pending visited blocks state generalizing r
+  · cases h; rfl
+  · rename_i ih; exact ih r hk h
+  · cases h
+  case case4 visited blocks st0 index eqs pend hv block hblock st ih =>
+    simp only [bind, Except.bind] at h
+    split at h
+    · cases h
+    · rename_i p hrun
+      obtain ⟨_, st'⟩ := p
+      dsimp only at h
+      have ih' := ih st' r
+      dsimp only at ih'
+      rw [filterMap_attach_eq block.successors (fun successor =>
+          match original.blocks[successor]? with
+          | some next => if (next.predecessors.length == 1) = true then some (successor, st'.equations) else none
+          | none => none) _ (fun x => by
+            rcases x with ⟨x, _⟩; simp only [dite_eq_ite]; cases original.blocks[x]? <;> rfl)] at ih'
+      rw [ih' (by rw [Std.TreeSet.contains_insert]; simp [hk]) h, Array.set!_eq_setIfInBounds,
+        Array.getElem?_setIfInBounds]
+      have hne : index ≠ k := fun he => by subst he; simp [hk] at hv
+      simp [hne]
+
+/-- The first pending block is rewritten from the given equations and an empty code buffer. -/
+theorem spillTraversal_head (original : XFunction) (spilled : IndexSet) (maxAge : Nat)
+    (index : Nat) (eqs : List Equation) (pending : List (Nat × List Equation)) (visited : IndexSet)
+    (blocks : Array XBlock) (state : SpillState) (r : Array XBlock × SpillState × IndexSet)
+    (block : XBlock) (hv : visited.contains index = false) (hblock : original.blocks[index]? = some block)
+    (hsize : blocks.size = original.blocks.size)
+    (h : spillTraversal original spilled maxAge ((index, eqs) :: pending) visited blocks state = .ok r) :
+    ∃ st, (block.instructions.forM (spillInstruction spilled maxAge)).run
+        { state with equations := eqs, code := #[] } = .ok ((), st) ∧
+      r.1[index]? = some { block with instructions := st.code.toList } := by
+  rw [spillTraversal] at h
+  simp only [hv, Bool.false_eq_true, ↓reduceDIte] at h
+  split at h
+  · rename_i heq; rw [hblock] at heq; cases heq
+  · rename_i block' heq
+    rw [hblock] at heq; cases heq
+    simp only [bind, Except.bind] at h
+    split at h
+    · cases h
+    · rename_i p hrun
+      obtain ⟨_, st'⟩ := p
+      refine ⟨st', hrun, ?_⟩
+      dsimp only at h
+      rw [spillTraversal_keep _ _ _ _ _ _ _ _ index (by rw [Std.TreeSet.contains_insert]; simp) h,
+        Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
+      have hlt : index < blocks.size := by
+        rw [hsize]; exact (Array.getElem?_eq_some_iff.mp hblock).1
+      simp [hlt]
+
+/-- In a spill round the entry block is rewritten first, from no equations and an empty buffer. -/
+theorem insertSpills_entry {original : XFunction} {spilled : IndexSet} {round : Nat}
+    {g : XFunction} {n : Nat} {block : XBlock} (hblock : original.blocks[original.entry]? = some block)
+    (h : insertSpills original spilled round = .ok (g, n)) :
+    g.entry = original.entry ∧ ∃ maxAge st,
+      (block.instructions.forM (spillInstruction spilled maxAge)).run
+        { variables := original.variables } = .ok ((), st) ∧
+      g.blocks[original.entry]? = some { block with instructions := st.code.toList } := by
+  unfold insertSpills at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  · rename_i r hr
+    obtain ⟨blocks, state, _⟩ := r
+    simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    simp only [List.cons_append, List.map_cons] at hr
+    obtain ⟨st, hst, hget⟩ := spillTraversal_head _ _ _ _ _ _ _ _ _ _ block (by simp) hblock rfl hr
+    exact ⟨rfl, _, st, hst, hget⟩
+
+end CompCert4Lean.Allocator.EntryBlockProof
