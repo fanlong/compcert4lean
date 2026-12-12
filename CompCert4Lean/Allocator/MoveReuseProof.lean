@@ -132,4 +132,93 @@ theorem spill_first {spilled : IndexSet} {maxAge : Nat} {u T d : Nat} {m : RTL.n
           have := OperandChainsProof.run_kill h1; subst this
           simp [hc] at ho
 
+open ElimOperandsProof LivenessSound in
+/-- The dead-code-eliminated block of an RTL move moves only from the source's root. -/
+theorem x1_omove {cfg : Config.CompilerConfig} {context : AllocationContext} {f : RTL.function}
+    {t : Trace} (ht : allocateTrace cfg context f = .ok t)
+    {i : Nat} {b : XBlock} (hb : (eliminateDeadCode t.initial t.initialLiveness).1.blocks[i]? = some b)
+    (hi : i ≠ t.initial.entry) {src dst : reg} {s : RTL.node}
+    (hget : PTree.get b.source f.fn_code = some (.Iop .Omove [src] dst s)) :
+    ∀ z ∈ b.instructions, (∃ n, z = .branch n) ∨ ∃ d, z = .move (useRoot t i src) d := by
+  obtain ⟨types, I, htypes, hsplit, hX, hL0, -⟩ := ShapeWebsProof.trace_parts ht
+  obtain ⟨R, P', I', hs', hsize, hblk⟩ := buildXTL_blocks hX
+  rw [hsplit] at hs'
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hs'
+  obtain ⟨rfl, -, rfl⟩ := hs'
+  obtain ⟨R0, P0, I0, entry, locs, code0, hs0, -, -, hentry, -⟩ := buildXTL_entry hX
+  rw [hsplit] at hs0
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hs0
+  obtain ⟨rfl, -, rfl⟩ := hs0
+  have hDb := eliminateDeadCode_blocks t.initial t.initialLiveness i
+  rw [hDb] at hb
+  obtain ⟨bX, hbX, rfl⟩ : ∃ bX, t.initial.blocks[i]? = some bX ∧
+      b = eliminatedBlock t.initial t.initialLiveness i bX := by
+    cases hX' : t.initial.blocks[i]? with
+    | none => rw [hX'] at hb; cases hb
+    | some bX => rw [hX'] at hb; cases hb; exact ⟨bX, rfl, rfl⟩
+  have hk : i < I.size := by
+    have := (Array.getElem?_eq_some_iff.1 hbX).1
+    rw [hsize] at this
+    rw [hentry] at hi
+    omega
+  obtain ⟨bX', tk, code, tk', hbX', hsrcX, hinsX, -, hBI, hpre1, hmk, -⟩ := hblk i hk
+  rw [hbX] at hbX'; cases hbX'
+  have hins : RTL.Iop .Omove [src] dst s = I[i].2 := by
+    obtain ⟨_, hI, -⟩ := splitLiveRanges_unfold hsplit
+    have hmem : I[i] ∈ Lib.Maps.PTree.elements f.fn_code := by
+      have h2 : I.toList = Lib.Maps.PTree.elements f.fn_code := by rw [hI]
+      rw [← h2]
+      exact Array.getElem_mem_toList hk
+    have := Lib.Maps.PTree.elements_complete_proof _ _ _ hmem
+    simp only [List.get_eq_getElem, Array.getElem_toList] at this
+    simp only [eliminatedBlock] at hget
+    rw [hsrcX] at hget
+    rw [hget] at this
+    exact (Option.some.inj this)
+  rw [← hins] at hmk
+  have hc := makeBlock_omove hmk
+  intro z hz
+  simp only [eliminatedBlock] at hz
+  rw [hinsX] at hz
+  rcases hc z (elim_moves_sub t.initial code _ (fun z hz' => (hc z hz').imp
+    (fun h => ⟨_, h⟩) fun ⟨d, h⟩ => ⟨_, d, h⟩) z hz) with h | ⟨d, h⟩
+  · exact .inl ⟨_, h⟩
+  · exact .inr ⟨d, h⟩
+
+/-- **`MoveReuse`, premise-free.** -/
+theorem moveReuse (cfg : Config.CompilerConfig) (context : AllocationContext) (f : RTL.function) :
+    MoveReuse cfg context f := by
+  intro t origin ht ho i b hb hi src dst s hget T d n hcode
+  obtain ⟨types0, htypes0, hinit0, -, -⟩ := SpillLiveness.trace_initial ht
+  have hwt := RTLtyping.type_function_correct cfg f _ htypes0
+  obtain ⟨hwf0, hno0, -, -, -⟩ := Outcome.of_ok (buildXTL_spec cfg f types0 hwt) hinit0
+  obtain ⟨-, hno1, -, -⟩ := eliminateDeadCode_wf t.initial t.initialLiveness hwf0 hno0
+  obtain ⟨hroot, hfin⟩ := trace_reuseF defsAppear ht ho
+  rcases hfin with he | ⟨sp, rd, nn, hs, hall⟩
+  · rw [he] at hb
+    have := hno1 b (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hb)) _
+      (by rw [hcode]; exact List.mem_cons_self)
+    cases this
+  obtain ⟨b0, s0, s1, hb0, hc0, hS0, hrun, hins', hR⟩ := hall i b hb
+  have hrel := ShapeMatching.insertSpills_rel _ _ _ hs
+  have hent2 : t.function.entry = (eliminateDeadCode t.initial t.initialLiveness).1.entry :=
+    hrel.entry
+  obtain ⟨b'', hb'', hsrcb, -⟩ := hrel.block i b0 hb0
+  rw [hb] at hb''; cases hb''
+  have hi1 : i ≠ t.initial.entry := by
+    rw [show t.initial.entry = (eliminateDeadCode t.initial t.initialLiveness).1.entry from rfl,
+      ← hent2]; exact hi
+  have hget0 : PTree.get b0.source f.fn_code = some (.Iop .Omove [src] dst s) := by
+    rw [← hsrcb]; exact hget
+  have hl := x1_omove ht hb0 hi1 hget0
+  obtain ⟨d', rest, hb0i, hT⟩ := spill_first _ s0 s1 hl hrun hc0 (by rw [← hins']; exact hcode)
+  obtain ⟨hlab, hcur⟩ := current_useRoot ht ho hb0 hi1 hget0 (r := src)
+    (by simp [RTL.instr_uses]) (P := []) (x := .move (useRoot t i src) d') (v := useRoot t i src)
+    (by rw [hb0i]; rfl) (by simp) (by simp [SpillLiveness.LUse, instructionUses]) rfl
+  rcases hT with rfl | ⟨e, he, hev, het⟩
+  · exact mem_holdsOf (by rw [hlab]; simp) _
+  · obtain ⟨hN, -, hok⟩ := hR e he
+    rw [← het, SpillReuse.holdsOf_nonroot (hroot _ hN)]
+    exact hok (hev ▸ hcur) _ (by rw [hev, hlab]; simp)
+
 end CompCert4Lean.Allocator.MoveReuseProof
