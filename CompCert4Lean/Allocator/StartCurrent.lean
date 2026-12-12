@@ -28,7 +28,8 @@ def Current (t : Trace) (origin : Array (List Nat)) (j v : Nat) : Prop :=
 /-- **Currency across an edge (statement).** Along an edge `p → j` of the dead-code-eliminated
 first XTL (the input of every spill round): a value current at the start of `j` is current at the
 start of `p` or defined in `p` (unless `p` is the entry block); no other variable `p` defines
-shares its register; and if `p`'s RTL instruction defines its register, `p` defines it. -/
+shares its register; and if `p`'s RTL instruction defines its register (other than by a
+self-move, `closedDefs`), `p` defines it. -/
 def EdgeCurrent (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) : Prop :=
   ∀ t origin, allocateTrace cfg context f = .ok t → rangeOrigins t = .ok origin →
     ∀ (p : Nat) (b0 : XBlock), (eliminateDeadCode t.initial t.initialLiveness).1.blocks[p]? = some b0 →
@@ -37,7 +38,7 @@ def EdgeCurrent (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.fu
       (∀ y ∈ b0.instructions, ∀ d ∈ xtlDefs y, d ≠ v →
         ∀ k ∈ origin[d]?.getD [], k ∉ origin[v]?.getD []) ∧
       (∀ ins, PTree.get b0.source t.source.fn_code = some ins →
-        ∀ k ∈ origin[v]?.getD [], k ∈ (RTL.instr_defs ins).toList.map regKey →
+        ∀ k ∈ origin[v]?.getD [], k ∈ closedDefs ins →
           ∃ y ∈ b0.instructions, v ∈ xtlDefs y)
 
 /-- **The entry block (statement).** The dead-code-eliminated entry block only moves non-roots

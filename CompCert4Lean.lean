@@ -85,6 +85,7 @@ import CompCert4Lean.Allocator.ShapeObligations
 import CompCert4Lean.Allocator.ShapeKeys
 import CompCert4Lean.Allocator.ShapeWebs
 import CompCert4Lean.Allocator.ShapeWebsProof
+import CompCert4Lean.Allocator.ElimOperandsProof
 import CompCert4Lean.Allocator.ShapeProof
 import CompCert4Lean.Allocator.CallPremises
 import CompCert4Lean.Allocator.CallSitesProof
@@ -119,9 +120,11 @@ import CompCert4Lean.Allocator.TempsDeadProof
 import CompCert4Lean.Allocator.StartArgsProof
 import CompCert4Lean.Allocator.FilteredReuse
 import CompCert4Lean.Allocator.StartCurrent
+import CompCert4Lean.Allocator.StartCurrentProof
 import CompCert4Lean.Allocator.DstsNodupProof
 import CompCert4Lean.Allocator.MoveBlockProof
 import CompCert4Lean.Allocator.OperandChains
+import CompCert4Lean.Allocator.OperandChainsProof
 import CompCert4Lean.Allocator.RoundObligations
 import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.SpillShape
@@ -264,6 +267,9 @@ import CompCert4Lean.Cfrontend.SimplExprproof
 import CompCert4Lean.Cfrontend.SimplExprspec
 import CompCert4Lean.Cfrontend.SimplLocals
 import CompCert4Lean.Cfrontend.CminorgenReady
+import CompCert4Lean.Cfrontend.CshmgenReady
+import CompCert4Lean.Cfrontend.SimplLocalsReady
+import CompCert4Lean.Cfrontend.SimplExprReady
 import CompCert4Lean.Cfrontend.SimplLocalsproof
 import CompCert4Lean.Common.AST
 import CompCert4Lean.Common.Behaviors
