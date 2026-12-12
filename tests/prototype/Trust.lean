@@ -26,6 +26,7 @@ import CompCert4Lean.Allocator.BridgeShapes
 import CompCert4Lean.Allocator.AsmgenBuiltins
 import CompCert4Lean.Allocator.BridgeLinear
 import CompCert4Lean.Allocator.ProvenanceProof
+import CompCert4Lean.Allocator.SpillProvenance
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -151,3 +152,6 @@ import CompCert4Lean.Allocator.ProvenanceProof
 #print axioms CompCert4Lean.Allocator.ColoringInvariants.Forest.root
 #print axioms CompCert4Lean.Allocator.ColoringInvariants.colorWorklists_preserves
 #print axioms CompCert4Lean.Allocator.Provenance.findColoring_registerTemp
+#print axioms CompCert4Lean.Allocator.Provenance.insertSpills_spec
+#print axioms CompCert4Lean.Allocator.Provenance.round_registers
+#print axioms CompCert4Lean.Allocator.Provenance.round_spills

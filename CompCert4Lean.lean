@@ -31,6 +31,7 @@ import CompCert4Lean.Allocator.BridgeLinear
 import CompCert4Lean.Allocator.ColorabilityProof
 import CompCert4Lean.Allocator.ColoringInvariants
 import CompCert4Lean.Allocator.ProvenanceProof
+import CompCert4Lean.Allocator.SpillProvenance
 import CompCert4Lean.Prototype.AllocationReport
 import CompCert4Lean.Backend.Allocproof
 import CompCert4Lean.Backend.Asmgenproof0
