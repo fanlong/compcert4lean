@@ -58,7 +58,9 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     establishes it), Cfrontend/FrontendFresh.lean (SimplLocals' name checks
     pass on fresh SimplExpr temporaries),
     Cfrontend/FrontendForms.lean (source-form, external-signature and
-    stack-size premises);
+    stack-size premises) and
+    Cfrontend/FrontendHelpers.lean (Selection's runtime-helper premises
+    from Csyntax);
   - Driver/CompilerTyping.lean, which composes those proofs along the RTL
     pipeline.
   The short round loops replaying the allocator's spill rounds in Demand.lean
