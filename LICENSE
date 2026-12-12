@@ -36,6 +36,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     NoFP0.lean, BuiltinFacts.lean, RangeTypes.lean, ParMoves.lean,
     ShapeObligations.lean, ShapeKeys.lean, ShapeProof.lean, ShapeWebs.lean, ShapeWebsProof.lean,
     ElimOperandsProof.lean,
+    KeyFinishLive.lean,
     CallPremises.lean, CallSitesProof.lean, TailTargetsProof.lean, EmissionObligations.lean, MoveStep.lean,
     SpillLiveness.lean, EntryBlockProof.lean, ColourTypes.lean, FixedKinds.lean,
     EntryLayoutProof.lean, SplitStable.lean, EntryLiveRoots.lean,
