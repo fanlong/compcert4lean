@@ -9,7 +9,7 @@ coloring that the entry obligation (`EntryObligation`) needs besides `EntryBlock
 `EntryLiveRootsFacts` (E4):
 
 * the XTL entry block has no predecessors (so `holdsAtBlocks` starts it empty);
-* fixed variables come after the live ranges, so no range root is fixed;
+* no range root is fixed, and the entry parallel move's temporaries are not range roots;
 * a live range of RTL register `r` has `r`'s type;
 * an unfixed variable is colored to a register other than `FP0` or to a local slot of its own
   type at a nonnegative offset;
@@ -28,8 +28,9 @@ open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 structure EntryLayout (cfg : Config.CompilerConfig) (f : RTL.function) (env : RTLtyping.regenv)
     (t : Trace) : Prop where
   entry_preds : ∀ b : XBlock, t.function.blocks[t.function.entry]? = some b → b.predecessors = []
-  fixed_fresh : ∀ (x : Nat) (l : loc), fixedAt t.function.variables x = some l →
-    t.ranges.parents.size ≤ x
+  range_unfixed : ∀ (x k : Nat), RangeOf t x k → fixedAt t.function.variables x = none
+  temps_fresh : ∀ eb : EntryBlock cfg f t,
+    t.ranges.parents.size ≤ eb.integerTemp ∧ t.ranges.parents.size ≤ eb.floatTemp
   range_type : ∀ (x k : Nat), RangeOf t x k →
     x < t.ranges.parents.size ∧ x < t.function.variables.size ∧
       ∀ r : reg, regKey r = k → (variableInfo t.function x).type = env r
