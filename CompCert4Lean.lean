@@ -106,6 +106,7 @@ import CompCert4Lean.Cfrontend.ClightTy
 import CompCert4Lean.Cfrontend.SimplLocalsTy
 import CompCert4Lean.Cfrontend.CsyntaxTy
 import CompCert4Lean.Prototype.SwitchBound
+import CompCert4Lean.Prototype.SwitchValid
 import CompCert4Lean.Cfrontend.FrontendFresh
 import CompCert4Lean.Cfrontend.FrontendForms
 import CompCert4Lean.Cfrontend.FrontendHelpers

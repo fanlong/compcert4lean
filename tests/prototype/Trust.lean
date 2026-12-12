@@ -28,6 +28,7 @@ import CompCert4Lean.Cfrontend.ClightTy
 import CompCert4Lean.Cfrontend.SimplLocalsTy
 import CompCert4Lean.Cfrontend.CsyntaxTy
 import CompCert4Lean.Prototype.SwitchBound
+import CompCert4Lean.Prototype.SwitchValid
 import CompCert4Lean.Cfrontend.FrontendFresh
 import CompCert4Lean.Cfrontend.FrontendForms
 import CompCert4Lean.Cfrontend.FrontendHelpers
@@ -249,3 +250,4 @@ import CompCert4Lean.Allocator.ErrorsOnly
 #print axioms CompCert4Lean.Cfrontend.SimplLocalsTy.cminor_type_function
 #print axioms CompCert4Lean.Cfrontend.CsyntaxTy.cminor_type_function
 #print axioms CompCert4Lean.Cfrontend.CsyntaxTy.transl_program_tempsFresh
+#print axioms CompCert4Lean.Prototype.SwitchValid.selectionFor_validates

@@ -72,9 +72,9 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   must live inside translated files carries that file's terms. The remaining
   glue: Backend/Allocation.lean is split into AllocationTransfer.lean (upstream
   equations and `transfer`, INRIA) and the INRIA checker, with the MIT
-  AllocationBounds.lean between them; a few helpers in AllocationTransfer.lean
-  and X86/Asmgen.lean are public rather than private so the MIT files can name
-  them; and `Kildall.allnodes_final_solution` restates upstream proof text
+  AllocationBounds.lean between them; a few helpers in AllocationTransfer.lean,
+  X86/Asmgen.lean and Common/Switch.lean are public rather than private so the
+  MIT files can name them; and `Kildall.allnodes_final_solution` restates upstream proof text
   and keeps the INRIA terms.
 
 * CompCert 3.17, choice of LGPL-2.1-or-later or the INRIA agreement. This
