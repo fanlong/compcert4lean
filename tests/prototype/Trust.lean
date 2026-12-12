@@ -237,6 +237,8 @@ import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 #print axioms CompCert4Lean.Allocator.BridgeLTL.bridgeAccepts_of_builtinsOK
 #print axioms CompCert4Lean.Allocator.BridgeAllocation.ltlBuiltinsOK_of_emission
 #print axioms CompCert4Lean.Allocator.BuiltinReadiness.rtlBuiltinsReady_of
+#print axioms CompCert4Lean.Allocator.BuiltinReadiness.shapesReady_of_check
+#print axioms CompCert4Lean.Allocator.BuiltinReadiness.basesReady_of_check
 #print axioms CompCert4Lean.Allocator.BuiltinShapesPasses.constprop_program_ready
 #print axioms CompCert4Lean.Allocator.BuiltinShapesPasses.cse_program_ready
 #print axioms CompCert4Lean.Allocator.BuiltinShapesPasses.deadcode_program_ready

@@ -62,9 +62,11 @@ def main():
 
 def summarize(results):
     counts = {"functions": 0, "rtl_supported": 0, "ready": 0, "downstream_ok": 0, "bridge_compatible": 0,
-              "ltl_builtins_ok": 0, "rtl_builtins_ready": 0}
+              "ltl_builtins_ok": 0, "rtl_builtins_ready": 0,
+              "builtin_shapes_ready": 0, "builtin_bases_ok": 0}
     unready, rejected, disagreements, missing, unsupported, obligation, bridge_rejected = [], [], [], [], [], [], []
     builtins_rejected, builtins_disagree, rtl_unready = [], [], []
+    shapes_unready, bases_bad = [], []
     for result in results:
         if "functions" not in result:
             missing.append((result["source"], result["level"], result.get("frontend") or result.get("report")))
@@ -91,6 +93,14 @@ def summarize(results):
                 counts["ltl_builtins_ok"] += 1
             else:
                 builtins_rejected.append(where)
+            if function.get("builtinShapesReady"):
+                counts["builtin_shapes_ready"] += 1
+            else:
+                shapes_unready.append(where)
+            if function.get("builtinBasesOK"):
+                counts["builtin_bases_ok"] += 1
+            else:
+                bases_bad.append(where)
             if function.get("rtlBuiltinsReady"):
                 counts["rtl_builtins_ready"] += 1
             else:
@@ -108,7 +118,8 @@ def summarize(results):
                       "rtl_unsupported": unsupported[:50], "supported_but_unready": obligation[:50], "bridge_rejected": bridge_rejected[:50],
                       "ltl_builtins_rejected": builtins_rejected[:50],
                       "ltl_builtins_ok_but_bridge_rejected": builtins_disagree,
-                      "rtl_builtins_unready": rtl_unready[:50], "not_measured": len(missing),
+                      "rtl_builtins_unready": rtl_unready[:50],
+                      "builtin_shapes_unready": shapes_unready[:50], "builtin_bases_bad": bases_bad[:50], "not_measured": len(missing),
                       "not_measured_examples": missing[:10]}, indent=1, default=str))
 
 

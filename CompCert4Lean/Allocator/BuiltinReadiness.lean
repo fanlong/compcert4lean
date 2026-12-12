@@ -22,6 +22,7 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.X86.Op
 open CompCert4Lean.Allocator.BridgeCompat
 open CompCert4Lean.Allocator.BridgeAllocation
+open CompCert4Lean.Lib.Maps
 
 /-! ## Shapes -/
 
@@ -332,5 +333,28 @@ theorem rtlBuiltinsReady_of {cfg} {f : RTLFun} {env : Env} (hwt : wt_function cf
   intro pc ef args res s hpc
   obtain ⟨h1, h2⟩ := hs pc ef args res s hpc
   exact ready_of_shape (hwt.wt_instrs pc _ hpc) h2 (hb pc ef args res s hpc) h1
+
+/-- `ShapesReady`, as a check (`--allocator-report` field `builtinShapesReady`). -/
+def shapesReadyB (f : RTLFun) : Bool :=
+  (PTree.elements f.fn_code).all fun
+    | (_, .Ibuiltin ef args res _) =>
+        ShapeReady f.fn_sig.sig_cc.cc_vararg.isSome ef args res && SigReady ef
+    | _ => true
+
+/-- `BasesReady`, as a check (`--allocator-report` field `builtinBasesOK`). -/
+def basesReadyB (f : RTLFun) (env : Env) : Bool :=
+  (PTree.elements f.fn_code).all fun
+    | (_, .Ibuiltin _ args _ _) => BasesOK env args
+    | _ => true
+
+theorem shapesReady_of_check (f : RTLFun) (h : shapesReadyB f = true) : ShapesReady f := by
+  intro pc ef args res s hpc
+  have := List.all_eq_true.mp h _ (PTree.elements_correct_proof f.fn_code pc hpc)
+  simpa using this
+
+theorem basesReady_of_check (f : RTLFun) (env : Env) (h : basesReadyB f env = true) :
+    BasesReady f env := by
+  intro pc ef args res s hpc
+  exact List.all_eq_true.mp h _ (PTree.elements_correct_proof f.fn_code pc hpc)
 
 end CompCert4Lean.Allocator.BuiltinReadiness

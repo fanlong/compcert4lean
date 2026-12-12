@@ -5,7 +5,7 @@ import CompCert4Lean.Allocator.BudgetAnnotation
 import CompCert4Lean.Allocator.AsmgenReady
 import CompCert4Lean.Allocator.AsmgenSupport
 import CompCert4Lean.Allocator.BridgeCompat
-import CompCert4Lean.Allocator.BridgeAllocation
+import CompCert4Lean.Allocator.BuiltinReadiness
 
 namespace CompCert4Lean.Prototype
 
@@ -66,6 +66,8 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
       let supported := Allocator.AsmgenReady.RTLSupported function
       let builtinsOK := Allocator.BridgeLTL.LTLBuiltinsOK target
       let builtinsReady := Allocator.BridgeAllocation.rtlBuiltinsReadyB function types
+      let shapesReady := Allocator.BuiltinReadiness.shapesReadyB function
+      let basesReady := Allocator.BuiltinReadiness.basesReadyB function types
       let unready := match Allocator.AsmgenReady.firstUnready configuration target with
         | some (pc, _) => toJson (Allocator.regKey pc)
         | none => Json.null
@@ -92,7 +94,8 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
         ("monotonicityProblems", toJson probe), ("budgetProblems", toJson budget),
         ("asmgenReady", toJson ready), ("rtlSupported", toJson supported), ("firstUnready", unready), ("downstream", downstream),
         ("bridgeCompatible", bridge), ("ltlBuiltinsOK", toJson builtinsOK),
-        ("rtlBuiltinsReady", toJson builtinsReady)])
+        ("rtlBuiltinsReady", toJson builtinsReady),
+        ("builtinShapesReady", toJson shapesReady), ("builtinBasesOK", toJson basesReady)])
   return .arr reports
 
 end CompCert4Lean.Prototype
