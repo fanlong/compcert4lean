@@ -13,6 +13,8 @@ configurations; `pipeline_complete` for `transf_rtl_program`;
 open is exactly its hypothesis structures. `Obligations` has one field:
 `degenerate` (every spill round's interference graph has an empty unspillable
 K-core; colourability follows, `SpillPickProof.findColoring_ok_of_degenerate`).
+It is proved (`RoundDegenerate.obligations`) from `D1Kinds.D1For (fun _ => True)`,
+and `FinalComplete` states the theorems without `Obligations` (last section).
 `BudgetObligation` is proved (`BudgetAssembly.budget_obligation`, under
 `SimpleBuiltins`; its last open premises, `debugKeys` and `slotFlow`, are
 `DebugKeysProof.debugKeys` and `SlotFlowBuild.slotFlow`), so `OpenBudget` and the
@@ -638,7 +640,7 @@ builtins-aarch64.c, builtins-powerpc.c, extasm.c and funct1.c.
 | `reservedAdmissible context` | both | `reservedWellFormed`, run by `allocate` | default context | hypothesis (default proved, `regalloc_complete_driver`) |
 | `∃ env, wt_function cfg f env` | `regalloc_complete` | `RTLtyping.type_function` (complete: `type_function_complete`) | 7,849/7,849 | discharged in `pipeline_complete` (`rtlPrefix_wt_of_agree_discharged`) |
 | `builtinFitsStrict context env f` | both | `builtinOverflow`, run by `allocate` (`allocate_requires_builtinFits`), checks the weaker `builtinFits` (`builtinFits_of_strict`) | 7,849/7,849 | hypothesis; necessary except for the gap "inline asm clobbering ST0 at full float demand" (below) |
-| `Obligations.degenerate` | both | `tests/allocator/demand.py` (`initialCore`) | max `initialCore` 0 over 9,259 rounds (small tests O0+O2, track (B) on `2084017`) | open (owner a241bcc, track (B)); colourability proved from it (`SpillPickProof.findColoring_ok_of_degenerate`); false for the current allocator on `Jump.lean` (integration-6 section) |
+| `Obligations.degenerate` | both | `tests/allocator/demand.py` (`initialCore`) | max `initialCore` 0 over 9,259 rounds (small tests O0+O2, track (B) on `2084017`) | proved from `hall : D1Kinds.D1For (fun _ => True)` (`RoundDegenerate.obligations`, track (B), a241bcc); colourability follows (`SpillPickProof.findColoring_ok_of_degenerate`). Open D1 kinds: `IsMove` (aa078b6) and `IsBuiltin` (a29a / a06153c) |
 | `EmissionObligation` | both | — | — | proved (`EmitReady.emissionObligation`; no longer an `Obligations` field) |
 | `BudgetObligation` (was `Obligations.budget`, `OpenBudget`) | both | `checkAllocation` (`budgetProblems`), `monotonicityProbe` (`monotonicityProblems`) | 0/7,849 problems each | proved: `BudgetAssembly.budget_obligation` (formerly `budget_of_open`), with `keys`, `callKeys`, `debugKeys` (`DebugKeysProof.debugKeys`) and `slotFlow` (`SlotFlowBuild.slotFlow`) all proved, so `OpenBudget` is removed. History: `pairs`, `split_long`, `xtl_edge` (`XTLEdge.xtl_edge`), the shape fields from `ShapeProof.Premises` with `MoveSideFacts` proved (`IncomingProof`, `TempsDeadProof`, `DstsNodupProof`), `move` (`MoveBlock.move_ok`). `ShapeKeys` and `CallKeys` are `KeyFinish.shapeKeys_of` / `callKeys_of` from the proved key-trace premises (`RootDefs`, `DefChains`, `DefWebs`, `StartChains`, `ClobberDead`, `Terminal`, `KilledDead`, `CallShapes`, and `CoreFacts` from `CoreFactsProof.coreArgs` and `LiveDestProof.liveDest`); `BudgetAssembly.keysFit` proves `KeysFit` from `SlotFlowBuild.slotFlow`, `KeyTypesShapes.terminalAll` and `KeyTypesEnd.endTypedAll`); `MoveKeys` is `MoveKeysProof.moveKeys_of` with `MoveRootsProof.moveRoots` and `MoveChainProof.moveChain` proved |
 | entry condition | both | — | — | proved (`EntryShapes.entry_obligation` from E1 `entryBlockFacts`, E4 `EntryLiveRoots.entryLiveRootsFacts`, E7 `entryLayoutFacts`); no longer a premise |
@@ -906,5 +908,37 @@ six sources stop in the frontend.
 - `OpenBudget` is removed: `BudgetAssembly.budget_obligation` (formerly `budget_of_open`) takes only
   `win64 cfg = false`, the typing and `SimpleBuiltins`. `RegallocComplete.Obligations` keeps the
   single field `degenerate`, so the hypotheses of `regalloc_complete` are the premises above
-  (System V profile, `reservedAdmissible`, a well-typing, `builtinFits`, `SimpleBuiltins`) and
+  (System V profile, `reservedAdmissible`, a well-typing, `builtinFitsStrict`, `SimpleBuiltins`) and
   `Obligations.degenerate`.
+
+## Colourability, track (B) (alloc-degenerate `3e83ba2`)
+
+`RoundDegenerate.obligations` proves `RegallocComplete.Obligations` from
+`reservedAdmissible`, `builtinFitsStrict`, `SimpleBuiltins` and
+`hall : D1Kinds.D1For (fun _ => True)`. The pieces behind it: `LiveReaders`,
+D2 (`CrossingRegisters`: a crossing member's register neighbours are among
+`AX`, `CX`, `DX`), the D1 infrastructure with 8 of the 10 instruction kinds
+(via alloc-colorability), `OpFirstArg`, `SpillFix` and `insertSpills_empty`.
+
+`hall` is the sole remaining input. `D1Kinds.d1_of_kinds` assembles it from the
+ten kinds; two are open:
+
+| Kind | Owner |
+| --- | --- |
+| `D1Kinds.D1For D1Kinds.IsMove` | aa078b6 |
+| `D1Kinds.D1For D1Kinds.IsBuiltin` | a29a / a06153c |
+
+### Final theorems (`FinalComplete.lean`)
+
+With `hall` as a section variable, these are the originals with `Obligations`
+discharged by `RoundDegenerate.obligations`. Their premises are the originals'
+without `Obligations`:
+
+- `FinalComplete.regalloc_complete_final` (`RegallocComplete.regalloc_complete`);
+- `FinalComplete.regalloc_complete_driver_final` (`regalloc_complete_driver`);
+- `FinalComplete.pipeline_complete_final` (`pipeline_complete`);
+- `FinalComplete.pipeline_complete_csyntax_final`
+  (`AsmgenComplete.pipeline_complete_csyntax`).
+
+Once `D1Kinds.d1_all` lands, `hall` becomes a theorem and every one of them
+drops the hypothesis.
