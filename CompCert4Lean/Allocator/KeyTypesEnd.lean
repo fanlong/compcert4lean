@@ -1075,18 +1075,35 @@ open CompCert4Lean.Allocator.EntryBlockProof (Prefix Prefix.refl Prefix.trans Pr
 variable {origin : Array (List Nat)} {sp : IndexSet} {X : XFunction} {N : Nat}
 
 /-- A spill-round block only extends the variables. -/
-theorem spillBlock_grow {age : Nat} (l : List XInstruction) {s s' : SpillState} {u : PUnit}
-    (h : (l.forM (spillInstruction sp age)).run s = .ok (u, s')) :
+theorem spillBlock_grow {age : Nat} {b : Bool} (l : List XInstruction) {s s' : SpillState}
+    {u : PUnit} (h : (l.forM (spillStep sp age b)).run s = .ok (u, s')) :
     Prefix s.variables s'.variables :=
   Prefix.of_ext (XTLFixed.pres_unfold.mp
-    (XTLFixed.pres_forM _ (XTLFixed.pres_spillInstruction s.variables sp age) l) s
+    (XTLFixed.pres_forM _ (fun _ => XTLFixed.pres_spillStep (fun _ h => h)
+      (XTLFixed.pres_spillInstruction s.variables sp age _)) l) s
     (XTLFixed.Ext.refl _) u s' h)
 
+/-- **One spill-round step**, as `spill_t`: an isolating step clears the equations around it. -/
+theorem spillStep_t (C : Ctx origin sp X N) {age : Nat} {b : Bool} {x : XInstruction}
+    (hx : MovesOK origin X x) (hxN : ∀ z ∈ Allocator.instrVars x, z < N) {s s' : SpillState}
+    (hE : EqT sp X N s) (h : (spillStep sp age b x).run s = .ok ((), s'))
+    (hX : Prefix s'.variables X.variables) : Res origin sp X N s s' := by
+  obtain ⟨s1, h1, rfl⟩ := SpillStep.spillStep_run h
+  have hE0 : EqT sp X N (SpillStep.clearIf b s) := by
+    cases b
+    · exact hE
+    · exact eqT_clear _ hE.1
+  obtain ⟨q, ⟨c, hc, hk⟩, hE1⟩ := spill_t C hx hxN hE0 h1 (by simpa using hX)
+  refine ⟨by simpa using q, ⟨c, by simpa using hc, hk⟩, ?_⟩
+  cases b
+  · exact hE1
+  · exact eqT_clear _ hE1.1
+
 /-- **A spill-round block**, as `spill_t`. -/
-theorem spillBlock_t (C : Ctx origin sp X N) {age : Nat} :
+theorem spillBlock_t (C : Ctx origin sp X N) {age : Nat} {b : Bool} :
     ∀ (l : List XInstruction) {s s' : SpillState},
       (∀ x ∈ l, MovesOK origin X x ∧ ∀ z ∈ instrVars x, z < N) → EqT sp X N s →
-      (l.forM (spillInstruction sp age)).run s = .ok ((), s') →
+      (l.forM (spillStep sp age b)).run s = .ok ((), s') →
       Prefix s'.variables X.variables → Res origin sp X N s s'
   | [], s, s', _, hE, h, _ => by
       obtain ⟨-, rfl⟩ := run_pure h
@@ -1094,7 +1111,7 @@ theorem spillBlock_t (C : Ctx origin sp X N) {age : Nat} :
   | x :: l, s, s', hl, hE, h, hX => by
       obtain ⟨s1, h1, h⟩ := forM_run_cons h
       have p1 := spillBlock_grow l h
-      obtain ⟨q1, ⟨c1, e1, k1⟩, hE1⟩ := spill_t C (hl x List.mem_cons_self).1
+      obtain ⟨q1, ⟨c1, e1, k1⟩, hE1⟩ := spillStep_t C (hl x List.mem_cons_self).1
         (hl x List.mem_cons_self).2 hE h1 (p1.trans hX)
       obtain ⟨q2, ⟨c2, e2, k2⟩, hE2⟩ := spillBlock_t C l (fun y hy => hl y (List.mem_cons_of_mem _ hy))
         hE1 h hX

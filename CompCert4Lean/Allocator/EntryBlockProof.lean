@@ -434,7 +434,7 @@ theorem spillTraversal_head (original : XFunction) (spilled : IndexSet) (maxAge 
     (block : XBlock) (hv : visited.contains index = false) (hblock : original.blocks[index]? = some block)
     (hsize : blocks.size = original.blocks.size)
     (h : spillTraversal original spilled maxAge ((index, eqs) :: pending) visited blocks state = .ok r) :
-    ∃ st, (block.instructions.forM (spillInstruction spilled maxAge)).run
+    ∃ st, (block.instructions.forM (spillStep spilled maxAge (touchesOutside block))).run
         { state with equations := eqs, code := #[] } = .ok ((), st) ∧
       r.1[index]? = some { block with instructions := st.code.toList } := by
   rw [spillTraversal] at h
@@ -461,7 +461,7 @@ theorem insertSpills_entry {original : XFunction} {spilled : IndexSet} {round : 
     {g : XFunction} {n : Nat} {block : XBlock} (hblock : original.blocks[original.entry]? = some block)
     (h : insertSpills original spilled round = .ok (g, n)) :
     g.entry = original.entry ∧ ∃ maxAge st,
-      (block.instructions.forM (spillInstruction spilled maxAge)).run
+      (block.instructions.forM (spillStep spilled maxAge (touchesOutside block))).run
         { variables := original.variables } = .ok ((), st) ∧
       g.blocks[original.entry]? = some { block with instructions := st.code.toList } := by
   unfold insertSpills at h
@@ -490,17 +490,25 @@ theorem run_forM_append {σ α : Type} {f : α → StateT σ (Except String) PUn
       simp only [StateT.run, bind, StateT.bind, Except.bind] at h1 h2 ⊢
       rw [h1]; exact h2
 
-theorem spill_branch {spilled : IndexSet} {maxAge : Nat} {P : List XInstruction} {node : RTL.node}
-    {s0 st : SpillState}
-    (h : ((P ++ [XInstruction.branch node]).forM (spillInstruction spilled maxAge)).run s0 = .ok ((), st)) :
-    ∃ stP, (P.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), stP) ∧
+theorem spill_branch {spilled : IndexSet} {maxAge : Nat} {b : Bool} {P : List XInstruction}
+    {node : RTL.node} {s0 st : SpillState}
+    (h : ((P ++ [XInstruction.branch node]).forM (spillStep spilled maxAge b)).run s0 = .ok ((), st)) :
+    ∃ stP, (P.forM (spillStep spilled maxAge b)).run s0 = .ok ((), stP) ∧
       st.code.toList = stP.code.toList ++ [.branch node] := by
   obtain ⟨stP, h1, h⟩ := run_forM_append _ _ h
   refine ⟨stP, h1, ?_⟩
-  simp [List.forM, spillInstruction, emitSpill, StateT.run, bind, StateT.bind,
+  simp only [List.forM] at h
+  obtain ⟨_, s1, hb, h0⟩ := run_bind h
+  obtain ⟨-, rfl⟩ := run_pure h0
+  obtain ⟨s2, hs2, rfl⟩ := SpillStep.spillStep_run hb
+  simp only [SpillStep.clearIf_code]
+  have hc : (SpillStep.clearIf b stP).code = stP.code := SpillStep.clearIf_code b stP
+  generalize SpillStep.clearIf b stP = t at hs2 hc
+  rw [← hc]
+  simp [spillInstruction, emitSpill, StateT.run, bind, StateT.bind,
     modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, StateT.pure, Except.bind,
-    Except.pure] at h
-  subst h
+    Except.pure] at hs2
+  subst hs2
   simp
 
 theorem run_forM_kill : ∀ (l : List Nat) (s : SpillState),
@@ -517,7 +525,8 @@ into a reload into a fresh temporary and a spill. -/
 theorem spill_entry_shape (spilled : IndexSet) (maxAge : Nat) (V : Array Variable)
     (pairs : List (Nat × Nat)) (it ft : Nat) (st : SpillState)
     (hlt : ∀ p ∈ pairs, p.1 < V.size ∧ p.2 < V.size)
-    (h : ((entryCode pairs it ft).forM (spillInstruction spilled maxAge)).run { variables := V } =
+    (b : Bool)
+    (h : ((entryCode pairs it ft).forM (spillStep spilled maxAge b)).run { variables := V } =
       .ok ((), st)) :
     st.code.toList = entryCode pairs it ft ∨
       ∃ s d tmp, pairs = [(s, d)] ∧ st.code.toList = [.reload s tmp, .spill tmp d] ∧
@@ -528,8 +537,13 @@ theorem spill_entry_shape (spilled : IndexSet) (maxAge : Nat) (V : Array Variabl
   · rename_i src dst
     have hs := hlt (src, dst) (by simp)
     simp only [List.forM] at h
-    obtain ⟨u, st1, h1, h⟩ := run_bind h
+    obtain ⟨u, st0, h0, h⟩ := run_bind h
     obtain ⟨-, rfl⟩ := run_pure h
+    obtain ⟨st1, h1, rfl⟩ := SpillStep.spillStep_run h0
+    rw [show SpillStep.clearIf b ({ variables := V } : SpillState) = { variables := V } by
+      cases b <;> rfl] at h1
+    simp only [SpillStep.clearIf_code]
+    clear h0
     by_cases hc : (spilled.contains src && spilled.contains dst) = true
     · simp only [Bool.and_eq_true] at hc
       right
@@ -557,8 +571,13 @@ theorem spill_entry_shape (spilled : IndexSet) (maxAge : Nat) (V : Array Variabl
         subst h1; rfl
   · rename_i hnil hone
     simp only [List.forM] at h
-    obtain ⟨u, st1, h1, h⟩ := run_bind h
+    obtain ⟨u, st0, h0, h⟩ := run_bind h
     obtain ⟨-, rfl⟩ := run_pure h
+    obtain ⟨st1, h1, rfl⟩ := SpillStep.spillStep_run h0
+    rw [show SpillStep.clearIf b ({ variables := V } : SpillState) = { variables := V } by
+      cases b <;> rfl] at h1
+    simp only [SpillStep.clearIf_code]
+    clear h0
     simp only [spillInstruction] at h1
     obtain ⟨u, st2, h2, h1⟩ := run_bind h1
     obtain ⟨u, st3, h3, h1⟩ := run_bind h1
@@ -1355,7 +1374,7 @@ theorem entryBlock_ext (cfg : Config.CompilerConfig) (context : AllocationContex
         exact ⟨fixedAt_lt hl, hy⟩
       rw [hentry1, hentry0] at hgblk
       refine ⟨_, stP.code.toList, by rw [hge, hentry1, hentry0], hgblk, hcodeP, ?_⟩
-      rcases spill_entry_shape sp maxAge _ pairs it ft stP hlt hrunP with
+      rcases spill_entry_shape sp maxAge _ pairs it ft stP hlt _ hrunP with
         h | ⟨s, d, tmp, h1, h2, h3, h4, h5⟩
       · exact .inl h
       · rw [hvars1] at h3

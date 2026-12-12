@@ -776,6 +776,14 @@ theorem pr_spill_entry (hG : ∀ v, N ≤ v → G v) (sp : IndexSet) (age : Nat)
   | branch _ => exact pr_emitSpill (hQ _)
   | _ => exact absurd hx id
 
+theorem pr_spillStep {sp : IndexSet} {age : Nat} (b : Bool) {x : XInstruction}
+    (h : PR G N Q (spillInstruction sp age x) (fun _ => True)) :
+    PR G N Q (spillStep sp age b x) (fun _ => True) := by
+  unfold spillStep
+  split
+  · exact PR.seq pr_clear (PR.seq h pr_clear)
+  · exact h
+
 theorem pr_forM_mem {f : XInstruction → SpillM PUnit} :
     ∀ l : List XInstruction, (∀ x ∈ l, PR G N Q (f x) (fun _ => True)) →
       PR G N Q (l.forM f) (fun _ => True)
@@ -800,18 +808,19 @@ theorem insertSpills_varsG {original : XFunction} {spilled : IndexSet} {round : 
   let I : List Equation → BudgetAnnotation.Holds → Array Variable → Prop := fun E _ _ => ∀ e ∈ E, G e.temporary
   have hblock : ∀ k b, original.blocks[k]? = some b → ∀ (s0 s1 : SpillState), S s0 →
       s0.code = #[] → (∀ e ∈ s0.equations, G e.temporary) →
-      (b.instructions.forM (spillInstruction spilled (roundAge round))).run s0 = .ok ((), s1) →
+      (b.instructions.forM (spillStep spilled (roundAge round) (touchesOutside b))).run s0 =
+        .ok ((), s1) →
       S s1 ∧ (∀ e ∈ s1.equations, G e.temporary) ∧
         (k ≠ original.entry → ∀ y ∈ s1.code.toList, VarsG G y) := by
     intro k b hb s0 s1 hS0 hc0 hE0 hrun
     by_cases hk : k = original.entry
     · subst hk
       have := pr_forM_mem (G := G) (N := N) (Q := fun _ => True) b.instructions
-        (fun x hx => pr_spill_entry hG spilled _ x (hentry b hb x hx) fun _ => trivial)
+        (fun x hx => pr_spillStep _ (pr_spill_entry hG spilled _ x (hentry b hb x hx) fun _ => trivial))
         s0 ⟨hS0, hE0, fun _ _ => trivial⟩ () s1 hrun
       exact ⟨this.1.1, this.1.2.1, fun h => absurd rfl h⟩
     · have := pr_forM_mem (G := G) (N := N) (Q := VarsG G) b.instructions
-        (fun x hx => pr_spill_good hG spilled _ x (hgood k b hb hk x hx))
+        (fun x hx => pr_spillStep _ (pr_spill_good hG spilled _ x (hgood k b hb hk x hx)))
         s0 ⟨hS0, hE0, fun y hy => by simp [hc0] at hy⟩ () s1 hrun
       exact ⟨this.1.1, this.1.2.1, fun _ => this.1.2.2⟩
   obtain ⟨_, -, -, hruns⟩ := insertSpills_runs (step := fun H _ => H) (close := fun _ H => H) (I := I)

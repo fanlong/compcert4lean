@@ -269,6 +269,30 @@ def spillInstruction (spilled : IndexSet) (maxAge : Nat) (instruction : XInstruc
       modify fun state => { state with equations := [] }
   | .branch _ => emitSpill instruction
 
+/-- A block that names or clobbers a machine register other than AX, CX and DX. -/
+def touchesOutside (block : XBlock) : Bool :=
+  block.instructions.any fun instruction =>
+    (instructionUses instruction ++ (match instruction with
+      | .move _ d | .op _ _ d | .load _ _ _ d | .reload _ d | .spill _ d => [d]
+      | .parmove _ ds _ _ | .call _ _ _ ds => ds
+      | .builtin _ _ r => Common.AST.params_of_builtin_res r
+      | _ => [])).any fixedOutside ||
+      match instruction with
+      | .call .. | .tailcall .. | .parmove .. => true
+      | .builtin external .. => clearsAroundBuiltin external
+      | _ => false
+
+/-- One instruction of a block. In a block that `touchesOutside`, no reload equation survives into
+or out of any instruction, so a reload temporary lives within the instruction that creates it.
+Elsewhere this is `spillInstruction`. -/
+def spillStep (spilled : IndexSet) (maxAge : Nat) (isolate : Bool) (instruction : XInstruction) :
+    SpillM Unit :=
+  if isolate then do
+    modify fun state => { state with equations := [] }
+    spillInstruction spilled maxAge instruction
+    modify fun state => { state with equations := [] }
+  else spillInstruction spilled maxAge instruction
+
 def spillTraversal (original : XFunction) (spilled : IndexSet) (maxAge : Nat)
     (pending : List (Nat × List Equation)) (visited : IndexSet) (blocks : Array XBlock)
     (state : SpillState) : Except String (Array XBlock × SpillState × IndexSet) :=
@@ -282,7 +306,7 @@ def spillTraversal (original : XFunction) (spilled : IndexSet) (maxAge : Nat)
         | none => throw "invalid block in spill traversal"
         | some block => do
             let state := { state with equations, code := #[] }
-            let (_, state) ← (block.instructions.forM (spillInstruction spilled maxAge)).run state
+            let (_, state) ← (block.instructions.forM (spillStep spilled maxAge (touchesOutside block))).run state
             let blocks := blocks.set! index { block with instructions := state.code.toList }
             let next := block.successors.filterMap fun successor =>
               match original.blocks[successor]? with

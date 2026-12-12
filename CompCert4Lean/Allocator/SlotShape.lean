@@ -1,5 +1,6 @@
 import CompCert4Lean.Allocator.SlotSeparation
 import CompCert4Lean.Allocator.ConventionsFacts
+import CompCert4Lean.Allocator.SpillStep
 
 /-!
 # Allocated XTL meets `SlotList`
@@ -1198,13 +1199,28 @@ theorem em_spillInstruction (sp : IndexSet) (age : Nat) (i : XInstruction) {P0 :
       subst h0
       exact em_mono (em_emit _) fun _ d2 h2 => by subst h2; exact stepOK_asis (by simp)
 
-theorem em_block (sp : IndexSet) (age : Nat) : ∀ is : List XInstruction, GoodAll f is →
-    Em f (fun _ d => Rel f is d) (is.forM (spillInstruction sp age))
+theorem em_spillStep (sp : IndexSet) (age : Nat) (b : Bool) (i : XInstruction) {P0 : Nat → Prop}
+    (hdi : DefOK f i P0) :
+    Em f (fun _ c => ∀ rs rs', StepOK f i c rs rs') (spillStep sp age b i) := by
+  intro L s hs hL a s' hr
+  obtain ⟨s1, h1, rfl⟩ := SpillStep.spillStep_run hr
+  have hs0 : SI f (SpillStep.clearIf b s) := by
+    cases b
+    · exact hs
+    · exact ⟨hs.1, by simp⟩
+  obtain ⟨hs1, d, hd, hq⟩ := em_spillInstruction sp age i hdi L _ hs0 (by simpa using hL) () s1 h1
+  refine ⟨?_, d, by simpa using hd, hq⟩
+  cases b
+  · exact hs1
+  · exact ⟨hs1.1, by simp⟩
+
+theorem em_block (sp : IndexSet) (age : Nat) (b : Bool) : ∀ is : List XInstruction, GoodAll f is →
+    Em f (fun _ d => Rel f is d) (is.forM (spillStep sp age b))
   | [], _ => em_pure .nil
   | i :: is, h => by
-      show Em f _ (spillInstruction sp age i >>= fun _ => is.forM (spillInstruction sp age))
-      refine em_bind (em_spillInstruction sp age i h.1) fun _ c hc => ?_
-      exact em_mono (em_block sp age is h.2) fun _ d hd => .cons hd (hc _ _)
+      show Em f _ (spillStep sp age b i >>= fun _ => is.forM (spillStep sp age b))
+      refine em_bind (em_spillStep sp age b i h.1) fun _ c hc => ?_
+      exact em_mono (em_block sp age b is h.2) fun _ d hd => .cons hd (hc _ _)
 
 theorem spillTraversal_slot (original : XFunction) (spilled : IndexSet) (maxAge : Nat)
     (hsrc : ∀ b ∈ original.blocks.toList, SlotList original b.instructions)
@@ -1231,7 +1247,7 @@ theorem spillTraversal_slot (original : XFunction) (spilled : IndexSet) (maxAge 
       have hsl := hsrc block hmem
       have hst : SI original st := ⟨hs, hp (index, eqs) (by simp)⟩
       obtain ⟨hsi', d, hcode, hrel⟩ :=
-        em_block spilled maxAge block.instructions hsl.2 [] st hst (by simp [st]) _ _ hrun
+        em_block spilled maxAge _ block.instructions hsl.2 [] st hst (by simp [st]) _ _ hrun
       have ih' := ih st' r
       rw [LivenessSound.filterMap_attach_eq block.successors (fun successor =>
           match original.blocks[successor]? with

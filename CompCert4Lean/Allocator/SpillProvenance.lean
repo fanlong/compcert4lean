@@ -1,4 +1,5 @@
 import CompCert4Lean.Allocator.ProvenanceProof
+import CompCert4Lean.Allocator.SpillStep
 
 /-!
 # Provenance of spill temporaries (plan §2.1 step (a), §2.3)
@@ -30,6 +31,14 @@ theorem ite_neg' {α : Sort _} {c : Prop} [Decidable c] {a b : α} (h : ¬ c) :
 /-- Partial-correctness triples for `SpillM`. -/
 def Hoare {α : Type} (P : SpillState → Prop) (m : SpillM α) (Q : α → SpillState → Prop) : Prop :=
   ∀ s, P s → ∀ a s', m.run s = .ok (a, s') → Q a s'
+
+/-- A `spillInstruction` invariant that clearing the equations keeps is a `forM` invariant of
+`spillStep`. -/
+theorem Hoare.forM_spillStep {P : SpillState → Prop} {spilled : IndexSet} {maxAge : Nat}
+    {b : Bool} (hclear : ∀ s, P s → P { s with equations := [] }) (l : List XInstruction)
+    (h : ∀ x ∈ l, Hoare P (spillInstruction spilled maxAge x) (fun _ => P)) :
+    Hoare P (l.forM (spillStep spilled maxAge b)) (fun _ => P) := fun _ hs _ _ hr =>
+  SpillStep.forM_spillStep_inv P hclear l (fun x hx t t' ht hr' => h x hx t ht () t' hr') hs hr
 
 theorem Hoare.bind {α β : Type} {P : SpillState → Prop} {Q : α → SpillState → Prop}
     {R : β → SpillState → Prop} {m : SpillM α} {f : α → SpillM β}
@@ -630,6 +639,16 @@ theorem forM_spill_spec (maxAge : Nat) (l : List XInstruction)
       exact Hoare.bind (spillInstruction_spec orig cov spilled hW maxAge ins (hready ins (by simp)))
         fun _ => ih (fun i hi => hready i (by simp [hi]))
 
+/-- `forM_spill_spec` for the steps of a block. -/
+theorem forM_spillStep_spec (maxAge : Nat) (b : Bool) (l : List XInstruction)
+    (hready : ∀ ins ∈ l, OrigReady orig ins) :
+    Hoare (fun s => SInv orig cov [] s ∧ W s) (l.forM (spillStep spilled maxAge b))
+      (fun _ s => SInv orig cov [] s ∧ W s) := fun s hs _ s' h =>
+  SpillStep.forM_spillStep_inv (fun s => SInv orig cov [] s ∧ W s)
+    (fun _ h => ⟨h.1.equations [] (by simp), hW.eqs _ _ h.2⟩) l
+    (fun x hx t t' ht hr => spillInstruction_spec orig cov spilled hW maxAge x (hready x hx) t ht () t' hr)
+    hs h
+
 end Specs
 
 /-! ## The spill traversal -/
@@ -663,7 +682,7 @@ theorem block_step (orig : XFunction) (spilled : IndexSet) (maxAge : Nat)
     (h : TInv orig visited blocks st) {index : Nat} {block : XBlock}
     (hvis : visited.contains index = false) (hblock : orig.blocks[index]? = some block)
     (eqs : List Equation) (heqs : ∀ e ∈ eqs, Good st e.temporary) (st1 : SpillState)
-    (hrun : (block.instructions.forM (spillInstruction spilled maxAge)).run
+    (hrun : (block.instructions.forM (spillStep spilled maxAge (touchesOutside block))).run
       { st with equations := eqs, code := #[] } = .ok ((), st1)) :
     TInv orig (visited.insert index) (blocks.set! index { block with instructions := st1.code.toList })
       st1 ∧ (∀ x, Good st x → Good st1 x) ∧ (∀ e ∈ st1.equations, Good st1 e.temporary) := by
@@ -674,8 +693,8 @@ theorem block_step (orig : XFunction) (spilled : IndexSet) (maxAge : Nat)
   have h0 : SInv orig (Covered blocks visited) [] { st with equations := eqs, code := #[] } :=
     ⟨h.grow, h.same, h.fresh, by simp [TempsGood], by simp [TempsGood], heqs,
       fun v h1 h2 => .inl (h.cover v h1 h2)⟩
-  obtain ⟨h1, hW⟩ := forM_spill_spec orig (Covered blocks visited) spilled (stable_goodFrom st)
-    maxAge block.instructions (hready block hb) _ ⟨h0, fun x hx => hx⟩ () st1 hrun
+  obtain ⟨h1, hW⟩ := forM_spillStep_spec orig (Covered blocks visited) spilled (stable_goodFrom st)
+    maxAge _ block.instructions (hready block hb) _ ⟨h0, fun x hx => hx⟩ () st1 hrun
   have hset : ∀ j, (blocks.set! index { block with instructions := st1.code.toList })[j]? =
       if j = index then some { block with instructions := st1.code.toList } else blocks[j]? := by
     intro j
