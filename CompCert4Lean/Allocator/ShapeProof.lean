@@ -924,6 +924,66 @@ theorem cond_ok (P : Premises cfg context f env) {cond : X86.Op.condition} {args
     exact he'
   · cases hpair
 
+theorem pair_jumptable {ins : RTL.instruction} {b : List LTL.instruction} {arg : reg}
+    {mv : moves} {arg' : mreg} {tbl : List RTL.node}
+    (h : pair_instr_block ins b = some (.BSjumptable arg mv arg' tbl)) :
+    ins = .Ijumptable arg tbl := by
+  cases ins <;> simp only [pair_instr_block, pair_Iop_block] at h <;> (repeat' split at h) <;>
+    simp_all
+
+theorem xtok_jumptable {x : XInstruction} {tbl : List RTL.node}
+    (h : ShapeMatching.xtok x = .jumptable tbl) : ∃ xa, x = .jumptable xa tbl := by
+  cases x <;> simp_all [ShapeMatching.xtok]
+
+/-- **Jump-table blocks.** -/
+theorem jumptable_ok (P : Premises cfg context f env) {arg : reg} {mv : moves} {arg' : mreg}
+    {tbl : List RTL.node} (hsh : A.code n = some (.BSjumptable arg mv arg' tbl)) :
+    ShapeObligations.TransferOK cfg f env (.BSjumptable arg mv arg' tbl) (A.after n)
+      (A.before n) := by
+  obtain ⟨N⟩ := nodeBlock A hsh
+  have hins : N.ins = .Ijumptable arg tbl := pair_jumptable N.pair
+  obtain ⟨K, hK⟩ := keyTrace P N (by rw [hins]; trivial)
+  have ht := block_tshaped N
+  rw [hins] at ht
+  obtain ⟨ms, hms, htok⟩ := ht
+  obtain ⟨xa, xb, mid, cb, mv0, hsplit, hbtok, -, heb, hext, htr⟩ := prefix_moves P N hK hms htok
+  obtain ⟨y, rfl, hy⟩ := single_of_map hbtok
+  obtain ⟨xr, rfl⟩ := xtok_jumptable hy
+  have he := emits_one heb
+  simp only [emitInstruction, bind, Except.bind] at he
+  split at he
+  · cases he
+  rename_i r hr
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+  obtain ⟨rfl, -⟩ := he
+  have hpair := N.pair
+  rw [hins] at hpair
+  simp only [pair_instr_block, (hext []).1, List.append_nil] at hpair
+  simp only [extract_moves, List.reverse_reverse] at hpair
+  split at hpair
+  · simp only [Option.some.injEq] at hpair
+    injection hpair with _ hmv hr'
+    subst hmv hr'
+    obtain ⟨hend, hl0, hstep⟩ := last_setup N hK hsplit
+    rw [hins] at hstep
+    obtain ⟨hpass, hak, hkilled⟩ := hstep
+    have hr1 : [xr].mapM (allocatedRegister A.trace.coloring) = .ok [r] := by
+      simp [List.mapM_cons, hr, bind, Except.bind, pure, Except.pure]
+    obtain ⟨hlen, hloc⟩ := mapM_allocatedRegister hr1
+    have hsplit' : N.block.instructions = xa ++ .jumptable xr tbl :: [] := hsplit
+    have hkill := killed_at A.trace_ok N.block_get hsplit' (ms := destroyed_by_jumptable)
+      (fun m hm => by simp [InterferenceSound.requiredEdges]; exact ⟨m, hm, rfl⟩)
+    obtain ⟨hcu, e1, he1, hb1⟩ := args_step hpass
+      (fun z hz => by simp [liveBefore, mem_insert', hz]) hak hkilled (by simpa using hkill) hlen
+      hloc hend
+    simp only [add_equations, Option.some.injEq] at he1
+    subst he1
+    obtain ⟨e', he', hle⟩ := htr _ (by rw [hl0]; exact hb1)
+    refine ⟨e', ?_, hle⟩
+    simp only [transfer_aux, hcu, ↓reduceIte]
+    exact he'
+  · cases hpair
+
 end Shapes
 
 end CompCert4Lean.Allocator.ShapeProof
