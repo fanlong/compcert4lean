@@ -14,6 +14,7 @@ import CompCert4Lean.Allocator.MoveKeysProof
 import CompCert4Lean.Allocator.CoreFactsProof
 import CompCert4Lean.Allocator.MoveRootsProof
 import CompCert4Lean.Allocator.MoveChainProof
+import CompCert4Lean.Allocator.KilledDeadProof
 
 /-!
 # `BudgetObligation` from the proved fields and the remaining premises
@@ -39,8 +40,6 @@ open CompCert4Lean.Config (CompilerConfig)
 /-- The premises `BudgetObligation` still rests on. -/
 structure OpenBudget (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function)
     (env : regenv) : Prop where
-  /-- Killed keys are dead (`KeyFinish.KilledDead`). Owner: af511b. -/
-  killedDead : KeyFinish.KilledDead cfg context f
   /-- An operation's or load's destination is live after it in the final liveness
   (`CoreFactsProof.LiveDest`, the open part of `KeyFinish.CoreFacts`; the rest is
   `CoreFactsProof.coreArgs`). Owner: aa078b6, pending the coordinator's choice between a
@@ -67,7 +66,7 @@ theorem shapeKeys {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.
     (KeyFinishProof.defChains cfg context f) (KeyFinishLive.clobberDead cfg context f)
     (KeyFinishLive.terminal cfg context f)
     (ShapeWebsProof.defWebs cfg context f) (OperandChainsProof.writtenOperands' cfg context f)
-    (StartChainsProof.startChains cfg context f) O.killedDead (CoreFactsProof.coreFacts_of O.liveDest) O.keysFit
+    (StartChainsProof.startChains cfg context f) (KilledDeadProof.killedDead cfg context f) (CoreFactsProof.coreFacts_of O.liveDest) O.keysFit
 
 /-- `CallKeys` from the open premises (`KeyFinish.callKeys_of`) and the proved ones. -/
 theorem callKeys {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}

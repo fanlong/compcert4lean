@@ -5,6 +5,7 @@ import CompCert4Lean.Allocator.KeyFinishLive
 import CompCert4Lean.Allocator.SpillIncoming
 import CompCert4Lean.Allocator.SpillOrder
 import CompCert4Lean.Allocator.SpillWindows
+import CompCert4Lean.Allocator.KilledDeadProof
 import CompCert4Lean.Allocator.SpillReuse
 import CompCert4Lean.Allocator.SpillReuseTrace
 import CompCert4Lean.Allocator.StartCurrentProof
@@ -690,3 +691,4 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.MoveReuseProof.moveReuse
 #print axioms CompCert4Lean.Allocator.MoveChainProof.moveChain
 #print axioms CompCert4Lean.Allocator.MoveChainProof.moveKeys_of
+#print axioms CompCert4Lean.Allocator.KilledDeadProof.killedDead
