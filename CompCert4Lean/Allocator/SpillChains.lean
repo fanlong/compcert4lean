@@ -522,6 +522,112 @@ theorem Frame.window_of_position {i : Nat} {b : XBlock} {A B : List XInstruction
           (by rw [hw.exp.code.2]; omega)
   exact key b0.instructions [] (fr.runs i).1 (by simp) rfl (by simp [hc])
 
+/-- **W1**, as `CrossingCount.Covers`. -/
+theorem Frame.covers : CrossingCount.Covers O F spilled maxAge fr.runs :=
+  fun _ _ _ _ _ hb hcode => fr.window_of_position hb hcode
+
+theorem Frame.end_le {i : Nat} {pre : List XInstruction} {J : XInstruction}
+    {rest Fpre seg Fpost : List XInstruction} {s s1 : SpillState}
+    (hw : Window fr i pre J rest Fpre seg Fpost s s1) :
+    s1.variables.size ≤ (fr.runs i).2.variables.size :=
+  SpillIncoming.run_size_le spilled maxAge rest _ _ (expansion_rest fr.rec_ok hw.exp hw.run).2.1
+
+theorem Frame.start_le {i : Nat} {pre : List XInstruction} {J : XInstruction}
+    {rest Fpre seg Fpost : List XInstruction} {s s1 : SpillState}
+    (hw : Window fr i pre J rest Fpre seg Fpost s s1) :
+    (fr.runs i).1.variables.size ≤ s.variables.size :=
+  SpillIncoming.run_size_le spilled maxAge pre _ _ hw.run
+
+theorem Frame.before_le {i i' : Nat} {pre pre' : List XInstruction} {J J' : XInstruction}
+    {rest Fpre seg Fpost rest' Fpre' seg' Fpost' : List XInstruction} {s s1 t t1 : SpillState}
+    (hw : Window fr i pre J rest Fpre seg Fpost s s1)
+    (hw' : Window fr i' pre' J' rest' Fpre' seg' Fpost' t t1)
+    (h : fr.ord i < fr.ord i' ∨ (i = i' ∧ ∃ m, pre' = pre ++ J :: m)) :
+    s1.variables.size ≤ t.variables.size := by
+  obtain ⟨b0, hb0, -⟩ := hw.exp.orig
+  obtain ⟨b0', hb0', -⟩ := hw'.exp.orig
+  have hi := (Array.getElem?_eq_some_iff.1 hb0).1
+  have hi' := (Array.getElem?_eq_some_iff.1 hb0').1
+  rcases h with h | ⟨rfl, m, rfl⟩
+  · have := fr.le i i' hi hi' h
+    have := fr.end_le hw
+    have := fr.start_le hw'
+    omega
+  · obtain ⟨u, h1, h2⟩ := SpillWindows.run_forM_append pre (J :: m) hw'.run
+    rw [hw.run] at h1; cases h1
+    obtain ⟨u', h3, h4⟩ := SpillWindows.run_forM_cons h2
+    rw [hw.exp.run] at h3; cases h3
+    exact SpillIncoming.run_size_le spilled maxAge m _ _ h4
+
+theorem Frame.same_pre {i i' : Nat} {pre pre' : List XInstruction} {J J' : XInstruction}
+    {rest Fpre seg Fpost rest' Fpre' seg' Fpost' : List XInstruction} {s s1 t t1 : SpillState}
+    (hw : Window fr i pre J rest Fpre seg Fpost s s1)
+    (hw' : Window fr i' pre' J' rest' Fpre' seg' Fpost' t t1) {x : Nat}
+    (hx : CrossingCount.In s s1 x) (hx' : CrossingCount.In t t1 x) : i = i' ∧ pre = pre' := by
+  obtain ⟨b0, hb0, hs⟩ := hw.exp.orig
+  obtain ⟨b0', hb0', hs'⟩ := hw'.exp.orig
+  have hi := (Array.getElem?_eq_some_iff.1 hb0).1
+  have hi' := (Array.getElem?_eq_some_iff.1 hb0').1
+  unfold CrossingCount.In at hx hx'
+  have hord : fr.ord i = fr.ord i' := by
+    rcases Nat.lt_trichotomy (fr.ord i) (fr.ord i') with h | h | h
+    · have := fr.before_le hw hw' (.inl h); omega
+    · exact h
+    · have := fr.before_le hw' hw (.inl h); omega
+  have := fr.inj i i' hi hi' hord
+  subst this
+  refine ⟨rfl, ?_⟩
+  rw [hb0] at hb0'; cases hb0'
+  rw [hs] at hs'
+  rcases List.append_eq_append_iff.1 hs' with ⟨a', hp, hr⟩ | ⟨c', hp, hr⟩
+  · cases a' with
+    | nil => simp at hp; first | exact hp | exact hp.symm
+    | cons y m =>
+      simp only [List.cons_append, List.cons.injEq] at hr
+      obtain ⟨rfl, -⟩ := hr
+      have := fr.before_le hw hw' (.inr ⟨rfl, m, hp⟩); omega
+  · cases c' with
+    | nil => simp at hp; first | exact hp | exact hp.symm
+    | cons y m =>
+      simp only [List.cons_append, List.cons.injEq] at hr
+      obtain ⟨rfl, -⟩ := hr
+      have := fr.before_le hw' hw (.inr ⟨rfl, m, hp⟩); omega
+
+theorem Frame.window_unique {i : Nat} {pre : List XInstruction} {J J' : XInstruction}
+    {rest Fpre seg Fpost rest' Fpre' seg' Fpost' : List XInstruction} {s s1 t t1 : SpillState}
+    (hw : Window fr i pre J rest Fpre seg Fpost s s1)
+    (hw' : Window fr i pre J' rest' Fpre' seg' Fpost' t t1) :
+    J = J' ∧ rest = rest' ∧ Fpre = Fpre' ∧ seg = seg' ∧ Fpost = Fpost' ∧ s = t ∧ s1 = t1 := by
+  obtain ⟨b0, hb0, hs⟩ := hw.exp.orig
+  obtain ⟨b0', hb0', hs'⟩ := hw'.exp.orig
+  rw [hb0] at hb0'; cases hb0'
+  rw [hs] at hs'
+  have h := List.append_cancel_left hs'
+  simp only [List.cons.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  have hst : s = t := by
+    have := hw'.run; rw [hw.run] at this; cases this; rfl
+  subst hst
+  have hst1 : s1 = t1 := by
+    have := hw'.exp.run; rw [hw.exp.run] at this; cases this; rfl
+  subst hst1
+  have hF : Fpre = Fpre' := hw.exp.code.1.symm.trans hw'.exp.code.1
+  subst hF
+  have hseg : seg = seg' := List.append_cancel_left (hw.exp.code.2.symm.trans hw'.exp.code.2)
+  subst hseg
+  obtain ⟨b, hb, hbi⟩ := hw.exp.block
+  obtain ⟨b', hb', hbi'⟩ := hw'.exp.block
+  rw [hb] at hb'; cases hb'
+  rw [hbi] at hbi'
+  exact ⟨rfl, rfl, rfl, rfl, List.append_cancel_left hbi', rfl, rfl⟩
+
+/-- **W2**, as `CrossingCount.Disjoint`. -/
+theorem Frame.disjoint : CrossingCount.Disjoint O F spilled maxAge fr.runs := by
+  intro i pre J rest Fpre seg Fpost s s' i' pre' J' rest' Fpre' seg' Fpost' t t' x hw hw' hx hx'
+  obtain ⟨rfl, rfl⟩ := fr.same_pre hw hw' hx hx'
+  obtain ⟨h1, -, h3, h4, h5, h6, h7⟩ := fr.window_unique hw hw'
+  exact ⟨rfl, h1, h3, h4, h5, h6, h7⟩
+
 end Frame
 
 end CompCert4Lean.Allocator.SpillChains
