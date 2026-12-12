@@ -2,9 +2,18 @@
 
 Every program in small-tests c/ and regression/ that the upstream frontend
 accepts must pass the checker, so the hypothesis of `FrontendOk.cshmgen_ok`
-holds on real C. The SimplLocals output of each accepted program must also pass
+holds on real C. They must also pass the CompCert C typing check
+`CsyntaxTy.programTy` and `FrontendFresh.FreshIdents` (and, as a cross-check,
+`FrontendForms.SourceForm`, which `programOk` implies), and the Cminorgen
+stack-size premise `FrontendForms.StackFits`, and Selection's helper premises
+`FrontendHelpers.HelpersDeclared` and `HelperUnique`, the builtin premise
+`BuiltinShapesSimplExpr.CsyntaxReadyProgram`, the hypotheses of
+`CsyntaxTy.cminor_type_function` and `CsyntaxTy.cminor_switch_keys` (which
+includes switch labels in `[0, modulus)`), and SimplExpr's temporaries must be fresh. The SimplLocals output of each accepted program must also pass
 the Clight typing check `ClightTy.programTy`, the hypothesis of
-`ClightTy.cminor_type_function`. Only the frontend runs, not the Lean pipeline.
+`ClightTy.cminor_type_function`, and every Cminor function after Cshmgen and
+Cminorgen must pass `SelectionReady.cmFunReadyB` (the hypothesis of
+`SelectionReady.rtlgen_succeeds`). Only the frontend runs, not the Lean pipeline.
 """
 
 import shutil

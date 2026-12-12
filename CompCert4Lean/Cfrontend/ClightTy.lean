@@ -13,12 +13,16 @@ with the operators Cshmgen emits:
   types of its operands' C types, and produces the Cminor type of its own
   annotation;
 * call results, builtin arguments and results, and returned values have
-  the types the signatures give them.
+  the types the signatures give them;
+* switch case labels lie in `[0, 2^64)` on a `long` scrutinee and in
+  `[0, 2^32)` otherwise.
 
 `cminor_wt` proves that every function of the Cminor program obtained by
 Cshmgen and Cminorgen from a checked program is well typed (`wt_stmt` under
 an environment that gives its parameters the signature's types), and
 `cminor_type_function` concludes that Selection's `type_function` succeeds.
+`cminor_keys` proves that every Cminor switch table has its keys in
+`[0, modulus)` (`SwKeys`), as Selection's switch compiler needs.
 -/
 
 namespace CompCert4Lean.Cfrontend.ClightTy
@@ -161,6 +165,31 @@ def bfTy (ce : composite_env) (t : type) (f : ident) (ty : type) : Bool :=
   | some (.Bits _ _ _ _) => tEq (T ty) .Tint
   | _ => true
 
+/-! ### Switch case labels
+
+Cshmgen, Cminorgen and Selection pass case labels through unchanged, and
+Selection's switch compiler works modulo `2^32` or `2^64`. So the check asks
+that every label already lies in `[0, modulus)` for the switch's width. -/
+
+/-- The modulus of a switch of width `isLong`. -/
+def modOf (isLong : Bool) : Z :=
+  if isLong then Lib.Integers.Int64.modulus else Lib.Integers.Int.modulus
+
+/-- Cshmgen emits a 64-bit switch on `Tlong` and a 32-bit one on `Tint`. -/
+def swLong : type → Bool
+  | .Tlong _ _ => true
+  | _ => false
+
+/-- A case label lies in `[0, m)`. -/
+def keyOk (m : Z) : Option Z → Bool
+  | none => true
+  | some n => decide (0 ≤ intOfZ n ∧ intOfZ n < intOfZ m)
+
+/-- Every case label of a Clight switch body lies in `[0, m)`. -/
+def lblKeys (m : Z) : labeled_statements → Bool
+  | .LSnil => true
+  | .LScons c _ sl => keyOk m c && lblKeys m sl
+
 section Check
 
 variable (ce : composite_env) (te : ident → typ)
@@ -177,7 +206,7 @@ def exprTy : expr → Bool
       tEq (T ty) Tptr &&
         match b with
         | .Ederef c _ => exprTy c && tEq (T (typeof c)) Tptr
-        | .Efield c _ _ => exprTy c && tEq (T (typeof c)) Tptr
+        | .Efield c f ty' => exprTy c && tEq (T (typeof c)) Tptr && bfTy ce (typeof c) f ty'
         | _ => true
   | .Eunop op b ty => exprTy b && unopTy op (typeof b) == some (T ty)
   | .Ebinop op b c ty =>
@@ -237,7 +266,8 @@ mutual
     | .Sreturn (some e) =>
         exprTy ce te e && castTy (typeof e) tyret &&
           tEq (T tyret) (proj_xtype (rettype_of_type tyret))
-    | .Sswitch a sl => exprTy ce te a && lblTy tyret sl
+    | .Sswitch a sl =>
+        exprTy ce te a && lblTy tyret sl && lblKeys (modOf (swLong (typeof a))) sl
     | .Slabel _ s => stmtTy tyret s
 
   def lblTy (tyret : type) : labeled_statements → Bool
@@ -270,6 +300,11 @@ def programTy (p : program) : Bool :=
 section Csharpminor
 
 open CompCert4Lean.Cfrontend.Csharpminor
+
+/-- Every case label of a Csharpminor switch body lies in `[0, m)`. -/
+def lKeys (m : Z) : Csharpminor.lbl_stmt → Bool
+  | .LSnil => true
+  | .LScons c _ rest => keyOk m c && lKeys m rest
 
 def constTy : Csharpminor.constant → typ
   | .Ointconst _ => .Tint
@@ -310,7 +345,8 @@ mutual
     | .Sifthenelse e s1 s2 => cty te e = some .Tint ∧ sTy te tret s1 ∧ sTy te tret s2
     | .Sloop s | .Sblock s | .Slabel _ s => sTy te tret s
     | .Sswitch isLong e cases =>
-        cty te e = some (if isLong then .Tlong else .Tint) ∧ lTy te tret cases
+        cty te e = some (if isLong then .Tlong else .Tint) ∧ lTy te tret cases ∧
+          lKeys (modOf isLong) cases = true
     | .Sreturn (some e) => cty te e = some (proj_xtype tret)
 
   def lTy (te : ident → typ) (tret : xtype) : Csharpminor.lbl_stmt → Prop
@@ -486,7 +522,7 @@ mutual
         · cases h
         · rename_i e' he
           exact transl_lblstmt_wt cenv _ cases _ h
-            (wt_Sswitch _ _ _ _ _ _ (transl_expr_wt cenv e he hs.1)) hs.2
+            (wt_Sswitch _ _ _ _ _ _ (transl_expr_wt cenv e he hs.1)) hs.2.1
     | xenv, .Sreturn none, s', h, _ => by
         simp only [transl_stmt] at h; cases h; exact wt_Sreturn_none _ _
     | xenv, .Sreturn (some e), s', h, hs => by
@@ -518,6 +554,128 @@ mutual
         · rename_i t ht
           exact transl_lblstmt_wt cenv xenv.tail rest _ h
             (wt_Sseq _ _ _ _ (wt_Sblock _ _ _ hb) (transl_stmt_wt cenv xenv s ht hl.1)) hl.2
+end
+
+/-- Every switch of a Cminor statement has its case keys in `[0, modulus)`. -/
+def SwKeys : Backend.Cminor.stmt → Prop
+  | .Sseq s1 s2 | .Sifthenelse _ s1 s2 => SwKeys s1 ∧ SwKeys s2
+  | .Sloop s | .Sblock s | .Slabel _ s => SwKeys s
+  | .Sswitch isLong _ cases _ =>
+      ∀ p ∈ cases, 0 ≤ intOfZ p.1 ∧ intOfZ p.1 < intOfZ (modOf isLong)
+  | _ => True
+
+theorem switch_table_keys {m : Z} :
+    ∀ (ls : Csharpminor.lbl_stmt) (k : Nat), lKeys m ls = true →
+      ∀ p ∈ (switch_table ls k).1, 0 ≤ intOfZ p.1 ∧ intOfZ p.1 < intOfZ m
+  | .LSnil, _, _, p, hp => by simp [switch_table] at hp
+  | .LScons none _ rest, k, h, p, hp => by
+      simp only [lKeys, keyOk, Bool.true_and] at h
+      exact switch_table_keys rest (k + 1) h p hp
+  | .LScons (some n) _ rest, k, h, p, hp => by
+      simp only [lKeys, keyOk, Bool.and_eq_true, decide_eq_true_eq] at h
+      simp only [switch_table, List.mem_cons] at hp
+      rcases hp with rfl | hp
+      · exact h.1
+      · exact switch_table_keys rest (k + 1) h.2 p hp
+
+mutual
+  theorem transl_stmt_keys (cenv : compilenv) {tret : xtype} :
+      ∀ (xenv : exit_env) (s : Csharpminor.stmt) {s' : Backend.Cminor.stmt},
+        transl_stmt cenv xenv s = .OK s' → sTy te tret s → SwKeys s'
+    | xenv, .Sskip, s', h, _ => by simp only [transl_stmt] at h; cases h; trivial
+    | xenv, .Sset id e, s', h, _ => by
+        simp only [transl_stmt] at h
+        split at h
+        · cases h
+        · cases h; trivial
+    | xenv, .Sstore chunk a v, s', h, _ => by
+        simp only [transl_stmt] at h
+        split at h
+        · cases h
+        · split at h
+          · cases h
+          · cases h; trivial
+    | xenv, .Scall optid sg f args, s', h, _ => by
+        simp only [transl_stmt] at h
+        split at h
+        · cases h
+        · split at h
+          · cases h
+          · cases h; trivial
+    | xenv, .Sbuiltin optid ef args, s', h, _ => by
+        simp only [transl_stmt] at h
+        split at h
+        · cases h
+        · cases h; trivial
+    | xenv, .Sseq s1 s2, s', h, hs => by
+        simp only [transl_stmt] at h
+        split at h
+        · cases h
+        · rename_i t1 h1
+          split at h
+          · cases h
+          · rename_i t2 h2; cases h
+            exact ⟨transl_stmt_keys cenv xenv s1 h1 hs.1, transl_stmt_keys cenv xenv s2 h2 hs.2⟩
+    | xenv, .Sifthenelse e s1 s2, s', h, hs => by
+        simp only [transl_stmt] at h
+        split at h
+        · cases h
+        · split at h
+          · cases h
+          · rename_i t1 h1
+            split at h
+            · cases h
+            · rename_i t2 h2; cases h
+              exact ⟨transl_stmt_keys cenv xenv s1 h1 hs.2.1,
+                transl_stmt_keys cenv xenv s2 h2 hs.2.2⟩
+    | xenv, .Sloop s, s', h, hs => by
+        simp only [transl_stmt] at h
+        split at h
+        · cases h
+        · rename_i t1 h1; cases h
+          exact transl_stmt_keys (s' := t1) cenv xenv s h1 hs
+    | xenv, .Sblock s, s', h, hs => by
+        simp only [transl_stmt] at h
+        split at h
+        · cases h
+        · rename_i t1 h1; cases h
+          exact transl_stmt_keys (s' := t1) cenv (true :: xenv) s h1 hs
+    | xenv, .Sexit n, s', h, _ => by simp only [transl_stmt] at h; cases h; trivial
+    | xenv, .Sswitch isLong e cases, s', h, hs => by
+        simp only [transl_stmt] at h
+        split at h
+        · cases h
+        · exact transl_lblstmt_keys cenv _ cases _ h
+            (switch_table_keys cases 0 hs.2.2) hs.2.1
+    | xenv, .Sreturn none, s', h, _ => by
+        simp only [transl_stmt] at h; cases h; trivial
+    | xenv, .Sreturn (some e), s', h, _ => by
+        simp only [transl_stmt] at h
+        split at h
+        · cases h
+        · cases h; trivial
+    | xenv, .Slabel l s, s', h, hs => by
+        simp only [transl_stmt] at h
+        split at h
+        · cases h
+        · rename_i t1 h1; cases h
+          exact transl_stmt_keys (s' := t1) cenv xenv s h1 hs
+    | xenv, .Sgoto l, s', h, _ => by simp only [transl_stmt] at h; cases h; trivial
+
+  theorem transl_lblstmt_keys (cenv : compilenv) {tret : xtype} :
+      ∀ (xenv : exit_env) (ls : Csharpminor.lbl_stmt) (body : Backend.Cminor.stmt)
+        {s' : Backend.Cminor.stmt},
+        transl_lblstmt cenv xenv ls body = .OK s' → SwKeys body → lTy te tret ls → SwKeys s'
+    | xenv, .LSnil, body, s', h, hb, _ => by
+        simp only [transl_lblstmt] at h; cases h
+        exact ⟨hb, trivial⟩
+    | xenv, .LScons _ s rest, body, s', h, hb, hl => by
+        simp only [transl_lblstmt] at h
+        split at h
+        · cases h
+        · rename_i t ht
+          exact transl_lblstmt_keys cenv xenv.tail rest _ h
+            ⟨hb, transl_stmt_keys cenv xenv s ht hl.1⟩ hl.2
 end
 
 end Cminorgen
@@ -782,8 +940,8 @@ theorem make_field_access_ty {t f a a' bf} (h : make_field_access ce t f a = .OK
     · cases hoff
 
 theorem exprTy_addrof {b ty} :
-    exprTy ce te (.Eaddrof b ty) = (tEq (T ty) Tptr && lvTy ce te b) := by
-  cases b <;> rfl
+    exprTy ce te (.Eaddrof b ty) = (tEq (T ty) Tptr && lvTy ce te b && bfOkTy ce b) := by
+  cases b <;> simp [exprTy, lvTy, bfOkTy, Bool.and_assoc]
 
 mutual
   theorem transl_expr_ty :
@@ -818,8 +976,8 @@ mutual
         split at h
         · cases h
         · rename_i tb hb; cases h
-          simp only [typeof, hy.1]
-          exact (transl_lvalue_ty b hb hy.2).1
+          simp only [typeof, hy.1.1]
+          exact (transl_lvalue_ty b hb hy.1.2).1
         · cases h
     | .Eunop op b ty, c, h, hy => by
         simp only [exprTy, Bool.and_eq_true, beq_iff_eq] at hy
@@ -998,6 +1156,22 @@ theorem make_funcall_ty {tret x res sg fn args}
     exact normalization_ty this
   · exact ⟨hf, ha, ho⟩
 
+/-- Cshmgen copies case labels. -/
+theorem transl_lbl_stmt_keys {m : Z} {tyret nbrk ncnt} :
+    ∀ (sl : labeled_statements) {tsl}, Cshmgen.transl_lbl_stmt ce tyret nbrk ncnt sl = .OK tsl →
+      lblKeys m sl = true → lKeys m tsl = true
+  | .LSnil, tsl, h, _ => by simp only [Cshmgen.transl_lbl_stmt] at h; cases h; rfl
+  | .LScons c s sl, tsl, h, hk => by
+      simp only [lblKeys, Bool.and_eq_true] at hk
+      simp only [Cshmgen.transl_lbl_stmt] at h
+      split at h
+      · cases h
+      · split at h
+        · cases h
+        · rename_i tsl' h2; cases h
+          simp only [lKeys, Bool.and_eq_true]
+          exact ⟨hk.1, transl_lbl_stmt_keys sl h2 hk.2⟩
+
 mutual
   theorem transl_statement_ty {tyret} :
       ∀ (s : statement) nbrk ncnt {s'}, transl_statement ce tyret nbrk ncnt s = .OK s' →
@@ -1120,11 +1294,12 @@ mutual
           split at h
           · cases h
           · rename_i tsl htsl
-            have k := transl_expr_ty a hta hy.1
-            have kl := transl_lbl_stmt_ty sl _ _ htsl hy.2
+            have k := transl_expr_ty a hta hy.1.1
+            have kl := transl_lbl_stmt_ty sl _ _ htsl hy.1.2
+            have kk := transl_lbl_stmt_keys sl htsl hy.2
             split at h
-            · rename_i heq; rw [heq] at k; cases h; exact ⟨k, kl⟩
-            · rename_i heq; rw [heq] at k; cases h; exact ⟨k, kl⟩
+            · rename_i heq; rw [heq] at k kk; cases h; exact ⟨k, kl, kk⟩
+            · rename_i heq; rw [heq] at k kk; cases h; exact ⟨k, kl, kk⟩
             · cases h
     | .Slabel l s, nbrk, ncnt, s', h, hy => by
         simp only [stmtTy] at hy
@@ -1196,15 +1371,14 @@ theorem function_wt {ce : composite_env} {f : function} {f' : Csharpminor.functi
           exact ⟨params_ty hty.2, transl_stmt_wt _ _ _ hbody' hs⟩
       · cases h2
 
-/-- Every function of the Cminor program that Cshmgen and Cminorgen produce from a
-checked Clight program is well typed, with its parameters at the signature's
-types. -/
-theorem cminor_wt {p : program} {q : Csharpminor.program} {r : Backend.Cminor.program}
-    (hty : programTy p = true) (h1 : Cshmgen.transl_program p = .OK q)
-    (h2 : Cminorgen.transl_program q = .OK r) :
+/-- Every internal function of the Cminor program comes from an internal Clight
+function of `p` through `Cshmgen.transl_function` and `Cminorgen.transl_function`. -/
+theorem cminor_source {p : program} {q : Csharpminor.program} {r : Backend.Cminor.program}
+    (h1 : Cshmgen.transl_program p = .OK q) (h2 : Cminorgen.transl_program q = .OK r) :
     ∀ i g, (i, Gfun (Common.AST.Internal g)) ∈ r.prog_defs →
-      ∃ env, List.map env g.fn_params = proj_sig_args g.fn_sig ∧
-        wt_stmt env g.fn_sig.sig_res g.fn_body := by
+      ∃ f f', (i, Gfun (Ctypes.fundef.Internal f)) ∈ p.prog_defs ∧
+        Cshmgen.transl_function p.prog_comp_env f = .OK f' ∧
+        Cminorgen.transl_function f' = .OK g := by
   intro i g hm
   unfold Cminorgen.transl_program transform_partial_program transform_partial_program2 at h2
   split at h2
@@ -1235,9 +1409,58 @@ theorem cminor_wt {p : program} {q : Csharpminor.program} {r : Backend.Cminor.pr
           split at hfd
           · cases hfd
           rename_i f'' hf; cases hfd
-          simp only [programTy, List.all_eq_true] at hty
-          have := hty _ hm1
-          exact ⟨_, function_wt this hf hg⟩
+          exact ⟨f, f', hm1, hf, hg⟩
+
+/-- Every function of the Cminor program that Cshmgen and Cminorgen produce from a
+checked Clight program is well typed, with its parameters at the signature's
+types. -/
+theorem cminor_wt {p : program} {q : Csharpminor.program} {r : Backend.Cminor.program}
+    (hty : programTy p = true) (h1 : Cshmgen.transl_program p = .OK q)
+    (h2 : Cminorgen.transl_program q = .OK r) :
+    ∀ i g, (i, Gfun (Common.AST.Internal g)) ∈ r.prog_defs →
+      ∃ env, List.map env g.fn_params = proj_sig_args g.fn_sig ∧
+        wt_stmt env g.fn_sig.sig_res g.fn_body := by
+  intro i g hm
+  obtain ⟨f, f', hm1, hf, hg⟩ := cminor_source h1 h2 i g hm
+  simp only [programTy, List.all_eq_true] at hty
+  exact ⟨_, function_wt (hty _ hm1) hf hg⟩
+
+/-- In a Cminor function obtained from a checked Clight function, every switch
+has its case keys in `[0, modulus)`. -/
+theorem function_keys {ce : composite_env} {f : function} {f' : Csharpminor.function}
+    {g : Backend.Cminor.function} (hty : functionTy ce f = true)
+    (h1 : Cshmgen.transl_function ce f = .OK f') (h2 : Cminorgen.transl_function f' = .OK g) :
+    SwKeys g.fn_body := by
+  simp only [functionTy, Bool.and_eq_true] at hty
+  unfold Cshmgen.transl_function at h1
+  split at h1
+  · cases h1
+  · rename_i body hbody
+    split at h1
+    · cases h1
+    · cases h1
+      have hs := transl_statement_ty _ _ _ hbody hty.1
+      unfold Cminorgen.transl_function at h2
+      dsimp only at h2
+      split at h2
+      · unfold Cminorgen.transl_funbody at h2
+        split at h2
+        · cases h2
+        · rename_i body' hbody'
+          cases h2
+          exact transl_stmt_keys _ _ _ hbody' hs
+      · cases h2
+
+/-- Every switch of the Cminor program obtained from a checked Clight program has
+its case keys in `[0, modulus)`. -/
+theorem cminor_keys {p : program} {q : Csharpminor.program} {r : Backend.Cminor.program}
+    (hty : programTy p = true) (h1 : Cshmgen.transl_program p = .OK q)
+    (h2 : Cminorgen.transl_program q = .OK r) :
+    ∀ i g, (i, Gfun (Common.AST.Internal g)) ∈ r.prog_defs → SwKeys g.fn_body := by
+  intro i g hm
+  obtain ⟨f, f', hm1, hf, hg⟩ := cminor_source h1 h2 i g hm
+  simp only [programTy, List.all_eq_true] at hty
+  exact function_keys (hty _ hm1) hf hg
 
 /-- Selection's `type_function` succeeds on every function of that Cminor program. -/
 theorem cminor_type_function {p : program} {q : Csharpminor.program}

@@ -3517,15 +3517,17 @@ theorem find_label_commut : find_label_commutStatement cfg oracle := by
         cases hsel
         simp [Cminor.find_label, CminorSel.find_label]
       case Call_builtin ef =>
-        simp [Selection.sel_stmt, hclass] at hsel
-        cases hsel
-        simp only [Cminor.find_label]
-        have hn := selection_sel_builtin_nolabel (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
-          (binary64_inverse_certificate := binary64_inverse_certificate)
-          (binary32_inverse_certificate := binary32_inverse_certificate)
-          cfg hf optid ef args lbl k'
-        simp [hn]
+        simp only [Selection.sel_stmt, hclass] at hsel
+        split at hsel
+        · cases hsel
+          simp only [Cminor.find_label]
+          have hn := selection_sel_builtin_nolabel (binary64_certificate := binary64_certificate)
+            (binary32_certificate := binary32_certificate)
+            (binary64_inverse_certificate := binary64_inverse_certificate)
+            (binary32_inverse_certificate := binary32_inverse_certificate)
+            cfg hf optid ef args lbl k'
+          simp [hn]
+        · split at hsel <;> cases hsel <;> simp [Cminor.find_label, CminorSel.find_label]
   | Stailcall sg callee args =>
       cases hclass : classify_call (prog_defmap cunit) callee
       case Call_default =>
@@ -7070,7 +7072,8 @@ theorem sel_step_correct
           | Call_builtin externalFunction =>
               simp only [classification] at classified
               subst calledFunction
-              simp only [sel_stmt, classification] at statementTranslated
+              have signatureAgrees : ef_sig externalFunction = signature := signatureMatch
+              simp only [sel_stmt, classification, if_pos signatureAgrees] at statementTranslated
               cases statementTranslated
               refine Or.inr (Or.inl ⟨by simp only [measure]; decide, rfl, ?_⟩)
               exact .match_builtin_1 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ linked helpersDeclared

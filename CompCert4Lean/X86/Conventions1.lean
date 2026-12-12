@@ -208,7 +208,7 @@ def loc_arguments_mainStatement : Prop :=
 /-! ## Normalization of function results and parameters -/
 
 def return_value_needs_normalization : xtype → Bool
-  | .Xint8signed | .Xint8unsigned | .Xint16signed | .Xint16unsigned => true
+  | .Xbool | .Xint8signed | .Xint8unsigned | .Xint16signed | .Xint16unsigned => true
   | _ => false
 
 def parameter_needs_normalization (_t : xtype) : Bool :=

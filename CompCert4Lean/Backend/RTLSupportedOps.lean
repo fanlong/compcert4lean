@@ -1,13 +1,14 @@
 import CompCert4Lean.Backend.RTL
+import CompCert4Lean.X86.SelectOp
 
 /-!
 # RTL free of operations and chunks x86-64 Asmgen has no code for
 
 `NoUnsupportedOps` says an RTL function has no `Omakelong`/`Ohighlong`, no
-conditional move (`Osel`) on a float type, and no `Many32`/`Many64` load or
-store. Together with the absence of `Osel` under a `Cond_or` condition (not
-part of this predicate; see `Allocator/AsmgenSupport.lean`) it gives the
-allocator's `RTLSupported` hypothesis.
+conditional move (`Osel`) on a float type or under a condition whose x86 test
+is a disjunction (`Cond_or`: exactly the conditions `SelectOp.select_swap`
+flags), and no `Many32`/`Many64` load or store. It gives the allocator's
+`RTLSupported` hypothesis (`Allocator/AsmgenSupport.lean`).
 
 The predicate is stated per instruction, so passes that copy or drop
 instructions preserve it pointwise. The lemmas proving that Selection, RTLgen
@@ -22,15 +23,23 @@ open CompCert4Lean.Lib.Maps
 open CompCert4Lean.Backend.RTL
 open CompCert4Lean.X86.Op
 
-/-- An operation x86-64 Asmgen has code for, ignoring the `Cond_or` test of
-`Osel`. -/
+/-- An operation x86-64 Asmgen has code for. -/
 def opOK : operation → Bool
   | .Omakelong | .Ohighlong => false
-  | .Osel _ ty =>
+  | .Osel c ty =>
+      !CompCert4Lean.X86.SelectOp.select_swap c &&
       match ty with
       | .Tfloat | .Tsingle => false
       | _ => true
   | _ => true
+
+/-- Negating a condition `SelectOp.select_swap` flags gives one it does not
+flag. -/
+theorem select_swap_negate (c : condition)
+    (h : CompCert4Lean.X86.SelectOp.select_swap c = true) :
+    CompCert4Lean.X86.SelectOp.select_swap (negate_condition c) = false := by
+  cases c <;> (try rename_i cmp) <;> (try cases cmp) <;>
+    first | rfl | (simp [CompCert4Lean.X86.SelectOp.select_swap] at h)
 
 /-- A chunk x86-64 Asmgen can load and store (after Stacking's
 simplification). -/

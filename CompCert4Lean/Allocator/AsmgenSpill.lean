@@ -108,11 +108,30 @@ theorem EqOK.mono {V V' : Array Variable} {e : Equation} (h : EqOK V e) (hV : Pr
 
 variable (cfg : CompCert4Lean.Config.CompilerConfig) (V0 : Array Variable) (spilled : IndexSet)
 
+/-- Every variable added after `V0` has the type of an earlier variable not fixed to a register. -/
+def TyOK (V0 V : Array Variable) : Prop :=
+  ∀ i y, V[i]? = some y → V0.size ≤ i →
+    ∃ j < i, ∃ z, V[j]? = some z ∧ (∀ m, z.fixed ≠ some (.R m)) ∧ y.type = z.type
+
+theorem TyOK.push {V0 V : Array Variable} (h : TyOK V0 V) {v : Nat} {z : Variable} (hz : V[v]? = some z)
+    (hn : ∀ m, z.fixed ≠ some (.R m)) : TyOK V0 (V.push { type := z.type }) := by
+  have hv : v < V.size := (Array.getElem?_eq_some_iff.mp hz).1
+  intro i y hi hle
+  rw [Array.getElem?_push] at hi
+  split at hi
+  · rename_i he
+    cases hi
+    exact ⟨v, by omega, z, by rw [Array.getElem?_push_lt hv, ← Array.getElem?_eq_getElem]; exact hz, hn, rfl⟩
+  · obtain ⟨j, hj, z', hz', hn', ht⟩ := h i y hi hle
+    have hjl : j < V.size := (Array.getElem?_eq_some_iff.mp hz').1
+    exact ⟨j, hj, z', by rw [Array.getElem?_push_lt hjl, ← Array.getElem?_eq_getElem]; exact hz', hn', ht⟩
+
 /-- The spill-state invariant. -/
 structure SI (s : SpillState) : Prop where
   ext : XTLFixed.Ext V0 s.variables
   eqs : ∀ e ∈ s.equations, EqOK s.variables e
   code : ∀ x ∈ s.code.toList, CX cfg s.variables x
+  tys : TyOK V0 s.variables
 
 /-- From a state satisfying `SI` whose variables satisfy `P`, `m` ends in an `SI` state that
 extends the variables and satisfies `Q`. -/
@@ -172,7 +191,7 @@ theorem hs_trim (n m : Nat) (P : Array Variable → Prop) :
   refine hs_modify _ ?_ (fun _ => ?_) P
   rotate_left; · rfl
   intro s hs
-  refine ⟨hs.ext, fun e he => ?_, hs.code⟩
+  refine ⟨hs.ext, fun e he => ?_, hs.code, hs.tys⟩
   obtain ⟨e0, h0, -, h2⟩ := NoFP0.trim_sub n m _ e he
   have := hs.eqs e0 h0
   unfold EqOK at this ⊢; rw [h2]; exact this
@@ -182,14 +201,14 @@ theorem hs_clear (P : Array Variable → Prop) :
   refine hs_modify _ ?_ (fun _ => ?_) P
   rotate_left; · rfl
   intro s hs
-  exact ⟨hs.ext, fun e he => (by cases he), hs.code⟩
+  exact ⟨hs.ext, fun e he => (by cases he), hs.code, hs.tys⟩
 
 theorem hs_kill (v : Nat) (P : Array Variable → Prop) : HS cfg V0 P (killValue v) fun _ => P := by
   unfold killValue
   refine hs_modify _ ?_ (fun _ => ?_) P
   rotate_left; · rfl
   intro s hs
-  exact ⟨hs.ext, fun e he => hs.eqs e (List.mem_filter.mp he).1, hs.code⟩
+  exact ⟨hs.ext, fun e he => hs.eqs e (List.mem_filter.mp he).1, hs.code, hs.tys⟩
 
 theorem hs_forM_kill (P : Array Variable → Prop) :
     ∀ l : List Nat, HS cfg V0 P (l.forM killValue) fun _ => P
@@ -204,14 +223,14 @@ theorem hs_bump (P : Array Variable → Prop) :
   refine hs_modify _ ?_ (fun _ => ?_) P
   rotate_left; · rfl
   intro s hs
-  exact ⟨hs.ext, hs.eqs, hs.code⟩
+  exact ⟨hs.ext, hs.eqs, hs.code, hs.tys⟩
 
 theorem hs_remember (v t : Nat) (P : Array Variable → Prop) :
     HS cfg V0 (fun V => P V ∧ EqOK V { value := v, temporary := t }) (rememberValue v t) fun _ => P := by
   intro s a s' hs hp h
   simp only [rememberValue, StateT.run_modify] at h
   cases h
-  refine ⟨⟨hs.ext, fun e he => ?_, hs.code⟩, XTLFixed.Ext.refl _, hp.1⟩
+  refine ⟨⟨hs.ext, fun e he => ?_, hs.code, hs.tys⟩, XTLFixed.Ext.refl _, hp.1⟩
   rcases List.mem_cons.mp he with rfl | he
   · exact hp.2
   · exact hs.eqs e he
@@ -221,7 +240,7 @@ theorem hs_emit (x : XInstruction) (P : Array Variable → Prop) :
   intro s a s' hs hp h
   simp only [emitSpill, StateT.run_modify] at h
   cases h
-  refine ⟨⟨hs.ext, hs.eqs, fun y hy => ?_⟩, XTLFixed.Ext.refl _, hp.1⟩
+  refine ⟨⟨hs.ext, hs.eqs, fun y hy => ?_, hs.tys⟩, XTLFixed.Ext.refl _, hp.1⟩
   simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hy
   rcases hy with hy | rfl
   · exact hs.code y hy
@@ -267,9 +286,9 @@ theorem spOK_of (hT0 : FixTy V0) (hsp : ∀ v, spilled.contains v = true → Not
 
 /-- The temporary of a spilled `v`: its fresh variable of `v`'s type. -/
 theorem hs_spillTemporary (v : Nat) :
-    HS cfg V0 (fun V => v < V.size) (spillTemporary v)
+    HS cfg V0 (fun V => v < V.size ∧ NotR V v) (spillTemporary v)
       fun t V => Un V t (variableInfo (xv V) v).type ∧ v < V.size := by
-  intro s t s' hs hv h
+  intro s t s' hs ⟨hv, hnr⟩ h
   simp only [spillTemporary, StateT.run_bind, StateT.run_get, pure_bind] at h
   split at h
   · rename_i info hinfo
@@ -278,7 +297,8 @@ theorem hs_spillTemporary (v : Nat) :
     have hE : XTLFixed.Ext s.variables (s.variables.push { type := info.type }) :=
       XTLFixed.Ext.push _ _ rfl
     have hP := Prefix.of_ext hE
-    refine ⟨⟨hs.ext.trans hE, fun e he => (hs.eqs e he).mono hP, fun y hy => (hs.code y hy).mono hP⟩,
+    refine ⟨⟨hs.ext.trans hE, fun e he => (hs.eqs e he).mono hP, fun y hy => (hs.code y hy).mono hP,
+      hs.tys.push hinfo (fun m e => hnr m (by rw [info_xv, hinfo]; exact e))⟩,
       hE, ?_, by simp; omega⟩
     simp only
     rw [info_mono hP hv, info_xv, hinfo]
@@ -350,7 +370,7 @@ theorem hs_reload (v : Nat) :
     have hchk := List.find?_some he
     simp only [Bool.and_eq_true, beq_iff_eq] at hchk
     have heq := hs.eqs e hmem
-    refine ⟨⟨hs.ext, hs.eqs, hs.code⟩, XTLFixed.Ext.refl _, ⟨⟨hv, heq.1, heq.2.1, ?_⟩,
+    refine ⟨⟨hs.ext, hs.eqs, hs.code, hs.tys⟩, XTLFixed.Ext.refl _, ⟨⟨hv, heq.1, heq.2.1, ?_⟩,
       fun _ => heq.2.2, fun h => by rw [hc'] at h; cases h⟩⟩
     simp only
     rw [vclass_reuse hsp'.1, vclass_reuse hsp'.1]; exact hchk.2
@@ -358,7 +378,7 @@ theorem hs_reload (v : Nat) :
     obtain ⟨u3, s3, h3, h⟩ := run_bind h
     obtain ⟨u4, s', h4, h⟩ := run_bind h
     obtain ⟨rfl, rfl⟩ := run_pure h
-    obtain ⟨hs2, hE2, hu, hv2⟩ := hs_spillTemporary v s t s2 hs hv h2
+    obtain ⟨hs2, hE2, hu, hv2⟩ := hs_spillTemporary v s t s2 hs ⟨hv, hsp'.2 v hc'⟩ h2
     have hsp2 := spOK_of hT0 hsp hs2
     have hg2 := good_mono hg hv (Prefix.of_ext hE2)
     have hcx : CX cfg s2.variables (.reload v t) := by
@@ -398,7 +418,7 @@ theorem hs_save (v : Nat) :
   obtain ⟨t, s2, h2, h⟩ := run_bind h
   obtain ⟨u3, s3, h3, h⟩ := run_bind h
   obtain ⟨rfl, rfl⟩ := run_pure h
-  obtain ⟨hs2, hE2, hu, hv2⟩ := hs_spillTemporary v s1 t s2 hs1 hv1 h2
+  obtain ⟨hs2, hE2, hu, hv2⟩ := hs_spillTemporary v s1 t s2 hs1 ⟨hv1, (spOK_of hT0 hsp hs1).2 v hc'⟩ h2
   obtain ⟨hs3, hE3, -⟩ := hs_remember (cfg := cfg) (V0 := V0) v t (fun _ => True) s2 u3 s' hs2
     ⟨trivial, Un.lt hu, Un.good hu, Un.notSlot hu⟩ h3
   have hu3 := Un.ext hu hE3
@@ -792,7 +812,7 @@ theorem hs_spillInstruction (maxAge : Nat) (x : XInstruction) :
         · -- result spilled
           rename_i hcr _
           obtain ⟨t, s2, h2, h⟩ := run_bind h
-          obtain ⟨hs2, hE2, hu, -⟩ := hs_spillTemporary r s1 t s2 hs1 hrl h2
+          obtain ⟨hs2, hE2, hu, -⟩ := hs_spillTemporary r s1 t s2 hs1 ⟨hrl, (spOK_of hT0 hsp hs1).2 r hcr⟩ h2
           obtain ⟨ts, s3, h3, h⟩ := run_bind h
           obtain ⟨hs3, hE3, hr⟩ := hs_reloads hT0 hsp rest s2 ts s3 hs2 (hrestOK _ hE2) h3
           have hx3 := cx_mono _ _ _ (hE2.trans hE3) hx1
@@ -855,7 +875,7 @@ theorem hs_spillInstruction (maxAge : Nat) (x : XInstruction) :
         · -- both spilled
           rename_i hcr _
           obtain ⟨t, s2, h2, h⟩ := run_bind h
-          obtain ⟨hs2, hE2, hu, -⟩ := hs_spillTemporary r s1 t s2 hs1 hrl h2
+          obtain ⟨hs2, hE2, hu, -⟩ := hs_spillTemporary r s1 t s2 hs1 ⟨hrl, (spOK_of hT0 hsp hs1).2 r hcr⟩ h2
           obtain ⟨u3, s3, h3, h⟩ := run_bind h
           obtain ⟨hs3, hE3, -⟩ := hs_remember (cfg := cfg) (V0 := V0) first t (fun _ => True) s2 u3 s3 hs2
             ⟨trivial, hu.lt, hu.good, hu.notSlot⟩ h3
@@ -1008,13 +1028,17 @@ theorem hs_spillInstruction (maxAge : Nat) (x : XInstruction) :
   | call sg tgt args res =>
       simp only at h
       obtain ⟨hb, hx⟩ := hx1
+      obtain ⟨u0, s1c, h0, h⟩ := run_bind h
+      obtain ⟨hs1c, hE1c, -⟩ := hs_clear (cfg := cfg) (V0 := V0) (fun _ => True) s1 u0 s1c hs1 trivial h0
+      simp only [StateT.run_modify, Pure.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
+      obtain ⟨-, rfl⟩ := h0
       obtain ⟨tgt', s2, h2, h⟩ : ∃ tgt' s2, (match tgt with
           | .inl value => Sum.inl <$> reloadValue spilled value
-          | .inr symbol => pure (Sum.inr symbol) : SpillM (Sum Nat ident)).run s1 = .ok (tgt', s2) ∧
+          | .inr symbol => pure (Sum.inr symbol) : SpillM (Sum Nat ident)).run { s1 with equations := [] } = .ok (tgt', s2) ∧
           (do emitSpill (.call sg tgt' args res); modify fun state => { state with equations := [] } : SpillM Unit).run s2 =
             .ok (u, s') := by
         cases tgt <;> exact run_bind h
-      obtain ⟨hs2, hE2, hl, -⟩ := hs_target hT0 hsp tgt s1 tgt' s2 hs1
+      obtain ⟨hs2, hE2, hl, -⟩ := hs_target hT0 hsp tgt _ tgt' s2 hs1c
         ⟨fun v hv => hb v (by simp [instrVars, hv]), fun v e => (hx v e).1⟩ h2
       have hP2 := Prefix.of_ext hE2
       have ht := target_cx hl (V := s2.variables) fun v e =>
@@ -1030,17 +1054,21 @@ theorem hs_spillInstruction (maxAge : Nat) (x : XInstruction) :
             · exact Nat.lt_of_lt_of_le (hb v (by simp [instrVars, hv])) hE2.1,
           ht.2⟩ h3
       obtain ⟨hs4, hE4, -⟩ := hs_clear (cfg := cfg) (V0 := V0) (fun _ => True) s3 u s' hs3 trivial h
-      exact ⟨hs4, hE1.trans (hE2.trans (hE3.trans hE4)), trivial⟩
+      exact ⟨hs4, hE1.trans (hE1c.trans (hE2.trans (hE3.trans hE4))), trivial⟩
   | tailcall sg tgt args =>
       simp only at h
       obtain ⟨hb, hx, hw⟩ := hx1
+      obtain ⟨u0, s1c, h0, h⟩ := run_bind h
+      obtain ⟨hs1c, hE1c, -⟩ := hs_clear (cfg := cfg) (V0 := V0) (fun _ => True) s1 u0 s1c hs1 trivial h0
+      simp only [StateT.run_modify, Pure.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
+      obtain ⟨-, rfl⟩ := h0
       obtain ⟨tgt', s2, h2, h⟩ : ∃ tgt' s2, (match tgt with
           | .inl value => Sum.inl <$> reloadValue spilled value
-          | .inr symbol => pure (Sum.inr symbol) : SpillM (Sum Nat ident)).run s1 = .ok (tgt', s2) ∧
+          | .inr symbol => pure (Sum.inr symbol) : SpillM (Sum Nat ident)).run { s1 with equations := [] } = .ok (tgt', s2) ∧
           (do emitSpill (.tailcall sg tgt' args); modify fun state => { state with equations := [] } : SpillM Unit).run s2 =
             .ok (u, s') := by
         cases tgt <;> exact run_bind h
-      obtain ⟨hs2, hE2, hl, -⟩ := hs_target hT0 hsp tgt s1 tgt' s2 hs1
+      obtain ⟨hs2, hE2, hl, -⟩ := hs_target hT0 hsp tgt _ tgt' s2 hs1c
         ⟨fun v hv => hb v (by simp [instrVars, hv]), fun v e => (hx v e).1⟩ h2
       have hP2 := Prefix.of_ext hE2
       have ht := target_cx hl (V := s2.variables) fun v e =>
@@ -1055,7 +1083,7 @@ theorem hs_spillInstruction (maxAge : Nat) (x : XInstruction) :
             · exact Nat.lt_of_lt_of_le (hb v (by simp [instrVars, hv])) hE2.1,
           ht.2, hw⟩ h3
       obtain ⟨hs4, hE4, -⟩ := hs_clear (cfg := cfg) (V0 := V0) (fun _ => True) s3 u s' hs3 trivial h
-      exact ⟨hs4, hE1.trans (hE2.trans (hE3.trans hE4)), trivial⟩
+      exact ⟨hs4, hE1.trans (hE1c.trans (hE2.trans (hE3.trans hE4))), trivial⟩
   | builtin ef args res =>
       simp only at h
       split at h
@@ -1158,25 +1186,30 @@ theorem insertSpills_cx {original g : XFunction} {spilled : IndexSet} {round n :
     (hm : MachV original.variables) (hpred : LivenessSound.PredWF original)
     (hx : ∀ blk ∈ original.blocks.toList, ∀ x ∈ blk.instructions, CX cfg original.variables x)
     (h : insertSpills original spilled round = .ok (g, n)) :
-    ∀ blk ∈ g.blocks.toList, ∀ x ∈ blk.instructions, CX cfg g.variables x := by
-  obtain ⟨fin, hfin, -, hall⟩ := insertSpills_runs (original := original) (spilled := spilled)
+    (∀ blk ∈ g.blocks.toList, ∀ x ∈ blk.instructions, CX cfg g.variables x) ∧
+      TyOK original.variables g.variables := by
+  obtain ⟨fin, hfin, hSfin, hall⟩ := insertSpills_runs (original := original) (spilled := spilled)
     (step := fun H _ => H) (close := fun _ H => H)
     (I := fun E _ vs => ∀ e ∈ E, EqOK vs e)
-    (S := fun s => XTLFixed.Ext original.variables s.variables ∧ ∀ x ∈ s.code.toList, CX cfg s.variables x)
+    (S := fun s => XTLFixed.Ext original.variables s.variables ∧ (∀ x ∈ s.code.toList, CX cfg s.variables x) ∧
+      TyOK original.variables s.variables)
     (R := fun s s' => XTLFixed.Ext s.variables s'.variables) round hpred
     (fun _ _ e he => by cases he)
-    (fun s E hs => ⟨hs.1, fun x hx => by simp at hx⟩)
+    (fun s E hs => ⟨hs.1, fun x hx => by simp at hx, hs.2.2⟩)
     (fun s => XTLFixed.Ext.refl _) (fun _ _ _ h1 h2 => h1.trans h2) (fun s E => XTLFixed.Ext.refl _)
     (fun s s' E H hR hI e he => (hI e he).mono (Prefix.of_ext hR))
     (by
       intro index block hblock s0 s1 H hS0 hc0 hI0 hrun
-      have hsi : SI cfg original.variables s0 := ⟨hS0.1, hI0, fun x hx => by simp [hc0] at hx⟩
+      have hsi : SI cfg original.variables s0 := ⟨hS0.1, hI0, fun x hx => by simp [hc0] at hx, hS0.2.2⟩
       have hmem : block ∈ original.blocks.toList := by
         simp only [Array.mem_toList_iff]; exact Array.mem_of_getElem? hblock
       obtain ⟨hs1, hE, -⟩ := hs_forM_spill (cfg := cfg) hT0 hsp (roundAge round) block.instructions s0 () s1 hsi
         ⟨fun x hx' => (hx block hmem x hx').mono (Prefix.of_ext hS0.1), machV_mono _ _ hS0.1 hm⟩ hrun
-      exact ⟨⟨hs1.ext, hs1.code⟩, hE, hs1.eqs⟩)
-    ⟨XTLFixed.Ext.refl _, fun x hx => by simp at hx⟩ h
+      exact ⟨⟨hs1.ext, hs1.code, hs1.tys⟩, hE, hs1.eqs⟩)
+    ⟨XTLFixed.Ext.refl _, fun x hx => by simp at hx, fun i y hi hle => by
+      have := (Array.getElem?_eq_some_iff.mp hi).1
+      simp only at this; omega⟩ h
+  refine ⟨?_, by rw [hfin]; exact hSfin.2.2⟩
   intro blk hblk x hxb
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hblk
   have hg : g.blocks[j]? = some g.blocks.toList[j] := by simp
@@ -1190,7 +1223,7 @@ theorem insertSpills_cx {original g : XFunction} {spilled : IndexSet} {round n :
     rcases hinc with rfl | ⟨hI, -⟩
     · intro e he; cases he
     · exact hI
-  have hsi : SI cfg original.variables s0 := ⟨hS0.1, hI0, fun x hx => by simp [hc0] at hx⟩
+  have hsi : SI cfg original.variables s0 := ⟨hS0.1, hI0, fun x hx => by simp [hc0] at hx, hS0.2.2⟩
   have hmem : b0 ∈ original.blocks.toList := by
     simp only [Array.mem_toList_iff]; exact Array.mem_of_getElem? hb0
   obtain ⟨hs1, -, -⟩ := hs_forM_spill (cfg := cfg) hT0 hsp _ b0.instructions s0 () s1 hsi

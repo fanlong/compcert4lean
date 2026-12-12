@@ -17,7 +17,7 @@ This file proves the parts of plan §2 that hold for the allocator as written.
   (`registerPool_length_of_reservedWellFormed`).
 
 What remains for §2.1 (design at the end of the file) is to show that the IRC worklist phase
-(`colorWorklists`) produces states satisfying `selectBound` under `asmFits`. `selectBound` is
+(`colorWorklists`) produces states satisfying `selectBound` under `builtinFits`. `selectBound` is
 checked on every allocation round by `--unspillable-demand`, so that obligation is tested on the
 corpus.
 -/
@@ -774,7 +774,7 @@ of `R u`. Reserved registers are not counted, as in `countsNeighbor`. `reservedA
 (§2.2) must bound `max D`. Discharging it is a spiller-shape lemma:
 * at most 3 equations of age ≤ `maxAge`;
 * instruction arity;
-* `asmFits`, which now suffices because asm operands are reloaded afresh;
+* `builtinFits`, which now suffices because asm operands are reloaded afresh;
 * equations cleared at call and ret, and around asm.
 
 **Contradiction.** Pick `u* ∈ S` with `d u*` deepest in `T`.

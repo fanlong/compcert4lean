@@ -1561,6 +1561,9 @@ theorem spillInstruction_faithful (spilled : IndexSet) (maxAge : Nat) (x : XInst
   case ret =>
     exact EmitsF.bind_silent (EmitsF.emitSpill rfl) fun _ => silent_modify _ fun _ => rfl
   case call =>
+    refine EmitsF.moves_bind (by intro _ h; cases h)
+      (silent_modify (fun state => { state with equations := [] }) fun _ => rfl).movesOnly
+      fun _ => ?_
     split
     · exact EmitsF.moves_bind (by intro _ h; cases h)
         (movesOnly_map _ (movesOnly_reloadValue spilled _)) fun _ =>
@@ -1568,6 +1571,9 @@ theorem spillInstruction_faithful (spilled : IndexSet) (maxAge : Nat) (x : XInst
     · exact EmitsF.moves_bind (by intro _ h; cases h) (movesOnly_pure _) fun _ =>
           EmitsF.bind_silent (EmitsF.emitSpill rfl) fun _ => silent_modify _ fun _ => rfl
   case tailcall =>
+    refine EmitsF.moves_bind (by intro _ h; cases h)
+      (silent_modify (fun state => { state with equations := [] }) fun _ => rfl).movesOnly
+      fun _ => ?_
     split
     · exact EmitsF.moves_bind (by intro _ h; cases h)
         (movesOnly_map _ (movesOnly_reloadValue spilled _)) fun _ =>

@@ -718,6 +718,7 @@ theorem pr_spill_tq (hG : ∀ v, N ≤ v → G v) (sp : IndexSet) (age : Nat) (x
       have hx' := hx
       simp only [VarsG, instrVars, List.mem_append] at hx'
       dsimp only
+      refine PR.seq pr_clear ?_
       split
       · rename_i v
         have hv : G v := hx' v (.inl (.inl (by simp [targetUses])))
@@ -738,6 +739,7 @@ theorem pr_spill_tq (hG : ∀ v, N ≤ v → G v) (sp : IndexSet) (age : Nat) (x
       have hx' := hx
       simp only [VarsG, instrVars, List.mem_append] at hx'
       dsimp only
+      refine PR.seq pr_clear ?_
       split
       · rename_i v
         have hv : G v := hx' v (.inl (by simp [targetUses]))

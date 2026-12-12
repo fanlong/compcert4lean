@@ -230,7 +230,9 @@ theorem sel_stmt_ready (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : Sel
       · rfl
       · rename_i ef hc
         rw [hc] at hr
-        exact sel_builtin_ready cfg v _ _ _ hs.2 hr
+        split
+        · exact sel_builtin_ready cfg v _ _ _ hs.2 hr
+        · split <;> rfl
   | .Sbuiltin optid ef args, _, _, hs, hr, h => by
       simp only [sel_stmt, CompCert4Lean.Common.Errors.res.OK.injEq] at h; subst h
       exact sel_builtin_ready cfg v _ _ _ (by simpa [cminorStmtOK] using hs) hr
