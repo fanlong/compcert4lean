@@ -174,4 +174,108 @@ theorem Ctx.pair_types (C : Ctx cfg context f env t eb) {s x key : Nat} (hp : (s
 
 end
 
+/-! ## Colors, slots and live variables -/
+
+theorem foldl_max_ge {α : Type} (g : α → Nat) :
+    ∀ (l : List α) (init : Nat), init ≤ l.foldl (fun count a => max count (g a)) init ∧
+      ∀ a ∈ l, g a ≤ l.foldl (fun count a => max count (g a)) init
+  | [], init => ⟨Nat.le_refl _, fun _ h => by cases h⟩
+  | a :: l, init => by
+      obtain ⟨h1, h2⟩ := foldl_max_ge g l (max init (g a))
+      refine ⟨Nat.le_trans (Nat.le_max_left _ _) h1, fun b hb => ?_⟩
+      rcases List.mem_cons.1 hb with rfl | hb
+      · exact Nat.le_trans (Nat.le_max_right _ _) h1
+      · exact h2 b hb
+
+theorem allocatedStackWords_ge (c : Coloring) {x : Nat} {ofs : Z} {ty : typ}
+    (h : c.locations[x]? = some (.S .Local ofs ty)) :
+    (intOfZ ofs).toNat + slotWords ty ≤ allocatedStackWords c := by
+  let g : loc → Nat := fun location => match location with
+    | .S .Local offset type => (intOfZ offset).toNat + slotWords type
+    | _ => 0
+  have hfold : allocatedStackWords c = c.locations.toList.foldl (fun count a => max count (g a)) 0 := by
+    unfold allocatedStackWords
+    rw [← Array.foldl_toList]
+    congr 1
+    funext count location
+    split <;> simp [g]
+  rw [hfold]
+  exact (foldl_max_ge g _ 0).2 _ (Array.mem_toList_iff.2 (Array.mem_of_getElem? h))
+
+theorem local_diff {ofs ofs' : Z} {ty ty' : typ} {slot : Nat} (hofs : 0 ≤ intOfZ ofs)
+    (hb : (intOfZ ofs).toNat + slotWords ty ≤ slot) (h : (slot : Int) ≤ intOfZ ofs') :
+    Loc.diff (.S .Local ofs ty) (.S .Local ofs' ty') := by
+  right; left
+  show ZArith.BinInt.Z.le (ZArith.BinInt.Z.add ofs (Locations.typesize ty)) ofs'
+  simp only [ZArith.BinInt.Z.le, ZArith.BinInt.Z.add, intOfZ_zOfInt]
+  unfold slotWords at hb
+  cases ty <;> simp [Locations.typesize] at hb ⊢ <;> omega
+
+section
+variable {cfg : Config.CompilerConfig} {context : AllocationContext} {f : RTL.function}
+  {env : RTLtyping.regenv} {t : Trace} {eb : EntryBlock cfg f t}
+
+/-- An unfixed variable's color avoids `FP0` and the local slots from `eb.slot` on. -/
+theorem Ctx.colour_avoids (C : Ctx cfg context f env t eb) {x : Nat}
+    (hx : x < t.function.variables.size) (hfix : fixedAt t.function.variables x = none) :
+    Loc.diff (locOf t.coloring x) (.R FP0) ∧
+      ∀ ofs ty, (eb.slot : Int) ≤ intOfZ ofs → Loc.diff (locOf t.coloring x) (.S .Local ofs ty) := by
+  rcases C.lay.colour x hx hfix with ⟨m, hm, hne⟩ | ⟨ofs, hofs, hm⟩
+  · rw [hm]; exact ⟨hne, fun _ _ _ => trivial⟩
+  · rw [hm]
+    refine ⟨trivial, fun ofs' ty' h => local_diff hofs ?_ h⟩
+    have hsz := C.coloring.1
+    have hget : t.coloring.locations[x]? = some (.S .Local ofs (variableInfo t.function x).type) := by
+      have : x < t.coloring.locations.size := hsz ▸ hx
+      rw [Array.getElem?_eq_getElem this]
+      unfold locOf at hm
+      rw [Array.getElem?_eq_getElem this] at hm
+      simpa using hm
+    exact Nat.le_trans (allocatedStackWords_ge _ hget) eb.slot_above
+
+/-- Variables live at the start of the entry block avoid the registers destroyed at entry. -/
+theorem Ctx.entry_avoids (C : Ctx cfg context f env t eb) {x : Nat}
+    (hx : x ∈ t.liveness.before[t.function.entry]?.getD {}) (hlt : x < t.function.variables.size)
+    (hfix : fixedAt t.function.variables x = none) :
+    ∀ m ∈ destroyed_at_function_entry, Loc.diff (.R m) (locOf t.coloring x) :=
+  fun m hm => TraceConflicts.trace_entry C.ok C.slot m hm x hx (C.not_machine hlt hfix m)
+
+/-- `x` is not written by `ins`. -/
+def Keeps (x : Nat) : XInstruction → Prop
+  | .move _ d | .reload _ d | .spill _ d => x ≠ d
+  | .parmove _ ds _ _ => x ∉ ds
+  | .branch _ => True
+  | _ => False
+
+theorem keeps_live (fn : XFunction) {x : Nat} :
+    ∀ (code : List XInstruction) (A : IndexSet), (∀ ins ∈ code, Keeps x ins) → x ∈ A →
+      x ∈ code.foldr (liveBefore fn) A
+  | [], _, _, hx => hx
+  | ins :: code, A, hk, hx => by
+      have ih := keeps_live fn code A (fun i hi => hk i (by simp [hi])) hx
+      have hins := hk ins (by simp)
+      rw [List.foldr_cons]
+      generalize code.foldr (liveBefore fn) A = B at ih
+      cases ins with
+      | move s d | reload s d | spill s d =>
+          simp only [Keeps] at hins
+          unfold liveBefore
+          split
+          · exact mem_insert'.2 (.inr (mem_erase'.2 ⟨hins, ih⟩))
+          · exact ih
+      | parmove ss ds _ _ =>
+          exact (mem_addUses _ _ _).2 (.inl ((mem_setRemove _ _ _).2 ⟨ih, hins⟩))
+      | branch _ => exact ih
+      | _ => exact hins.elim
+
+/-- A variable live after the entry block that the entry moves do not write is live at its
+start. -/
+theorem Ctx.live_start (C : Ctx cfg context f env t eb) {x : Nat}
+    (hx : x ∈ t.liveness.after[t.function.entry]?.getD {})
+    (hk : ∀ ins ∈ eb.block.instructions, Keeps x ins) :
+    x ∈ t.liveness.before[t.function.entry]?.getD {} :=
+  (C.post _ eb.block eb.block_get).2 x (keeps_live _ _ _ hk hx)
+
+end
+
 end CompCert4Lean.Allocator.EntryShapes
