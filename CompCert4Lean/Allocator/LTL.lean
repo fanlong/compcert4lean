@@ -18,12 +18,22 @@ def emitMove (source destination : loc) : Except String (List instruction) :=
   | .S slot offset type, .R destination => .ok [.Lgetstack slot offset type destination]
   | .S .., .S .. => .error "unresolved stack-to-stack move"
 
+/-- The temporary for a stack-to-stack copy: of the source's class, except that a `Tany64`
+source (a parallel-move save slot, which may hold a value of either class) takes the
+destination's class, so that a saved float is not stored to a float slot from an integer
+register. -/
+def copyTemp (source destination : loc) (integerTemp floatTemp : mreg) : mreg :=
+  let cls := match source with
+    | .S _ _ .Tany64 => locationClass destination
+    | _ => locationClass source
+  if cls == 0 then integerTemp else floatTemp
+
 def emitParallelCopy (source destination : loc) (integerTemp floatTemp : mreg)
     : Except String (List instruction) :=
   if locEqual source destination then .ok [] else
   match source, destination with
   | .S sourceSlot sourceOffset sourceType, .S destinationSlot destinationOffset destinationType =>
-      let temporary := if locationClass source == 0 then integerTemp else floatTemp
+      let temporary := copyTemp source destination integerTemp floatTemp
       .ok [.Lgetstack sourceSlot sourceOffset sourceType temporary,
            .Lsetstack temporary destinationSlot destinationOffset destinationType]
   | _, _ => emitMove source destination
@@ -295,7 +305,7 @@ def parallelMoves (integerTemp floatTemp : mreg) (moves : List (loc × loc)) (ne
           let erased := moves.eraseIdx index
           have herased : MovesSafe integerTemp floatTemp erased :=
             movesSafe_sublist _ _ moves erased (fun _ h => List.mem_of_mem_eraseIdx h) hsafe
-          let temporary := if locationClass source == 0 then integerTemp else floatTemp
+          let temporary := copyTemp source destination integerTemp floatTemp
           let stackToStack := match source, destination with
             | .S .., .S .. => true
             | _, _ => false
