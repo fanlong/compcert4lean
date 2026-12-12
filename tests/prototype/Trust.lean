@@ -577,3 +577,4 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.StartArgs.startArgs_of
 #print axioms CompCert4Lean.Allocator.ShapeWebsProof.defWebs
 #print axioms CompCert4Lean.Allocator.StartCurrentProof.entryShape
+#print axioms CompCert4Lean.Allocator.StartCurrentProof.edgeCurrent
