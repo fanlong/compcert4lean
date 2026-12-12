@@ -551,6 +551,9 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.LiveReadersBuild.buildXTL_shape
 #print axioms CompCert4Lean.Allocator.LiveReadersBuild.liveReaders_of_build
 #print axioms CompCert4Lean.Allocator.MemberClass.stackOnly_origin
+#print axioms CompCert4Lean.Allocator.MemberClass.pr_spill_mv
+#print axioms CompCert4Lean.Allocator.MemberClass.insertSpills_mv
+#print axioms CompCert4Lean.Allocator.DegenerateBuild.stackOnly_false
 #print axioms CompCert4Lean.Allocator.DegenerateBuild.Frame.sep
 #print axioms CompCert4Lean.Allocator.DegenerateBuild.cap9_of_class
 #print axioms CompCert4Lean.Allocator.DegenerateBuild.degenerate_of_build

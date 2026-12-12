@@ -3,6 +3,7 @@ import CompCert4Lean.Allocator.LiveReadersBuild
 import CompCert4Lean.Allocator.SpillingWF
 import CompCert4Lean.Allocator.TraceConflicts
 import CompCert4Lean.Allocator.CrossingRegisters
+import CompCert4Lean.Allocator.MemberClass
 
 set_option autoImplicit false
 
@@ -116,19 +117,62 @@ theorem Frame.sep {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
   · exact absurd (fr.inj i j hi hj h) hij
   · exact .inr (fr.le j i hj hi h)
 
+/-- **Members of a spill round are not stack-only**, given that the first argument of an original
+two-address operation is not stack-fixed when it differs from the result. -/
+theorem stackOnly_false {cfg : Config.CompilerConfig} {source : RTL.function}
+    {types : RTLtyping.regenv} {initial : XFunction} {L0 : Liveness} {spilled : IndexSet}
+    {round n : Nat} {F : XFunction} {L : Liveness}
+    (htypes : RTLtyping.type_function cfg source = .OK types)
+    (hinit : buildXTL cfg source types = .ok initial)
+    (hround : insertSpills (eliminateDeadCode initial L0).1 spilled round = .ok (F, n))
+    (hop : ∀ (k : Nat) (b : XBlock), (eliminateDeadCode initial L0).1.blocks[k]? = some b →
+      ∀ x ∈ b.instructions, ∀ o first rest r, x = .op o (first :: rest) r →
+        twoAddress o = true → first ≠ r → fixedStack (eliminateDeadCode initial L0).1 first = false) :
+    ∀ u : Nat, Members F (buildInterference cfg F L) u →
+      ((buildInterference cfg F L).costs[u]?.getD {}).stackOnly = false := by
+  intro u hm
+  cases hso : ((buildInterference cfg F L).costs[u]?.getD {}).stackOnly
+  · rfl
+  exfalso
+  obtain ⟨block, hb, ins, hins, a, d, rfl, hcase⟩ := MemberClass.stackOnly_origin cfg F L u hso
+  obtain ⟨k, hk⟩ : ∃ k, F.blocks[k]? = some block := by
+    rw [Array.mem_toList_iff] at hb
+    obtain ⟨k, hk, rfl⟩ := Array.mem_iff_getElem.mp hb
+    exact ⟨k, Array.getElem?_eq_getElem hk⟩
+  have hpred := MemberOrigin.predWF_O htypes hinit L0
+  rcases MemberOrigin.unsp_origin htypes hinit L0 hround L u hm.2.1 with hf | hsc
+  · have hmv := MemberClass.insertSpills_mv
+      (OK := fun a => fixedStack (eliminateDeadCode initial L0).1 a = false) hpred
+      (fun k b hb x hx => ⟨MemberOrigin.origVars htypes hinit L0 k b hb x hx, hop k b hb x hx⟩)
+      hround k block hk _ hins a d rfl
+    rcases hcase with ⟨hfs, rfl⟩ | ⟨-, rfl⟩
+    · rcases hmv.2 with h | h
+      · omega
+      · rw [LiveReadersProof.fixedStack_eq (XTLFixed.insertSpills_ext hround), h] at hfs
+        cases hfs
+    · have := hmv.1; omega
+  · obtain ⟨j, b0, pre, ss, ds, it, ft, post, hb0, hsplit, hu⟩ := hsc
+    have hJt : u ∈ TempsDead.temps (.parmove ss ds it ft) := by
+      rcases hu with rfl | rfl <;> simp [TempsDead.temps]
+    obtain ⟨c0, hc0, y0, hy0, hv0⟩ :=
+      MemberOrigin.o_temps L0 j b0 hb0 _ (by rw [hsplit]; simp) u hJt
+    refine MemberOrigin.f_others hinit L0 hpred hround ⟨j, c0, hc0, y0, hy0, hv0⟩ k block hk _ hins ?_
+    rcases hcase with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> simp [TempsDead.others, instrVars]
+
 section Build
 variable {cfg : Config.CompilerConfig} {source : RTL.function} {types : RTLtyping.regenv}
   {initial : XFunction} {L0 : Liveness} {spilled : IndexSet} {round n : Nat} {F : XFunction}
   {L : Liveness}
 
-/-- **`Degenerate` for a spill round**, from (D1) and the class premise `hstack`. -/
+/-- **`Degenerate` for a spill round**, from (D1) and the original-operation premise `hop`. -/
 theorem degenerate_of_build (context : AllocationContext) (hadm : reservedAdmissible context)
     (htypes : RTLtyping.type_function cfg source = .OK types)
     (hinit : buildXTL cfg source types = .ok initial) (hL0 : analyzeLiveness initial = .ok L0)
     (hround : insertSpills (eliminateDeadCode initial L0).1 spilled round = .ok (F, n))
     (hL : analyzeLiveness F = .ok L)
-    (hstack : ∀ u : Nat, Members F (buildInterference cfg F L) u →
-      ((buildInterference cfg F L).costs[u]?.getD {}).stackOnly = false)
+    (hop : ∀ (k : Nat) (b : XBlock), (eliminateDeadCode initial L0).1.blocks[k]? = some b →
+      ∀ x ∈ b.instructions, ∀ o first rest r, x = .op o (first :: rest) r →
+        twoAddress o = true → first ≠ r → fixedStack (eliminateDeadCode initial L0).1 first = false)
     (hD1 : ∀ fr : SpillChains.Frame (eliminateDeadCode initial L0).1 F spilled
         (SpillTraversal.roundAge round),
       ∀ u : Nat, Members F (buildInterference cfg F L) u →
@@ -147,7 +191,7 @@ theorem degenerate_of_build (context : AllocationContext) (hadm : reservedAdmiss
     (MemberOrigin.machine_lt hinit L0)
     (LiveReadersBuild.liveReaders_of_build htypes hinit hL0 hround fr hL)
     F.variables.size (members_lt htypes hinit hround hL) (irr htypes hinit hround hL)
-    (fun u hm => cap9_of_class hadm (class_ne_two hm.2.2 (hstack u hm)))
+    (fun u hm => cap9_of_class hadm (class_ne_two hm.2.2 (stackOnly_false htypes hinit hround hop u hm)))
     (DegenerateGlue.class_of htypes hinit L0 hround fr hL hpred) (hD1 fr) ?_
   intro u _ _ j pre J rest Fpre seg Fpost s s' hw hin hcross w hw' r hr _ _
   exact CrossingRegisters.d2 (cfg := cfg) (source := source) (types := types) (initial := initial)
