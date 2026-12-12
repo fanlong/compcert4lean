@@ -1099,6 +1099,200 @@ theorem store_ok (P : Premises cfg context f env) {chunk : memory_chunk} {addr :
     exact he'
   · cases hpair
 
+/-! ## Operations and loads -/
+
+/-- The use/def step, keeping the argument equations as added: each result equation is one of a
+variable other than `d` live across, or an argument equation. -/
+theorem useDef_core {t : Trace} {K' : Nat → List Nat} {L' : IndexSet} {args : List reg}
+    {res : reg} {d : Nat} {ms : List mreg} {args' : List mreg} {res' : mreg}
+    (hdk : ∀ k ∈ K' d, PArith.BinPos.Pos.of_nat k = res)
+    (hother : ∀ z ∈ L', z ≠ d → ∀ k ∈ K' z, PArith.BinPos.Pos.of_nat k ≠ res)
+    (hkilled : Killed ms (some d) K' L')
+    (hd : t.coloring.locations[d]? = some (.R res'))
+    (hconf : ∀ y ∈ L', d ≠ y → Loc.diff (ColoringSound.locOf t.coloring d)
+      (ColoringSound.locOf t.coloring y))
+    (hkill : ∀ m ∈ ms, ∀ y ∈ L', y ≠ d → machineIndex m ≠ y →
+      Loc.diff (.R m) (ColoringSound.locOf t.coloring y))
+    (hlen : args.length = args'.length)
+    {e : eqs} (hb : Below t K' L' e) :
+    ∃ e', transfer_use_def args res args' res' ms e = some e' ∧ ∀ q, EqSet.In q e'.eqs1 →
+      (∃ z ∈ L', z ≠ d ∧ ∃ l, t.coloring.locations[z]? = some l ∧ ∃ key ∈ K' z, q = eqOf key l) ∨
+        ∃ j, ∃ (h1 : j < args.length) (h2 : j < args'.length),
+          q = { ekind := .Full, ereg := args[j], eloc := .R args'[j] } := by
+  let qd : equation := { ekind := .Full, ereg := res, eloc := .R res' }
+  have hrest : ∀ q, EqSet.In q (remove_equation qd e).eqs1 → ∃ z ∈ L', z ≠ d ∧ ∃ l,
+      t.coloring.locations[z]? = some l ∧ ∃ key ∈ K' z, q = eqOf key l := by
+    intro q hq
+    obtain ⟨hne, hq⟩ := (mem_remove_equation qd q e).1 hq
+    obtain ⟨z, hz, l, hl, key, hkey, rfl⟩ := hb q hq
+    by_cases hzd : z = d
+    · subst hzd
+      rw [hd] at hl; cases hl
+      exact absurd (by simp only [eqOf, hdk key hkey, qd]) hne
+    · exact ⟨z, hz, hzd, l, hl, key, hkey, rfl⟩
+  have hcheck : (reg_loc_unconstrained res (.R res') (remove_equation qd e) &&
+      can_undef ms (remove_equation qd e)) = true := by
+    simp only [reg_loc_unconstrained, Bool.and_eq_true]
+    refine ⟨⟨reg_unconstrained_ok _ _ fun q hq => ?_, ParMoves.loc_unconstrained_ok _ _ fun q hq => ?_⟩,
+      can_undef_ok _ _ fun m hm q hq => ?_⟩
+    · obtain ⟨z, hz, hzd, l, hl, key, hkey, rfl⟩ := hrest q hq
+      exact hother z hz hzd key hkey
+    · obtain ⟨z, hz, hzd, l, hl, key, hkey, rfl⟩ := hrest q hq
+      have := hconf z hz (Ne.symm hzd)
+      rwa [locOf_some hd, locOf_some hl] at this
+    · obtain ⟨z, hz, hzd, l, hl, key, hkey, rfl⟩ := hrest q hq
+      by_cases hmz : machineIndex m = z
+      · subst hmz
+        rw [hkilled m hm hz (by simpa using hzd)] at hkey
+        cases hkey
+      · have := hkill m hm z hz hzd hmz
+        rwa [locOf_some hl] at this
+  obtain ⟨e', he', hspec⟩ := add_equations_spec args args' (remove_equation qd e) hlen
+  refine ⟨e', ?_, fun q hq => ?_⟩
+  · simp only [transfer_use_def]
+    rw [if_pos hcheck]
+    exact he'
+  · rcases hspec q hq with hq | h
+    · exact .inl (hrest q hq)
+    · exact .inr h
+
+/-- Tracking through a register-to-register move `b := a`: equations at `b` move to `a`. -/
+theorem track_reg_move (env : regenv) (a b : mreg) (e : eqs) :
+    ∃ e', track_moves env [.MV (.R a) (.R b)] e = some e' ∧ ∀ q', EqSet.In q' e'.eqs1 →
+      ∃ q, EqSet.In q e.eqs1 ∧ q'.ekind = q.ekind ∧ q'.ereg = q.ereg ∧
+        q'.eloc = ParMoves.ren (.R b) (.R a) q.eloc := by
+  obtain ⟨e', he', hq⟩ := ParMoves.subst_loc_ok (.R b) (.R a) e fun q _ => by
+    cases hl : q.eloc with
+    | R m => by_cases hm : m = b
+             · exact .inl (by rw [hm])
+             · exact .inr (by simp only [Loc.diff]; exact Ne.symm hm)
+    | S _ _ _ => exact .inr trivial
+  refine ⟨e', ?_, hq⟩
+  simp only [track_moves, destroyed_by_move, destroyed_by_op, can_undef_except, well_typed_move,
+    Bool.and_self, ↓reduceIte]
+  exact he'
+
+theorem extractsAs_regmove (a b : mreg) :
+    ExtractsAs [.Lop .Omove [a] b] [.MV (.R a) (.R b)] := fun _ _ => ⟨rfl, rfl⟩
+
+theorem regEqual_iff {a b : mreg} : regEqual a b = true ↔ a = b := by
+  unfold regEqual
+  cases h : mreg_eq a b <;> simp_all
+
+/-- **The operation step**, including the two-address move: below the key map after an XTL
+operation, the use/def step and the move before it land below the key map before it. -/
+theorem op_core_step {t : Trace} (env : regenv) {K K' : Nat → List Nat} {L' L : IndexSet}
+    {o : X86.Op.operation} {args : List reg} {res : reg} {xargs : List Nat} {d : Nat}
+    (hk : DefKeys args res xargs d (destroyed_by_op o) K K' L' L)
+    (hconf : ∀ y ∈ L', d ≠ y → Loc.diff (ColoringSound.locOf t.coloring d)
+      (ColoringSound.locOf t.coloring y))
+    (hkill : ∀ m ∈ destroyed_by_op o, ∀ y ∈ L', y ≠ d → machineIndex m ≠ y →
+      Loc.diff (.R m) (ColoringSound.locOf t.coloring y))
+    (hlive : ∀ z ∈ L', z ≠ d → z ∈ L)
+    {slot slot' : Nat} {code : List LTL.instruction}
+    (hem : emitInstruction t.coloring (.op o xargs d) slot = .ok (code, slot')) :
+    ∃ (c2 : List LTL.instruction) (args' : List mreg) (dst : mreg) (mv2 : List move),
+      code = c2 ++ [.Lop o args' dst] ∧ ExtractsAs c2 mv2 ∧ args'.length = xargs.length ∧
+      ∀ e, Below t K' L' e → ∃ e2, transfer_use_def args res args' dst (destroyed_by_op o) e = some e2 ∧
+        ∃ e3, track_moves env mv2 e2 = some e3 ∧ Below t K L e3 := by
+  simp only [emitInstruction, bind, Except.bind] at hem
+  split at hem
+  · cases hem
+  rename_i args'' hargs
+  split at hem
+  · cases hem
+  rename_i dst hdst
+  have hd : t.coloring.locations[d]? = some (.R dst) :=
+    (mapM_allocatedRegister (xs := [d]) (rs := [dst])
+      (by simp [List.mapM_cons, hdst, bind, Except.bind, pure, Except.pure])).2 0 (by simp) (by simp)
+  obtain ⟨hlen, hloc⟩ := mapM_allocatedRegister hargs
+  have plain : ∀ e, Below t K' L' e →
+      ∃ e2, transfer_use_def args res args'' dst (destroyed_by_op o) e = some e2 ∧
+        ∃ e3, track_moves env [] e2 = some e3 ∧ Below t K L e3 := by
+    intro e he
+    obtain ⟨e2, he2, hb2⟩ := useDef_step hk hd hconf hkill hlive hlen hloc he
+    exact ⟨e2, he2, e2, rfl, hb2⟩
+  split at hem
+  · split at hem
+    · rename_i _ src rest
+      split at hem
+      · rename_i hchk
+        split at hem
+        · cases hem
+        rename_i c2 hc2
+        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hem
+        obtain ⟨rfl, -⟩ := hem
+        unfold emitMove at hc2
+        split at hc2
+        · -- `src = dst`: no move
+          rename_i heq
+          simp only [Except.ok.injEq] at hc2
+          subst hc2
+          have hsd : src = dst := by
+            have := EntryBlockProof.locEqual_eq heq
+            cases this; rfl
+          subst hsd
+          exact ⟨[], src :: rest, src, [], rfl, extractsAs_nil, hlen, plain⟩
+        · simp only [Except.ok.injEq] at hc2
+          subst hc2
+          rename_i hneq
+          have hsd : src ≠ dst := by
+            intro h; subst h; apply hneq; unfold locEqual
+            cases hc : Loc.eq (.R src) (.R src) with
+            | left => rfl
+            | right hn => exact absurd rfl hn
+          have hnot : dst ∉ rest := by
+            intro hm
+            simp only [Bool.or_eq_true, Bool.not_eq_true', List.any_eq_false] at hchk
+            rcases hchk with h | h
+            · exact hsd (regEqual_iff.1 h)
+            · exact h dst hm (regEqual_iff.2 rfl)
+          obtain ⟨hdk, hother, hak, hkilled⟩ := hk
+          refine ⟨[.Lop .Omove [src] dst], dst :: rest, dst, [.MV (.R src) (.R dst)], rfl,
+            extractsAs_regmove src dst, by simpa using hlen, fun e he => ?_⟩
+          obtain ⟨e2, he2, hspec⟩ := useDef_core (args' := dst :: rest) (res' := dst) hdk
+            (fun z hz hzd k hk => (hother z hz hzd k hk).1)
+            hkilled hd hconf hkill (by rw [hak.1.symm, ← hlen]; rfl) he
+          obtain ⟨e3, he3, hren⟩ := track_reg_move env src dst e2
+          refine ⟨e2, he2, e3, he3, fun q' hq' => ?_⟩
+          obtain ⟨q, hq, hk1, hr1, hl1⟩ := hren q' hq'
+          have hq'eq : q' = { q with eloc := ParMoves.ren (.R dst) (.R src) q.eloc } := by
+            cases q'; cases q; simp only at hk1 hr1 hl1; subst hk1 hr1 hl1; rfl
+          rcases hspec q hq with ⟨z, hz, hzd, l, hl, key, hkey, rfl⟩ | ⟨j, h1, h2, rfl⟩
+          · have hdiff := hconf z hz (Ne.symm hzd)
+            rw [locOf_some hd, locOf_some hl] at hdiff
+            have hren' : ParMoves.ren (.R dst) (.R src) l = l := by
+              unfold ParMoves.ren
+              split
+              · rename_i h; subst h; exact absurd hdiff (by simp [Loc.diff])
+              · rfl
+            refine ⟨z, hlive z hz hzd, l, hl, key, (hother z hz hzd key hkey).2, ?_⟩
+            rw [hq'eq]; simp [eqOf, hren']
+          · have hxl : j < xargs.length := hak.1 ▸ h1
+            obtain ⟨hmem, hkey⟩ := hak.2 j hxl h1
+            cases j with
+            | zero =>
+                have hl0 : t.coloring.locations[xargs[0]]? = some (.R src) := by
+                  have := hloc 0 hxl (by rw [hlen]; exact hxl)
+                  simpa using this
+                refine ⟨xargs[0], hmem, _, hl0, _, hkey, ?_⟩
+                rw [hq'eq, eqOf_regKey]
+                simp [ParMoves.ren]
+            | succ j =>
+                have hj : j < rest.length := by simpa using h2
+                have hlj : t.coloring.locations[xargs[j + 1]]? = some (.R rest[j]) := by
+                  have := hloc (j + 1) hxl (by rw [hlen]; exact hxl)
+                  simpa using this
+                have hne : rest[j] ≠ dst := fun h => hnot (h ▸ List.getElem_mem hj)
+                refine ⟨xargs[j + 1], hmem, _, hlj, _, hkey, ?_⟩
+                rw [hq'eq, eqOf_regKey]
+                simp [ParMoves.ren, hne]
+      · cases hem
+    · cases hem
+  · simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hem
+    obtain ⟨rfl, -⟩ := hem
+    exact ⟨[], args'', dst, [], rfl, extractsAs_nil, hlen, plain⟩
+
 end Shapes
 
 end CompCert4Lean.Allocator.ShapeProof
