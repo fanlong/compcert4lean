@@ -775,6 +775,8 @@ theorem spillInstruction_inv (hroot : ∀ x, V ≤ x → NonRoot origin x) (spil
         fun _ _ h => h
   | call sign target arguments results =>
       dsimp only
+      refine SOutcome.bind (SOutcome.mono (clear_inv (fun _ _ => True)) (fun _ h => ⟨h, trivial⟩)
+        (fun _ h => h) fun _ _ h => h.1) fun _ => ?_
       cases target with
       | inl value =>
           refine SOutcome.bind (SOutcome.map (Q := fun _ => Inv origin V H m [])
@@ -790,6 +792,8 @@ theorem spillInstruction_inv (hroot : ∀ x, V ≤ x → NonRoot origin x) (spil
             (fun _ h => h) fun _ _ h => h.1
   | tailcall sign target arguments =>
       dsimp only
+      refine SOutcome.bind (SOutcome.mono (clear_inv (fun _ _ => True)) (fun _ h => ⟨h, trivial⟩)
+        (fun _ h => h) fun _ _ h => h.1) fun _ => ?_
       cases target with
       | inl value =>
           refine SOutcome.bind (SOutcome.map (Q := fun _ => Inv origin V H m [])

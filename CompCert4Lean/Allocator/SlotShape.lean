@@ -1015,6 +1015,8 @@ theorem em_spill_call (sp : IndexSet) (age : Nat) (sg : signature) (tgt : Sum Na
   unfold spillInstruction
   refine em_bind (em_modify _ (trim_SI age) fun _ => rfl) fun _ d0 h0 => ?_
   subst h0
+  refine em_bind em_clear fun _ dc hc => ?_
+  subst hc
   cases tgt with
   | inl v =>
       dsimp only
@@ -1044,6 +1046,8 @@ theorem em_spill_tailcall (sp : IndexSet) (age : Nat) (sg : signature) (tgt : Su
   unfold spillInstruction
   refine em_bind (em_modify _ (trim_SI age) fun _ => rfl) fun _ d0 h0 => ?_
   subst h0
+  refine em_bind em_clear fun _ dc hc => ?_
+  subst hc
   cases tgt with
   | inl v =>
       dsimp only

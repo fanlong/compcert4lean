@@ -1563,6 +1563,7 @@ theorem retS_spillInstruction (spilled : IndexSet) (maxAge : Nat) (x : XInstruct
       simp only [xrefs] at hx
       have hargs : NotF args := fun v hv => hx v (List.mem_append_left _ (List.mem_append_right _ hv))
       have hres : NotF res := fun v hv => hx v (List.mem_append_right _ hv)
+      refine RetS.seq retS_clear ?_
       cases t with
       | inl v =>
           have hv : v ≠ iF := hx v (by simp)
@@ -1577,6 +1578,7 @@ theorem retS_spillInstruction (spilled : IndexSet) (maxAge : Nat) (x : XInstruct
   | tailcall sg t args =>
       simp only [xrefs] at hx
       have hargs : NotF args := fun v hv => hx v (List.mem_append_right _ hv)
+      refine RetS.seq retS_clear ?_
       cases t with
       | inl v =>
           have hv : v ≠ iF := hx v (by simp)
