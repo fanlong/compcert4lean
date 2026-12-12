@@ -1193,4 +1193,142 @@ theorem il_op (sp : IndexSet) (D g : XFunction) (N age : Nat) (op : X86.Op.opera
   · exact il_gen sp D g N (fun as r => .op op as r) (fun _ _ _ _ => rfl) (fun _ _ _ => Iff.rfl) hol
       _ r hargs hr
 
+theorem noOp_append {P T : List XInstruction} (hP : ∀ z ∈ P, ¬ OpLoad z) (hT : ∀ z ∈ T, ¬ OpLoad z) :
+    ∀ z ∈ P ++ T, ¬ OpLoad z := fun z hz => by
+  rcases List.mem_append.1 hz with hz | hz
+  · exact hP z hz
+  · exact hT z hz
+
+theorem il_load (sp : IndexSet) (D g : XFunction) (N age : Nat) (chunk : memory_chunk)
+    (addr : X86.Op.addressing) (args : List Nat) (r : Nat) (hargs : ∀ a ∈ args, a < N) (hr : r < N) :
+    Run (spillInstruction sp age (.load chunk addr args r))
+      (fun s _ s' => ILc sp D g N (.load chunk addr args r) s s') := by
+  unfold spillInstruction
+  refine il_trim ?_
+  exact il_gen sp D g N (fun as r => .load chunk addr as r) (fun _ _ _ _ => rfl) (fun _ _ _ => Iff.rfl)
+    (fun _ _ => ⟨trivial, rfl⟩) args r hargs hr
+
+theorem il_store (sp : IndexSet) (D g : XFunction) (N age : Nat) (chunk : memory_chunk)
+    (addr : X86.Op.addressing) (args : List Nat) (src : Nat) (hargs : ∀ a ∈ args, a < N)
+    (hs : src < N) :
+    Run (spillInstruction sp age (.store chunk addr args src))
+      (fun s _ s' => ILc sp D g N (.store chunk addr args src) s s') := by
+  unfold spillInstruction
+  refine il_trim ?_
+  dsimp only
+  refine (Run.bind (rl_mapM sp g N args) fun args' => Run.bind (rl_one sp g N src) fun u =>
+    run_emitSpill _).mono fun s _ s' ⟨args', s1, h1, u, s2, h2, h3⟩ => ?_
+  subst h3
+  intro hI hN
+  obtain ⟨hI1, hs1, R1, hc1, hf1, he1, ho1, hu1⟩ := h1 hI hargs hN
+  obtain ⟨hI2, hs2, R2, hc2, hf2, he2, ho2, hu2⟩ := h2 hI1 (by simpa using hs) (by omega)
+  refine ⟨hI2, by simp; omega, R1 ++ R2 ++ [.store chunk addr args' u], by simp [hc1, hc2],
+    opShape_none (noOp_append (T := [.store chunk addr args' u])
+      (noOp_append (fresh_noOp hf1) (fresh_noOp hf2)) (by simp [OpLoad])),
+    fun L A hA hG w hw => ?_⟩
+  rw [lb_append, lb_append]
+  have hL6 : ∀ a' ∈ args', a' ∈ LB g R2 (LB g [.store chunk addr args' u] L) := fun a' ha' =>
+    fresh_keep hf2 ((mem_addUses _ _ _).2 (.inr ha')) (out_lt hI hN hs1 (ho1 a' ha'))
+  simp only [liveBefore, mem_addUses, mem_insert'] at hw
+  rcases hw with (rfl | hw) | hw
+  · exact rl_back hI hf1 he1 (by omega) (hu2 _ (fun a' ha' => by
+      simp at ha'; subst ha'; exact (mem_addUses _ _ _).2 (.inl (mem_insert'.2 (.inl rfl)))) w
+      List.mem_cons_self)
+  · refine rl_back hI hf1 he1 (by have := hA w hw; omega) (rl_back hI1 hf2 he2
+      (by have := hA w hw; omega) ?_)
+    exact Good.mono (fun e he => ⟨e, he, rfl, rfl⟩)
+      (fun x hx => (mem_addUses _ _ _).2 (.inl (mem_insert'.2 (.inr hx)))) (hG w hw)
+  · exact hu1 _ hL6 w hw
+
+theorem il_cond (sp : IndexSet) (D g : XFunction) (N age : Nat) (cond : X86.Op.condition)
+    (args : List Nat) (n1 n2 : Backend.RTL.node) (hargs : ∀ a ∈ args, a < N) :
+    Run (spillInstruction sp age (.cond cond args n1 n2))
+      (fun s _ s' => ILc sp D g N (.cond cond args n1 n2) s s') := by
+  unfold spillInstruction
+  refine il_trim ?_
+  dsimp only
+  refine (Run.bind (rl_mapM sp g N args) fun args' => run_emitSpill _).mono
+    fun s _ s' ⟨args', s1, h1, h2⟩ => ?_
+  subst h2
+  intro hI hN
+  obtain ⟨hI1, hs1, R1, hc1, hf1, he1, ho1, hu1⟩ := h1 hI hargs hN
+  refine ⟨hI1, by simp; omega, R1 ++ [.cond cond args' n1 n2], by simp [hc1],
+    opShape_none (noOp_append (T := [.cond cond args' n1 n2]) (fresh_noOp hf1) (by simp [OpLoad])),
+    fun L A hA hG w hw => ?_⟩
+  rw [lb_append]
+  simp only [liveBefore, mem_addUses] at hw
+  rcases hw with hw | hw
+  · refine rl_back hI hf1 he1 (by have := hA w hw; omega) ?_
+    exact Good.mono (fun e he => ⟨e, he, rfl, rfl⟩) (fun x hx => (mem_addUses _ _ _).2 (.inl hx))
+      (hG w hw)
+  · exact hu1 _ (fun a' ha' => (mem_addUses _ _ _).2 (.inr ha')) w hw
+
+theorem il_jumptable (sp : IndexSet) (D g : XFunction) (N age : Nat) (a : Nat)
+    (tbl : List Backend.RTL.node) (ha : a < N) :
+    Run (spillInstruction sp age (.jumptable a tbl))
+      (fun s _ s' => ILc sp D g N (.jumptable a tbl) s s') := by
+  unfold spillInstruction
+  refine il_trim ?_
+  dsimp only
+  refine (Run.bind (rl_one sp g N a) fun u => run_emitSpill _).mono
+    fun s _ s' ⟨u, s1, h1, h2⟩ => ?_
+  subst h2
+  intro hI hN
+  obtain ⟨hI1, hs1, R1, hc1, hf1, he1, ho1, hu1⟩ := h1 hI (by simpa using ha) hN
+  refine ⟨hI1, by simp; omega, R1 ++ [.jumptable u tbl], by simp [hc1],
+    opShape_none (noOp_append (T := [.jumptable u tbl]) (fresh_noOp hf1) (by simp [OpLoad])),
+    fun L A hA hG w hw => ?_⟩
+  rw [lb_append]
+  simp only [liveBefore, mem_insert'] at hw
+  rcases hw with rfl | hw
+  · exact hu1 _ (fun a' ha' => by simp at ha'; subst ha'; exact mem_insert'.2 (.inl rfl)) w
+      List.mem_cons_self
+  · refine rl_back hI hf1 he1 (by have := hA w hw; omega) ?_
+    exact Good.mono (fun e he => ⟨e, he, rfl, rfl⟩) (fun x hx => mem_insert'.2 (.inr hx)) (hG w hw)
+
+theorem il_branch (sp : IndexSet) (D g : XFunction) (N age : Nat) (n : Backend.RTL.node) :
+    Run (spillInstruction sp age (.branch n)) (fun s _ s' => ILc sp D g N (.branch n) s s') := by
+  unfold spillInstruction
+  refine il_trim ?_
+  dsimp only
+  refine (run_emitSpill _).mono fun s _ s' h => ?_
+  subst h
+  intro hI hN
+  exact ⟨hI, Nat.le_refl _, [.branch n], by simp, opShape_none (by simp [OpLoad]),
+    fun L A hA hG w hw => hG w hw⟩
+
+theorem il_ret (sp : IndexSet) (D g : XFunction) (N age : Nat) (args : List Nat) :
+    Run (spillInstruction sp age (.ret args)) (fun s _ s' => ILc sp D g N (.ret args) s s') := by
+  unfold spillInstruction
+  refine il_trim ?_
+  dsimp only
+  refine (Run.bind (run_emitSpill _) fun _ => Run.modify _).mono fun s _ s' ⟨_, s1, h1, h2⟩ => ?_
+  subst h1 h2
+  intro hI hN
+  refine ⟨fun e he => by simp at he, Nat.le_refl _, [.ret args], by simp, opShape_none (by simp [OpLoad]),
+    fun L A hA hG w hw => .inl ?_⟩
+  simp only [liveBefore, mem_setOfList] at hw
+  simpa [LB, liveBefore, mem_setOfList] using hw
+
+theorem il_parmove (sp : IndexSet) (D g : XFunction) (N age : Nat) (ss ds : List Nat) (it ft : Nat) :
+    Run (spillInstruction sp age (.parmove ss ds it ft))
+      (fun s _ s' => ILc sp D g N (.parmove ss ds it ft) s s') := by
+  unfold spillInstruction
+  refine il_trim ?_
+  dsimp only
+  refine (Run.bind (run_emitSpill _) fun _ => kills ds).mono fun s _ s' ⟨_, s1, h1, h2⟩ => ?_
+  subst h1
+  obtain ⟨hc, hv, he⟩ := h2
+  intro hI hN
+  refine ⟨fun e h => by rw [hv]; exact hI e (he e h).1, by rw [hv]; exact Nat.le_refl _,
+    [.parmove ss ds it ft],
+    by simp [hc], opShape_none (by simp [OpLoad]), fun L A hA hG w hw => ?_⟩
+  simp only [liveBefore, mem_addUses, mem_setRemove] at hw
+  rcases hw with ⟨hw, hnd⟩ | hw
+  · refine good_keep [.parmove ss ds it ft] (by simp [SpillLiveness.LKill, hnd])
+      (fun e h hv ht => ?_) (hG w hw)
+    obtain ⟨h1, -, h3⟩ := he e h
+    exact ⟨e, h1, hv, rfl, by simp [SpillLiveness.LKill, h3]⟩
+  · exact .inl ((mem_addUses _ _ _).2 (.inr hw))
+
 end CompCert4Lean.Allocator.LiveDestProof
