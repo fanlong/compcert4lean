@@ -455,4 +455,117 @@ theorem emit_single {c : Coloring} {s d n n' : Nat} {code : List LTL.instruction
     exact ⟨by rw [h1, h3]; exact hm, h2, h4⟩
   rcases hins with rfl | rfl | rfl <;> exact key _ rfl h
 
+theorem emitsAll_nil {c : Coloring} {n n' : Nat} {code : List LTL.instruction}
+    (h : EmitsAll c [] n code n') : code = [] := by
+  cases h; rfl
+
+theorem emitsAll_one {c : Coloring} {ins : XInstruction} {n n' : Nat} {code : List LTL.instruction}
+    (h : EmitsAll c [ins] n code n') : emitInstruction c ins n = .ok (code, n') := by
+  cases h with
+  | cons _ _ _ _ _ first others h1 h2 =>
+      cases h2; simpa using h1
+
+theorem emitsAll_two {c : Coloring} {i1 i2 : XInstruction} {n n' : Nat}
+    {code : List LTL.instruction} (h : EmitsAll c [i1, i2] n code n') :
+    ∃ c1 c2 m, emitInstruction c i1 n = .ok (c1, m) ∧ emitInstruction c i2 m = .ok (c2, n') ∧
+      code = c1 ++ c2 := by
+  cases h with
+  | cons _ _ _ m _ first others h1 h2 =>
+      exact ⟨first, others, m, h1, emitsAll_one h2, rfl⟩
+
+section
+variable {cfg : Config.CompilerConfig} {context : AllocationContext} {f : RTL.function}
+  {env : RTLtyping.regenv}
+
+/-- No entry moves. -/
+theorem Ctx.case_nil {A : Annotated cfg context f} {eb : EntryBlock cfg f A.trace}
+    (C : Ctx cfg context f env A.trace eb)
+    (hmoves : eb.moves = entryCode eb.pairs eb.integerTemp eb.floatTemp) (hp : eb.pairs = []) :
+    ∀ mv, pair_entrypoints f A.trace.target = some mv → ∃ M, track_moves env mv (A.before f.fn_entrypoint) = some M ∧
+      (compat_entry f.fn_params (Conventions.loc_parameters cfg f.fn_sig) M &&
+        can_undef destroyed_at_function_entry M) = true := by
+  have hcode : eb.code = [] := by
+    have he := eb.emitted
+    rw [hmoves, hp] at he
+    exact emitsAll_nil he
+  refine C.finish_plain hmoves (mv' := []) (ρ := id) (fun accu rest => by rw [hcode]; rfl) rfl
+    (fun q' h => ⟨q', h, rfl, rfl, rfl⟩) (fun s d h => by rw [hp] at h; cases h)
+    (fun _ _ _ _ _ => rfl)
+
+end
+
+section
+variable {cfg : Config.CompilerConfig} {context : AllocationContext} {f : RTL.function}
+  {env : RTLtyping.regenv}
+
+/-- A move's destination avoids what lives after it, except its source. -/
+theorem Ctx.move_conflict {t : Trace} {eb : EntryBlock cfg f t} (C : Ctx cfg context f env t eb)
+    {pre post : List XInstruction} {ins : XInstruction} {s d : Nat}
+    (hins : ins = .move s d ∨ ins = .reload s d ∨ ins = .spill s d)
+    (hsplit : eb.block.instructions = pre ++ ins :: post) {x : Nat}
+    (hx : x ∈ post.foldr (liveBefore t.function) (t.liveness.after[t.function.entry]?.getD {}))
+    (hxs : x ≠ s) (hxd : x ≠ d) : Loc.diff (locOf t.coloring x) (locOf t.coloring d) := by
+  have h := TraceConflicts.trace_conflicts C.ok C.slot _ _ eb.block_get pre ins post hsplit
+  have hmem : (d, (post.foldr (liveBefore t.function) (t.liveness.after[t.function.entry]?.getD {})).erase s) ∈
+      InterferenceSound.requiredEdges cfg ins
+        (post.foldr (liveBefore t.function) (t.liveness.after[t.function.entry]?.getD {})) := by
+    rcases hins with rfl | rfl | rfl <;> simp [InterferenceSound.requiredEdges]
+  exact Loc.diff_sym _ _ (h _ hmem x (mem_erase'.2 ⟨hxs, hx⟩) (Ne.symm hxd))
+
+/-- A single entry move. -/
+theorem Ctx.case_move {A : Annotated cfg context f} {eb : EntryBlock cfg f A.trace}
+    (C : Ctx cfg context f env A.trace eb) (hPT : ParmoveTrack)
+    (hmoves : eb.moves = entryCode eb.pairs eb.integerTemp eb.floatTemp) {s d : Nat}
+    (hp : eb.pairs = [(s, d)]) :
+    ∀ mv, pair_entrypoints f A.trace.target = some mv → ∃ M, track_moves env mv (A.before f.fn_entrypoint) = some M ∧
+      (compat_entry f.fn_params (Conventions.loc_parameters cfg f.fn_sig) M &&
+        can_undef destroyed_at_function_entry M) = true := by
+  have hmv : eb.moves = [.move s d] := by rw [hmoves, hp]; rfl
+  have hem := eb.emitted
+  rw [hmv] at hem
+  obtain ⟨hemit, _, _⟩ := emit_single (.inl rfl) (emitsAll_one hem)
+  obtain ⟨mv', hex, htr⟩ := hPT.2 env _ _ _ hemit
+  have hinstr : eb.block.instructions = [] ++ XInstruction.move s d :: [.branch f.fn_entrypoint] := by
+    rw [eb.block_code, hmv]; rfl
+  have hsd : (s, d) ∈ eb.pairs := by rw [hp]; simp
+  obtain ⟨_, _, l, _, hfix, _, _⟩ := C.pair hsd
+  -- the other live range variables avoid the destination and the move's destroyed registers
+  have hother : ∀ x ∈ A.trace.liveness.before[eb.successor]?.getD {}, ∀ key, RangeOf A.trace x key →
+      x ≠ d → Loc.diff (locOf A.trace.coloring x) (locOf A.trace.coloring d) ∧
+        ∀ m ∈ destroyed_at_function_entry, Loc.diff (locOf A.trace.coloring x) (.R m) := by
+    intro x hx key hR hxd
+    obtain ⟨_, hxs, hxfix, _⟩ := C.range hR
+    have hxs' : x ≠ s := by rintro rfl; rw [hxfix] at hfix; cases hfix
+    refine ⟨C.move_conflict (.inl rfl) hinstr (C.succ_after x hx) hxs' hxd, fun m hm => ?_⟩
+    have hk : ∀ ins ∈ eb.block.instructions, Keeps x ins := by
+      rw [hinstr]; intro ins hins
+      simp only [List.nil_append, List.mem_cons, List.mem_singleton] at hins
+      rcases hins with rfl | rfl | h
+      · exact hxd
+      · trivial
+      · cases h
+    exact Loc.diff_sym _ _ (C.entry_avoids (C.live_start (C.succ_after x hx) hk) hxs hxfix m hm)
+  have hsafe : MoveSafe env (locOf A.trace.coloring s) (locOf A.trace.coloring d)
+      (A.before f.fn_entrypoint) := by
+    intro q hq
+    obtain ⟨x, hx, key, _, rfl, hR⟩ := C.eqs_plain hmoves q hq
+    by_cases hxd : x = d
+    · subst hxd
+      exact .inl ⟨rfl, C.pair_types hsd hR⟩
+    · obtain ⟨h1, h2⟩ := hother x hx key hR hxd
+      exact .inr ⟨h1, fun m hm => h2 m (destroyed_by_move_sub _ _ m hm)⟩
+  obtain ⟨M, hM, hren⟩ := htr _ hsafe
+  refine C.finish_plain hmoves (ρ := fun l => if l = locOf A.trace.coloring d then locOf A.trace.coloring s else l) hex hM hren ?_ ?_
+  · intro s' d' h
+    rw [hp] at h
+    simp only [List.mem_singleton, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    simp
+  · intro x hx key hR hnot
+    have hxd : x ≠ d := by rintro rfl; exact hnot s hsd
+    have := Loc.diff_not_eq _ _ (hother x hx key hR hxd).1
+    simp [this]
+
+end
+
 end CompCert4Lean.Allocator.EntryShapes
