@@ -223,6 +223,63 @@ theorem inv_pushLoop {σ β γ : Type} {Inv : σ → Prop} :
   unfold Pres at hp
   exact hp s hs _ _ h
 
+/-! ## The build only grows the variable table -/
+
+/-- The build invariant, with a variable table of at least `k` entries. -/
+def GrowInv (k : Nat) (s : BuildState) : Prop := BInv s ∧ k ≤ s.variables.size
+
+theorem g_fresh (k : Nat) (t : typ) : Pres (GrowInv k) (fresh t) := by
+  have hp := pres_fresh t
+  unfold Pres at hp ⊢
+  intro s hs a s' h
+  exact ⟨hp s hs.1 a s' h, Nat.le_trans hs.2 (run_fresh t h).1⟩
+
+theorem g_fixed (k : Nat) (l : loc) : Pres (GrowInv k) (fixed l) := by
+  unfold Pres
+  intro s hs a s' h
+  obtain ⟨-, hp, hb⟩ := run_fixed l hs.1 h
+  exact ⟨hb, Nat.le_trans hs.2 hp.1⟩
+
+theorem g_fixedPairs (k : Nat) (L : List (rpair loc)) : Pres (GrowInv k) (fixedPairs L) := by
+  unfold fixedPairs
+  refine pres_mapM _ (fun p => ?_) L
+  split
+  · exact g_fixed k _
+  · exact pres_throw _ _
+
+theorem g_resultLocation (k : Nat) (sg : signature) : Pres (GrowInv k) (resultLocation sg) := by
+  unfold resultLocation; split
+  · exact pres_pure _ _
+  · exact pres_throw _ _
+
+theorem g_parallel (k : Nat) (a b : List Nat) : Pres (GrowInv k) (parallel a b) := by
+  unfold Pres
+  intro s hs code s' h
+  have hp := pres_parallel a b
+  unfold Pres at hp
+  exact ⟨hp s hs.1 code s' h, Nat.le_trans hs.2 (run_parallel a b h).2.1.1⟩
+
+macro "grow_tac" : tactic => `(tactic| repeat (first
+  | (intro _)
+  | (dsimp only)
+  | with_reducible apply g_fresh
+  | with_reducible apply g_fixed
+  | with_reducible apply g_fixedPairs
+  | with_reducible apply g_resultLocation
+  | with_reducible apply g_parallel
+  | with_reducible apply pres_monadLift
+  | with_reducible apply pres_lift
+  | with_reducible apply pres_throw
+  | with_reducible apply pres_pure
+  | with_reducible apply pres_bind
+  | with_reducible apply pres_ite
+  | split))
+
+theorem g_makeBlock (k : Nat) cfg sg types ranges info ins :
+    Pres (GrowInv k) (makeBlock cfg sg types ranges info ins) := by
+  unfold makeBlock
+  grow_tac
+
 /-! ## The entry block `buildXTL` builds -/
 
 theorem buildXTL_entry {cfg : Config.CompilerConfig} {src : RTL.function} {types : RTLtyping.regenv}
@@ -237,6 +294,7 @@ theorem buildXTL_entry {cfg : Config.CompilerConfig} {src : RTL.function} {types
         { source := Foundation.Numbers.Rocq.Coq.PArith.BinPos.Pos.of_nat
             (1 + instructions.foldl (fun highest pair => max highest (regKey pair.1)) 0)
           instructions := code ++ [.branch src.fn_entrypoint], successors := [entry] } ∧
+      ranges.variables.size ≤ f.variables.size ∧
       locations.length = (Conventions.loc_parameters cfg src.fn_sig).length ∧
       (∀ i < (Conventions.loc_parameters cfg src.fn_sig).length, ∃ l v,
         (Conventions.loc_parameters cfg src.fn_sig)[i]? = some (.One l) ∧ locations[i]? = some v ∧
@@ -258,7 +316,9 @@ theorem buildXTL_entry {cfg : Config.CompilerConfig} {src : RTL.function} {types
   rw [Std.Legacy.Range.forIn'_eq_forIn'_range'] at hx
   obtain ⟨loopBlocks, s1, h1, hx⟩ := run_bind hx
   have hloop := run_pushLoop _ _ _ _ _ _ _ h1
-  have hb1 : BInv s1 := inv_pushLoop _ _ _ _ _ _ _ (fun _ _ => pres_makeBlock ..) h1 (binv_init hV)
+  have hg1 : GrowInv R.variables.size s1 :=
+    inv_pushLoop _ _ _ _ _ _ _ (fun _ _ => g_makeBlock ..) h1 ⟨binv_init hV, Nat.le_refl _⟩
+  have hb1 := hg1.1
   obtain ⟨hlsize, -, hlnew⟩ := hloop
   simp only [List.length_range', Std.Legacy.Range.size, Array.size_empty, Nat.zero_add, Nat.sub_zero,
     Nat.add_sub_cancel, Nat.div_one, List.getElem_range', Nat.one_mul] at hlsize hlnew
@@ -269,8 +329,8 @@ theorem buildXTL_entry {cfg : Config.CompilerConfig} {src : RTL.function} {types
     obtain ⟨rfl, rfl⟩ := run_pure hx
     obtain ⟨hl1, hp2, hb2, hl2⟩ := run_fixedPairs _ hb1 h2
     obtain ⟨hl3, hp3, hl4⟩ := run_parallel _ _ h3
-    refine ⟨R, P, I, entry, locations, code, hr, hentry, ?_, ?_, ?_, ?_, hl1,
-      fun i hi => ?_, hl3, hl4⟩
+    refine ⟨R, P, I, entry, locations, code, hr, hentry, ?_, ?_, ?_, ?_,
+      Nat.le_trans hg1.2 (Nat.le_trans hp2.1 hp3.1), hl1, fun i hi => ?_, hl3, hl4⟩
     · simp [hlsize]
     · simp [hlsize]
     · intro k hk
