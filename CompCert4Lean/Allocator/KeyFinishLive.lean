@@ -486,4 +486,87 @@ theorem initial_dead {cfg : Config.CompilerConfig} {src : RTL.function} {types :
 
 end Dead
 
+/-! ## The final block of a built block -/
+
+section Final
+
+open SpillLiveness SpillShape ShapeWebsProof XTLFixed EntryBlockProof EntryLiveRoots LivenessSound
+
+/-- The final block `i` is the dead-code-eliminated built block, or a spill rewriting of it from a
+state whose fresh variables and equation temporaries are at least the built size. -/
+theorem final_block {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
+    {t : Trace} (ht : allocateTrace cfg context f = .ok t) {i : Nat} {b : XBlock}
+    (hb : t.function.blocks[i]? = some b) :
+    ∃ bX, t.initial.blocks[i]? = some bX ∧ b.source = bX.source ∧
+      (b.instructions = eliminateBlock t.initial bX.instructions (t.initialLiveness.after[i]?.getD {}) ∨
+        ∃ (s0 s1 : SpillState) (spilled : IndexSet) (maxAge : Nat),
+          Inv t.initial.variables.size NoAllow s0 ∧ s0.code = #[] ∧
+          ((eliminateBlock t.initial bX.instructions (t.initialLiveness.after[i]?.getD {})).forM
+            (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) ∧
+          b.instructions = s1.code.toList) := by
+  let V := t.initial.variables.size
+  let D := (eliminateDeadCode t.initial t.initialLiveness).1
+  have hDb : ∀ j, D.blocks[j]? = (t.initial.blocks[j]?).map
+      (eliminatedBlock t.initial t.initialLiveness j) := fun j => eliminateDeadCode_blocks _ _ j
+  obtain ⟨⟨round, spilled, reused, hround⟩, -⟩ := EntryLayoutProof.trace_round ht
+  obtain ⟨bD, hbD, hsrc, hrel⟩ : ∃ bD, D.blocks[i]? = some bD ∧ b.source = bD.source ∧
+      (b.instructions = bD.instructions ∨ ∃ (s0 s1 : SpillState) (maxAge : Nat),
+        Inv V NoAllow s0 ∧ s0.code = #[] ∧
+        (bD.instructions.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) ∧
+        b.instructions = s1.code.toList) := by
+    by_cases h0 : round = 0
+    · subst h0
+      simp only [beq_self_eq_true, ↓reduceIte, pure, Except.pure, Except.ok.injEq,
+        Prod.mk.injEq] at hround
+      obtain ⟨hfun, -⟩ := hround
+      rw [← hfun] at hb
+      exact ⟨b, hb, rfl, .inl rfl⟩
+    · have h0' : (round == 0) = false := by simpa using h0
+      simp only [h0', Bool.false_eq_true, ↓reduceIte] at hround
+      have hcfg := LivenessSound.sameCFG_insertSpills _ _ _ _ _ hround i
+      rw [hb] at hcfg
+      cases hDi : D.blocks[i]? with
+      | none => rw [hDi] at hcfg; cases hcfg
+      | some bD =>
+          rw [hDi] at hcfg
+          simp only [Option.map_some, Option.some.injEq, LivenessSound.blockShape,
+            Prod.mk.injEq] at hcfg
+          have hpredD : PredWF D := LivenessSound.predWF_of_sameCFG
+            (LivenessSound.sameCFG_eliminateDeadCode _ _) (SlotSeparation.trace_predWF ht)
+          obtain ⟨fin, -, -, hall⟩ := SpillTraversal.insertSpills_runs
+            (step := fun H _ => H) (close := fun _ H => H)
+            (I := fun E _ _ => ∀ e ∈ E, V ≤ e.temporary) (S := fun s => V ≤ s.variables.size)
+            (R := fun _ _ => True) round hpredD (fun _ _ e he => by cases he) (fun _ _ h => h)
+            (fun _ => trivial) (fun _ _ _ _ _ => trivial) (fun _ _ => trivial)
+            (fun _ _ _ _ _ h => h)
+            (fun _ blk _ s0 s1 _ hS0 hc0 hI0 hrun => by
+              have := forM_spill_track (V := V) spilled (SpillTraversal.roundAge round) blk.instructions [] s0
+                ⟨⟨hS0, fun e he => .inl (hI0 e he)⟩, by simp [hc0]⟩
+              rw [hrun] at this
+              obtain ⟨hinv, -⟩ := this
+              exact ⟨hinv.1, trivial, fun e he => (hinv.2 e he).elim id False.elim⟩)
+            (by simp only [D, eliminateDeadCode_variables]; exact Nat.le_refl _) hround
+          obtain ⟨visited, hd⟩ := hall i b hb
+          unfold SpillTraversal.Done at hd
+          obtain ⟨b0, b', E, s0, s1, hb0, hb', hS0, hc0, hE, hrun, hins, hinc, -⟩ := hd
+          rw [hb] at hb'; cases hb'
+          rw [hDi] at hb0; cases hb0
+          have hIE : ∀ e ∈ s0.equations, V ≤ e.temporary := by
+            rw [hE]
+            rcases hinc with h | ⟨h, -⟩
+            · rw [h]; intro e he; cases he
+            · exact h
+          exact ⟨bD, rfl, hcfg.1, .inr ⟨s0, s1, _, ⟨hS0, fun e he => .inl (hIE e he)⟩, hc0, hrun, hins⟩⟩
+  rw [hDb] at hbD
+  cases hX : t.initial.blocks[i]? with
+  | none => rw [hX] at hbD; cases hbD
+  | some bX =>
+      rw [hX] at hbD; cases hbD
+      refine ⟨bX, rfl, hsrc, ?_⟩
+      rcases hrel with h | ⟨s0, s1, maxAge, h1, h2, h3, h4⟩
+      · exact .inl h
+      · exact .inr ⟨s0, s1, spilled, maxAge, h1, h2, h3, h4⟩
+
+end Final
+
 end CompCert4Lean.Allocator.KeyFinishLive
