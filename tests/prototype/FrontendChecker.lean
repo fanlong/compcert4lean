@@ -148,7 +148,9 @@ def main (args : List String) : IO UInt32 := do
         rejected := rejected + 1
         IO.println "  HelperUnique rejected"
       match SimplExpr.transl_program fresh p with
-      | .Error _ => IO.println "  SimplExpr failed"
+      | .Error _ =>
+        rejected := rejected + 1
+        IO.println "  SimplExpr failed"
       | .OK p1 =>
         for (i, d) in p1.prog_defs do
           match d with

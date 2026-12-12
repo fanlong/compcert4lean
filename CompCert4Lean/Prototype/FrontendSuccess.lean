@@ -12,7 +12,8 @@ composes the §7 results: from a CompCert C program on which SimplExpr succeeds
 and which passes `CsyntaxOk.programOk`, `CsyntaxTy.programTy`,
 `FrontendFresh.FreshIdents`, `FrontendForms.StackFits` and
 `FrontendHelpers.HelpersDeclared`, SimplLocals, Cshmgen, Cminorgen and
-Selection (with the prototype switch oracle) all succeed.
+Selection (with the prototype switch oracle) all succeed, and
+`frontend_succeeds_source` drops the SimplExpr hypothesis.
 -/
 
 namespace CompCert4Lean.Prototype.FrontendSuccess
@@ -78,5 +79,24 @@ theorem frontend_succeeds (configuration cfg : Config.CompilerConfig)
     (Cfrontend.CsyntaxTy.cminor_type_function hok hty hfi e0 e1 e2 e3)
     (SwitchValid.frontend_switches_valid configuration hok hty hfi e0 e1 e2 e3)
   exact ⟨p2, p3, p4, p5, e1, e2, e3, e4⟩
+
+/-- From the source checks alone, the frontend and Selection with the prototype
+oracle succeed: SimplExpr by `FrontendComplete.simplExpr_succeeds`, the rest by
+`frontend_succeeds`. -/
+theorem frontend_succeeds_source (configuration cfg : Config.CompilerConfig)
+    (ctx : Cfrontend.SimplExpr.FreshIdentContext) {p : Cfrontend.Csyntax.program}
+    (hok : Cfrontend.CsyntaxOk.programOk p = true) (hty : Cfrontend.CsyntaxTy.programTy p = true)
+    (hfi : Cfrontend.FrontendFresh.FreshIdents ctx p)
+    (hst : Cfrontend.FrontendForms.StackFits p)
+    (hhd : Cfrontend.FrontendHelpers.HelpersDeclared p) :
+    ∃ p1 p2 p3 p4 p5, Cfrontend.SimplExpr.transl_program ctx p = .OK p1 ∧
+      Cfrontend.SimplLocals.transf_program cfg p1 = .OK p2 ∧
+      Cfrontend.Cshmgen.transl_program p2 = .OK p3 ∧
+      Cfrontend.Cminorgen.transl_program p3 = .OK p4 ∧
+      Backend.Selection.sel_program cfg (selectionFor configuration) p4 = .OK p5 := by
+  obtain ⟨p1, e0⟩ := Cfrontend.FrontendComplete.simplExpr_succeeds ctx hok
+  obtain ⟨p2, p3, p4, p5, e1, e2, e3, e4⟩ :=
+    frontend_succeeds configuration cfg hok hty hfi hst hhd e0
+  exact ⟨p1, p2, p3, p4, p5, e0, e1, e2, e3, e4⟩
 
 end CompCert4Lean.Prototype.FrontendSuccess
