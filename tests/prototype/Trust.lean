@@ -1,8 +1,8 @@
 import CompCert4Lean.Allocator.SpillTraversal
-import CompCert4Lean.Allocator.ShapeWebsProof
 import CompCert4Lean.Allocator.ElimOperandsProof
 import CompCert4Lean.Allocator.KeyFinishLive
 import CompCert4Lean.Allocator.KilledDeadProof
+import CompCert4Lean.Allocator.ShapeWebsProof
 import CompCert4Lean.Allocator.SpillReuse
 import CompCert4Lean.Allocator.SpillReuseTrace
 import CompCert4Lean.Allocator.StartCurrentProof
@@ -157,6 +157,10 @@ import CompCert4Lean.Allocator.TempsDeadProof
 import CompCert4Lean.Allocator.StartArgsProof
 import CompCert4Lean.Allocator.DstsNodupProof
 import CompCert4Lean.Allocator.MoveBlockProof
+import CompCert4Lean.Allocator.KeyTypesProof
+import CompCert4Lean.Allocator.KeyTypesFacts
+import CompCert4Lean.Allocator.KeyTypesStart
+import CompCert4Lean.Allocator.KeyTypesShapes
 import CompCert4Lean.Allocator.OperandChainsProof
 
 #print axioms CompCert4Lean.Prototype.compileJson
@@ -598,6 +602,17 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.XTLEdge.xtl_edge
 #print axioms CompCert4Lean.Allocator.DstsNodup.dstsNodupFacts
 #print axioms CompCert4Lean.Allocator.MoveBlock.move_ok
+#print axioms CompCert4Lean.Allocator.KeyTypesProof.keys_types
+#print axioms CompCert4Lean.Allocator.KeyTypesProof.keyTypePremises_of
+#print axioms CompCert4Lean.Allocator.KeyTypesFacts.keyDest_not_slot
+#print axioms CompCert4Lean.Allocator.KeyTypesFacts.trace_slotType
+#print axioms CompCert4Lean.Allocator.KeyTypesFacts.slot_live
+#print axioms CompCert4Lean.Allocator.KeyTypesStart.trace_originTyped
+#print axioms CompCert4Lean.Allocator.KeyTypesStart.start_typed
+#print axioms CompCert4Lean.Allocator.KeyTypesStart.types_field
+#print axioms CompCert4Lean.Allocator.KeyTypesStart.keysFit
+#print axioms CompCert4Lean.Allocator.KeyTypesShapes.terminalAll
+#print axioms CompCert4Lean.Allocator.KeyTypesShapes.terminal_of_all
 #print axioms CompCert4Lean.Allocator.OperandChainsProof.block_chains
 #print axioms CompCert4Lean.Allocator.OperandChainsProof.writtenOperands
 #print axioms CompCert4Lean.Allocator.OperandChainsProof.writtenOperands'
@@ -612,6 +627,7 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.AsmgenFinalCF.findColoring_cf
 #print axioms CompCert4Lean.Allocator.AsmgenFinal.allocate_final
 #print axioms CompCert4Lean.Allocator.AsmgenFinal.regalloc_asmgenReady
+#print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs
 #print axioms CompCert4Lean.Allocator.TempsDead.buildXTL_fresh
 #print axioms CompCert4Lean.Allocator.TempsDead.insertSpills_tq
 #print axioms CompCert4Lean.Allocator.TempsDead.tempsDeadFacts
@@ -638,3 +654,5 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.KeyFinishLive.terminal
 #print axioms CompCert4Lean.Allocator.KeyFinishLive.clobberDead
 #print axioms CompCert4Lean.Allocator.KilledDeadProof.killedDead
+#print axioms CompCert4Lean.Allocator.ShapeWebsProof.defWebs
+#print axioms CompCert4Lean.Allocator.ElimOperandsProof.elimOperands

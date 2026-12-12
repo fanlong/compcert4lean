@@ -101,6 +101,10 @@ import CompCert4Lean.Allocator.KeyFinishProof
 import CompCert4Lean.Allocator.KeyStep
 import CompCert4Lean.Allocator.KeyAssembly
 import CompCert4Lean.Allocator.CallKeysProof
+import CompCert4Lean.Allocator.KeyTypesProof
+import CompCert4Lean.Allocator.KeyTypesFacts
+import CompCert4Lean.Allocator.KeyTypesStart
+import CompCert4Lean.Allocator.KeyTypesShapes
 import CompCert4Lean.Allocator.EntryPremises
 import CompCert4Lean.Allocator.SpillLiveness
 import CompCert4Lean.Allocator.ColourTypes
