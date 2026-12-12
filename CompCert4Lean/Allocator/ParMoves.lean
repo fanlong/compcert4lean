@@ -7,7 +7,9 @@ import CompCert4Lean.Backend.AllocationMonotone
 Completeness facts about the validator's move tracking (`track_moves`): when `subst_loc`,
 `can_undef_except` and `loc_type_compat` succeed, and what equations result. A move list is
 tracked equation by equation: each equation follows its location backwards through the moves
-(`post`), and each step must be valid for it (`Traj`).
+(`post`), and each step must be valid for it (`Traj`). `parmoveTrack` proves
+`EntryMoves.ParmoveTrack`: for the parallel move sequentialiser this is an induction over
+`parallelMoves` with the invariant `Inv` on pending moves and the trackable equations `GoodP`.
 -/
 
 namespace CompCert4Lean.Allocator.ParMoves
@@ -894,4 +896,358 @@ theorem step_ready_save {P : Mv} {n : Nat} (hI : Inv it ft P n) {i : Nat} (hi : 
       (save_away (savedAt_diff h4 hf) hfp)
 
 end Steps3
+/-! ## The sequentialiser -/
+
+theorem concl_nil (it ft : mreg) (n : Nat) : Concl it ft [] n [] := by
+  refine ⟨[], Ext.nil, ?_, fun t l hg => ⟨trivial, ?_⟩⟩
+  · intro m hm; cases hm
+  rcases hg with ⟨p, hp, _⟩ | _
+  · cases hp
+  · rfl
+
+theorem dite_cases' {α : Type} {c : Prop} [Decidable c] {a : c → α} {b : ¬c → α} {x : α}
+    (h : dite c a b = x) : (∃ hc, a hc = x) ∨ (∃ hc, b hc = x) := by
+  by_cases hc : c
+  · exact .inl ⟨hc, by rw [dif_pos hc] at h; exact h⟩
+  · exact .inr ⟨hc, by rw [dif_neg hc] at h; exact h⟩
+
+theorem both_slots {a b : loc}
+    (h : (match a, b with | .S _ _ _, .S _ _ _ => true | _, _ => false) = true) :
+    (∃ sl o ty, a = .S sl o ty) ∧ ∃ sl o ty, b = .S sl o ty := by
+  cases a <;> cases b <;> simp_all
+
+theorem temp_cases (s : loc) (it ft : mreg) :
+    (if locationClass s == 0 then it else ft) = it ∨ (if locationClass s == 0 then it else ft) = ft := by
+  split
+  · exact .inl rfl
+  · exact .inr rfl
+
+theorem parallelMoves_ok (it ft : mreg) (P : Mv) (n : Nat) (code : List LTL.instruction)
+    (hsafe : MovesSafe it ft P) (hI : Inv it ft P n) (code' : List LTL.instruction) (n' : Nat)
+    (h : parallelMoves it ft P n code hsafe = .ok (code', n')) :
+    ∃ c, code' = code ++ c ∧ Concl it ft P n c := by
+  rw [parallelMoves] at h
+  split at h
+  · rename_i hempty
+    cases h
+    have : P = [] := List.isEmpty_iff.mp hempty
+    subst this
+    exact ⟨[], (List.append_nil _).symm, concl_nil it ft n⟩
+  rename_i hempty
+  split at h
+  · rename_i index hready
+    dsimp only at h
+    have hi : index < P.length := (List.findIdx?_eq_some_iff_getElem.mp hready).1
+    have hrd : ∀ p ∈ P, Loc.diff P[index].2 p.1 := by
+      obtain ⟨_, hp, _⟩ := List.findIdx?_eq_some_iff_getElem.mp hready
+      intro p hp'
+      exact (locDisjoint_iff _ _).mp (List.all_eq_true.mp hp p hp')
+    rcases dite_cases' h with ⟨hsave, h⟩ | ⟨hsave, h⟩
+    · split at h
+      · cases h
+      · rename_i preceding hpre
+        split at h
+        · cases h
+        · rename_i copy hcopy
+          obtain ⟨hst2, hany⟩ := Bool.and_eq_true _ _ ▸ hsave
+          obtain ⟨hs, hd⟩ := both_slots hst2
+          obtain ⟨q, hq, hqe⟩ := List.any_eq_true.mp hany
+          have hused : ∃ q ∈ P.eraseIdx index, q.1 = .R (if locationClass P[index].1 == 0 then it else ft) :=
+            ⟨q, hq, locEqual_eq.mp hqe⟩
+          have hf := (freshSlot_ge (P.eraseIdx index) n).1
+          obtain ⟨hstep, hI'⟩ := step_ready_save hI hi hrd (temp_cases _ it ft) hd hs hused hf
+          have hpre' : Ext preceding [.MV (.R (if locationClass P[index].1 == 0 then it else ft))
+              (savedAt (freshSlot (P.eraseIdx index) n))] := by
+            rcases emitMove_spec hpre with ⟨he, _⟩ | he
+            · cases he
+            · exact he
+          have hcopy' : Ext copy [.MV P[index].1 (.R (if locationClass P[index].1 == 0 then it else ft)),
+              .MV (.R (if locationClass P[index].1 == 0 then it else ft)) P[index].2] := by
+            rcases emitParallelCopy_spec hcopy with ⟨he, _⟩ | ⟨hn, _⟩ | ⟨_, he⟩
+            · exact absurd he.symm (diff_ne (hrd _ (List.getElem_mem hi)))
+            · obtain ⟨a1, a2, a3, hs'⟩ := hs; obtain ⟨b1, b2, b3, hd'⟩ := hd
+              exact absurd ⟨hs', hd'⟩ (hn a1 a2 a3 b1 b2 b3)
+            · exact he
+          have hdec : Prod.Lex (· < ·) (· < ·)
+              (blockingCount (replaceMoveSources (.R (if locationClass P[index].1 == 0 then it else ft))
+                (savedAt (freshSlot (P.eraseIdx index) n)) (P.eraseIdx index)),
+                (replaceMoveSources (.R (if locationClass P[index].1 == 0 then it else ft))
+                (savedAt (freshSlot (P.eraseIdx index) n)) (P.eraseIdx index)).length)
+              (blockingCount P, P.length) := by
+            apply lex_of_le_of_lt
+            · exact Nat.le_trans (blockingCount_replace_le _ _ _ (fresh_not_blocking _ _ _
+                (freshSlot_ge _ _).2)) (blockingCount_eraseIdx_le _ _)
+            · simp only [replaceMoveSources, List.length_map, List.length_eraseIdx_of_lt hi]
+              omega
+          obtain ⟨c', rfl, hc'⟩ := parallelMoves_ok it ft _ _ _ _ hI' code' n' h
+          refine ⟨preceding ++ copy ++ c', by simp only [List.append_assoc], ?_⟩
+          exact Concl.step (hpre'.append hcopy') ((mv_one _ _).append (mv_two _ _ _ _)) hstep hc'
+    · split at h
+      · cases h
+      · rename_i copy hcopy
+        obtain ⟨mvc, hext, hallmv, hm⟩ : ∃ mvc, Ext copy mvc ∧ AllMV mvc ∧
+            ((P[index].1 = P[index].2 ∧ mvc = []) ∨ mvc = [.MV P[index].1 P[index].2] ∨
+              ((∃ sl o ty, P[index].2 = .S sl o ty) ∧
+                (∀ p ∈ P.eraseIdx index,
+                  p.1 ≠ .R (if locationClass P[index].1 == 0 then it else ft)) ∧
+                mvc = [.MV P[index].1 (.R (if locationClass P[index].1 == 0 then it else ft)),
+                  .MV (.R (if locationClass P[index].1 == 0 then it else ft)) P[index].2])) := by
+          rcases emitParallelCopy_spec hcopy with ⟨he, rfl⟩ | ⟨_, he⟩ | ⟨⟨a1, a2, a3, b1, b2, b3, hs', hd'⟩, he⟩
+          · exact ⟨[], Ext.nil, (fun _ h => absurd h List.not_mem_nil), .inl ⟨he, rfl⟩⟩
+          · exact ⟨_, he, mv_one _ _, .inr (.inl rfl)⟩
+          · refine ⟨_, he, mv_two _ _ _ _, .inr (.inr ⟨⟨b1, b2, b3, hd'⟩, fun p hp hpe => hsave ?_, rfl⟩)⟩
+            rw [Bool.and_eq_true]
+            refine ⟨by rw [hs', hd'], List.any_eq_true.mpr ⟨p, hp, locEqual_eq.mpr hpe⟩⟩
+        have hstep := step_ready hI hi hrd (temp_cases _ it ft) hm
+        have hdec : Prod.Lex (· < ·) (· < ·) (blockingCount (P.eraseIdx index), (P.eraseIdx index).length)
+            (blockingCount P, P.length) := by
+          apply lex_of_le_of_lt
+          · exact blockingCount_eraseIdx_le _ _
+          · simp only [List.length_eraseIdx_of_lt hi]; omega
+        obtain ⟨c', rfl, hc'⟩ := parallelMoves_ok it ft _ _ _ _ (hI.sub (List.eraseIdx_sublist P index))
+          code' n' h
+        refine ⟨copy ++ c', by simp only [List.append_assoc], ?_⟩
+        exact Concl.step hext hallmv hstep hc'
+  · rename_i hready
+    have hn : ∀ p ∈ P, ∃ q ∈ P, ¬ Loc.diff p.2 q.1 := by
+      intro p hp
+      have := List.findIdx?_eq_none_iff.mp hready p hp
+      obtain ⟨q, hq, hd⟩ := List.all_eq_false.mp this
+      exact ⟨q, hq, fun h' => hd ((locDisjoint_iff _ _).mpr h')⟩
+    have hnoinc : ¬ IncP P := fun hinc => ready_of_inc hI.dist (hI.inc hinc).1 hinc hn
+    split at h
+    · rename_i hpick
+      exact (blocking_of_not_ready P (by simpa using hempty) hready hpick).elim
+    · rename_i s0 sd hpick
+      have hmem := List.mem_of_find?_eq_some hpick
+      have hblocks : blocksMoves P s0 = true := by simpa using List.find?_some hpick
+      have hs0 : ∃ q ∈ P, q.1 = s0 := ⟨_, hmem, rfl⟩
+      have hT := temp_cases s0 it ft
+      have hs0T : s0 ≠ .R (if locationClass s0 == 0 then it else ft) := fun he =>
+        absurd (locEqual_eq.mpr he) (by rw [locEqual_temp_false _ _ _ hsafe _ hblocks _ hT]; simp)
+      dsimp only at h
+      rcases dite_cases' h with ⟨hused, h⟩ | ⟨hused, h⟩
+      · split at h
+        · cases h
+        · rename_i spill hspill
+          split at h
+          · cases h
+          · rename_i copy hcopy
+            have hf := (freshSlot_ge P n).1
+            obtain ⟨hstep, hI'⟩ := step_cycle_save hI hnoinc hs0 hT hs0T hf
+            have hspill' : Ext spill [.MV (.R (if locationClass s0 == 0 then it else ft))
+                (savedAt (freshSlot P n))] := by
+              rcases emitMove_spec hspill with ⟨he, _⟩ | he
+              · cases he
+              · exact he
+            have hcopy' : Ext copy [.MV s0 (.R (if locationClass s0 == 0 then it else ft))] := by
+              rcases emitMove_spec hcopy with ⟨he, _⟩ | he
+              · exact absurd he hs0T
+              · exact he
+            have hdec : Prod.Lex (· < ·) (· < ·)
+                (blockingCount (replaceMoveSources s0 (.R (if locationClass s0 == 0 then it else ft))
+                  (replaceMoveSources (.R (if locationClass s0 == 0 then it else ft))
+                    (savedAt (freshSlot P n)) P)),
+                  (replaceMoveSources s0 (.R (if locationClass s0 == 0 then it else ft))
+                  (replaceMoveSources (.R (if locationClass s0 == 0 then it else ft))
+                    (savedAt (freshSlot P n)) P)).length)
+                (blockingCount P, P.length) :=
+              Prod.Lex.left _ _ (cycle_saved_lt _ _ _ hsafe _ _ hmem hblocks _ hT _
+                (freshSlot_ge _ _).2 _)
+            obtain ⟨c', rfl, hc'⟩ := parallelMoves_ok it ft _ _ _ _ hI' code' n' h
+            refine ⟨spill ++ copy ++ c', by simp only [List.append_assoc], ?_⟩
+            exact Concl.step (hspill'.append hcopy') ((mv_one _ _).append (mv_one _ _)) hstep hc'
+      · split at h
+        · cases h
+        · rename_i copy hcopy
+          have hfree : ∀ p ∈ P, p.1 ≠ .R (if locationClass s0 == 0 then it else ft) :=
+            fun p hp hpe => hused (List.any_eq_true.mpr ⟨p, hp, locEqual_eq.mpr hpe⟩)
+          obtain ⟨hstep, hI'⟩ := step_cycle hI hnoinc hs0 hT hfree
+          have hcopy' : Ext copy [.MV s0 (.R (if locationClass s0 == 0 then it else ft))] := by
+            rcases emitMove_spec hcopy with ⟨he, _⟩ | he
+            · exact absurd he hs0T
+            · exact he
+          have hdec : Prod.Lex (· < ·) (· < ·)
+              (blockingCount (replaceMoveSources s0 (.R (if locationClass s0 == 0 then it else ft)) P),
+                (replaceMoveSources s0 (.R (if locationClass s0 == 0 then it else ft)) P).length)
+              (blockingCount P, P.length) :=
+            Prod.Lex.left _ _ (cycle_lt _ _ _ hsafe _ _ hmem hblocks _ hT)
+          obtain ⟨c', rfl, hc'⟩ := parallelMoves_ok it ft _ _ _ _ hI' code' n' h
+          refine ⟨copy ++ c', by simp only [List.append_assoc], ?_⟩
+          exact Concl.step hcopy' (mv_one _ _) hstep hc'
+termination_by (blockingCount P, P.length)
+decreasing_by all_goals assumption
+
+/-! ## The parallel move of `resolveParallelMoves` -/
+
+/-- The moves `resolveParallelMoves` sequentialises. -/
+def initMoves (srcs dsts : List loc) : Mv :=
+  (srcs.zip dsts).filter fun x => !locEqual x.1 x.2
+
+theorem initMoves_mem {srcs dsts : List loc} {p : loc × loc} (hp : p ∈ initMoves srcs dsts) :
+    ∃ k, ∃ (hk : k < dsts.length) (hs : k < srcs.length), p = (srcs[k], dsts[k]) ∧ p.1 ≠ p.2 := by
+  obtain ⟨hz, hne⟩ := List.mem_filter.mp hp
+  obtain ⟨k, hk, rfl⟩ := List.mem_iff_getElem.mp hz
+  simp only [List.length_zip] at hk
+  refine ⟨k, by omega, by omega, by simp, fun he => ?_⟩
+  simp only [Bool.not_eq_true'] at hne
+  rw [locEqual_eq.mpr he] at hne; cases hne
+
+theorem initMoves_get {srcs dsts : List loc} {k : Nat} (hk : k < dsts.length)
+    (hs : k < srcs.length) (hne : srcs[k] ≠ dsts[k]) : (srcs[k], dsts[k]) ∈ initMoves srcs dsts := by
+  refine List.mem_filter.mpr ⟨List.mem_iff_getElem.mpr ⟨k, by simp; omega, by simp⟩, ?_⟩
+  have : locEqual srcs[k] dsts[k] = false := Bool.eq_false_iff.mpr fun e => hne (locEqual_eq.mp e)
+  simp [this]
+
+theorem initMoves_distinct {srcs dsts : List loc} (hlen : srcs.length = dsts.length)
+    (hpw : dsts.Pairwise Loc.diff) : DistinctD (initMoves srcs dsts) := by
+  refine List.Pairwise.sublist List.filter_sublist ?_
+  have : (srcs.zip dsts).map Prod.snd = dsts := List.map_snd_zip (by omega)
+  rw [← this] at hpw
+  exact List.pairwise_map.mp hpw
+
+theorem dsts_diff {dsts : List loc} (hpw : dsts.Pairwise Loc.diff) {i k : Nat}
+    (hi : i < dsts.length) (hk : k < dsts.length) (hne : i ≠ k) : Loc.diff dsts[i] dsts[k] := by
+  have hp := List.pairwise_iff_getElem.mp hpw
+  rcases Nat.lt_or_gt_of_ne hne with hlt | hlt
+  · exact hp i k hi hk hlt
+  · exact Loc.diff_sym _ _ (hp k i hk hi hlt)
+
+theorem parPreP_init {srcs dsts : List loc} (hlen : srcs.length = dsts.length)
+    (hpw : dsts.Pairwise Loc.diff) (l : loc) :
+    parPreP (initMoves srcs dsts) l = EntryMoves.parPre srcs dsts l := by
+  have hd := initMoves_distinct hlen hpw
+  unfold EntryMoves.parPre
+  split
+  · rename_i i hi
+    obtain ⟨hil, hli, -⟩ := List.findIdx?_eq_some_iff_getElem.mp hi
+    have hl : dsts[i] = l := locEqual_eq.mp hli
+    have his : i < srcs.length := by omega
+    rw [List.getElem?_eq_getElem his, Option.getD_some]
+    by_cases hne : srcs[i] = dsts[i]
+    · rw [parPreP_none, ← hl, hne]
+      intro p hp
+      obtain ⟨k, hk, hks, rfl, hpne⟩ := initMoves_mem hp
+      by_cases hki : k = i
+      · subst hki; exact absurd hne hpne
+      · rw [← hl]; exact dsts_diff hpw hil hk (Ne.symm hki)
+    · rw [← hl]; exact parPreP_mem hd (initMoves_get hil his hne)
+  · rename_i hn
+    unfold parPreP
+    rw [(List.find?_eq_none.mpr fun p hp he => ?_)]
+    obtain ⟨k, hk, hks, rfl, -⟩ := initMoves_mem hp
+    rw [List.findIdx?_eq_none_iff.mp hn _ (List.getElem_mem hk)] at he; cases he
+
+theorem resolve_ok {env : RTLtyping.regenv} {srcs dsts : List loc} {it ft : mreg} {slot : Nat}
+    {code : List LTL.instruction} {slot' : Nat}
+    (hpw : dsts.Pairwise Loc.diff)
+    (hfp : (∀ l ∈ srcs ++ dsts, Loc.diff l (.R FP0)) ∧ ft ≠ FP0)
+    (hbelow : ∀ l ∈ srcs ++ dsts, ∀ ofs ty,
+      (slot : Int) ≤ CompCert4Lean.Foundation.Numbers.Rocq.Coq.intOfZ ofs →
+        Loc.diff l (.S .Local ofs ty))
+    (hinc : (∃ ofs ty, loc.S .Incoming ofs ty ∈ srcs) →
+      (∀ s ∈ srcs, Loc.diff s (.R AX) ∧ ((∃ m, s = .R m) ∨ ∃ ofs ty, s = .S .Incoming ofs ty)) ∧
+      (∀ d ∈ dsts, Loc.diff d (.R AX) ∧ ((∃ m, d = .R m) ∨ ∃ ofs ty, d = .S .Local ofs ty)))
+    (h : resolveParallelMoves srcs dsts it ft slot = .ok (code, slot')) :
+    EntryMoves.TracksAs env srcs dsts it ft slot code := by
+  unfold resolveParallelMoves at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · rename_i hlen
+    split at h
+    · rename_i hcls
+      rcases dite_cases' h with ⟨hdis, h⟩ | ⟨_, h⟩
+      · have hlen' : srcs.length = dsts.length := by simpa using hlen
+        have hc : machineClass it = 0 ∧ machineClass ft = 1 := by simpa using hcls
+        have hdj : ∀ l ∈ srcs ++ dsts, Loc.diff l (.R it) ∧ Loc.diff l (.R ft) := fun l hl => by
+          have := List.all_eq_true.mp hdis l hl
+          rw [Bool.and_eq_true] at this
+          exact ⟨(locDisjoint_iff _ _).mp this.1, (locDisjoint_iff _ _).mp this.2⟩
+        have hsm : ∀ p ∈ initMoves srcs dsts, p.1 ∈ srcs ++ dsts ∧ p.2 ∈ srcs ++ dsts := by
+          intro p hp
+          obtain ⟨k, hk, hks, rfl, -⟩ := initMoves_mem hp
+          exact ⟨List.mem_append_left _ (List.getElem_mem hks),
+            List.mem_append_right _ (List.getElem_mem hk)⟩
+        have hsrc : ∀ p ∈ initMoves srcs dsts, p.1 ∈ srcs ∧ p.2 ∈ dsts := by
+          intro p hp
+          obtain ⟨k, hk, hks, rfl, -⟩ := initMoves_mem hp
+          exact ⟨List.getElem_mem hks, List.getElem_mem hk⟩
+        have hIncP : IncP (initMoves srcs dsts) → ∃ ofs ty, loc.S .Incoming ofs ty ∈ srcs :=
+          fun ⟨p, hp, o, t, ho⟩ => ⟨o, t, ho ▸ (hsrc p hp).1⟩
+        have hI : Inv it ft (initMoves srcs dsts) slot :=
+          { dist := initMoves_distinct hlen' hpw
+            safe := fun p hp => hdj _ (hsm p hp).2
+            fp0 := fun p hp => ⟨hfp.1 _ (hsm p hp).1, hfp.1 _ (hsm p hp).2⟩
+            below := fun p hp => ⟨hbelow _ (hsm p hp).1, hbelow _ (hsm p hp).2⟩
+            inc := fun hi =>
+              let h' := hinc (hIncP hi)
+              ⟨fun p hp => ⟨(h'.1 _ (hsrc p hp).1).2, (h'.2 _ (hsrc p hp).2).2⟩,
+                fun p hp => ⟨(h'.1 _ (hsrc p hp).1).1, (h'.2 _ (hsrc p hp).2).1,
+                  (hdj _ (hsm p hp).1).1, (hdj _ (hsm p hp).1).2⟩⟩
+            cit := hc.1
+            cft := hc.2
+            ftfp := hfp.2 }
+        obtain ⟨c, hcode, mv, hext, hallmv, hk⟩ := parallelMoves_ok it ft _ _ _ _ hI _ _ h
+        rw [List.nil_append] at hcode
+        subst hcode
+        have good : ∀ E, EntryMoves.ParSafe env srcs dsts it ft slot E → ∀ q, EqSet.In q E.eqs1 →
+            GoodP it ft (initMoves srcs dsts) slot (sel_type q.ekind (env q.ereg)) q.eloc := by
+          intro E hE q hq
+          rcases hE q hq with ⟨i, hi, his, heq, ht1, ht2⟩ | ⟨hall, h1, h2, h3, h4, h5⟩
+          · have hmi : dsts[i] ∈ srcs ++ dsts := List.mem_append_right _ (List.getElem_mem hi)
+            by_cases hne : srcs[i] = dsts[i]
+            · refine .inr ⟨fun p hp => ?_, ?_⟩
+              · obtain ⟨k, hk, hks, rfl, hpne⟩ := initMoves_mem hp
+                by_cases hki : k = i
+                · subst hki; exact absurd hne hpne
+                · rw [heq]; exact dsts_diff hpw hi hk (Ne.symm hki)
+              · rw [heq]
+                exact ⟨(hdj _ hmi).1, (hdj _ hmi).2, hfp.1 _ hmi, hbelow _ hmi,
+                  fun hi' => ((hinc (hIncP hi')).2 _ (List.getElem_mem hi)).1⟩
+            · refine .inl ⟨_, initMoves_get hi his hne, heq, ?_, ?_⟩
+              · intro sl o ty he; simp only at he; rw [he] at ht1; exact ht1
+              · intro sl o ty he; simp only at he; rw [he] at ht2; exact ht2
+          · exact .inr ⟨fun p hp => hall _ (hsrc p hp).2, h1, h2, h4, h5, fun _ => h3⟩
+        refine ⟨mv, hext, fun E hE => ?_⟩
+        obtain ⟨M, hM, hM'⟩ := track_ok env mv E hallmv fun q hq => (hk _ _ (good E hE q hq)).1
+        refine ⟨M, hM, fun q' hq' => ?_⟩
+        obtain ⟨q, hq, hk1, hr, hl⟩ := hM' q' hq'
+        exact ⟨q, hq, hr, hk1, by rw [hl, (hk _ _ (good E hE q hq)).2, parPreP_init hlen' hpw]⟩
+      · cases h
+    · cases h
+  · cases h
+
+theorem reg_eq_or_diff (m : mreg) (d : loc) : d = .R m ∨ Loc.diff (.R m) d := by
+  cases d with
+  | R m' => by_cases h : m' = m
+            · exact .inl (h ▸ rfl)
+            · exact .inr fun e => h e.symm
+  | S => exact .inr trivial
+
+theorem emitMove_tracks {env : RTLtyping.regenv} {s d : loc} {code : List LTL.instruction}
+    (h : emitMove s d = .ok code) : EntryMoves.MoveTracks env s d code := by
+  rcases emitMove_spec h with ⟨rfl, rfl⟩ | hext
+  · refine ⟨[], fun _ _ => rfl, fun E _ => ⟨E, rfl, fun q' hq' => ⟨q', hq', rfl, rfl, ?_⟩⟩⟩
+    split <;> simp_all
+  · refine ⟨_, hext, fun E hE => ?_⟩
+    have hst : ∀ q, EqSet.In q E.eqs1 → Traj [.MV s d] (sel_type q.ekind (env q.ereg)) q.eloc := by
+      intro q hq
+      refine (traj_one _ _ _ _).mpr ⟨?_, fun m _ => ?_⟩
+      · rcases hE q hq with ⟨heq, ht, _⟩ | ⟨hd, _⟩
+        · refine .inl ⟨heq, fun sl o ty he => ?_⟩
+          rw [he] at ht; exact ht
+        · exact .inr (Loc.diff_sym _ _ hd)
+      · rcases hE q hq with ⟨heq, _⟩ | ⟨_, hm⟩
+        · rw [heq]; exact reg_eq_or_diff m d
+        · exact .inr (Loc.diff_sym _ _ (hm m ‹_›))
+    obtain ⟨M, hM, hM'⟩ := track_ok env _ E (mv_one s d) hst
+    refine ⟨M, hM, fun q' hq' => ?_⟩
+    obtain ⟨q, hq, hk, hr, hl⟩ := hM' q' hq'
+    exact ⟨q, hq, hr, hk, by rw [hl]; rfl⟩
+
+/-- **The shared emitted-move lemma** (`EntryMoves.ParmoveTrack`). -/
+theorem parmoveTrack : EntryMoves.ParmoveTrack :=
+  ⟨fun _ _ _ _ _ _ _ _ hpw hfp hbelow hinc h => resolve_ok hpw hfp hbelow hinc h,
+    fun _ _ _ _ h => emitMove_tracks h⟩
+
 end CompCert4Lean.Allocator.ParMoves
