@@ -615,7 +615,7 @@ builtins-aarch64.c, builtins-powerpc.c, extasm.c and funct1.c.
 | `rtlPrefix cfg inlineCfg src = .OK q` | `pipeline_complete` | the passes | all units | hypothesis (pass success) |
 | `AsmgenObligation.bridge` | `pipeline_complete` | `asmProgramCompatible` (`bridgeCompatible`) | 7,849/7,849 | proved from `CsyntaxReadyProgram`, `VariadicNoinline` and `basesReadyB` (`AsmgenComplete.bridge_of_ready`); those are premises of `pipeline_complete_csyntax`: `csyntaxReady`, `variadicNoinline`, `builtinBasesOK` each 7,849/7,849 |
 | `AsmgenObligation.functionHyps` | `pipeline_complete` | `FunctionPremises`: `AsmgenReady` (`asmgenReady`), enumeration, `FrameFits`, `CodeFits` (`downstream`) | 7,849/7,849 each | hypothesis (`AsmgenReady` open, see below; the rest resource limits and the Linearize oracle) |
-| `SelectionPremises`, frontend success | `pipeline_complete_csyntax` | §7 predicates (`cminorReady`, `cminorOK`) | 7,849/7,849 | partly discharged (§7) |
+| `SelectionPremises`, frontend success | `pipeline_complete_csyntax` | §7 predicates (`cminorReady`, `cminorOK`) | 7,849/7,849 | partly discharged (§7). Success of SimplLocals, Cshmgen, Cminorgen and Selection (prototype oracle) is proved from SimplExpr success and the source checks `programOk`, `programTy`, `FreshIdents`, `StackFits`, `HelpersDeclared` (`Prototype.FrontendSuccess.frontend_succeeds`; Selection's failure sites are `get_helpers`, `type_function` and `validate_switch` only, `sel_program_succeeds`) |
 
 ### Counterexamples found and fixed
 

@@ -743,6 +743,59 @@ theorem swValid_of_keys (configuration : Config.CompilerConfig) :
   | .Sskip, _ | .Sassign .., _ | .Sstore .., _ | .Scall .., _ | .Stailcall .., _
   | .Sbuiltin .., _ | .Sexit _, _ | .Sreturn _, _ | .Sgoto _, _ => trivial
 
+section SelStmt
+
+variable [BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
+    [BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
+    [Bexact_inverse_certificate (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
+    [Bexact_inverse_certificate (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
+    [Backend.SplitLong.helper_functions]
+
+/-- `sel_stmt`'s only failures are the two `validate_switch` checks: on a statement
+whose switches validate, it succeeds, for any oracle. -/
+theorem sel_stmt_succeeds (cfg : Config.CompilerConfig) (oracle) (dm ki env) :
+    ∀ (s : Backend.Cminor.stmt) (k), SwValid oracle s →
+      ∃ s', Backend.Selection.sel_stmt cfg oracle dm ki env s k = .OK s'
+  | .Sskip, _, _ | .Sassign .., _, _ | .Sstore .., _, _ | .Scall .., _, _
+  | .Stailcall .., _, _ | .Sbuiltin .., _, _ | .Sexit _, _, _ | .Sreturn none, _, _
+  | .Sreturn (some _), _, _ | .Sgoto _, _, _ => by
+      simp only [Backend.Selection.sel_stmt]
+      first
+        | exact ⟨_, rfl⟩
+        | (split <;> exact ⟨_, rfl⟩)
+  | .Sseq s1 s2, k, h => by
+      obtain ⟨s2', h2⟩ := sel_stmt_succeeds cfg oracle dm ki env s2 k h.2
+      obtain ⟨s1', h1⟩ := sel_stmt_succeeds cfg oracle dm ki env s1 s2' h.1
+      simp only [Backend.Selection.sel_stmt, h2, h1]
+      exact ⟨_, rfl⟩
+  | .Sifthenelse e s1 s2, k, h => by
+      obtain ⟨s1', h1⟩ := sel_stmt_succeeds cfg oracle dm ki env s1 k h.1
+      obtain ⟨s2', h2⟩ := sel_stmt_succeeds cfg oracle dm ki env s2 k h.2
+      simp only [Backend.Selection.sel_stmt, h1, h2]
+      split <;> exact ⟨_, rfl⟩
+  | .Sloop s, k, h => by
+      obtain ⟨s', h1⟩ := sel_stmt_succeeds cfg oracle dm ki env s .Sskip h
+      simp only [Backend.Selection.sel_stmt, h1]
+      exact ⟨_, rfl⟩
+  | .Sblock s, k, h => by
+      obtain ⟨s', h1⟩ := sel_stmt_succeeds cfg oracle dm ki env s k h
+      simp only [Backend.Selection.sel_stmt, h1]
+      exact ⟨_, rfl⟩
+  | .Slabel l s, k, h => by
+      obtain ⟨s', h1⟩ := sel_stmt_succeeds cfg oracle dm ki env s k h
+      simp only [Backend.Selection.sel_stmt, h1]
+      exact ⟨_, rfl⟩
+  | .Sswitch isLong e cases dfl, k, h => by
+      cases isLong
+      · simp only [Backend.Selection.sel_stmt]
+        rw [ite_eq_left_of_eq_true _ _ (by simpa [SwValid, modOf] using h)]
+        exact ⟨_, rfl⟩
+      · simp only [Backend.Selection.sel_stmt]
+        rw [ite_eq_left_of_eq_true _ _ (by simpa [SwValid, modOf] using h)]
+        exact ⟨_, rfl⟩
+
+end SelStmt
+
 /-- On the Cminor program the frontend produces from a CompCert C program that
 passes the source checks, every switch passes Selection's `validate_switch`
 with the prototype oracle. -/

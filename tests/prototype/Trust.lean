@@ -36,6 +36,7 @@ import CompCert4Lean.Cfrontend.CsyntaxTy
 import CompCert4Lean.Cfrontend.FrontendComplete
 import CompCert4Lean.Prototype.SwitchBound
 import CompCert4Lean.Prototype.SwitchValid
+import CompCert4Lean.Prototype.FrontendSuccess
 import CompCert4Lean.Cfrontend.FrontendFresh
 import CompCert4Lean.Cfrontend.FrontendForms
 import CompCert4Lean.Cfrontend.FrontendHelpers
@@ -425,6 +426,9 @@ import CompCert4Lean.Allocator.EmissionObligations
 #print axioms CompCert4Lean.Prototype.SwitchValid.frontend_switches_valid
 #print axioms CompCert4Lean.Cfrontend.FrontendComplete.extSigs_of_programOk
 #print axioms CompCert4Lean.Cfrontend.FrontendComplete.sourceForm_of_programOk
+#print axioms CompCert4Lean.Prototype.SwitchValid.sel_stmt_succeeds
+#print axioms CompCert4Lean.Prototype.FrontendSuccess.sel_program_succeeds
+#print axioms CompCert4Lean.Prototype.FrontendSuccess.frontend_succeeds
 #print axioms CompCert4Lean.Allocator.ParMoves.parallelMoves_ok
 #print axioms CompCert4Lean.Allocator.ParMoves.parmoveTrack
 #print axioms CompCert4Lean.Allocator.EmissionObligations.pairs
