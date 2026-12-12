@@ -16,9 +16,10 @@ This file proves the parts of plan §2 that hold for the allocator as written.
   leaves all nine preferred integer registers and all sixteen float registers allocatable
   (`registerPool_length_of_reservedWellFormed`).
 
-What remains for §2.1 is to show that the IRC worklist phase (`colorWorklists`) produces states
-satisfying `selectBound` under `asmFits`. `selectBound` is checked on every allocation round by
-`--unspillable-demand`, so that obligation is tested on the corpus.
+What remains for §2.1 (design at the end of the file) is to show that the IRC worklist phase
+(`colorWorklists`) produces states satisfying `selectBound` under `asmFits`. `selectBound` is
+checked on every allocation round by `--unspillable-demand`, so that obligation is tested on the
+corpus.
 -/
 
 namespace CompCert4Lean.Allocator.Colorability
@@ -683,5 +684,60 @@ theorem registerPool_length_of_reservedWellFormed (context : AllocationContext)
     simp only [Bool.false_eq_true, ite_false, List.length_append]
     rw [hfloat]
     simp [floatRegisters, available]
+
+/-- The capacity the worklist phase uses for a node is the size of the pool `assignColors` draws
+its register from. -/
+theorem nodeCapacity_eq (context : AllocationContext) (function : XFunction)
+    (state : ColoringState) (index : Nat) :
+    nodeCapacity context function state index =
+      (selectPool context (nodeClass function state.graph index)).length := by
+  have hlt := nodeClass_lt function state.graph index
+  unfold nodeCapacity selectPool registerPool preferredRegisters remainingRegisters available
+  generalize nodeClass function state.graph index = c at hlt ⊢
+  rcases (by omega : c = 0 ∨ c = 1 ∨ c = 2) with rfl | rfl | rfl
+  all_goals
+    by_cases hr : context.reserved.isEmpty = true
+    · have : context.reserved = [] := List.isEmpty_iff.mp hr
+      simp [this, List.filter_eq_self.mpr]
+    · simp [hr, List.countP_eq_length_filter]
+
+/-! ## Worklist phase ⇒ `selectBound`: invariant design
+
+The remaining §2.1 obligation is `selectBound` for the state `colorWorklists` returns. The plan
+below breaks it into invariants of the worklist steps. General invariants go in
+`ColoringInvariants.lean`, which already has the forest, `Frame` and
+`colorWorklists_preserves`; selectBound-specific reasoning stays here.
+
+1. **Capacity** (`nodeCapacity_eq`, proved): the capacity `classify` compares against is the
+   size of the pool `assignColors` draws from.
+2. **Classes are stable.** Each initial move joins same-class nodes, and members of a coalesced
+   tree share their initial class. So `nodeClass` of a root, and of every member, never changes,
+   even though `combineGraph` ORs `stackOnly`.
+3. **Degree cache.** For every active node, `degrees[x]` equals `uncachedDegree`. `removeNode`
+   decrements exactly the counted neighbours. `combineNodes` subtracts the right node and, for
+   common neighbours, the left one, then adds the left one back; this relies on 2. Merges never
+   raise the degree of a third node.
+4. **Worklist membership.** An active node is in exactly the worklist `classify` would choose
+   now. Degrees of other nodes only fall; `refreshNodes` covers every node whose degree or
+   pending-move status changes. Moves never become pending again.
+5. **Stack discipline.** The stack only grows. Its nodes are inactive roots that never become
+   active and are never merged: a removed node has no pending moves, and a pending move with
+   endpoint root `r` is in `nodeMoves[r]`.
+6. **Adjacency of stacked nodes.** After `v` is pushed, every neighbour `w` of `v` has the same
+   root as some neighbour `w₀` that `v` had when pushed. `combineGraph` only replaces a merged
+   neighbour by its new root.
+7. **Simplified nodes.** When `v` is removed from `simplify`, at most `degree v < capacity`
+   same-class neighbours are active or precolored. By 5 and 6 the blockers `selectBound`
+   counts inject into those neighbours, giving `candidates < pool`.
+8. **Spilled unspillable nodes.** `cheaperSpill` never picks an unspillable node while a
+   spillable one is on the spill list. By 4 all active nodes are then on the spill list, so the
+   active same-class graph is a `capacity`-core of unspillable nodes plus precolored neighbours.
+   Ruling this out needs the pointwise demand bound of §1.2 (at most `K − 1` unspillable plus
+   precolored values live at once, using `asmFits` for inline assembly). It also needs an
+   interval argument: an unspillable range is a single-definition range local to one block, so
+   the one ending first has all its neighbours live at a common point. This step depends on the
+   interference facts of §5 and is the research-scale part.
+
+`--unspillable-demand` checks the conclusion on every round of the corpus. -/
 
 end CompCert4Lean.Allocator.Colorability

@@ -144,6 +144,7 @@ import CompCert4Lean.Allocator.SpillProvenance
 #print axioms CompCert4Lean.Allocator.Colorability.assignColors_no_unspillable_error
 #print axioms CompCert4Lean.Allocator.Colorability.registerPool_length_of_reservedWellFormed
 #print axioms CompCert4Lean.Allocator.Colorability.assignColors_unspillable_register
+#print axioms CompCert4Lean.Allocator.Colorability.nodeCapacity_eq
 #print axioms CompCert4Lean.Allocator.Provenance.neededSpills_stack
 #print axioms CompCert4Lean.Allocator.Provenance.neededSpills_error
 #print axioms CompCert4Lean.Allocator.Provenance.allocationRounds_spill_step
