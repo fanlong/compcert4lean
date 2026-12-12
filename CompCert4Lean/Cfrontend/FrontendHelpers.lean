@@ -1,6 +1,7 @@
 import CompCert4Lean.Cfrontend.FrontendForms
 import CompCert4Lean.Cfrontend.CminorgenPremises
 import CompCert4Lean.Backend.Selectiontyping
+import CompCert4Lean.Prototype.SwitchBound
 
 /-!
 # Runtime-helper premises of Selection from Csyntax (§7.5)
@@ -27,8 +28,9 @@ and Cminor.
 Main results: the Csyntax predicates `NoHelperRefs`, `HelperUnique` and
 `HelpersDeclared` with executable checks (`noHelperRefsB_sound`,
 `helperUniqueB_sound`, `helpersDeclaredB_sound`), `selectionPremises_of_source`
-(which keeps Selection's switch premise and `BuiltinSigs` as hypotheses) and
-`get_helpers_succeeds`.
+(which keeps Selection's switch premise and `BuiltinSigs` as hypotheses),
+`selectionPremises_of_source_prototype` (the switch premise discharged for
+the prototype's oracle) and `get_helpers_succeeds`.
 -/
 
 namespace CompCert4Lean.Cfrontend.FrontendHelpers
@@ -1033,7 +1035,8 @@ def elLen : Csyntax.exprlist → Nat
   | .Econs _ al => elLen al + 1
 
 /-- A global named by a Csyntax expression: an `Evar`, or the `Evar` callee
-of a direct call (with its type and the number of arguments). -/
+of a direct call, bare or under `Evalof` as C2C emits it (with its type and
+the number of arguments). -/
 inductive Ref where
   | var (x : ident)
   | call (x : ident) (ty : Ctypes.type) (n : Nat)
@@ -1071,7 +1074,8 @@ mutual
     | .Ebinop _ a b _ | .Eseqand a b _ | .Eseqor a b _ | .Eassign a b _
     | .Eassignop _ a b _ _ | .Ecomma a b _ => evarsE a ++ evarsE b
     | .Econdition a b c _ => evarsE a ++ evarsE b ++ evarsE c
-    | .Ecall (.Evar x ty) al _ => .call x ty (elLen al) :: evarsEL al
+    | .Ecall (.Evar x ty) al _ | .Ecall (.Evalof (.Evar x ty) _) al _ =>
+        .call x ty (elLen al) :: evarsEL al
     | .Ecall a al _ => evarsE a ++ evarsEL al
     | .Ebuiltin _ _ al _ => evarsEL al
 
@@ -1193,6 +1197,11 @@ theorem transl_valof_cl {ce ty a g g' p h'} (H : transl_valof ce ty a g = .Res p
     cases h4
     exact ⟨by simp only [clL_cons, clL_nil, and_true]; exact make_set_ok h, trivial⟩
   · cases H; exact ⟨clL_nil, h⟩
+
+theorem evarsEL_sub_call {r : Csyntax.expr} {al ty x} (h : x ∈ evarsEL al) :
+    x ∈ evarsE (.Ecall r al ty) := by
+  rw [evarsE.eq_def]
+  split <;> simp_all
 
 theorem call_of_ref {x t} {al : List Clight.expr} (h : RefOk P Q (.call x t al.length)) :
     ClCallOk P Q (.Evar x t) al := by
@@ -1370,7 +1379,7 @@ theorem transl_expr_cl (ce : Ctypes.composite_env) :
       obtain ⟨⟨sl1, a1⟩, g1, _, _, h1, h2⟩ := bind_res H
       obtain ⟨⟨sl2, a2⟩, g2, _, _, h3, h4⟩ := bind_res h2
       obtain ⟨i2, j2, l2⟩ := transl_exprlist_cl ce rl2
-        (fun x hx => h x (by cases r1 <;> simp [evarsE, hx])) h3
+        (fun x hx => h x (evarsEL_sub_call hx)) h3
       have ih := fun hh => transl_expr_cl ce r1 .For_val hh h1
       have hc : ClL P Q sl1 ∧ ClCallOk P Q a1 a2 := by
         cases r1 with
@@ -1379,6 +1388,31 @@ theorem transl_expr_cl (ce : Ctypes.composite_env) :
             refine ⟨clL_nil, call_of_ref ?_⟩
             rw [show a2.length = elLen rl2 from l2]
             exact h (.call x t (elLen rl2)) (by simp [evarsE])
+        | Evalof l ty' =>
+            cases l with
+            | Evar x t =>
+                have hr := h (.call x t (elLen rl2)) (by simp [evarsE])
+                by_cases hp : P x
+                · obtain ⟨i1, j1⟩ := ih (fun r hr => by
+                    simp only [evarsE, List.mem_singleton] at hr; subst hr; exact hp)
+                  exact ⟨i1, clCall_of_ok j1⟩
+                · cases t with
+                  | Tfunction targs tres cc =>
+                      simp only [transl_expr] at h1
+                      obtain ⟨⟨sl1', a1'⟩, g1', _, _, k1, k2⟩ := bind_res h1
+                      simp only [ret, finish] at k1; cases k1
+                      obtain ⟨⟨sl2', a2'⟩, g2', _, _, k3, k4⟩ := bind_res k2
+                      simp only [transl_valof, Csyntax.typeof, Ctypes.type_is_volatile,
+                        Ctypes.access_mode] at k3
+                      cases k3; cases k4
+                      refine ⟨clL_nil, call_of_ref ?_⟩
+                      rw [show a2.length = elLen rl2 from l2]
+                      exact hr
+                  | _ => exact absurd hr hp
+            | _ =>
+                obtain ⟨i1, j1⟩ := ih (fun x hx => h x (by
+                  simp only [evarsE, List.mem_append] at hx ⊢; simp [hx]))
+                exact ⟨i1, clCall_of_ok j1⟩
         | _ =>
             obtain ⟨i1, j1⟩ := ih (fun x hx => h x (by
               simp only [evarsE, List.mem_append] at hx ⊢; simp [hx]))
@@ -2226,6 +2260,17 @@ theorem get_helpers_succeeds (hd : HelpersDeclared p)
   · cases hgv
   · cases hgv; exact hget
   · cases hgv
+
+/-- `selectionPremises_of_source` for the prototype's Selection oracle,
+whose switch premise is `Prototype.selectionFor_switchOk`. -/
+theorem selectionPremises_of_source_prototype (scfg : CompCert4Lean.Config.CompilerConfig)
+    (hn : NoHelperRefs p) (hu : HelperUnique p)
+    (h1 : SimplExpr.transl_program ctx p = .OK p1) (h2 : SimplLocals.transf_program cfg p1 = .OK p2)
+    (h3 : Cshmgen.transl_program p2 = .OK p3) (h4 : Cminorgen.transl_program p3 = .OK p4)
+    (hb : ∀ i f, (i, Gfun (Internal f)) ∈ p4.prog_defs →
+      BuiltinSigs (prog_defmap p4) f.fn_body) :
+    Backend.Selectiontyping.SelectionPremises (Prototype.selectionFor scfg) p4 :=
+  selectionPremises_of_source hn hu h1 h2 h3 h4 hb (Prototype.selectionFor_switchOk scfg)
 
 end
 
