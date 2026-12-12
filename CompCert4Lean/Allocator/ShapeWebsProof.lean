@@ -455,6 +455,65 @@ theorem run_spill_branch (spilled : IndexSet) (maxAge : Nat) (n : Backend.RTL.no
   exact ⟨Nat.le_refl _, by simp⟩
 
 
+/-! ### A whole block -/
+
+theorem forM_append' (l1 l2 : List XInstruction) (f : XInstruction → SpillM Unit) :
+    (l1 ++ l2).forM f = (l1.forM f >>= fun _ => l2.forM f) := by simp
+
+theorem forM_cons' (a : XInstruction) (l : List XInstruction) (f : XInstruction → SpillM Unit) :
+    (a :: l).forM f = (f a >>= fun _ => l.forM f) := by simp
+
+theorem forM_nil' (f : XInstruction → SpillM Unit) :
+    ([] : List XInstruction).forM f = (Pure.pure () : SpillM Unit) := by simp
+
+theorem run_spill_def (spilled : IndexSet) (maxAge : Nat) {x : XInstruction} {a : Nat}
+    (hx : ShapeKeys.isDefInstr x = true) (hd : SlotSeparation.instrDefs x = [a]) :
+    Run (spillInstruction spilled maxAge x) (fun s _ s' => OpR a s s') := by
+  cases x <;> simp [ShapeKeys.isDefInstr, SlotSeparation.instrDefs] at hx hd
+  · subst hd; exact run_spill_op _ _ _ _ _
+  · subst hd; exact run_spill_load _ _ _ _ _ _
+
+section Block
+
+variable (NR : Nat → Prop) (N : Nat)
+
+/-- Code whose definitions are all non-roots. -/
+def AllNR (o : List XInstruction) : Prop := ∀ y ∈ o, ∀ z ∈ SlotSeparation.instrDefs y, NR z
+
+theorem allNR_append {o o' : List XInstruction} (h : AllNR NR o) (h' : AllNR NR o') :
+    AllNR NR (o ++ o') := fun y hy => by
+  rcases List.mem_append.1 hy with hy | hy
+  · exact h y hy
+  · exact h' y hy
+
+variable {NR N}
+
+theorem run_moves (spilled : IndexSet) (maxAge : Nat) (hN : ∀ z, N ≤ z → NR z) :
+    ∀ A : List XInstruction, (∀ y ∈ A, ∃ a d, y = .move a d ∧ NR d) →
+      Run (A.forM (spillInstruction spilled maxAge)) (fun s _ s' => N ≤ s.variables.size →
+        s.variables.size ≤ s'.variables.size ∧
+          ∃ o, s'.code.toList = s.code.toList ++ o ∧ AllNR NR o)
+  | [], _ => by
+      rw [forM_nil']
+      exact (Run.pure _).mono fun s _ s' ⟨_, h⟩ _ => by
+        subst h; exact ⟨Nat.le_refl _, [], by simp, fun _ h => nomatch h⟩
+  | y :: A, hA => by
+      obtain ⟨a, d, rfl, hd⟩ := hA _ (List.mem_cons_self ..)
+      rw [forM_cons']
+      refine (Run.bind (run_spill_move spilled maxAge a d) fun _ =>
+        run_moves spilled maxAge hN A fun y hy => hA y (List.mem_cons_of_mem _ hy)).mono
+        fun s _ s' ⟨_, s1, ⟨hs1, o1, hc1, ho1⟩, h2⟩ hN0 => ?_
+      obtain ⟨hs2, o2, hc2, ho2⟩ := h2 (by omega)
+      refine ⟨by omega, o1 ++ o2, by rw [hc2, hc1, List.append_assoc], allNR_append NR ?_ ho2⟩
+      intro y hy z hz
+      rcases ho1 with rfl | ⟨r, rfl, -⟩ | ⟨r, rfl, rfl⟩ <;>
+        simp at hy <;> (try rcases hy with rfl | rfl) <;>
+        (try subst hy) <;> simp [SlotSeparation.instrDefs] at hz <;> subst hz
+      all_goals first | exact hd | exact hN _ hN0
+
+end Block
+
+
 /-! ## Holds through one block
 
 `origin` labels each range root with (at most) one RTL key. A variable is a non-root when its
@@ -723,7 +782,8 @@ source of a spill into such a root is defined between `x` and the spill. -/
 def DefShape (k : Nat) (o : List XInstruction) : Prop :=
   (∀ y ∈ o, ∀ w ∈ SlotSeparation.instrDefs y, origin[w]? ≠ some [k]) ∨
   ∃ pre x post, o = pre ++ x :: post ∧ ShapeKeys.isDefInstr x = true ∧
-    (∀ y ∈ pre, ∀ w ∈ SlotSeparation.instrDefs y, origin[w]? ≠ some [k]) ∧
+    ((∀ y ∈ x :: post, ∀ w ∈ SlotSeparation.instrDefs y, origin[w]? ≠ some [k]) →
+      ∀ y ∈ pre, ∀ w ∈ SlotSeparation.instrDefs y, origin[w]? ≠ some [k]) ∧
     ∀ p t w q, x :: post = p ++ .spill t w :: q → origin[w]? = some [k] →
       ∃ y ∈ p, t ∈ SlotSeparation.instrDefs y
 
@@ -779,7 +839,7 @@ theorem nonRoot_end {t : Trace} (hs : Single origin) {b : XBlock} {ins : Backend
       hnone y hy ⟨w, hw, hw'⟩) fun y hy hyL => ?_).elim
     rw [ho] at hy
     rcases List.mem_append.1 hy with hy | hy
-    · exact hpre y hy
+    · exact hpre (fun y hy w hw hw' => hnone y hy ⟨w, hw, hw'⟩) y hy
     · exact absurd hy hyL
   refine ⟨pre, x, post, ho, hx, ?_⟩
   rw [ho] at hkl hpm
