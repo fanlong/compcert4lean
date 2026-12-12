@@ -56,4 +56,25 @@ def WrittenOperands (cfg : CompilerConfig) (context : AllocationContext) (f : RT
       regKey p.1 ∈ (origin[chain pre p.2]?.getD []) ∨
         ∀ y ∈ pre, chain pre p.2 ∉ SlotSeparation.instrDefs y
 
+/-- The range root `makeBlock` reads RTL register `r` from at the start of block `i`. -/
+def useRoot (t : Trace) (i : Nat) (r : reg) : Nat :=
+  rangeRoot t.ranges.parents (((t.ranges.entries[i]?.getD {}).before[regKey r]?).getD 0)
+
+/-- **Operand chains before spilling (statement).** The DCE/spill boundary of
+`WrittenOperands`: in a covered or call-like non-entry block of the dead-code-eliminated
+function (the input of every spill round), every non-move instruction with operand pairs has only
+moves before it, and the move chain of each of its operands ends at the operand's range root, whose
+origin is the operand's RTL register. -/
+def ElimOperands (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) : Prop :=
+  ∀ t origin, allocateTrace cfg context f = .ok t → rangeOrigins t = .ok origin →
+    ∀ (i : Nat) (b : XBlock), (eliminateDeadCode t.initial t.initialLiveness).1.blocks[i]? = some b →
+      i ≠ t.initial.entry →
+    ∀ ins, PTree.get b.source f.fn_code = some ins →
+      (ShapeKeys.Covered ins ∨ CallPremises.CallLike ins) →
+    ∀ pre x post, b.instructions = pre ++ x :: post → ShapeMatching.xtok x ≠ .mv →
+      operandPairs ins x ≠ [] →
+      (∀ y ∈ pre, ShapeMatching.xtok y = .mv) ∧
+        ∀ p ∈ operandPairs ins x, chain pre p.2 = useRoot t i p.1 ∧
+          regKey p.1 ∈ (origin[useRoot t i p.1]?.getD [])
+
 end CompCert4Lean.Allocator.OperandChains

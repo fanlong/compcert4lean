@@ -10,7 +10,16 @@ set_option autoImplicit false
 /-!
 # Web disjointness at definitions (proof of `ShapeWebs.DefWebs`)
 
-Work in progress.
+`defWebs` proves `ShapeWebs.DefWebs` with no premises.
+
+* A non-root holding the key of the defined register `res` at the end of a covered operation or
+  load block: either no instruction of the block defines a root labelled with that key (then
+  `holdsClose` filters it, `lostDefs`), or past the last such definition every non-root holding
+  the key was defined there or after, or is the source of the spill making it (`holds_block`,
+  `nonRoot_end`). The block shape (`final_shape`: `makeBlock_shape`, `dce_block`, `spill_block`)
+  puts that last definition at or after the block's operation or load.
+* A root labelled with the key and live at the end is the defined root (`EntryLiveRoots.live_roots`
+  and `SplitStable.splitRanges_stable`), which the block then defines after its operation.
 
 ## Spill rounds: what one rewritten instruction emits
 
@@ -980,8 +989,12 @@ open BudgetAnnotation RangeOrigins
 /-- Each `rangeOrigins` label is empty or the single key owning its root. -/
 theorem rangeOrigins_labels {t : Trace} {owner : Nat → Option Nat} (h : RangeOrigins.Owned owner t.ranges)
     (hp : RangeOrigins.Good owner t.parameters) {origin : Array (List Nat)}
-    (hor : rangeOrigins t = .ok origin) :
-    ∀ r l, origin[r]? = some l → l = [] ∨ ∃ k, l = [k] ∧ owner r = some k := by
+    (hor : rangeOrigins t = .ok origin)
+    (hq : ∀ m ∈ t.parameters :: List.flatMap (fun entry : RangeInfo =>
+      [entry.before, entry.after, entry.uses, entry.definitions]) t.ranges.entries.toList,
+      ∀ k i, m[k]? = some i → ∃ reg, regKey reg = k) :
+    ∀ r l, origin[r]? = some l → l = [] ∨
+      ∃ k, l = [k] ∧ owner r = some k ∧ ∃ reg, regKey reg = k := by
   have hmaps : ∀ m ∈ t.parameters :: List.flatMap (fun entry : RangeInfo =>
       [entry.before, entry.after, entry.uses, entry.definitions]) t.ranges.entries.toList,
       Good owner m := by
@@ -1000,7 +1013,8 @@ theorem rangeOrigins_labels {t : Trace} {owner : Nat → Option Nat} (h : RangeO
       · exact hg.2.2.1
       · exact hg.2.2.2
   let Inv : Array (List Nat) → Prop := fun origin =>
-    ∀ r l, origin[r]? = some l → l = [] ∨ ∃ k, l = [k] ∧ owner r = some k
+    ∀ r l, origin[r]? = some l → l = [] ∨
+      ∃ k, l = [k] ∧ owner r = some k ∧ ∃ reg, regKey reg = k
   have hinit : Inv (Array.replicate t.function.variables.size []) := by
     intro r l hl
     rw [Array.getElem?_replicate] at hl
@@ -1024,14 +1038,16 @@ theorem rangeOrigins_labels {t : Trace} {owner : Nat → Option Nat} (h : RangeO
       split at hl
       · next he =>
         split at hl
-        · cases hl; exact .inr ⟨key, rfl, he ▸ hown⟩
+        · cases hl
+          exact .inr ⟨key, rfl, he ▸ hown,
+            hq m hm key index (Std.TreeMap.mem_toList_iff_getElem?_eq_some.1 hp')⟩
         · cases hl
       · exact hinv r l hl
     · next previous hr =>
       split
       · next hne =>
         exfalso
-        rcases hinv _ _ hr with h1 | ⟨k, h1, h2⟩
+        rcases hinv _ _ hr with h1 | ⟨k, h1, h2, -⟩
         · cases h1
         · simp only [List.cons.injEq, and_true] at h1
           subst h1
@@ -1078,6 +1094,25 @@ where
 theorem zip_tail_mem {α β : Type} {l : List α} {l' : List β} {p : α × β}
     (h : p ∈ l.tail.zip l'.tail) : p ∈ l.zip l' := by
   cases l <;> cases l' <;> simp_all
+
+theorem defResult_mem {ins : RTL.instruction} {res : reg} (h : ShapeWebs.defResult ins = some res) :
+    res ∈ (RTL.instr_defs ins).toList := by
+  cases ins <;> simp_all [ShapeWebs.defResult, RTL.instr_defs]
+
+theorem makeBlock_defs {cfg : Config.CompilerConfig} {sg : Common.AST.signature}
+    {types : RTLtyping.regenv} {R : RangeState} {info : RangeInfo} {ins : RTL.instruction}
+    {s s' : BuildState} {code : List XInstruction}
+    (h : (makeBlock cfg sg types R info ins).run s = .ok (code, s')) (r : reg)
+    (hr : r ∈ (RTL.instr_defs ins).toList) : info.definitions.contains (regKey r) = true := by
+  unfold makeBlock at h
+  dsimp only at h
+  split at h
+  · rename_i hchk
+    simp only [Bool.and_eq_true, List.all_eq_true] at hchk
+    exact hchk.2 r hr
+  · exfalso
+    obtain ⟨_, _, h1, _⟩ := run_bind h
+    exact run_throw h1
 
 theorem zip_temp {L M : List Nat} {t x y : Nat} (h : (x, y) ∈ L.zip (t :: M.tail)) :
     y = t ∨ (x, y) ∈ L.zip M := by
@@ -1195,7 +1230,8 @@ open BudgetAnnotation XTLFixed
 
 theorem trace_parts {cfg : Config.CompilerConfig} {context : AllocationContext}
     {f : Backend.RTL.function} {t : Trace} (h : allocateTrace cfg context f = .ok t) :
-    ∃ types I, splitLiveRanges f types = .ok (t.ranges, t.parameters, I) ∧
+    ∃ types I, Backend.RTLtyping.type_function cfg f = .OK types ∧
+      splitLiveRanges f types = .ok (t.ranges, t.parameters, I) ∧
       buildXTL cfg f types = .ok t.initial ∧ analyzeLiveness t.initial = .ok t.initialLiveness ∧
       t.source = f := by
   unfold allocateTrace at h
@@ -1211,7 +1247,7 @@ theorem trace_parts {cfg : Config.CompilerConfig} {context : AllocationContext}
     obtain ⟨r, hr, h⟩ := ex_bind_eq_ok h
     simp only [pure, Except.pure, Except.ok.injEq] at h
     subst h
-    exact ⟨_, I, hs, hinit, hL0, rfl⟩
+    exact ⟨_, I, htypes, hs, hinit, hL0, rfl⟩
   · obtain ⟨_, h, _⟩ := ex_bind_eq_ok h; cases h
 
 theorem eliminateDeadCode_entry (fn : XFunction) (L : Liveness) :
@@ -1578,6 +1614,28 @@ theorem defShape_of {NR : Nat → Prop} (hNR : ∀ z, NR z → NonRoot origin z)
 
 end Holds
 
+open BudgetAnnotation in
+/-- Every key of the trace's range maps is a register key. -/
+theorem trace_keys {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : Backend.RTL.function} {t : Trace} (ht : allocateTrace cfg context f = .ok t) :
+    ∀ m ∈ t.parameters :: List.flatMap (fun entry : RangeInfo =>
+      [entry.before, entry.after, entry.uses, entry.definitions]) t.ranges.entries.toList,
+      ∀ k i, m[k]? = some i → ∃ reg, regKey reg = k := by
+  obtain ⟨types, I, -, hsplit, -⟩ := trace_parts ht
+  have hT := BuiltinFacts.splitLiveRanges_types hsplit
+  have hP := EntryLayoutProof.splitLiveRanges_paramsT hsplit
+  intro m hm k i hk
+  rcases List.mem_cons.1 hm with rfl | hm
+  · obtain ⟨r, hr, -⟩ := hP k i hk; exact ⟨r, hr⟩
+  · obtain ⟨e, he, hm⟩ := List.mem_flatMap.1 hm
+    have := hT.maps e he
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+    rcases hm with rfl | rfl | rfl | rfl
+    · obtain ⟨r, hr, -⟩ := this.1 k i hk; exact ⟨r, hr⟩
+    · obtain ⟨r, hr, -⟩ := this.2.1 k i hk; exact ⟨r, hr⟩
+    · obtain ⟨r, hr, -⟩ := this.2.2.1 k i hk; exact ⟨r, hr⟩
+    · obtain ⟨r, hr, -⟩ := this.2.2.2 k i hk; exact ⟨r, hr⟩
+
 /-! ## The final block of a covered operation or load -/
 
 section Final
@@ -1597,8 +1655,11 @@ theorem final_shape {cfg : Config.CompilerConfig} {context : AllocationContext}
     DefShapeV (NR := NonRoot origin) (defV t.ranges (entryOf t.ranges i) res) b.instructions ∧
       ((t.initialLiveness.after[i]?.getD {}).contains (defV t.ranges (entryOf t.ranges i) res) =
           true →
-        ∃ y ∈ b.instructions, defV t.ranges (entryOf t.ranges i) res ∈ SlotSeparation.instrDefs y) := by
-  obtain ⟨types, I, hsplit, hX, -, -⟩ := trace_parts ht
+        ∃ y ∈ b.instructions, defV t.ranges (entryOf t.ranges i) res ∈ SlotSeparation.instrDefs y) ∧
+      ∀ z, z ∈ t.liveness.after[i]?.getD {} → origin[z]? = some [regKey res] →
+        z = defV t.ranges (entryOf t.ranges i) res ∧
+          (t.initialLiveness.after[i]?.getD {}).contains z = true := by
+  obtain ⟨types, I, htypes, hsplit, hX, hL0, -⟩ := trace_parts ht
   obtain ⟨R, P, I', hs', hsize, hblk⟩ := buildXTL_blocks hX
   rw [hsplit] at hs'
   simp only [Except.ok.injEq, Prod.mk.injEq] at hs'
@@ -1608,9 +1669,9 @@ theorem final_shape {cfg : Config.CompilerConfig} {context : AllocationContext}
   simp only [Except.ok.injEq, Prod.mk.injEq] at hs0
   obtain ⟨rfl, -, rfl⟩ := hs0
   obtain ⟨owner, ho, hg⟩ := RangeOrigins.splitLiveRanges_owned hsplit
-  have labels := rangeOrigins_labels ho hg hor
+  have labels := rangeOrigins_labels ho hg hor (trace_keys ht)
   have nr_of : ∀ z, owner z = none → NonRoot origin z := fun z hz l hl => by
-    rcases labels z l hl with h | ⟨k, rfl, hk⟩
+    rcases labels z l hl with h | ⟨k, rfl, hk, -⟩
     · exact h
     · rw [hz] at hk; cases hk
   have hfresh : ∀ z, t.ranges.parents.size ≤ z → NonRoot origin z :=
@@ -1705,15 +1766,136 @@ theorem final_shape {cfg : Config.CompilerConfig} {context : AllocationContext}
     (ha0.imp id (nrG a0)) (n := n) (t.initialLiveness.after[i]?.getD {})
   have hbDins : (eliminatedBlock t.initial t.initialLiveness i bX).instructions = A' ++ T' := by
     simp only [eliminatedBlock]; rw [hinsX, hcode]; exact heq
+  -- the root case: a live root labelled with the defined register is the defined root
+  have hroot : ∀ z, z ∈ t.liveness.after[i]?.getD {} → origin[z]? = some [regKey res] →
+      z = defV t.ranges (entryOf t.ranges i) res ∧
+        (t.initialLiveness.after[i]?.getD {}).contains z = true := by
+    intro z hz hoz
+    have hown : owner z = some (regKey res) := by
+      rcases labels z _ hoz with h | ⟨k, hk, ho', -⟩
+      · cases h
+      · simp only [List.cons.injEq, and_true] at hk; rw [hk]; exact ho'
+    have hlt : z < t.ranges.parents.size := Nat.lt_of_not_le fun hge => by
+      rw [ho.fresh z hge] at hown; cases hown
+    have hx0 := (SpillLiveness.trace_live_original ht i z (by omega)).2 hz
+    have hwt := Backend.RTLtyping.type_function_correct cfg f _ htypes
+    have hpred0 := SlotSeparation.trace_predWF ht
+    obtain ⟨hpost0, -, -⟩ := trace_liveness cfg context f t ht hpred0
+    have hcl := cfgClosed_of_wt cfg f _ hwt
+    obtain ⟨j, hj, hjz⟩ := (live_roots hX hsplit hL0 hpost0 hcl ho i hk z (regKey res) hown).2 hx0
+    obtain ⟨e, -, -, hsr⟩ := splitLiveRanges_unfold hsplit
+    have hst := SplitStable.splitRanges_stable f types I (compactIndices I) e
+    rw [hsr] at hst
+    obtain ⟨d, hd⟩ : ∃ d, (entryOf t.ranges i).definitions[regKey res]? = some d := by
+      have := makeBlock_defs hmk res (defResult_mem hres)
+      exact Option.isSome_iff_exists.1 (by rw [← Std.TreeMap.contains_eq_isSome_getElem?]; exact this)
+    have := (hst.2.1 i).2.2.1 (regKey res) d j hd hj
+    refine ⟨?_, Std.TreeSet.mem_iff_contains.1 hx0⟩
+    simp only [defV, hd, Option.getD_some]
+    rw [this, hjz]
   rcases hrel with hrel | ⟨s0, s1, maxAge, hs0, hc0, hrun, hins⟩
   · rw [hrel, hbDins]
     have := unspilled_shape (NR := NonRoot origin) hA' hT
-    exact ⟨this.1, fun h => this.2 (hlive h)⟩
+    exact ⟨this.1, fun h => this.2 (hlive h), hroot⟩
   · rw [hbDins] at hrun
     rw [hins]
     have := spill_block (NR := NonRoot origin) spilled maxAge hfresh hA' hT hs0 hc0 hrun
-    exact ⟨this.1, fun h => this.2 (hlive h)⟩
+    exact ⟨this.1, fun h => this.2 (hlive h), hroot⟩
 
 end Final
+
+/-! ## Web disjointness at definitions -/
+
+section Main
+
+open BudgetAnnotation XTLFixed
+
+/-- The labels of a trace's origins: empty, or one register key. -/
+theorem trace_labels {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : Backend.RTL.function} {t : Trace} {origin : Array (List Nat)}
+    (ht : allocateTrace cfg context f = .ok t) (hor : rangeOrigins t = .ok origin) :
+    ∀ (r : Nat) (l : List Nat), origin[r]? = some l → l = [] ∨ ∃ reg, l = [regKey reg] := by
+  obtain ⟨types, I, -, hsplit, -⟩ := trace_parts ht
+  obtain ⟨owner, ho, hg⟩ := RangeOrigins.splitLiveRanges_owned hsplit
+  intro r l hl
+  rcases rangeOrigins_labels ho hg hor (trace_keys ht) r l hl with h | ⟨k, rfl, -, reg, rfl⟩
+  · exact .inl h
+  · exact .inr ⟨reg, rfl⟩
+
+theorem trace_parmovesOK {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {f : Backend.RTL.function} {t : Trace} (ht : allocateTrace cfg context f = .ok t)
+    {i : Nat} {b : XBlock} (hb : t.function.blocks[i]? = some b) : ParmovesOK b.instructions := by
+  have hwf := (TraceConflicts.trace_wf ht).2 b (Array.mem_toList_iff.2 (Array.mem_of_getElem? hb))
+  intro y hy s d a c hyp
+  subst hyp
+  exact ((hwf.2 _ hy).2 : s.length = d.length).symm
+
+/-- **Web disjointness at definitions.** -/
+theorem defWebs (cfg : Config.CompilerConfig) (context : AllocationContext)
+    (f : Backend.RTL.function) : ShapeWebs.DefWebs cfg context f := by
+  intro t origin ht hor i b hb hi ins res hget hcov hres z hz k hk hkres
+  obtain ⟨hshape, hlive, hroot⟩ := final_shape ht hor hb hi hget hcov hres
+  have labels := trace_labels ht hor
+  have hs : Single origin := fun r l hl => (labels r l hl).imp id fun ⟨reg, h⟩ => ⟨_, h⟩
+  -- `k` is the key of `res`
+  have hkey : ∀ w : Nat, k ∈ origin[w]?.getD [] → k = regKey res := fun w hw => by
+    cases how : origin[w]? with
+    | none => rw [how] at hw; simp at hw
+    | some l =>
+        rw [how] at hw
+        rcases labels w l how with rfl | ⟨reg, rfl⟩
+        · simp at hw
+        · simp only [Option.getD_some, List.mem_singleton] at hw
+          subst hw
+          have e : Foundation.Numbers.Rocq.Coq.PArith.BinPos.Pos.of_nat (regKey reg) = reg :=
+            Foundation.Numbers.Rocq.Coq.posOfNat_posToNat reg
+          rw [e] at hkres
+          rw [hkres]
+  have toDef : ∀ {x : XInstruction}, ShapeKeys.isDefInstr x = true → ShapeWebs.defVar x ≠ none :=
+    fun {x} hx => by cases x <;> simp_all [ShapeKeys.isDefInstr, ShapeWebs.defVar]
+  unfold holdsOf at hk
+  split at hk
+  · -- a range root: it is the defined root, which the block defines after its operation
+    rename_i key rest hoz
+    have hk' := hkey z (by rw [hoz]; exact hk)
+    subst hk'
+    have hoz' : origin[z]? = some [regKey res] := by
+      rcases labels z _ hoz with h | ⟨reg, h⟩
+      · cases h
+      · rw [h, List.mem_singleton] at hk
+        rw [hoz, h, hk]
+    obtain ⟨rfl, hz0⟩ := hroot z hz hoz'
+    rcases hshape with hall | ⟨pre, x, post, ho, hx, -, ⟨y, hy, hvy⟩, -⟩
+    · obtain ⟨y, hy, hvy⟩ := hlive hz0
+      exact absurd hoz' (fun e => by cases hall y hy _ hvy _ e)
+    · exact ⟨pre, x, post, ho, toDef hx, y, hy, hvy⟩
+  · -- a non-root
+    rename_i hnr
+    have hz' : NonRoot origin z := fun l hl => by
+      cases l with
+      | nil => rfl
+      | cons a l => exact absurd hl (hnr a l)
+    obtain ⟨w, hw⟩ := EntryObligation.holdsAtBlocks_keys t origin i z k (.inr hk)
+    have hk' := hkey w hw
+    subst hk'
+    have hpred : LivenessSound.PredWF t.function := LivenessSound.predWF_of_sameCFG
+      (LivenessSound.trace_liveness cfg context f t ht (SlotSeparation.trace_predWF ht)).2.2
+      (SlotSeparation.trace_predWF ht)
+    obtain ⟨-, -, -, -, -, -, hsrc⟩ := trace_parts ht
+    have hget' : Lib.Maps.PTree.get b.source t.source.fn_code = some ins := by rw [hsrc]; exact hget
+    have hdefs : regKey res ∈ (Backend.RTL.instr_defs ins).toList.map regKey :=
+      List.mem_map_of_mem (defResult_mem hres)
+    have hshape' := defShape_of (origin := origin) (k := regKey res) (fun z h => h) hshape
+    have hpm := trace_parmovesOK ht hb
+    rcases AnnotationEdges.holdsAtBlocks_close t origin hpred i b hb with he | he | he
+    · rw [he] at hk; simp at hk
+    · rw [he] at hk
+      obtain ⟨pre, x, post, ho, hx, y, hy, hzy⟩ := nonRoot_end hs hget' hdefs hshape' hpm _ hz' hk
+      exact ⟨pre, x, post, ho, toDef hx, y, hy, hzy⟩
+    · rw [he] at hk
+      obtain ⟨pre, x, post, ho, hx, y, hy, hzy⟩ := nonRoot_end hs hget' hdefs hshape' hpm _ hz' hk
+      exact ⟨pre, x, post, ho, toDef hx, y, hy, hzy⟩
+
+end Main
 
 end CompCert4Lean.Allocator.ShapeWebsProof
