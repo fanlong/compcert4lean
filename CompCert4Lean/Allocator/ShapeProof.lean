@@ -493,4 +493,66 @@ theorem annotation_present {t : Trace} {ann : PTree.t eqs × PTree.t eqs}
       · next hnone => exact absurd (Array.getElem?_eq_getElem hlt') (hnone _)
   exact hO.of_ok h idx (Array.getElem?_eq_some_iff.1 hb).1 b hb hne
 
+/-! ## The block at a paired node -/
+
+/-- What a paired node `n` of an annotated trace looks like: a non-entry XTL block with source
+`n`, its emitted code, the pairing of that code with the RTL instruction, and the annotation at
+`n` as the block's start and end equations. -/
+structure NodeBlock {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
+    (A : BudgetObligations.Annotated cfg context f) (n : RTL.node) (sh : block_shape) where
+  idx : Nat
+  block : XBlock
+  ins : RTL.instruction
+  code : List LTL.instruction
+  slot : Nat
+  slot' : Nat
+  wb : String
+  wa : String
+  block_get : A.trace.function.blocks[idx]? = some block
+  source : block.source = n
+  not_entry : idx ≠ A.trace.function.entry
+  ins_get : PTree.get n f.fn_code = some ins
+  pair : pair_instr_block ins code = some sh
+  slot_above : allocatedStackWords A.trace.coloring ≤ slot
+  emitted : EntryPremises.EmitsAll A.trace.coloring block.instructions slot code slot'
+  before : equationsOf A.trace A.origin ((holdsAtBlocks A.trace A.origin).1[idx]?.getD {})
+    (A.trace.liveness.before[idx]?.getD {}) wb = .ok (A.before n)
+  after : equationsOf A.trace A.origin ((holdsAtBlocks A.trace A.origin).2[idx]?.getD {})
+    (A.trace.liveness.after[idx]?.getD {}) wa = .ok (A.after n)
+
+theorem nodeBlock {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
+    (A : BudgetObligations.Annotated cfg context f) {n : RTL.node} {sh : block_shape}
+    (hsh : A.code n = some sh) : Nonempty (NodeBlock A n sh) := by
+  have ht := A.trace_ok
+  obtain ⟨ins, hins⟩ := BudgetObligations.pair_codes_source hsh
+  have hx := trace_xshaped ht
+  obtain ⟨blk, hblk, hsrc⟩ := hx.cover n ins hins
+  obtain ⟨k, hk⟩ := List.getElem_of_mem hblk
+  have hkb : A.trace.function.blocks[k]? = some blk := by
+    rw [← Array.getElem?_toList, List.getElem?_eq_getElem hk.1]; exact congrArg some hk.2
+  have hkne : k ≠ A.trace.function.entry := by
+    intro hke
+    obtain ⟨e, he, hnone⟩ := hx.entry
+    rw [← hke, hkb] at he; cases he
+    rw [hsrc, hins] at hnone; cases hnone
+  obtain ⟨slot, code, slot', hslot, hem, hcode⟩ := trace_block_code ht hkb
+  obtain ⟨hp1, hp2⟩ := annotation_present A.ann_ok A.origin_ok hkb hkne
+  have hget := EntryObligation.annotation_get A.ann_ok A.origin_ok (n := n)
+  rw [hsrc] at hp1 hp2
+  obtain ⟨eb, heb⟩ := Option.isSome_iff_exists.1 hp1
+  obtain ⟨ea, hea⟩ := Option.isSome_iff_exists.1 hp2
+  obtain ⟨i1, b1, wb, hb1, hs1, -, hq1⟩ := hget.1 eb heb
+  obtain ⟨i2, b2, wa, hb2, hs2, -, hq2⟩ := hget.2 ea hea
+  have u := trace_sources_unique ht
+  have e1 : i1 = k := u _ _ _ _ hb1 hkb (hs1.trans hsrc.symm)
+  have e2 : i2 = k := u _ _ _ _ hb2 hkb (hs2.trans hsrc.symm)
+  have hpair : pair_instr_block ins code = some sh := by
+    have := hsh
+    unfold BudgetObligations.Annotated.code pair_codes at this
+    erw [PTree.gcombine_proof _ rfl, hins, ← hsrc, hcode] at this
+    exact this
+  refine ⟨⟨k, blk, ins, code, slot, slot', wb, wa, hkb, hsrc, hkne, hins, hpair, hslot, hem, ?_, ?_⟩⟩
+  · simp only [BudgetObligations.Annotated.before, heb, Option.getD_some]; exact e1 ▸ hq1
+  · simp only [BudgetObligations.Annotated.after, hea, Option.getD_some]; exact e2 ▸ hq2
+
 end CompCert4Lean.Allocator.ShapeProof
