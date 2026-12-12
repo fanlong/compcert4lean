@@ -15,9 +15,9 @@ round of a successful allocation trace:
 
 A spill round can rewrite the entry moves: a single move between two spilled variables (a
 stack-passed parameter whose root is coloured to the stack) becomes a reload into a fresh
-temporary followed by a spill (`[reload s t, spill t d]`). Probes with 1–10 integer parameters,
-stack- and register-passed, used early or late under pressure, produce only the unrewritten
-shapes and that one; `SpillRewrite` states the general form.
+temporary followed by a spill (`[reload s t, spill t d]`). This is the only rewriting:
+`spillInstruction` emits a parallel move unchanged, and the entry block is rewritten first, from
+no equations, so the reload's temporary is fresh (`moves_shape`).
 * `EntryLiveRootsFacts` (E4): a variable live at the start of the RTL entry block that is a range
   of a parameter is that parameter's root.
 -/
@@ -34,14 +34,6 @@ def entryCode (pairs : List (Nat × Nat)) (integerTemp floatTemp : Nat) : List X
   | [] => []
   | [(source, destination)] => [.move source destination]
   | _ => [.parmove (pairs.map Prod.fst) (pairs.map Prod.snd) integerTemp floatTemp]
-
-/-- `rewritten` is what a spill round emits for `code` at the start of the entry block, which
-`insertSpills` visits first from a state with no equations and no code. With nothing spilled
-the code is unchanged. -/
-def SpillRewrite (code rewritten : List XInstruction) : Prop :=
-  ∃ (spilled : IndexSet) (maxAge : Nat) (variables : Array Variable) (state : SpillState),
-    (code.forM (spillInstruction spilled maxAge)).run { variables } = .ok ((), state) ∧
-      rewritten = state.code.toList
 
 /-- `code` (with the slot counter going from `slot` to `slot'`) is the concatenation of
 `emitInstruction`'s outputs for `instructions`, as `emitLTL` threads them. -/
@@ -70,7 +62,11 @@ structure EntryBlock (cfg : Config.CompilerConfig) (f : RTL.function) (t : Trace
   slot : Nat
   slot' : Nat
   block_get : t.function.blocks[t.function.entry]? = some block
-  moves_rewrite : SpillRewrite (entryCode pairs integerTemp floatTemp) moves
+  /-- A spill round leaves the entry moves alone, except that a single move between two
+  spilled variables becomes a reload into a fresh temporary and a spill. -/
+  moves_shape : moves = entryCode pairs integerTemp floatTemp ∨
+    ∃ s d tmp, pairs = [(s, d)] ∧ moves = [.reload s tmp, .spill tmp d] ∧
+      t.ranges.parents.size ≤ tmp ∧ tmp ≠ s ∧ tmp ≠ d
   block_code : block.instructions = moves ++ [.branch f.fn_entrypoint]
   block_successors : block.successors = [successor]
   successor_get : t.function.blocks[successor]? = some successorBlock
