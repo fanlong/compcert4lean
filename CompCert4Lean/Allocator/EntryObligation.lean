@@ -136,4 +136,59 @@ theorem annotation_get {t : Trace} {ann : Lib.Maps.PTree.t eqs × Lib.Maps.PTree
             exact hnone _ (Array.getElem?_eq_getElem hlt)
   exact hO.of_ok h
 
+/-! ## Holds at the end of a block with no single predecessor -/
+
+open CompCert4Lean.Allocator BudgetAnnotation AnnotationEdges
+
+/-- Blocks without a single predecessor start empty and end with their instructions' holds from
+empty (or nothing). -/
+def FinishInv (t : Trace) (origin : Array (List Nat)) (st fi : Array Holds) : Prop :=
+  (∀ j, single t.function j = false → st[j]?.getD {} = {}) ∧
+  ∀ (i : Nat) (bi : XBlock), t.function.blocks[i]? = some bi → single t.function i = false →
+    fi[i]?.getD {} = {} ∨ fi[i]?.getD {} = bi.instructions.foldl (holdsStep origin) {}
+
+theorem holdsAtBlocks_finish (t : Trace) (origin : Array (List Nat)) :
+    FinishInv t origin (holdsAtBlocks t origin).1 (holdsAtBlocks t origin).2 := by
+  unfold holdsAtBlocks
+  simp only [Id.run_bind]
+  rw [Std.Legacy.Range.forIn_eq_forIn_range']
+  refine forIn_id_all (fun (s : Array Holds × Array Holds × IndexSet × List Nat) =>
+    FinishInv t origin s.1 s.2.1) _ _ ?_ _ ?_
+  · intro x s hs
+    obtain ⟨st, fi, vis, pend⟩ := s
+    dsimp only at hs ⊢
+    split
+    · exact hs
+    · split
+      · exact hs
+      · split
+        · next index rest _ _ block hblock =>
+          simp only [Array.set!_eq_setIfInBounds]
+          obtain ⟨_, hget⟩ := inner_loop (single t.function)
+            (List.foldl (holdsStep origin) (st[index]?.getD ∅) block.instructions) block.successors st rest
+          simp only [Id.run_bind]
+          obtain ⟨hsA, hsB⟩ := hs
+          refine ⟨?_, ?_⟩
+          · intro j hj
+            simp only [Id.run_pure, ForInStep.value]
+            refine (hget j).trans ?_
+            have : ¬ single t.function j = true := by rw [hj]; simp
+            split
+            · next h => exact absurd h.2.1 this
+            · exact hsA j hj
+          · intro i bi hbi hsi
+            simp only [Id.run_pure, ForInStep.value]
+            rw [Array.getElem?_setIfInBounds]
+            by_cases hi : index = i
+            · subst hi
+              rw [hbi] at hblock; cases hblock
+              split
+              · rw [hsA index hsi]; by_cases hlt : index < fi.size <;> simp [hlt]
+              · exact hsB index block hbi hsi
+            · simp only [hi, ↓reduceIte]
+              exact hsB i bi hbi hsi
+        · exact hs
+  · refine ⟨fun j _ => ?_, fun i bi _ _ => .inl ?_⟩ <;>
+      simp only [Array.getElem?_replicate] <;> (try split) <;> rfl
+
 end CompCert4Lean.Allocator.EntryObligation

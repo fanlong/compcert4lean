@@ -45,6 +45,7 @@ import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.RangeOrigins
 import CompCert4Lean.Allocator.EntryMoves
 import CompCert4Lean.Allocator.EntryObligation
+import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.LTLReady
 import CompCert4Lean.Allocator.ClassRespect
 import CompCert4Lean.Allocator.EmitEdges
@@ -255,6 +256,8 @@ import CompCert4Lean.Allocator.EmitEdges
 #print axioms CompCert4Lean.Allocator.EntryObligation.annotation_get
 #print axioms CompCert4Lean.Allocator.EntryObligation.compat_entry_of
 #print axioms CompCert4Lean.Allocator.EntryObligation.can_undef_of
+#print axioms CompCert4Lean.Allocator.EntryConflicts.trace_extra
+#print axioms CompCert4Lean.Allocator.EntryObligation.holdsAtBlocks_finish
 #print axioms CompCert4Lean.Allocator.SpillShape.insertSpills_spec_shape
 #print axioms CompCert4Lean.Allocator.LTLReady.neededSpills_ready
 #print axioms CompCert4Lean.Allocator.LTLReady.emitLTL_ready
