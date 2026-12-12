@@ -83,6 +83,7 @@ import CompCert4Lean.Allocator.CallPremises
 import CompCert4Lean.Allocator.CallSitesProof
 import CompCert4Lean.Allocator.TailTargetsProof
 import CompCert4Lean.Allocator.BudgetAssembly
+import CompCert4Lean.Allocator.KeyTraceProof
 import CompCert4Lean.Allocator.EntryPremises
 import CompCert4Lean.Allocator.SpillLiveness
 import CompCert4Lean.Allocator.EntryBlockProof
