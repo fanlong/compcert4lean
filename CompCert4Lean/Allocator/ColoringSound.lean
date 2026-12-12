@@ -16,9 +16,9 @@ import CompCert4Lean.Allocator.Coloring
   and nothing live across an instruction, or at entry, sits in a register the
   validator kills there.
 
-Still open: proving that `findColoring` keeps `Forest` and yields a `Proper`,
-`FixedColored` coloring. `coloringProblems` checks both executably,
-together with the three allocator-weaker cases of the §1.4 audit.
+`ColoringProper.findColoring_proper` proves that `findColoring` yields a
+`Proper`, `FixedColored` coloring. `coloringProblems` also checks both
+executably, together with the three allocator-weaker cases of the §1.4 audit.
 -/
 
 namespace CompCert4Lean.Allocator.ColoringSound

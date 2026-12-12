@@ -559,4 +559,354 @@ theorem nodeClass_findColoring_state (context : AllocationContext) (function : X
       (initialColoring_work context function graph)).graph x = nodeClass function graph x :=
   (classInv_colorWorklists context function graph _ _ (classInv_initial context function graph)).cls x
 
+/-! ## Roots after a merge -/
+
+/-- `k` steps towards the representative. -/
+def iter (parents : Array Nat) : Nat → Nat → Nat
+  | 0, x => x
+  | k + 1, x => iter parents k (step parents x)
+
+theorem iter_succ' (parents : Array Nat) : ∀ k x, iter parents (k + 1) x = step parents (iter parents k x)
+  | 0, _ => rfl
+  | k + 1, x => by
+      show iter parents (k + 1) (step parents x) = _
+      rw [iter_succ' parents k (step parents x)]; rfl
+
+theorem iter_add (parents : Array Nat) : ∀ a b x, iter parents (a + b) x = iter parents b (iter parents a x)
+  | 0, b, x => by simp [iter]
+  | a + 1, b, x => by
+      rw [Nat.add_right_comm]
+      show iter parents (a + b) (step parents x) = _
+      rw [iter_add parents a b]; rfl
+
+theorem iter_fix {parents : Array Nat} {r : Nat} (h : step parents r = r) : ∀ k, iter parents k r = r
+  | 0 => rfl
+  | k + 1 => by show iter parents k (step parents r) = r; rw [h]; exact iter_fix h k
+
+theorem rangeRoot_reach (parents : Array Nat) (x : Nat) : ∃ k, rangeRoot parents x = iter parents k x :=
+  rangeRoot_closed (fun y => ∃ k, y = iter parents k x) parents
+    (fun _ ⟨k, hk⟩ => ⟨k + 1, by rw [iter_succ', hk]⟩) x ⟨0, rfl⟩
+
+/-- Two roots reachable from the same node are equal. -/
+theorem root_eq_of_reach {parents : Array Nat} {x r r' a b : Nat} (hr : step parents r = r)
+    (hr' : step parents r' = r') (ha : r = iter parents a x) (hb : r' = iter parents b x) : r = r' := by
+  rcases Nat.le_total a b with h | h
+  · obtain ⟨d, rfl⟩ := Nat.exists_eq_add_of_le h
+    rw [hb, iter_add, ← ha, iter_fix hr]
+  · obtain ⟨d, rfl⟩ := Nat.exists_eq_add_of_le h
+    rw [ha, iter_add, ← hb, iter_fix hr']
+
+theorem Forest.step_root {n : Nat} {parents : Array Nat} {count : Nat} (hF : Forest n parents count)
+    (x : Nat) : step parents (rangeRoot parents x) = rangeRoot parents x :=
+  Classical.not_not.mp (hF.root x)
+
+/-- In a forest, a reachable root is the representative. -/
+theorem Forest.rangeRoot_eq {n : Nat} {parents : Array Nat} {count : Nat} (hF : Forest n parents count)
+    {x r k : Nat} (hr : step parents r = r) (hk : r = iter parents k x) : rangeRoot parents x = r := by
+  obtain ⟨j, hj⟩ := rangeRoot_reach parents x
+  exact root_eq_of_reach (hF.step_root x) hr hj hk
+
+/-- A representative is its own representative. -/
+theorem Forest.rangeRoot_idem {n : Nat} {parents : Array Nat} {count : Nat} (hF : Forest n parents count)
+    (x : Nat) : rangeRoot parents (rangeRoot parents x) = rangeRoot parents x :=
+  hF.rangeRoot_eq (hF.step_root x) (k := 0) rfl
+
+/-- Linking root `right` under root `left` sends exactly the range of `right` to `left`. -/
+theorem Forest.rangeRoot_set {n : Nat} {parents : Array Nat} {count : Nat} (hF : Forest n parents count)
+    {left right : Nat} (hl : ¬ Nonroot parents left) (hr : ¬ Nonroot parents right) (hne : left ≠ right)
+    (hln : left < n) (x : Nat) :
+    rangeRoot (parents.set! right left) x =
+      if rangeRoot parents x = right ∧ right < parents.size then left else rangeRoot parents x := by
+  have hl' : step parents left = left := Classical.not_not.mp hl
+  have hr' : step parents right = right := Classical.not_not.mp hr
+  let target : Nat → Nat := fun r => if r = right ∧ right < parents.size then left else r
+  have key : ∀ k x, step parents (iter parents k x) = iter parents k x →
+      ∃ j, iter (parents.set! right left) j x = target (iter parents k x) := by
+    intro k
+    induction k with
+    | zero =>
+        intro x _
+        by_cases hx : x = right ∧ right < parents.size
+        · refine ⟨1, ?_⟩
+          show iter (parents.set! right left) 0 (step (parents.set! right left) x) = _
+          simp only [target, iter, step_set, hx, and_self, ite_true]
+        · exact ⟨0, by simp only [target, iter, hx, ite_false]⟩
+    | succ k ih =>
+        intro x hfix
+        by_cases hx : x = right
+        · subst hx
+          have e : iter parents (k + 1) x = iter parents k x := by
+            show iter parents k (step parents x) = _; rw [hr']
+          rw [e] at hfix ⊢
+          exact ih x hfix
+        · obtain ⟨j, hj⟩ := ih (step parents x) hfix
+          refine ⟨j + 1, ?_⟩
+          show iter (parents.set! right left) j (step (parents.set! right left) x) = _
+          rw [step_set, ite_eq_right (fun h => hx h.1)]
+          exact hj
+  obtain ⟨k, hk⟩ := rangeRoot_reach parents x
+  have hfix : step parents (iter parents k x) = iter parents k x := hk ▸ hF.step_root x
+  obtain ⟨j, hj⟩ := key k x hfix
+  rw [← hk] at hj
+  have hF' := hF.set hl hne hln
+  refine hF'.rangeRoot_eq ?_ hj.symm
+  show step _ (target (rangeRoot parents x)) = target (rangeRoot parents x)
+  simp only [target]
+  split
+  · rw [step_set, ite_eq_right (fun h => hne h.1)]; exact hl'
+  · next h => rw [step_set, ite_eq_right h]; exact hk ▸ hfix
+
+
+/-! ## Active nodes and the select stack -/
+
+theorem refreshNodes_stack (context : AllocationContext) (function : XFunction)
+    (indices : IndexSet) (s : ColoringState) :
+    (refreshNodes context function indices s).stack = s.stack := by
+  obtain ⟨_, _, _, h⟩ := refreshNodes_shape context function indices s; rw [h]
+
+theorem MovesOnly.stack {s s' : ColoringState} (h : MovesOnly s s') : s'.stack = s.stack := by
+  obtain ⟨_, _, rfl, _⟩ := h; rfl
+
+theorem removeNode_stack (context : AllocationContext) (function : XFunction) (index : Nat)
+    (s : ColoringState) : (removeNode context function index s).stack = index :: s.stack := by
+  unfold removeNode
+  rw [refreshNodes_stack, MovesOnly.stack (enableMoves_spec _ _)]
+
+theorem freezeMoves_stack (context : AllocationContext) (function : XFunction) (index : Nat)
+    (s : ColoringState) : (freezeMoves context function index s).stack = s.stack := by
+  unfold freezeMoves
+  rw [refreshNodes_stack, MovesOnly.stack (freezeMoves_shape index s)]
+
+theorem combineNodes_stack (context : AllocationContext) (function : XFunction) (left right : Nat)
+    (s : ColoringState) : (combineNodes context function left right s).stack = s.stack := by
+  unfold combineNodes
+  dsimp only
+  rw [refreshNodes_stack]; simp only [refreshDegrees]
+  rw [MovesOnly.stack (enableMoves_spec _ _)]
+
+/-- A move either leaves the graph, links, merge count and move table alone, or merges two distinct
+representatives `left` and `right`, where `right` is not precolored and not adjacent to `left`,
+and `left` is the precolored end if either end is. -/
+theorem coalesceMove_merge (context : AllocationContext) (function : XFunction) (move : Nat)
+    (s : ColoringState) :
+    Frame s (coalesceMove context function move s) ∨
+    ∃ a b left right, s.moves[move]? = some (a, b) ∧
+      ((left = rangeRoot s.parents b ∧ right = rangeRoot s.parents a ∧
+          precolored function (rangeRoot s.parents b) = true) ∨
+        (left = rangeRoot s.parents a ∧ right = rangeRoot s.parents b ∧
+          precolored function (rangeRoot s.parents b) = false)) ∧
+      left ≠ right ∧ precolored function right = false ∧
+      (s.graph.adjacency[left]?.getD {}).contains right = false ∧
+      coalesceMove context function move s =
+        combineNodes context function left right { s with workMoves := s.workMoves.erase move } := by
+  have hframe : Frame s { s with workMoves := s.workMoves.erase move } := ⟨rfl, rfl, rfl, rfl⟩
+  unfold coalesceMove
+  dsimp only
+  cases hm : s.moves[move]? with
+  | none =>
+      left
+      rw [show ((none : Option (Nat × Nat)).getD (0, 0)) = (0, 0) from rfl]
+      generalize hp : (if precolored function (rangeRoot s.parents (0, 0).snd) = true then
+        (rangeRoot s.parents (0, 0).snd, rangeRoot s.parents (0, 0).fst) else
+        (rangeRoot s.parents (0, 0).fst, rangeRoot s.parents (0, 0).snd)) = pr
+      obtain ⟨left, right⟩ := pr
+      have hlr : left = right := by split at hp <;> cases hp <;> rfl
+      subst hlr
+      dsimp only
+      simp only [beq_self_eq_true, Bool.true_or, ite_true]
+      exact hframe.trans (refreshNodes_frame _ _ _ _)
+  | some ab =>
+      obtain ⟨a, b⟩ := ab
+      simp only [Option.getD_some]
+      generalize hp : (if precolored function (rangeRoot s.parents b) = true then
+        (rangeRoot s.parents b, rangeRoot s.parents a) else
+        (rangeRoot s.parents a, rangeRoot s.parents b)) = pr
+      obtain ⟨left, right⟩ := pr
+      have hcase : (left = rangeRoot s.parents b ∧ right = rangeRoot s.parents a ∧
+          precolored function (rangeRoot s.parents b) = true) ∨
+          (left = rangeRoot s.parents a ∧ right = rangeRoot s.parents b ∧
+          precolored function (rangeRoot s.parents b) = false) := by
+        split at hp
+        · next h => cases hp; exact .inl ⟨rfl, rfl, h⟩
+        · next h => cases hp; exact .inr ⟨rfl, rfl, by simpa using h⟩
+      dsimp only
+      split
+      · exact .inl (hframe.trans (refreshNodes_frame _ _ _ _))
+      · next hc =>
+        split
+        · simp only [Bool.or_eq_true, beq_iff_eq, not_or, Bool.not_eq_true] at hc
+          exact .inr ⟨a, b, left, right, rfl, hcase, hc.1.1, hc.1.2, hc.2, rfl⟩
+        · exact .inl (hframe.trans ⟨rfl, rfl, rfl, rfl⟩)
+
+theorem coalesceMove_stack (context : AllocationContext) (function : XFunction) (move : Nat)
+    (s : ColoringState) : (coalesceMove context function move s).stack = s.stack := by
+  obtain ⟨_, _, _, h | h | h⟩ := CompCert4Lean.Allocator.coalesceMove_cases context function move s <;>
+    simp only [h, refreshNodes_stack, combineNodes_stack]
+
+theorem coalesceMove_active (context : AllocationContext) (function : XFunction) (move : Nat)
+    (s : ColoringState) (x : Nat) (h : (coalesceMove context function move s).active.contains x = true) :
+    s.active.contains x = true := by
+  obtain ⟨_, _, _, h' | h' | h'⟩ := CompCert4Lean.Allocator.coalesceMove_cases context function move s <;> rw [h'] at h
+  · rwa [refreshNodes_active] at h
+  · rw [combineNodes_active, Std.TreeSet.contains_erase] at h
+    simp only [Bool.and_eq_true] at h; exact h.2
+  · exact h
+
+/-- `colorWorklists_preserves`, where a removed node is known to be active. -/
+theorem colorWorklists_preserves_active (context : AllocationContext) (function : XFunction)
+    (I : ColoringState → Prop)
+    (hremove : ∀ index s, s.active.contains index = true → I s → I (removeNode context function index s))
+    (hcoalesce : ∀ move s, I s → I (coalesceMove context function move s))
+    (hfreeze : ∀ index s, I s → I (freezeMoves context function index s)) :
+    ∀ (s : ColoringState) (hinv : WorkInv s), I s → I (colorWorklists context function s hinv) := by
+  intro s hinv
+  induction s, hinv using colorWorklists.induct context function with
+  | case1 s hinv first hs ih =>
+      intro h; rw [colorWorklists]
+      split
+      · next index hidx =>
+        rw [hs] at hidx; cases hidx
+        exact ih (hremove _ _ (hinv first (by simp [Std.TreeSet.contains_min? hs])) h)
+      · next hidx => rw [hs] at hidx; cases hidx
+  | case2 s hinv hs first hw ih =>
+      intro h; rw [colorWorklists]
+      split
+      · next hidx => rw [hs] at hidx; cases hidx
+      · split
+        · next move hm => rw [hw] at hm; cases hm; exact ih (hcoalesce _ _ h)
+        · next hm => rw [hw] at hm; cases hm
+  | case3 s hinv hs hw first hf ih =>
+      intro h; rw [colorWorklists]
+      split
+      · next hidx => rw [hs] at hidx; cases hidx
+      · split
+        · next hm => rw [hw] at hm; cases hm
+        · split
+          · next index hi => rw [hf] at hi; cases hi; exact ih (hfreeze _ _ h)
+          · next hi => rw [hf] at hi; cases hi
+  | case4 s hinv hs hw hf first hsp index ih =>
+      intro h; rw [colorWorklists]
+      split
+      · next hidx => rw [hs] at hidx; cases hidx
+      · split
+        · next hm => rw [hw] at hm; cases hm
+        · split
+          · next hi => rw [hf] at hi; cases hi
+          · split
+            · next index' hi =>
+              rw [hsp] at hi; cases hi
+              have hmem := foldl_select_mem s.spill (fun candidate best => cheaperSpill function s candidate best)
+                first (Std.TreeSet.contains_min? hsp)
+              refine ih (hremove _ _ ?_ (hfreeze _ _ h))
+              rw [freezeMoves_active]
+              have hmem' : s.spill.contains index = true := hmem
+              exact hinv _ (by simp [hmem'])
+            · next hi => rw [hsp] at hi; cases hi
+  | case5 s hinv hs hw hf hsp =>
+      intro h; rw [colorWorklists]
+      split
+      · next hidx => rw [hs] at hidx; cases hidx
+      · split
+        · next hm => rw [hw] at hm; cases hm
+        · split
+          · next hi => rw [hf] at hi; cases hi
+          · split
+            · next hi => rw [hsp] at hi; cases hi
+            · exact h
+
+/-- Precolored nodes are never active, never stacked, and stay their own representatives. -/
+structure Free (function : XFunction) (s : ColoringState) : Prop where
+  active : ∀ x, s.active.contains x = true → precolored function x = false
+  stack : ∀ x ∈ s.stack, precolored function x = false
+  root : ∀ x, precolored function x = true → step s.parents x = x
+
+theorem Free.frame {function : XFunction} {s s' : ColoringState} (h : Free function s)
+    (hf : Frame s s') (ha : ∀ x, s'.active.contains x = true → s.active.contains x = true)
+    (hs : s'.stack = s.stack) : Free function s' :=
+  ⟨fun x hx => h.active x (ha x hx), fun x hx => h.stack x (hs ▸ hx), fun x hx => hf.2.1 ▸ h.root x hx⟩
+
+theorem colorWorklists_free (context : AllocationContext) (function : XFunction) :
+    ∀ (s : ColoringState) (hinv : WorkInv s), Free function s →
+      Free function (colorWorklists context function s hinv) := by
+  apply colorWorklists_preserves_active
+  · intro index s hact h
+    refine ⟨fun x hx => ?_, fun x hx => ?_, fun x hx => ?_⟩
+    · rw [removeNode_active, Std.TreeSet.contains_erase] at hx
+      simp only [Bool.and_eq_true] at hx; exact h.active x hx.2
+    · rw [removeNode_stack, List.mem_cons] at hx
+      rcases hx with rfl | hx
+      · exact h.active x hact
+      · exact h.stack x hx
+    · rw [(removeNode_frame context function index s).2.1]; exact h.root x hx
+  · intro move s h
+    have ha := coalesceMove_active context function move s
+    have hs := coalesceMove_stack context function move s
+    rcases coalesceMove_merge context function move s with hf | ⟨_, _, left, right, _, _, _, hright, _, he⟩
+    · exact h.frame hf ha hs
+    · refine ⟨fun x hx => h.active x (ha x hx), fun x hx => h.stack x (hs ▸ hx), fun x hx => ?_⟩
+      rw [he, (combineNodes_fields context function left right _).2.1, step_set]
+      have : x ≠ right := fun e => by rw [e, hright] at hx; cases hx
+      rw [ite_eq_right (fun e => this e.1)]
+      exact h.root x hx
+  · intro index s h
+    exact h.frame (freezeMoves_frame context function index s)
+      (fun x hx => by rwa [freezeMoves_active] at hx) (freezeMoves_stack context function index s)
+
+theorem initialMoves_free (context : AllocationContext) (function : XFunction)
+    (graph : Interference) : Free function (initialMoves context function graph) := by
+  let A : IndexSet := graph.present.foldl (fun result index =>
+    if precolored function index then result else result.insert index) {}
+  have hA : ∀ x, A.contains x = true → precolored function x = false := by
+    intro x hx
+    simp only [A] at hx
+    rw [Std.TreeSet.foldl_eq_foldl_toList] at hx
+    generalize graph.present.toList = l at hx
+    suffices ∀ (l : List Nat) (B : IndexSet), (∀ x, B.contains x = true → precolored function x = false) →
+        ∀ x, (l.foldl (fun result index =>
+          if precolored function index then result else result.insert index) B).contains x = true →
+          precolored function x = false from this l {} (fun _ h => by simp at h) x hx
+    intro l
+    induction l with
+    | nil => intro B hB; exact hB
+    | cons y l ih =>
+        intro B hB
+        apply ih
+        intro z hz
+        dsimp only at hz
+        split at hz
+        · exact hB z hz
+        · next hy =>
+          rw [Std.TreeSet.contains_insert] at hz
+          simp only [Bool.or_eq_true, beq_iff_eq] at hz
+          rcases hz with hz | hz
+          · rw [← Std.LawfulEqOrd.compare_eq_iff_eq.mp hz]; simpa using hy
+          · exact hB z hz
+  let P : ColoringState → Prop := fun X =>
+    X.active = A ∧ X.stack = [] ∧ X.parents = (List.range function.variables.size).toArray
+  have key : ∀ (X : ColoringState) (d : Array Nat), P X → P { X with degrees := d } := fun X d h => h
+  have hP : P (initialMoves context function graph) := by
+    unfold initialMoves
+    simp only [Id.run_bind]
+    refine key _ _ ?_
+    refine forIn_id_inv P _ _ ?_ _ ⟨rfl, rfl, rfl⟩
+    intro left _ s hs
+    refine ⟨_, rfl, ?_⟩
+    refine forIn_id_inv P _ _ ?_ _ hs
+    intro right _ s hs
+    split
+    · repeat' split
+      all_goals first
+        | exact ⟨_, rfl, hs⟩
+        | exact ⟨_, rfl, hs.1, hs.2.1, hs.2.2⟩
+    · exact ⟨_, rfl, hs⟩
+  refine ⟨fun x hx => hA x (hP.1 ▸ hx), fun x hx => ?_, fun x _ => by rw [hP.2.2, step_range]⟩
+  rw [hP.2.1] at hx; cases hx
+
+theorem initialColoring_free (context : AllocationContext) (function : XFunction)
+    (graph : Interference) : Free function (initialColoring context function graph) := by
+  have h := initialMoves_free context function graph
+  unfold initialColoring
+  refine h.frame ?_ (fun x hx => by rwa [refreshNodes_active] at hx) (refreshNodes_stack _ _ _ _)
+  exact (refreshNodes_frame _ _ _ _)
+
 end CompCert4Lean.Allocator.ColoringInvariants

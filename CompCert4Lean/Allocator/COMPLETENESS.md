@@ -343,9 +343,22 @@ instruction a defined variable avoids everything live across it, and nothing
 live across, or live at entry, sits in a killed register. These are the
 conflict parts of `transfer_use_def`'s `reg_loc_unconstrained`/`can_undef` and
 of the `can_undef` guards (store, cond, jumptable, builtin) and
-`no_caller_saves`, at XTL instruction granularity. Still open: proving that
-`findColoring` keeps `Forest` and returns a `Proper`, `FixedColored`
-coloring. Also open: carrying the instruction-level facts through the emitted
+`no_caller_saves`, at XTL instruction granularity. `findColoring_proper`
+(`Allocator/ColoringProper.lean`) discharges `Proper` and `FixedColored` for
+every successful `findColoring`. It rests on these invariants:
+- the built graph's edges start at present nodes and are symmetric in bounds
+  (`buildInterference_good`);
+- during the worklist phase every original edge joins two distinct, adjacent
+  representatives (`EdgeInv`; `combineGraph` moves the merged node's edges, and
+  adjacent nodes are never merged);
+- linking a root moves exactly its range (`Forest.rangeRoot_set` in
+  `ColoringInvariants.lean`);
+- precolored nodes are never stacked or merged away (`Free`);
+- `lowestSlot` picks a slot disjoint from every conflict.
+
+Its premises are facts about XTL's fixed variables: `FixedSeparated`,
+`MachineFixed` and `SlotEdgesSeparated`. `premiseProblems` checks them in
+`--allocator-report`. Also open: carrying the instruction-level facts through the emitted
 moves to the block-boundary annotation (§5.6–§5.7). `coloringProblems`
 checks the coloring premises and the three allocator-weaker §1.4 cases in
 `allocatorTests` and `--allocator-report`. The small-test corpus (7,849

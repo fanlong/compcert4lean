@@ -1,3 +1,4 @@
+import CompCert4Lean.Allocator.ColoringProper
 import CompCert4Lean.Allocator.ColoringSound
 import CompCert4Lean.Allocator.InterferenceSound
 import CompCert4Lean.Allocator.LivenessRounds
@@ -133,6 +134,13 @@ import CompCert4Lean.Allocator.SpillLoop
 #print axioms CompCert4Lean.Allocator.ColoringSound.conflicts_disjoint
 #print axioms CompCert4Lean.Allocator.ColoringSound.killed_disjoint
 #print axioms CompCert4Lean.Allocator.ColoringSound.entry_disjoint
+#print axioms CompCert4Lean.Allocator.InterferenceSound.buildInterference_good
+#print axioms CompCert4Lean.Allocator.ColoringInvariants.Forest.rangeRoot_set
+#print axioms CompCert4Lean.Allocator.ColoringInvariants.colorWorklists_free
+#print axioms CompCert4Lean.Allocator.ColoringProper.lowestSlot_disjoint
+#print axioms CompCert4Lean.Allocator.ColoringProper.colorWorklists_edgeInv
+#print axioms CompCert4Lean.Allocator.ColoringProper.assignColors_proper
+#print axioms CompCert4Lean.Allocator.ColoringProper.findColoring_proper
 #print axioms CompCert4Lean.Allocator.AsmgenReady.transl_op_ok
 #print axioms CompCert4Lean.Allocator.AsmgenReady.transf_function_ok
 #print axioms CompCert4Lean.Allocator.AsmgenReady.stacking_ok

@@ -404,4 +404,224 @@ theorem interference_sound (cfg : Config.CompilerConfig) (f : XFunction) (L : Li
   refine ⟨fun i b hb pre ins post h => (hI i b ?_ hb pre ins post h).grow hg, hc⟩
   exact (Array.getElem?_eq_some_iff.mp hb).1
 
+/-! ## Well-formed graphs -/
+
+/-- Every edge starts at a present node, and in-bounds edges are recorded in both directions. -/
+def Good (G : Interference) : Prop :=
+  (∀ x y, Adj G x y → x ∈ G.present) ∧ (∀ x y, Adj G x y → y < G.adjacency.size → Adj G y x)
+
+theorem adj_lt {G : Interference} {x y : Nat} (h : Adj G x y) : x < G.adjacency.size := by
+  unfold Adj at h
+  rcases Nat.lt_or_ge x G.adjacency.size with hx | hx
+  · exact hx
+  · rw [Array.getElem?_eq_none hx] at h; simp at h
+
+theorem good_of {G G' : Interference} (ha : G'.adjacency = G.adjacency)
+    (hp : ∀ x ∈ G.present, x ∈ G'.present) (h : Good G) : Good G' := by
+  refine ⟨fun x y hxy => hp _ (h.1 x y (by unfold Adj at hxy ⊢; rwa [ha] at hxy)), fun x y hxy hy => ?_⟩
+  unfold Adj at hxy ⊢; rw [ha] at hxy ⊢; rw [ha] at hy; exact h.2 x y hxy hy
+
+theorem edge_present (l r : Nat) (G : Interference) :
+    (graphEdgeFromTouched l r G).present = G.present.insert r := by
+  obtain ⟨adj, pref, costs, present⟩ := G
+  simp only [graphEdgeFromTouched, graphTouch]
+  split <;> rfl
+
+theorem edge_cases {l r : Nat} {G : Interference} {x y : Nat}
+    (h : Adj (graphEdgeFromTouched l r G) x y) :
+    Adj G x y ∨ (x = l ∧ y = r) ∨ (x = r ∧ y = l) := by
+  by_cases hne : l = r
+  · subst hne; left; unfold Adj at h ⊢; simpa [graphEdgeFromTouched, graphTouch] using h
+  by_cases hb : l < G.adjacency.size ∧ r < G.adjacency.size
+  · have hres : (graphEdgeFromTouched l r G).adjacency =
+        (G.adjacency.modify l (·.insert r)).modify r (·.insert l) := by
+      obtain ⟨adj, pref, costs, present⟩ := G
+      simp only at hb
+      simp [graphEdgeFromTouched, graphTouch, hne, hb.1, hb.2]
+    unfold Adj at h ⊢
+    rw [hres, getD_modify, getD_modify, Array.size_modify] at h
+    by_cases hxr : x = r
+    · subst hxr
+      rw [ite_eq_left ⟨rfl, hb.2⟩, mem_insert'] at h
+      rcases h with h | h
+      · exact .inr (.inr ⟨rfl, h⟩)
+      · rw [ite_eq_right (fun e => hne e.1)] at h; exact .inl h
+    · rw [ite_eq_right (fun e => hxr e.1.symm)] at h
+      by_cases hxl : x = l
+      · subst hxl
+        rw [ite_eq_left ⟨rfl, hb.1⟩, mem_insert'] at h
+        rcases h with h | h
+        · exact .inr (.inl ⟨rfl, h⟩)
+        · exact .inl h
+      · rw [ite_eq_right (fun e => hxl e.1.symm)] at h; exact .inl h
+  · have hres : (graphEdgeFromTouched l r G).adjacency =
+        (G.adjacency.setIfInBounds l ((G.adjacency[l]?.getD {}).insert r)).setIfInBounds r
+          ((G.adjacency[r]?.getD {}).insert l) := by
+      obtain ⟨adj, pref, costs, present⟩ := G
+      simp only at hb
+      have : ¬ (l < adj.size ∧ r < adj.size) := hb
+      simp only [graphEdgeFromTouched, graphTouch]
+      simp [hne]
+      intro h1 h2; exact absurd ⟨of_decide_eq_true h1, of_decide_eq_true h2⟩ this
+    unfold Adj at h ⊢
+    rw [hres, getD_setIfInBounds', getD_setIfInBounds', Array.size_setIfInBounds] at h
+    by_cases hxr : x = r
+    · subst hxr
+      by_cases hs : x < G.adjacency.size
+      · rw [ite_eq_left ⟨rfl, hs⟩, mem_insert'] at h
+        rcases h with h | h
+        · exact .inr (.inr ⟨rfl, h⟩)
+        · exact .inl h
+      · simp [hs] at h
+    · rw [ite_eq_right (fun e => hxr e.1.symm)] at h
+      by_cases hxl : x = l
+      · subst hxl
+        by_cases hs : x < G.adjacency.size
+        · rw [ite_eq_left ⟨rfl, hs⟩, mem_insert'] at h
+          rcases h with h | h
+          · exact .inr (.inl ⟨rfl, h⟩)
+          · exact .inl h
+        · rw [ite_eq_right (fun e => hs e.2)] at h; exact .inl h
+      · rw [ite_eq_right (fun e => hxl e.1.symm)] at h; exact .inl h
+
+theorem edge_good (l r : Nat) (G : Interference) (h : Good G) (hl : l ∈ G.present) :
+    Good (graphEdgeFromTouched l r G) := by
+  have hg := edge_grows l r G
+  have hp : ∀ x ∈ G.present, x ∈ (graphEdgeFromTouched l r G).present := fun x hx => by
+    rw [edge_present, mem_insert']; exact .inr hx
+  refine ⟨fun x y hxy => ?_, fun x y hxy hy => ?_⟩
+  · rcases edge_cases hxy with h' | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact hp _ (h.1 x y h')
+    · exact hp _ hl
+    · rw [edge_present, mem_insert']; exact .inl rfl
+  · rcases edge_cases hxy with h' | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact hg.2 _ _ (h.2 x y h' (hg.1 ▸ hy))
+    · have hx := adj_lt hxy
+      rw [hg.1] at hx hy
+      by_cases hne : x = y
+      · subst hne; exact hxy
+      · exact (edge_adjacency x y G hx hy hne).2.2
+    · have hx := adj_lt hxy
+      rw [hg.1] at hx hy
+      by_cases hne : y = x
+      · subst hne; exact hxy
+      · exact (edge_adjacency y x G hy hx hne).2.1
+
+theorem touch_good (i : Nat) (G : Interference) (h : Good G) : Good (graphTouch i G) :=
+  good_of (G := G) rfl (fun _ hx => mem_insert'.2 (.inr hx)) h
+
+theorem live_good (index : Nat) (live : IndexSet) (G : Interference) (h : Good G) :
+    Good (graphLive index live G) := by
+  unfold graphLive
+  rw [Std.TreeSet.foldl_eq_foldl_toList]
+  have gen : ∀ (l : List Nat) (H : Interference), Good H → index ∈ H.present →
+      Good (l.foldl (fun graph other => graphEdgeFromTouched index other graph) H) := by
+    intro l
+    induction l with
+    | nil => intro H h _; exact h
+    | cons o l ih =>
+        intro H h hi
+        exact ih _ (edge_good index o H h hi) (by rw [edge_present, mem_insert']; exact .inr hi)
+  exact gen _ _ (touch_good index G h) (mem_insert'.2 (.inl rfl))
+
+theorem foldl_good {α : Type} (l : List α) (g : α → Interference → Interference)
+    (hg : ∀ a H, Good H → Good (g a H)) : ∀ G, Good G → Good (l.foldl (fun s x => g x s) G) := by
+  induction l with
+  | nil => intro G h; exact h
+  | cons a l ih => intro G h; exact ih _ (hg a G h)
+
+theorem destroyed_good (regs : List mreg) (live : IndexSet) (G : Interference) (h : Good G) :
+    Good (graphDestroyed regs live G) :=
+  foldl_good regs (fun m g => graphLive (machineIndex m) live g) (fun _ _ => live_good _ _ _) G h
+
+theorem pairwise_good (indices : List Nat) (G : Interference) (h : Good G) :
+    Good (graphPairwise indices G) :=
+  foldl_good indices (fun i g => graphLive i (setOfList indices) g) (fun _ _ => live_good _ _ _) G h
+
+theorem preference_good (l r : Nat) (G : Interference) (h : Good G) :
+    Good (graphPreference l r G) := by
+  obtain ⟨adj, pref, costs, present⟩ := G
+  refine good_of (G := ⟨adj, pref, costs, present⟩) ?_ ?_ h <;>
+    simp only [graphPreference, graphTouch] <;> split
+  all_goals first | rfl | (intro x hx; simp [hx])
+
+theorem charge_good (l : List Nat) (a b : Nat) (u st : Bool) (G : Interference) (h : Good G) :
+    Good (charge l a b u st G) := by
+  unfold charge
+  induction l generalizing G with
+  | nil => exact h
+  | cons x l ih => exact ih _ (good_of (G := G) rfl (fun y hy => mem_insert'.2 (.inr hy)) h)
+
+theorem costs_good (f : XFunction) (i : XInstruction) (G : Interference) (h : Good G) :
+    Good (instructionCosts f i G) := by
+  unfold instructionCosts
+  repeat (first | with_reducible exact h | with_reducible exact charge_good _ _ _ _ _ _ h |
+    with_reducible exact charge_good _ _ _ _ _ _ (charge_good _ _ _ _ _ _ h) | split)
+
+theorem instr_good (cfg : Config.CompilerConfig) (f : XFunction) (i : XInstruction) (A : IndexSet)
+    (G : Interference) (h : Good G) : Good (instructionInterference cfg f i A G) := by
+  have hc := costs_good f i G h
+  cases i <;>
+    simp only [instructionInterference, Id.run, bind, pure, forIn_id_yield] <;>
+    repeat (first | with_reducible exact hc | with_reducible apply live_good |
+      with_reducible apply preference_good | with_reducible apply destroyed_good |
+      with_reducible apply pairwise_good |
+      with_reducible apply foldl_good _ _ (fun _ _ => live_good _ _ _) |
+      with_reducible apply foldl_good _ _ (fun _ _ => preference_good _ _ _) | split)
+
+theorem block_good (cfg : Config.CompilerConfig) (f : XFunction) (A0 : IndexSet) :
+    ∀ (is : List XInstruction) (G0 : Interference), Good G0 →
+      Good (is.foldr (fun instruction (live, graph) =>
+        (liveBefore f instruction live, instructionInterference cfg f instruction live graph)) (A0, G0)).2
+  | [], _, h => h
+  | i :: rest, G0, h => by
+      rw [List.foldr_cons]
+      exact instr_good cfg f i _ _ (block_good cfg f A0 rest G0 h)
+
+/-- The built graph is `Good` and has one adjacency entry per variable. -/
+theorem buildInterference_good (cfg : Config.CompilerConfig) (f : XFunction) (L : Liveness) :
+    Good (buildInterference cfg f L) ∧ (buildInterference cfg f L).adjacency.size = f.variables.size := by
+  let step : Nat → Interference → Interference := fun index graph =>
+    match f.blocks[index]? with
+    | some block => (block.instructions.foldr (fun instruction (live, graph) =>
+        (liveBefore f instruction live, instructionInterference cfg f instruction live graph))
+        (L.after[index]?.getD {}, graph)).2
+    | none => graph
+  let G0 : Interference := ⟨Array.replicate f.variables.size (∅ : IndexSet),
+    Array.replicate f.variables.size (∅ : IndexSet), Array.replicate f.variables.size ({} : SpillCost), ∅⟩
+  let P : Interference → Prop := fun G => Good G ∧ G.adjacency.size = f.variables.size
+  have hstep : ∀ k G, P G → P (step k G) := by
+    intro k G hP
+    simp only [step]
+    split
+    · rename_i block _
+      exact ⟨block_good cfg f _ block.instructions G hP.1,
+        ((block_sound cfg f (L.after[k]?.getD {}) block.instructions G).2.1.1).trans hP.2⟩
+    · exact hP
+  have hfold : ∀ (l : List Nat) G, P G → P (l.foldl (fun G index => step index G) G) := by
+    intro l
+    induction l with
+    | nil => intro G h; exact h
+    | cons a l ih => intro G h; exact ih _ (hstep a G h)
+  have h0 : P G0 := by
+    refine ⟨⟨fun x y h => ?_, fun x y h => ?_⟩, by simp [G0]⟩ <;>
+    · unfold Adj at h
+      simp only [G0] at h
+      rw [Array.getElem?_replicate] at h
+      split at h <;> simp at h
+  have hloop : buildInterference cfg f L = graphDestroyed destroyed_at_function_entry
+      (L.before[f.entry]?.getD {}) ((List.range' 0 f.blocks.size).foldl (fun G index => step index G) G0) := by
+    unfold buildInterference
+    simp only [Id.run]
+    rw [Std.Legacy.Range.forIn_eq_forIn_range', forIn_eq_foldl_of _ _ _ step (fun index g => by
+      simp only [step]
+      cases f.blocks[index]? <;> rfl)]
+    have hr : [:f.blocks.size].start = 0 ∧ [:f.blocks.size].size = f.blocks.size ∧
+        [:f.blocks.size].step = 1 := by simp [Std.Legacy.Range.size]
+    rw [hr.1, hr.2.1, hr.2.2]
+    rfl
+  rw [hloop]
+  have hP := hfold (List.range' 0 f.blocks.size) G0 h0
+  exact ⟨destroyed_good _ _ _ hP.1, (destroyed_sound _ _ _).1.1.trans hP.2⟩
+
 end CompCert4Lean.Allocator.InterferenceSound
