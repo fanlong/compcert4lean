@@ -7,6 +7,7 @@ import CompCert4Lean.Allocator.FunctionChecks
 import CompCert4Lean.Allocator.AsmgenFinal
 import CompCert4Lean.Allocator.NoAny32Pipeline
 import CompCert4Lean.Allocator.BuiltinFitsPipeline
+import CompCert4Lean.Prototype.EnumerateValid
 
 /-!
 # The Asmgen obligation of the allocator (plan §5.11)
@@ -126,6 +127,23 @@ theorem functionPremises_of_checks {cfg : CompilerConfig}
     (hframe : AsmgenReady.frameB cfg service tf = true)
     (hcode : AsmgenReady.codeB cfg service tf = true) : FunctionPremises cfg service tf :=
   ⟨AsmgenReady.enumerateB_sound henum, AsmgenReady.frameB_sound hframe,
+    AsmgenReady.codeB_sound hcode⟩
+
+/-- With the prototype's enumeration service, the enumeration premise follows from the
+convergence of Linearize's reachability analysis (`EnumerateValid.enumerateBlocks_valid`). -/
+theorem enumerate_of_converges {tf : LTL.function}
+    (h : AsmgenReady.reachableConvergesB tf = true) :
+    Succeeds (Linearize.enumerate Prototype.enumeration (Tunneling.tunnel_function tf)) :=
+  Prototype.EnumerateValid.enumerateBlocks_valid _ (AsmgenReady.reachableConvergesB_sound h)
+
+/-- `FunctionPremises` for the prototype's enumeration service: the convergence check and the
+resource limits only. -/
+theorem functionPremises_prototype {cfg : CompilerConfig} {tf : LTL.function}
+    (hconv : AsmgenReady.reachableConvergesB tf = true)
+    (hframe : AsmgenReady.frameB cfg Prototype.enumeration tf = true)
+    (hcode : AsmgenReady.codeB cfg Prototype.enumeration tf = true) :
+    FunctionPremises cfg Prototype.enumeration tf :=
+  ⟨enumerate_of_converges hconv, AsmgenReady.frameB_sound hframe,
     AsmgenReady.codeB_sound hcode⟩
 
 theorem functionHyps_of {cfg : CompilerConfig} {service : Linearize.EnumerationService}

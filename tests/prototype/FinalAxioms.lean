@@ -7,3 +7,4 @@ import CompCert4Lean.Allocator.FinalComplete
 #print axioms CompCert4Lean.Allocator.FinalComplete.regalloc_complete_driver_final
 #print axioms CompCert4Lean.Allocator.FinalComplete.pipeline_complete_final
 #print axioms CompCert4Lean.Allocator.FinalComplete.pipeline_complete_csyntax_final
+#print axioms CompCert4Lean.Allocator.FinalComplete.pipeline_complete_csyntax_driver_final

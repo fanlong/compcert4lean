@@ -513,7 +513,7 @@ allocator premises:
 | `RTLSupported` (no `Omakelong`/`Ohighlong`, float `Osel`, `Many32`/`Many64`, `Cond_or` `Osel`) | §5.11 | proved: `SupportedOpsPipeline.rtlSupported_clight` (every function reaching allocation, no premise; `Cond_or` via upstream a3606608 in CSE and the strengthened `RTLSupportedOps.opOK`) |
 | `DebugvarConverges` (`-g` only) | §5.11 `debugvar_preserves` | open (needs fuel-free Debugvar analysis) |
 | `BridgeAccepts` (OCaml `check_builtin`, restated as `asmProgramCompatible`) | §5.11 | open |
-| Linearize enumeration success (`FunctionPremises.enumerate`) | §5.11 | oracle hypothesis: the proposal comes from an untrusted service (`Prototype.enumerateBlocks`; upstream `Linearizeaux.enumerate_aux`) that `Linearize.enumerate` validates; checker `enumerateB` (`enumerateB_sound`, `FunctionChecks`), report field `enumerateOK`, 7,849/7,849 |
+| Linearize enumeration success (`FunctionPremises.enumerate`) | §5.11 | proved for the prototype's service up to a resource limit: `Prototype.EnumerateValid.enumerateBlocks_valid` shows `enumerateBlocks`' proposal passes `Linearize.enumerate`'s validation (no duplicate; every node `reachable` marks present) whenever the Kildall analysis behind `reachable` converges within `PrimIter.num_iterations` (10^12 steps); without convergence `reachable` marks every node, including nodes Tunneling bypassed, and the check fails. `AsmgenComplete.functionPremises_prototype` takes the convergence check `reachableConvergesB` (report field `reachableConverges`, 7,849/7,849) in place of the oracle premise; `enumerateB` still checks it for any service (`enumerateOK`, 7,849/7,849) |
 | `FrameFits` (`FunctionPremises.frame`) | §5.11 | resource-limit hypothesis: Stacking's frame (`fe_size`) must not exceed `Ptrofs.max_unsigned`; Cminorgen bounds only the locals' block by that limit (`StackFits`), and spill slots, outgoing arguments and callee saves come on top, so valid C can exceed it; checker `frameB` (`frameB_sound`, `FunctionChecks`), report field `frameFits`, 7,849/7,849, largest frame 2,144 bytes |
 | `CodeFits` (`FunctionPremises.code`) | §5.11 | resource-limit hypothesis: Asmgen's code must have at most `Ptrofs.max_unsigned` instructions, which nothing in the pipeline bounds (unreachable in practice); checker `codeB` (`codeB_sound`, `FunctionChecks`), report field `codeFits`, 7,849/7,849, longest function 3,267 instructions |
 
@@ -1306,7 +1306,7 @@ function of `q`) are as above. The rest are pipeline premises (§3.2):
 | `hbases : basesReadyB` | pipeline premise (§3.2) | the Asm bridge needs `BA_addptr` bases of integer class; executable check, 7,849/7,849 |
 | `hwin`, `hres` | goal premise | as above |
 | `hasm : inlineAsmFits` | goal premise (the goal's `asmFits` in pipeline form) | the pipeline form of `builtinFitsStrict` (`pipeline_builtinFitsStrict`); necessary except for the `ST0` case above |
-| `hfun : FunctionPremises` | pipeline premise (§3.2) | after allocation: the Linearize enumeration oracle, `FrameFits` and `CodeFits` resource limits (executable checks, 7,849/7,849) |
+| `hfun : FunctionPremises` | pipeline premise (§3.2) | after allocation: the Linearize enumeration oracle, `FrameFits` and `CodeFits` resource limits (executable checks, 7,849/7,849). The theorem is parametric in the enumeration service, so the oracle stays a premise here; for the driver's service it is discharged in `pipeline_complete_csyntax_driver_final` (below, alloc-leftovers) |
 
 `wt_function`/`wt_program`, `RuntimeCallsAgree`, `SimpleBuiltins`,
 `builtinFitsStrict` and `Obligations` are not premises here: they are
@@ -1350,3 +1350,36 @@ excluded. Assembly is byte-identical to `c88bdc4` at O0 and O2 (486 `.s` files
 each). Corpus report: 438 entries, 426 units, 7,849 functions, every field
 7,849/7,849, 0 budget and 0 monotonicity problems, at most 5 rounds; the same
 six sources stop in the frontend.
+
+## alloc-leftovers (2026-12-13): the enumeration premise for the driver
+
+### Enumeration (alloc-enumerate `75d9382`)
+
+`Prototype.EnumerateValid.enumerateBlocks_valid` proves that the prototype's
+enumeration service (`Prototype.enumeration = enumerateBlocks`) always passes
+`Linearize.enumerate`'s validation (no node twice; every node `reachable`
+marks is present) whenever the Kildall analysis behind `Linearize.reachable`
+converges (`reachable_aux f ≠ none`). `AsmgenComplete.enumerate_of_converges`
+and `functionPremises_prototype` restate this with the executable
+convergence check `AsmgenReady.reachableConvergesB` (report field
+`reachableConverges`). No compiler change.
+
+`FinalComplete.pipeline_complete_csyntax_driver_final` specialises
+`pipeline_complete_csyntax_final` to the driver: `hcfg : cfg = Prototype.cfg ∨
+cfg = Prototype.optimizedCfg` (giving `hwin`), `context =
+AllocationContext.empty` (giving `hres`, `reservedAdmissible_empty`) and
+`service = Prototype.enumeration` (as `Prototype.Main` uses). Its `hfun` is
+split into its remaining parts:
+
+| Premise of `pipeline_complete_csyntax_driver_final` | Kind | Reason |
+| --- | --- | --- |
+| `hcfg` | goal premise | one of the two driver configurations; replaces `hwin` |
+| `h0`–`h5`, `hq`, `hok`, `hty`, `hfi`, `hready`, `hvar`, `hsel`, `hbases`, `hasm` | as in `pipeline_complete_csyntax_final` | `hasm` at `AllocationContext.empty` |
+| `hconv : reachableConvergesB tf` | resource limit | Kildall convergence within `PrimIter.num_iterations` (10^12 steps) for Linearize's reachability analysis; replaces the enumeration oracle premise `FunctionPremises.enumerate` |
+| `hframe : FrameFits` | resource limit | `FunctionPremises.frame`, unchanged |
+| `hcode : CodeFits` | resource limit | `FunctionPremises.code`, unchanged |
+
+Removed relative to `pipeline_complete_csyntax_final`: `hwin`, `hres` and the
+enumeration part of `hfun` (`FunctionPremises.enumerate`), the latter in
+exchange for `hconv`. The general theorem is unchanged.
+

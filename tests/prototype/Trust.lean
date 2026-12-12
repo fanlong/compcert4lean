@@ -33,6 +33,7 @@ import CompCert4Lean.Allocator.AsmgenPipeline
 import CompCert4Lean.Allocator.AsmgenSupport
 import CompCert4Lean.Allocator.CSECondOrSel
 import CompCert4Lean.Allocator.FunctionChecks
+import CompCert4Lean.Prototype.EnumerateValid
 import CompCert4Lean.Allocator.SupportedOpsPipeline
 import CompCert4Lean.Allocator.AsmgenProgram
 import CompCert4Lean.Allocator.AsmgenDebugvar
@@ -872,3 +873,5 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.SlotFlowBuild.dce_typedL
 #print axioms CompCert4Lean.Allocator.SlotFlowBuild.slotFlow
 #print axioms CompCert4Lean.Allocator.KilledDeadProof.killedDead
+#print axioms CompCert4Lean.Prototype.EnumerateValid.enumerateBlocks_valid
+#print axioms CompCert4Lean.Allocator.AsmgenComplete.functionPremises_prototype
