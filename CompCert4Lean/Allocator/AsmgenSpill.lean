@@ -548,3 +548,386 @@ theorem hs_saveBuiltin : ∀ r : builtin_res Nat,
         · exact h.2.2 z hz
         · exact h.1.2 z hz
 end
+
+/-! ## Rebuilt instructions -/
+
+/-- Machine variables are fixed to their registers. -/
+def MachV (V : Array Variable) : Prop := ∀ m, (variableInfo (xv V) (machineIndex m)).fixed = some (.R m)
+
+theorem lt_of_fixed {V : Array Variable} {v : Nat} {l : loc} (h : (variableInfo (xv V) v).fixed = some l) :
+    v < V.size := by
+  rcases Nat.lt_or_ge v V.size with hv | hv
+  · exact hv
+  · rw [info_xv, Array.getElem?_eq_none hv] at h
+    cases h
+
+theorem machV_mono : Mono MachV := fun _ _ hV h m => by
+  rw [info_mono (Prefix.of_ext hV) (lt_of_fixed (h m))]; exact h m
+
+theorem cx_mono (x : XInstruction) : Mono (fun V => CX cfg V x) := fun _ _ hV h => h.mono (Prefix.of_ext hV)
+
+theorem map_vclass_mono {V V' : Array Variable} {l : List Nat} (hl : ∀ v ∈ l, v < V.size)
+    (hV : Prefix V V') : l.map (vclass (xv V')) = l.map (vclass (xv V)) :=
+  List.map_congr_left fun v hv => vclass_mono (hl v hv) hV
+
+theorem rvs_map {V : Array Variable} {l ts : List Nat} (h : Forall2 (RV spilled V) l ts) :
+    ts.map (vclass (xv V)) = l.map (vclass (xv V)) := by
+  induction h with
+  | nil => rfl
+  | cons hx _ ih => simp only [List.map_cons, hx.1.cls, ih]
+
+theorem rvs_ok {V : Array Variable} {l ts : List Nat} (h : Forall2 (RV spilled V) l ts) :
+    ∀ t ∈ ts, t < V.size ∧ NoFP0.Good (xv V) t := by
+  induction h with
+  | nil => intro t ht; cases ht
+  | cons hx _ ih =>
+      intro t ht
+      rcases List.mem_cons.mp ht with rfl | ht
+      · exact ⟨hx.1.lt, hx.1.good⟩
+      · exact ih t ht
+
+theorem rvs_consX {V : Array Variable} {l ts : List Nat} {cs : List (Option mreg)}
+    (h : Forall2 (RV spilled V) l ts) (hsp : SpOK spilled V) (hm : MachV V) (hc : ConsX l cs) :
+    ConsX ts cs := by
+  intro i t m ht hci
+  obtain ⟨v, hv, hr⟩ := h.get i t ht
+  have e := hc i v m hv hci
+  subst e
+  rw [hr.machine hsp (hm m)]
+
+theorem op_cx {V : Array Variable} {o : operation} {args args' : List Nat} {r r' : Nat}
+    (hx : CX cfg V (.op o args r)) (hl : args'.map (vclass (xv V)) = args.map (vclass (xv V)))
+    (hg : ∀ t ∈ r' :: args', t < V.size ∧ NoFP0.Good (xv V) t) (hcls : vclass (xv V) r' = vclass (xv V) r)
+    (hcons : ConsX args' (operationConstraints o).1)
+    (hres : ∀ m, (operationConstraints o).2 = some m → r' = machineIndex m)
+    (hlen : args'.length = args.length) (hns : NotSlot (xv V) r') : CX cfg V (.op o args' r') := by
+  obtain ⟨-, hg0, hs, hm, hcl, hcd, -, -, hne, -⟩ := hx
+  refine ⟨fun v hv => (hg v hv).1, fun v hv => (hg v hv).2, hs, hm, hl.trans hcl, hcls.trans hcd,
+    hcons, hres, fun h e => hne h (by rw [e] at hlen; exact List.length_eq_zero_iff.mp hlen.symm), hns⟩
+
+section
+variable (hT0 : FixTy V0) (hsp : ∀ v, spilled.contains v = true → NotR V0 v)
+include hT0 hsp
+
+theorem hs_target (tgt : Sum Nat ident) :
+    HS cfg V0 (fun V => (∀ v ∈ targetUses tgt, v < V.size) ∧ ∀ v, tgt = .inl v → NoFP0.Good (xv V) v)
+      (match tgt with
+        | .inl value => Sum.inl <$> reloadValue spilled value
+        | .inr symbol => pure (Sum.inr symbol))
+      fun tgt' V => (∀ v, tgt' = .inl v → ∃ w, tgt = .inl w ∧ RV spilled V w v) ∧
+        ∀ v, tgt' = .inr v → tgt = .inr v := by
+  cases tgt with
+  | inl w =>
+      simp only [map_eq_pure_bind]
+      refine HS.bind (HS.weaken (hs_reload hT0 hsp w)
+        (fun V h => ⟨h.1 w (by simp [targetUses]), h.2 w rfl⟩) fun _ _ h => h) fun t => ?_
+      refine hs_pure fun V h => ⟨fun v e => ?_, fun v e => by cases e⟩
+      cases e; exact ⟨w, rfl, h⟩
+  | inr sym =>
+      exact hs_pure fun V _ => by simp
+
+omit hT0 hsp in
+theorem target_cx {V : Array Variable} {tgt tgt' : Sum Nat ident}
+    (hl : ∀ v, tgt' = .inl v → ∃ w, tgt = .inl w ∧ RV spilled V w v)
+    (hx : ∀ v, tgt = .inl v → NoFP0.Good (xv V) v ∧ vclass (xv V) v = 0) :
+    (∀ v ∈ targetUses tgt', v < V.size) ∧ ∀ v, tgt' = .inl v → NoFP0.Good (xv V) v ∧ vclass (xv V) v = 0 := by
+  refine ⟨fun v hv => ?_, fun v e => ?_⟩
+  · cases tgt' with
+    | inl t =>
+        simp only [targetUses, List.mem_singleton] at hv; subst hv
+        obtain ⟨w, -, hr⟩ := hl _ rfl; exact hr.1.lt
+    | inr _ => simp [targetUses] at hv
+  · obtain ⟨w, rfl, hr⟩ := hl v e
+    exact ⟨hr.1.good, hr.1.cls.trans (hx w rfl).2⟩
+
+omit hT0 hsp in
+theorem rel_res {V : Array Variable} {l l' : List Nat} (h : Rel spilled l l' V)
+    (hn : ∀ v ∈ l, NotInc (xv V) v) :
+    ∀ t ∈ l', t < V.size ∧ NoFP0.Good (xv V) t ∧ NotInc (xv V) t := fun t ht =>
+  let ⟨v, hv, hr⟩ := h t ht; ⟨hr.1.lt, hr.1.good, hr.notInc (hn v hv)⟩
+
+omit hT0 hsp in
+theorem rel_args {V : Array Variable} {l l' : List Nat} (h : Rel spilled l l' V)
+    (hn : ∀ v ∈ l, NotSlot (xv V) v) :
+    ∀ t ∈ l', t < V.size ∧ NoFP0.Good (xv V) t ∧ NotSlot (xv V) t := fun t ht =>
+  let ⟨v, hv, hr⟩ := h t ht; ⟨hr.1.lt, hr.1.good, hr.notSlot (hn v hv)⟩
+
+theorem hs_spillInstruction (maxAge : Nat) (x : XInstruction) :
+    HS cfg V0 (fun V => CX cfg V x ∧ MachV V) (spillInstruction spilled maxAge x) fun _ _ => True := by
+  intro s u s' hs ⟨hx, hm⟩ h
+  unfold spillInstruction at h
+  obtain ⟨u1, s1, h1, h'⟩ := run_bind h
+  clear h; have h := h'; clear h'
+  obtain ⟨hs1, hE1, -⟩ := hs_trim (cfg := cfg) (V0 := V0) 3 maxAge (fun _ => True) s u1 s1 hs trivial h1
+  have hx1 := cx_mono (cfg := cfg) x _ _ hE1 hx
+  have hm1 := machV_mono _ _ hE1 hm
+  clear hx hm h1 hs
+  cases x with
+  | move a d =>
+      obtain ⟨hb, hga, hgd, hcl, hni⟩ := hx1
+      have ha : a < s1.variables.size := hb a (by simp [instrVars])
+      have hd : d < s1.variables.size := hb d (by simp [instrVars])
+      simp only at h
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true] at hc
+        obtain ⟨t, s2, h2, h⟩ := run_bind h
+        obtain ⟨hs2, hE2, hr⟩ := hs_reload hT0 hsp a s1 t s2 hs1 ⟨ha, hga⟩ h2
+        have hP2 := Prefix.of_ext hE2
+        obtain ⟨u3, s3, h3, h⟩ := run_bind h
+        obtain ⟨hs3, hE3, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.spill t d) (fun _ => True) s2 u3 s3 hs2
+          ⟨trivial, fun w hw => by
+            simp only [instrVars, List.mem_cons, List.not_mem_nil, or_false] at hw
+            rcases hw with rfl | rfl
+            · exact hr.1.lt
+            · exact Nat.lt_of_lt_of_le hd hE2.1,
+          hr.1.good, good_mono hgd hd hP2,
+          by rw [hr.1.cls, vclass_mono ha hP2, vclass_mono hd hP2]; exact hcl,
+          notInc_mono hni hd hP2⟩ h3
+        have hr3 := hr.mono hE3
+        obtain ⟨u4, s4, h4, h⟩ := run_bind h
+        obtain ⟨hs4, hE4, -⟩ := hs_kill (cfg := cfg) (V0 := V0) d (fun _ => True) s3 u4 s4 hs3 trivial h4
+        have hr4 := hr3.mono hE4
+        obtain ⟨hs5, hE5, -⟩ := hs_remember (cfg := cfg) (V0 := V0) d t (fun _ => True) s4 u s' hs4
+          ⟨trivial, hr4.1.lt, hr4.1.good, hr4.2.1 hc.1⟩ h
+        exact ⟨hs5, hE1.trans (hE2.trans (hE3.trans (hE4.trans hE5))), trivial⟩
+      · obtain ⟨u3, s3, h3, h⟩ := run_bind h
+        obtain ⟨hs3, hE3, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.move a d) (fun _ => True) s1 u3 s3 hs1
+          ⟨trivial, hb, hga, hgd, hcl, hni⟩ h3
+        obtain ⟨hs4, hE4, -⟩ := hs_kill (cfg := cfg) (V0 := V0) d (fun _ => True) s3 u s' hs3 trivial h
+        exact ⟨hs4, hE1.trans (hE3.trans hE4), trivial⟩
+  | reload _ _ | spill _ _ => exact (run_throw h).elim
+  | parmove ss ds t1 t2 =>
+      obtain ⟨u3, s3, h3, h⟩ := run_bind h
+      obtain ⟨hs3, hE3, -⟩ := hs_emit (cfg := cfg) (V0 := V0) _ (fun _ => True) s1 u3 s3 hs1 ⟨trivial, hx1⟩ h3
+      obtain ⟨hs4, hE4, -⟩ := hs_forM_kill (cfg := cfg) (V0 := V0) (fun _ => True) ds s3 u s' hs3 trivial h
+      exact ⟨hs4, hE1.trans (hE3.trans hE4), trivial⟩
+  | branch _ =>
+      obtain ⟨hs3, hE3, -⟩ := hs_emit (cfg := cfg) (V0 := V0) _ (fun _ => True) s1 u s' hs1 ⟨trivial, hx1⟩ h
+      exact ⟨hs3, hE1.trans hE3, trivial⟩
+  | ret _ =>
+      obtain ⟨u3, s3, h3, h⟩ := run_bind h
+      obtain ⟨hs3, hE3, -⟩ := hs_emit (cfg := cfg) (V0 := V0) _ (fun _ => True) s1 u3 s3 hs1 ⟨trivial, hx1⟩ h3
+      obtain ⟨hs4, hE4, -⟩ := hs_clear (cfg := cfg) (V0 := V0) (fun _ => True) s3 u s' hs3 trivial h
+      exact ⟨hs4, hE1.trans (hE3.trans hE4), trivial⟩
+  | op o args r =>
+      simp only at h
+      split at h
+      · sorry
+      · rename_i args _ _ _
+        obtain ⟨hb, hg, hsup, hne, hcl, hcd, hcons, hres, h2a, hns⟩ := hx1
+        obtain ⟨ts, s2, h2, h⟩ := run_bind h
+        obtain ⟨hs2, hE2, hr⟩ := hs_reloads hT0 hsp args s1 ts s2 hs1
+          (fun v hv => ⟨hb v (List.mem_cons_of_mem _ hv), hg v (List.mem_cons_of_mem _ hv)⟩) h2
+        obtain ⟨⟨r', after⟩, s3, h3, h⟩ := run_bind h
+        have hP2 := Prefix.of_ext hE2
+        have hrl : r < s1.variables.size := hb r List.mem_cons_self
+        obtain ⟨hs3, hE3, hr', haf⟩ := hs_save hT0 hsp r s2 _ s3 hs2
+          ⟨Nat.lt_of_lt_of_le hrl hE2.1, good_mono (hg r List.mem_cons_self) hrl hP2,
+            notInc_mono (fun o ty => hns _ o ty) hrl hP2⟩ h3
+        have hr3 := rvs_mono _ _ hE3 hr
+        have hx3 := cx_mono (cfg := cfg) (.op o args r) _ _ (hE2.trans hE3)
+          ⟨hb, hg, hsup, hne, hcl, hcd, hcons, hres, h2a, hns⟩
+        have hsp3 := spOK_of hT0 hsp hs3
+        have hm3 := machV_mono _ _ (hE2.trans hE3) hm1
+        obtain ⟨u4, s4, h4, h⟩ := run_bind h
+        obtain ⟨hs4, hE4, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.op o ts r') (fun _ => True) s3 u4 s4 hs3
+          ⟨trivial, op_cx hx3 (rvs_map hr3)
+            (by
+              intro t ht
+              rcases List.mem_cons.mp ht with rfl | ht
+              · exact ⟨hr'.1.lt, hr'.1.good⟩
+              · exact rvs_ok hr3 t ht)
+            hr'.1.cls (rvs_consX hr3 hsp3 hm3 hx3.2.2.2.2.2.2.1)
+            (fun m hm => by
+              have := hx3.2.2.2.2.2.2.2.1 m hm
+              subst this
+              exact (hr'.machine hsp3 (hm3 m)).trans rfl)
+            (forall2_length hr3).symm
+            (hr'.notSlot hx3.2.2.2.2.2.2.2.2.2)⟩ h4
+        obtain ⟨hs5, hE5, -⟩ := hs_forM_emit (cfg := cfg) (V0 := V0) (fun _ => True) after s4 u s' hs4
+          ⟨trivial, cxs_mono after _ _ hE4 haf⟩ h
+        exact ⟨hs5, hE1.trans (hE2.trans (hE3.trans (hE4.trans hE5))), trivial⟩
+  | load ch a args d =>
+      obtain ⟨hb, hg, hcl, hcd, hni⟩ := hx1
+      obtain ⟨ts, s2, h2, h⟩ := run_bind h
+      obtain ⟨hs2, hE2, hr⟩ := hs_reloads hT0 hsp args s1 ts s2 hs1
+        (fun v hv => ⟨hb v (List.mem_cons_of_mem _ hv), hg v (List.mem_cons_of_mem _ hv)⟩) h2
+      obtain ⟨⟨d', after⟩, s3, h3, h⟩ := run_bind h
+      have hP2 := Prefix.of_ext hE2
+      have hdl : d < s1.variables.size := hb d List.mem_cons_self
+      obtain ⟨hs3, hE3, hr', haf⟩ := hs_save hT0 hsp d s2 _ s3 hs2
+        ⟨Nat.lt_of_lt_of_le hdl hE2.1, good_mono (hg d List.mem_cons_self) hdl hP2,
+          notInc_mono hni hdl hP2⟩ h3
+      have hr3 := rvs_mono _ _ hE3 hr
+      have hP3 := Prefix.of_ext (hE2.trans hE3)
+      obtain ⟨u4, s4, h4, h⟩ := run_bind h
+      obtain ⟨hs4, hE4, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.load ch a ts d') (fun _ => True) s3 u4 s4 hs3
+        ⟨trivial, fun t ht => by
+            rcases List.mem_cons.mp ht with rfl | ht
+            · exact hr'.1.lt
+            · exact (rvs_ok hr3 t ht).1,
+          fun t ht => by
+            rcases List.mem_cons.mp ht with rfl | ht
+            · exact hr'.1.good
+            · exact (rvs_ok hr3 t ht).2,
+          by rw [rvs_map hr3, map_vclass_mono (fun v hv => hb v (List.mem_cons_of_mem _ hv)) hP3]; exact hcl,
+          by rw [hr'.1.cls, vclass_mono hdl hP3]; exact hcd,
+          hr'.notInc (notInc_mono hni hdl hP3)⟩ h4
+      obtain ⟨hs5, hE5, -⟩ := hs_forM_emit (cfg := cfg) (V0 := V0) (fun _ => True) after s4 u s' hs4
+        ⟨trivial, cxs_mono after _ _ hE4 haf⟩ h
+      exact ⟨hs5, hE1.trans (hE2.trans (hE3.trans (hE4.trans hE5))), trivial⟩
+  | store ch a args src =>
+      obtain ⟨hb, hg, hcl, hcs⟩ := hx1
+      obtain ⟨ts, s2, h2, h⟩ := run_bind h
+      obtain ⟨hs2, hE2, hr⟩ := hs_reloads hT0 hsp args s1 ts s2 hs1
+        (fun v hv => ⟨hb v (List.mem_cons_of_mem _ hv), hg v (List.mem_cons_of_mem _ hv)⟩) h2
+      have hP2 := Prefix.of_ext hE2
+      have hsl : src < s1.variables.size := hb src List.mem_cons_self
+      obtain ⟨src', s3, h3, h⟩ := run_bind h
+      obtain ⟨hs3, hE3, hr'⟩ := hs_reload hT0 hsp src s2 _ s3 hs2
+        ⟨Nat.lt_of_lt_of_le hsl hE2.1, good_mono (hg src List.mem_cons_self) hsl hP2⟩ h3
+      have hr3 := rvs_mono _ _ hE3 hr
+      have hP3 := Prefix.of_ext (hE2.trans hE3)
+      obtain ⟨hs4, hE4, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.store ch a ts src') (fun _ => True) s3 u s' hs3
+        ⟨trivial, fun t ht => by
+            rcases List.mem_cons.mp ht with rfl | ht
+            · exact hr'.1.lt
+            · exact (rvs_ok hr3 t ht).1,
+          fun t ht => by
+            rcases List.mem_cons.mp ht with rfl | ht
+            · exact hr'.1.good
+            · exact (rvs_ok hr3 t ht).2,
+          by rw [rvs_map hr3, map_vclass_mono (fun v hv => hb v (List.mem_cons_of_mem _ hv)) hP3]; exact hcl,
+          by rw [hr'.1.cls, vclass_mono hsl hP3]; exact hcs⟩ h
+      exact ⟨hs4, hE1.trans (hE2.trans (hE3.trans hE4)), trivial⟩
+  | cond c args t1 t2 =>
+      obtain ⟨hb, hg, hcl⟩ := hx1
+      obtain ⟨ts, s2, h2, h⟩ := run_bind h
+      obtain ⟨hs2, hE2, hr⟩ := hs_reloads hT0 hsp args s1 ts s2 hs1 (fun v hv => ⟨hb v hv, hg v hv⟩) h2
+      have hP2 := Prefix.of_ext hE2
+      obtain ⟨hs4, hE4, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.cond c ts t1 t2) (fun _ => True) s2 u s' hs2
+        ⟨trivial, fun t ht => (rvs_ok hr t ht).1, fun t ht => (rvs_ok hr t ht).2,
+          by rw [rvs_map hr, map_vclass_mono (l := args) hb hP2]; exact hcl⟩ h
+      exact ⟨hs4, hE1.trans (hE2.trans hE4), trivial⟩
+  | jumptable a tbl =>
+      obtain ⟨hb, hg, hcl⟩ := hx1
+      have hal : a < s1.variables.size := hb a List.mem_cons_self
+      obtain ⟨a', s2, h2, h⟩ := run_bind h
+      obtain ⟨hs2, hE2, hr⟩ := hs_reload hT0 hsp a s1 a' s2 hs1 ⟨hal, hg⟩ h2
+      have hP2 := Prefix.of_ext hE2
+      obtain ⟨hs4, hE4, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.jumptable a' tbl) (fun _ => True) s2 u s' hs2
+        ⟨trivial, fun t ht => by
+            simp only [instrVars, List.mem_singleton] at ht; subst ht; exact hr.1.lt,
+          hr.1.good, by rw [hr.1.cls, vclass_mono hal hP2]; exact hcl⟩ h
+      exact ⟨hs4, hE1.trans (hE2.trans hE4), trivial⟩
+  | call sg tgt args res =>
+      simp only at h
+      obtain ⟨hb, hx⟩ := hx1
+      obtain ⟨tgt', s2, h2, h⟩ : ∃ tgt' s2, (match tgt with
+          | .inl value => Sum.inl <$> reloadValue spilled value
+          | .inr symbol => pure (Sum.inr symbol) : SpillM (Sum Nat ident)).run s1 = .ok (tgt', s2) ∧
+          (do emitSpill (.call sg tgt' args res); modify fun state => { state with equations := [] } : SpillM Unit).run s2 =
+            .ok (u, s') := by
+        cases tgt <;> exact run_bind h
+      obtain ⟨hs2, hE2, hl, -⟩ := hs_target hT0 hsp tgt s1 tgt' s2 hs1
+        ⟨fun v hv => hb v (by simp [instrVars, hv]), fun v e => (hx v e).1⟩ h2
+      have hP2 := Prefix.of_ext hE2
+      have ht := target_cx hl (V := s2.variables) fun v e =>
+        ⟨good_mono (hx v e).1 (hb v (by simp [instrVars, e, targetUses])) hP2,
+          (vclass_mono (hb v (by simp [instrVars, e, targetUses])) hP2).trans (hx v e).2⟩
+      obtain ⟨u3, s3, h3, h⟩ := run_bind h
+      obtain ⟨hs3, hE3, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.call sg tgt' args res) (fun _ => True) s2 u3 s3 hs2
+        ⟨trivial, fun v hv => by
+            simp only [instrVars, List.mem_append] at hv
+            rcases hv with (hv | hv) | hv
+            · exact ht.1 v hv
+            · exact Nat.lt_of_lt_of_le (hb v (by simp [instrVars, hv])) hE2.1
+            · exact Nat.lt_of_lt_of_le (hb v (by simp [instrVars, hv])) hE2.1,
+          ht.2⟩ h3
+      obtain ⟨hs4, hE4, -⟩ := hs_clear (cfg := cfg) (V0 := V0) (fun _ => True) s3 u s' hs3 trivial h
+      exact ⟨hs4, hE1.trans (hE2.trans (hE3.trans hE4)), trivial⟩
+  | tailcall sg tgt args =>
+      simp only at h
+      obtain ⟨hb, hx, hw⟩ := hx1
+      obtain ⟨tgt', s2, h2, h⟩ : ∃ tgt' s2, (match tgt with
+          | .inl value => Sum.inl <$> reloadValue spilled value
+          | .inr symbol => pure (Sum.inr symbol) : SpillM (Sum Nat ident)).run s1 = .ok (tgt', s2) ∧
+          (do emitSpill (.tailcall sg tgt' args); modify fun state => { state with equations := [] } : SpillM Unit).run s2 =
+            .ok (u, s') := by
+        cases tgt <;> exact run_bind h
+      obtain ⟨hs2, hE2, hl, -⟩ := hs_target hT0 hsp tgt s1 tgt' s2 hs1
+        ⟨fun v hv => hb v (by simp [instrVars, hv]), fun v e => (hx v e).1⟩ h2
+      have hP2 := Prefix.of_ext hE2
+      have ht := target_cx hl (V := s2.variables) fun v e =>
+        ⟨good_mono (hx v e).1 (hb v (by simp [instrVars, e, targetUses])) hP2,
+          (vclass_mono (hb v (by simp [instrVars, e, targetUses])) hP2).trans (hx v e).2⟩
+      obtain ⟨u3, s3, h3, h⟩ := run_bind h
+      obtain ⟨hs3, hE3, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.tailcall sg tgt' args) (fun _ => True) s2 u3 s3 hs2
+        ⟨trivial, fun v hv => by
+            simp only [instrVars, List.mem_append] at hv
+            rcases hv with hv | hv
+            · exact ht.1 v hv
+            · exact Nat.lt_of_lt_of_le (hb v (by simp [instrVars, hv])) hE2.1,
+          ht.2, hw⟩ h3
+      obtain ⟨hs4, hE4, -⟩ := hs_clear (cfg := cfg) (V0 := V0) (fun _ => True) s3 u s' hs3 trivial h
+      exact ⟨hs4, hE1.trans (hE2.trans (hE3.trans hE4)), trivial⟩
+  | builtin ef args res =>
+      simp only at h
+      split at h
+      all_goals first | (exfalso; rename_i heq; cases heq; done) | skip
+      -- annotations and debug: arguments unchanged
+      iterate 2
+        rename_i heq; cases heq
+        obtain ⟨hb, hA, hR⟩ := hx1
+        obtain ⟨p, s2, h2, h⟩ := run_bind h
+        obtain ⟨hs2, hE2, hrel, haf⟩ := hs_saveBuiltin hT0 hsp _ s1 p s2 hs1
+          (fun v hv => ⟨hb v (by simp [instrVars, hv]), hR v hv⟩) h2
+        have hP2 := Prefix.of_ext hE2
+        have hres := rel_res hrel fun v hv => notInc_mono (hR v hv).2 (hb v (by simp [instrVars, hv])) hP2
+        obtain ⟨u3, s3, h3, h⟩ := run_bind h
+        obtain ⟨hs3, hE3, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.builtin _ _ p.1) (fun _ => True) s2 u3 s3 hs2
+          ⟨trivial, fun v hv => by
+              simp only [instrVars, List.mem_append] at hv
+              rcases hv with hv | hv
+              · exact Nat.lt_of_lt_of_le (hb v (by simp [instrVars, hv])) hE2.1
+              · exact (hres v hv).1,
+            fun v hv => ⟨good_mono (hA v hv).1 (hb v (by simp [instrVars, hv])) hP2,
+              notSlot_mono (hA v hv).2 (hb v (by simp [instrVars, hv])) hP2⟩,
+            fun v hv => (hres v hv).2⟩ h3
+        obtain ⟨hs4, hE4, -⟩ := hs_forM_emit (cfg := cfg) (V0 := V0) (fun _ => True) _ s3 u s' hs3
+          ⟨trivial, cxs_mono _ _ _ hE3 haf⟩ h
+        exact ⟨hs4, hE1.trans (hE2.trans (hE3.trans hE4)), trivial⟩
+      rename_i heq; cases heq
+      obtain ⟨hb, hA, hR⟩ := hx1
+      obtain ⟨as', s2, h2, h⟩ := run_bind h
+      obtain ⟨hs2, hE2, hrelA⟩ := hs_reloadArgs hT0 hsp _ s1 as' s2 hs1
+        (fun v hv => ⟨hb v (by simp [instrVars, hv]), (hA v hv).1⟩) h2
+      have hP2 := Prefix.of_ext hE2
+      obtain ⟨p, s3, h3, h⟩ := run_bind h
+      obtain ⟨hs3, hE3, hrel, haf⟩ := hs_saveBuiltin hT0 hsp _ s2 p s3 hs2
+        (fun v hv => ⟨Nat.lt_of_lt_of_le (hb v (by simp [instrVars, hv])) hE2.1,
+          good_mono (hR v hv).1 (hb v (by simp [instrVars, hv])) hP2,
+          notInc_mono (hR v hv).2 (hb v (by simp [instrVars, hv])) hP2⟩) h3
+      have hP3 := Prefix.of_ext (hE2.trans hE3)
+      have hres := rel_res hrel fun v hv => notInc_mono (hR v hv).2 (hb v (by simp [instrVars, hv])) hP3
+      have hargs := rel_args (rel_mono _ _ hE3 hrelA) fun v hv =>
+        notSlot_mono (hA v hv).2 (hb v (by simp [instrVars, hv])) hP3
+      obtain ⟨u4, s4, h4, h⟩ := run_bind h
+      obtain ⟨hs4, hE4, -⟩ := hs_emit (cfg := cfg) (V0 := V0) (.builtin _ as' p.1) (fun _ => True) s3 u4 s4 hs3
+        ⟨trivial, fun v hv => by
+            simp only [instrVars, List.mem_append] at hv
+            rcases hv with hv | hv
+            · exact (hargs v hv).1
+            · exact (hres v hv).1,
+          fun v hv => (hargs v hv).2, fun v hv => (hres v hv).2⟩ h4
+      obtain ⟨u5, s5, h5, h⟩ := run_bind h
+      obtain ⟨hs5, hE5, -⟩ := hs_forM_emit (cfg := cfg) (V0 := V0) (fun _ => True) _ s4 u5 s5 hs4
+        ⟨trivial, cxs_mono _ _ _ hE4 haf⟩ h5
+      have hE := hE1.trans (hE2.trans (hE3.trans (hE4.trans hE5)))
+      split at h
+      · obtain ⟨hs6, hE6, -⟩ := hs_clear (cfg := cfg) (V0 := V0) (fun _ => True) s5 u s' hs5 trivial h
+        exact ⟨hs6, hE.trans hE6, trivial⟩
+      · obtain ⟨-, rfl⟩ := run_pure h
+        exact ⟨hs5, hE, trivial⟩
+end

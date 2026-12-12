@@ -618,7 +618,7 @@ theorem makeBlock_cx (hw : X86_64.Archi.win64 cfg = false) (i : RTL.instruction)
         rw [hres2] at hp
         rcases hp with rfl | ⟨m, hm, _⟩
         · obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hx
-          exact (hds r hr).notInc
+          exact ⟨(hds r hr).good, (hds r hr).notInc⟩
         · cases hm
     · rw [params_of_map_builtin_res] at hm2
       refine moveList_cx hm2 (fun p hp hne => ?_) x hx
