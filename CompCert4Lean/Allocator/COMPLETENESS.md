@@ -513,8 +513,9 @@ Findings:
 - Selection turns a call whose callee is a builtin's address into the builtin
   without checking the call's signature, so a call through a cast of a
   builtin's address yields an ill-typed builtin. The frontend does not exclude
-  this (the call is undefined behaviour, but typing is static). Carried as a
-  premise (`SelPrem`); a guard in `sel_stmt` would remove it.
+  this (the call is undefined behaviour, but typing is static). Fixed by a
+  guard in `sel_stmt`: when the signatures differ the call stays an ordinary
+  direct call (no C-visible change).
 - CSE folds `c == 0` on a float comparison into an `Osel` on `Cnotcompf`,
   which Asmgen cannot emit: CompCert 3.17 fails at `-O2` with
   `Asmgen.mk_sel` (decision 1).
@@ -571,7 +572,7 @@ earlier passes' success or typing; (iii) needs a premise.
 | no `Stailcall` | proved: Csharpminor has none, `CminorgenPremises.transl_program_noTailcall` |
 | `helper_unique` | from the Csyntax predicate `FrontendHelpers.HelperUnique p` (`selectionPremises_of_source`): each runtime-helper declaration is the one its name maps to. A genuine source hypothesis (a program may redeclare a helper's identifier); checker `helperUniqueB`, run by the frontend corpus test (113/113) |
 | helpers not address-taken except as direct callees with the declared signature; `helpers` (the `get_helpers` helpers Selection calls agree with their declarations); `vars` | proved from decidable Csyntax predicates `NoHelperRefs` and `HelperUnique`: `FrontendHelpers.selectionPremises_of_source` (§7.5) |
-| builtin calls use the builtin's signature | premise, decision pending (guard vs premise). Under `CWellTyped p`, a mismatch needs a cast of a builtin's address or extra variadic arguments |
+| builtin calls use the builtin's signature | removed: `sel_stmt` makes a builtin call only when `ef_sig ef = sg`, and otherwise keeps the ordinary call |
 | `SwitchOk` | proved for the prototype oracle: `Prototype.selectionFor_switchOk` (the jumptable guard is `span < 2^30 - 1`, so `4 * length ≤ Int.max_unsigned`) |
 
 ## Integration 4 (2026-12-12)

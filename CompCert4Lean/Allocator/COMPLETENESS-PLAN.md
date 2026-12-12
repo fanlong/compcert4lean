@@ -77,7 +77,7 @@ Proofs not started.
        - On x86-64 the only `Eexternal` calls are SplitLong's unsigned long/float conversions (`i64_dtou`, `i64_utod`, `i64_utof`). `get_helpers_correct` and helper uniqueness give their `SigAgrees`.
        - The Cminor typing comes from `type_function_sound` on the `type_function` result Selection already computes.
      - *Premises the Cminor typing does not give*, found while designing:
-       - `classify_call` turns `Scall sg` into `Sbuiltin ef` with no check that `ef_sig ef = sg`. Upstream C2C declares each builtin `EF_builtin name sg` with its declared type, so direct calls agree. A call through a cast of a builtin's address does not, so this is not a frontend fact. Carried as a premise (`SelPrem`). A guard (fall back to `Call_imm` when the signatures differ) would remove it; it is not added, and a rough search of the small-tests corpus found no such call.
+       - `classify_call` turns `Scall sg` into `Sbuiltin ef` with no check that `ef_sig ef = sg`. Upstream C2C declares each builtin `EF_builtin name sg` with its declared type, so direct calls agree. A call through a cast of a builtin's address does not, so this is not a frontend fact. Fixed by a guard: when the signatures differ, `sel_stmt` keeps the ordinary direct call (decision 5a), so no premise remains.
        - `Stailcall` needs `tailcall_possible`. Cshmgen emits no `Stailcall`, so the premise is that Cminor input has none.
        - `validate_switch` checks jumptable entries, not their number, so the `wt_Ijumptable` bound is a premise on the switch oracle (`SwitchOk`).
      - *Agreement at the RTL entry.*
