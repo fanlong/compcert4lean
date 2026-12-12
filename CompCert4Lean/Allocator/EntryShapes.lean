@@ -568,4 +568,83 @@ theorem Ctx.case_move {A : Annotated cfg context f} {eb : EntryBlock cfg f A.tra
 
 end
 
+/-! ## The parallel-move shape -/
+
+theorem param_loc_shape (cfg : Config.CompilerConfig) (sg : signature)
+    (hwin : X86_64.Archi.win64 cfg = false) {i : Nat} {l : loc}
+    (h : (Conventions.loc_parameters cfg sg)[i]? = some (.One l)) :
+    (∃ m, l = .R m) ∨ ∃ o ty, l = .S .Incoming o ty := by
+  simp only [Conventions.loc_parameters, List.getElem?_map] at h
+  cases ha : (X86.Conventions1.loc_arguments cfg sg)[i]? with
+  | none => erw [ha] at h; cases h
+  | some p =>
+      erw [ha] at h
+      simp only [Option.map_some, Option.some.injEq] at h
+      cases p with
+      | Twolong _ _ => cases h
+      | One a =>
+          simp only [map_rpair, rpair.One.injEq] at h
+          have ha' : (X86.Conventions1.loc_arguments_elf64 (proj_sig_args sg) .Z0 .Z0 .Z0)[i]? =
+              some (.One a) := by
+            simpa [X86.Conventions1.loc_arguments, hwin, X86_64.Archi.ptr64] using ha
+          obtain ⟨ty, _, hl⟩ := elf64_types _ _ _ _ i a ha'
+          rcases hl with ⟨m, rfl⟩ | ⟨o, rfl⟩
+          · exact .inl ⟨m, h.symm⟩
+          · exact .inr ⟨o, ty, h.symm⟩
+
+theorem mapM_alloc {c : Coloring} :
+    ∀ (xs : List Nat) (ls : List loc), xs.mapM (allocatedLocation c) = .ok ls →
+      ls = xs.map (locOf c) ∧ ∀ x ∈ xs, x < c.locations.size
+  | [], ls, h => by simp [List.mapM_nil, pure, Except.pure] at h; subst h; simp
+  | x :: xs, ls, h => by
+      rw [List.mapM_cons] at h
+      cases hx : allocatedLocation c x with
+      | error _ => simp [hx, bind, Except.bind] at h
+      | ok l =>
+      cases hxs : xs.mapM (allocatedLocation c) with
+      | error _ => simp [hx, hxs, bind, Except.bind] at h
+      | ok ls' =>
+      simp only [hx, hxs, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      obtain ⟨h1, h2⟩ := locOf_of_alloc hx
+      obtain ⟨h3, h4⟩ := mapM_alloc xs ls' hxs
+      refine ⟨by rw [← h1, h3]; rfl, fun y hy => ?_⟩
+      rcases List.mem_cons.1 hy with rfl | hy
+      · exact h2
+      · exact h4 y hy
+
+theorem alloc_reg {c : Coloring} {x : Nat} {m : mreg} (h : allocatedRegister c x = .ok m) :
+    locOf c x = .R m ∧ x < c.locations.size := by
+  unfold allocatedRegister at h
+  cases hx : allocatedLocation c x with
+  | error _ => simp [hx, bind, Except.bind] at h
+  | ok l =>
+      simp only [hx, bind, Except.bind] at h
+      obtain ⟨h1, h2⟩ := locOf_of_alloc hx
+      cases l with
+      | R r => simp only [pure, Except.pure, Except.ok.injEq] at h; subst h; exact ⟨h1, h2⟩
+      | S _ _ _ => simp [throw, throwThe, MonadExceptOf.throw] at h
+
+theorem emit_parmove {c : Coloring} {ss ds : List Nat} {it ft n n' : Nat}
+    {code : List LTL.instruction} (h : emitInstruction c (.parmove ss ds it ft) n = .ok (code, n')) :
+    ∃ IT FT, locOf c it = .R IT ∧ locOf c ft = .R FT ∧
+      resolveParallelMoves (ss.map (locOf c)) (ds.map (locOf c)) IT FT n = .ok (code, n') := by
+  simp only [emitInstruction] at h
+  cases hs : ss.mapM (allocatedLocation c) with
+  | error _ => simp [hs, bind, Except.bind] at h
+  | ok ls =>
+  cases hd : ds.mapM (allocatedLocation c) with
+  | error _ => simp [hs, hd, bind, Except.bind] at h
+  | ok ld =>
+  cases hi : allocatedRegister c it with
+  | error _ => simp [hs, hd, hi, bind, Except.bind] at h
+  | ok IT =>
+  cases hf : allocatedRegister c ft with
+  | error _ => simp [hs, hd, hi, hf, bind, Except.bind] at h
+  | ok FT =>
+  simp only [hs, hd, hi, hf, bind, Except.bind] at h
+  refine ⟨IT, FT, (alloc_reg hi).1, (alloc_reg hf).1, ?_⟩
+  rw [← (mapM_alloc ss ls hs).1, ← (mapM_alloc ds ld hd).1]
+  exact h
+
 end CompCert4Lean.Allocator.EntryShapes
