@@ -1,4 +1,5 @@
 import CompCert4Lean.Allocator.SpillExpansion
+import CompCert4Lean.Allocator.SpillOrder
 
 set_option autoImplicit false
 
@@ -437,5 +438,57 @@ theorem spillInstruction_wb (spilled : IndexSet) (maxAge : Nat) (J : XInstructio
             (Provenance.Hoare.pure _ fun _ h => h)
 
 end
+
+/-! ## Equation temporaries exist -/
+
+/-- Fresh equation temporaries of `s` are below its variable count. -/
+def EqsLt (V0 : Nat) (s : SpillState) : Prop :=
+  ∀ e ∈ s.equations, V0 ≤ e.temporary → e.temporary < s.variables.size
+
+theorem run_eqsLt (spilled : IndexSet) (maxAge V0 : Nat) :
+    ∀ (L : List XInstruction) (t0 t1 : SpillState), (∀ J ∈ L, ∀ x ∈ instrVars J, x < V0) →
+      (L.forM (spillInstruction spilled maxAge)).run t0 = .ok ((), t1) → EqsLt V0 t0 → EqsLt V0 t1
+  | [], t0, t1, _, h, h0 => by
+      have h' : (pure () : SpillM Unit).run t0 = .ok ((), t1) := h
+      simp only [Pure.pure] at h'
+      obtain ⟨-, rfl⟩ := h'
+      exact h0
+  | J :: rest, t0, t1, hL, h, h0 => by
+      obtain ⟨s', hJ, hrest⟩ := SpillWindows.run_forM_cons h
+      have hw := spillInstruction_wb (V0 := V0) (W := t0.variables.size) (C := t0.code.toList)
+        spilled maxAge J (hL J (List.mem_cons_self ..)) t0 rfl rfl h0 t0 rfl () s' hJ
+      exact run_eqsLt spilled maxAge V0 rest s' t1 (fun J' h' => hL J' (List.mem_cons_of_mem _ h'))
+        hrest hw.eqs
+
+/-- **Every block's incoming fresh equation temporaries exist**, for the visit order of
+`SpillOrder.insertSpills_ordered`. -/
+theorem ordered_eqsLt {O F : XFunction} {spilled : IndexSet} {maxAge : Nat}
+    {rec : Nat → SpillState × SpillState} {ord : Nat → Nat}
+    (hO : OrigVars O)
+    (hall : ∀ j, j < O.blocks.size →
+        SpillIncoming.Ran O F spilled maxAge j (rec j) ∧
+        ((rec j).1.equations = [] ∨
+          (SpillTraversal.Single O j ∧ ∃ p bp, O.blocks[p]? = some bp ∧ j ∈ bp.successors ∧
+            ord p < ord j ∧ (rec j).1.equations = (rec p).2.equations)))
+    (hle : ∀ j k, j < O.blocks.size → k < O.blocks.size → ord j < ord k →
+        (rec j).2.variables.size ≤ (rec k).1.variables.size) :
+    ∀ j, j < O.blocks.size → EqsLt O.variables.size (rec j).1 ∧ EqsLt O.variables.size (rec j).2 := by
+  have key : ∀ n j, ord j = n → j < O.blocks.size →
+      EqsLt O.variables.size (rec j).1 ∧ EqsLt O.variables.size (rec j).2 := by
+    intro n
+    induction n using Nat.strongRecOn with
+    | _ n ih =>
+      intro j hn hj
+      obtain ⟨⟨b0, b, hb0, hb, -, hrun, -⟩, hlink⟩ := hall j hj
+      have h1 : EqsLt O.variables.size (rec j).1 := by
+        rcases hlink with h0 | ⟨-, p, bp, hbp, -, hlt, hE⟩
+        · intro e he; rw [h0] at he; simp at he
+        · have hp : p < O.blocks.size := (Array.getElem?_eq_some_iff.1 hbp).1
+          have := (ih (ord p) (by omega) p rfl hp).2
+          intro e he hV
+          rw [hE] at he
+          exact Nat.lt_of_lt_of_le (this e he hV) (hle p j hp hj hlt)
+      exact ⟨h1, run_eqsLt spilled maxAge _ _ _ _ (hO j b0 hb0) hrun h1⟩
+  exact fun j hj => key _ j rfl hj
 
 end CompCert4Lean.Allocator.SpillDefs
