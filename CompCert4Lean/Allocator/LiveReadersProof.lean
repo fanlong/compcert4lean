@@ -1510,6 +1510,24 @@ section Sim
 
 variable {O F : XFunction} {spilled : IndexSet} {maxAge : Nat} (fr : SpillChains.Frame O F spilled maxAge)
 
+/-- Representation at a successor's entry gives representation at the block's end. -/
+theorem sem_succ (hcfg : SameCFG F.blocks O.blocks) (hpred : PredWF O) {L : Liveness}
+    (hpost : PostFixpoint F L) {i j : Nat} {b0 b bj : XBlock} (hb0 : O.blocks[i]? = some b0)
+    (hb : F.blocks[i]? = some b) (hj : j ∈ b0.successors) (hbj : O.blocks[j]? = some bj) {w : Nat}
+    (hIH : Sem spilled (fr.runs j).1.equations (L.before[j]?.getD {}) w) :
+    Sem spilled (fr.runs i).2.equations (L.after[i]?.getD {}) w := by
+  have hsub := (hpost i b hb).1 j (by rw [SpillExpansion.successors_eq hcfg hb hb0]; exact hj)
+  rcases fr.link j (Array.getElem?_eq_some_iff.1 hbj).1 with hn | ⟨hs, p, bp, hbp, hjp, -, hE⟩
+  · rw [hn] at hIH
+    rcases hIH with h | ⟨-, e, he, -⟩
+    · exact .inl (hsub w h)
+    · simp at he
+  · have hpi : p = i := SpillExpansion.single_pred hbj hs (hpred p bp hbp _ hjp bj hbj)
+      (hpred i b0 hb0 _ hj bj hbj)
+    subst hpi
+    rw [hE] at hIH
+    exact hIH.mono (fun x hx => hsub x hx) fun e he _ => ⟨e, he, rfl, rfl⟩
+
 theorem sem_entry (hO : SpillExpansion.OrigVars O) (hext : XTLFixed.Ext O.variables F.variables)
     (hcfg : SameCFG F.blocks O.blocks) (hpred : PredWF O) {L : Liveness} (hpost : PostFixpoint F L)
     (hTwo : ∀ (j : Nat) (b0 : XBlock), O.blocks[j]? = some b0 → ∀ J ∈ b0.instructions, TwoOK J) :
@@ -1539,16 +1557,7 @@ theorem sem_entry (hO : SpillExpansion.OrigVars O) (hext : XTLFixed.Ext O.variab
       have hIH := ih w hwS hw
       obtain ⟨bj, hbj⟩ : ∃ bj, O.blocks[succ w]? = some bj := by
         cases hS w hwS with | step _ bj hbj => exact ⟨bj, hbj⟩
-      rcases fr.link (succ w) (Array.getElem?_eq_some_iff.1 hbj).1 with hn | ⟨hs, p, bp, hbp, hjp, -, hE⟩
-      · rw [hn] at hIH
-        rcases hIH with h | ⟨-, e, he, -⟩
-        · exact .inl (hsub w h)
-        · simp at he
-      · have hpi : p = i := SpillExpansion.single_pred hbj hs (hpred p bp hbp _ hjp bj hbj)
-          (hpred i b0 hb0 _ hj bj hbj)
-        subst hpi
-        rw [hE] at hIH
-        exact hIH.mono (fun x hx => hsub x hx) fun e he _ => ⟨e, he, rfl, rfl⟩
+      exact sem_succ fr hcfg hpred hpost hb0 hb hj hbj hIH
 
 end Sim
 
@@ -1755,5 +1764,95 @@ theorem liveCond_kept {f0 : XFunction} (S0 : IndexSet) {c : List XInstruction}
     (liveCond_of_elim f0 I _ J (hns I (by simp)) hJ)
 
 end ElimCond
+
+/-! ## `LiveReaders` for a spill round after dead-code elimination -/
+
+section Final
+
+theorem twoOK_elim (f : XFunction) (x : XInstruction) (A : IndexSet) (y : XInstruction)
+    (h : y ∈ eliminateInstruction f x A) (hx : TwoOK x) : TwoOK y := by
+  cases x with
+  | op o args d =>
+      simp only [eliminateInstruction] at h
+      split at h
+      · simp only [List.mem_singleton] at h; subst h; exact hx
+      · simp at h
+  | load | move =>
+      simp only [eliminateInstruction] at h
+      split at h
+      · simp only [List.mem_singleton] at h; subst h; trivial
+      · simp at h
+  | parmove =>
+      simp only [eliminateInstruction] at h
+      split at h
+      · simp at h
+      · simp only [List.mem_singleton] at h; subst h; trivial
+      · simp only [List.mem_singleton] at h; subst h; trivial
+  | builtin ext => cases ext <;> (simp only [eliminateInstruction, List.mem_singleton] at h; subst h; trivial)
+  | _ => simp only [eliminateInstruction, List.mem_singleton] at h; subst h; exact hx
+
+variable {f0 : XFunction} {L0 : Liveness} {F : XFunction} {spilled : IndexSet} {maxAge : Nat}
+
+theorem liveReaders
+    (fr : SpillChains.Frame (eliminateDeadCode f0 L0).1 F spilled maxAge)
+    (hL0 : analyzeLiveness f0 = .ok L0) (hpred0 : PredWF f0)
+    (hns : ∀ (i : Nat) (b : XBlock), f0.blocks[i]? = some b → ∀ I ∈ b.instructions,
+      isSpillCode I = false)
+    (hTwo : ∀ (i : Nat) (b : XBlock), f0.blocks[i]? = some b → ∀ I ∈ b.instructions, TwoOK I)
+    (hPC : ∀ (i : Nat) (b : XBlock), f0.blocks[i]? = some b →
+      (∃ (j : Nat) (bj : XBlock), f0.blocks[j]? = some bj ∧ i ∈ bj.successors) → PC b.instructions)
+    (hPCt : ∀ (i : Nat) (b : XBlock), f0.blocks[i]? = some b → PC b.instructions.tail)
+    (hOrig : SpillExpansion.OrigVars (eliminateDeadCode f0 L0).1)
+    (hext : XTLFixed.Ext (eliminateDeadCode f0 L0).1.variables F.variables)
+    (hcfg : SameCFG F.blocks (eliminateDeadCode f0 L0).1.blocks)
+    {L : Liveness} (hL : analyzeLiveness F = .ok L) :
+    SpillChains.LiveReaders (eliminateDeadCode f0 L0).1 F L := by
+  let O := (eliminateDeadCode f0 L0).1
+  have hpredO : PredWF O := predWF_of_sameCFG (sameCFG_eliminateDeadCode f0 L0) hpred0
+  have hpost : PostFixpoint F L := analyzeLiveness_post F (predWF_of_sameCFG hcfg hpredO) L hL
+  have hpost0 : PostFixpoint f0 L0 := analyzeLiveness_post f0 hpred0 L0 hL0
+  have hlbO : liveBefore F = liveBefore f0 :=
+    (liveBefore_eq hext).trans (liveBefore_variables (f := O) (f' := f0) rfl)
+  have hfs : ∀ x, fixedStack F x = fixedStack f0 x := fun x => fixedStack_eq hext x
+  have hTwoO : ∀ (j : Nat) (b0 : XBlock), O.blocks[j]? = some b0 → ∀ J ∈ b0.instructions, TwoOK J := by
+    intro j b0 hb0 J hJ
+    have h := eliminateDeadCode_blocks f0 L0 j
+    cases hb : f0.blocks[j]? with
+    | none => rw [hb] at h; simp only [O] at hb0; rw [h] at hb0; cases hb0
+    | some bf =>
+        rw [hb, Option.map_some] at h; simp only [O] at hb0; rw [h] at hb0; cases hb0
+        obtain ⟨x, hx, A', hy⟩ := SpillPreserve.mem_eliminateBlock f0 _ bf.instructions J hJ
+        exact twoOK_elim f0 x A' J hy (hTwo j bf hb x hx)
+  intro i b A ins B hb hcode x hx hu
+  have hi : i < O.blocks.size := fr.lt_of_F hb
+  obtain ⟨b0, b', hb0, hb', hc0, hrun, hbF, hV1, -, -⟩ := fr.ran i hi
+  rw [hb] at hb'; cases hb'
+  have hET : ET (fr.runs i).1 := fun e he => (fr.eqsLt hOrig hi).1 e he (fr.fresh i hi e he)
+  obtain ⟨-, -, D, hD, hblk⟩ := block (F := F) (spilled := spilled) (V0 := O.variables.size)
+    maxAge b0.instructions _ _ hrun hET hV1 (fun J hJ => ⟨hOrig i b0 hb0 J hJ, hTwoO i b0 hb0 J hJ⟩)
+  rw [hc0] at hD; simp only [List.nil_append] at hD
+  have h0 := eliminateDeadCode_blocks f0 L0 i
+  obtain ⟨bf, hbf, rfl⟩ : ∃ bf, f0.blocks[i]? = some bf ∧ b0 = eliminatedBlock f0 L0 i bf := by
+    cases hb : f0.blocks[i]? with
+    | none => rw [hb] at h0; rw [h0] at hb0; cases hb0
+    | some bf =>
+        rw [hb, Option.map_some] at h0; rw [h0] at hb0; cases hb0
+        exact ⟨bf, rfl, rfl⟩
+  let S0 := L0.after[i]?.getD {}
+  refine (hblk S0 (L.after[i]?.getD {}) ?_).2 ?_ A ins B (by rw [← hD, ← hbF, hcode]) x hx hu
+  · intro w hw hwS
+    obtain ⟨bf', hbf', s, hs, hl⟩ := ((LiveLeast.analyzeLiveness_live hL0) i w).2 hwS
+    rw [hbf] at hbf'; cases hbf'
+    have hlO := liveB_elim hpost0 hPC s w hl ⟨i, bf, hbf, hs⟩
+    have hsem := sem_entry fr hOrig hext hcfg hpredO hpost hTwoO s w hlO hw
+    obtain ⟨bs, hbs⟩ : ∃ bs, O.blocks[s]? = some bs := by
+      cases hlO with | step _ bs hbs => exact ⟨bs, hbs⟩
+    exact sem_succ fr hcfg hpredO hpost hb0 hb hs hbs hsem
+  · intro c1 J c2 hc
+    rw [hlbO]
+    exact liveCond_mono hfs (Sub.refl _)
+      (liveCond_kept S0 (hns i bf hbf) (hPCt i bf hbf) c1 J c2 hc)
+
+end Final
 
 end CompCert4Lean.Allocator.LiveReadersProof
