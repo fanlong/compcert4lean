@@ -180,7 +180,7 @@ theorem trace_extra {cfg : Config.CompilerConfig} {context : AllocationContext}
     (ins : XInstruction) (post : List XInstruction) (hsplit : b.instructions = pre ++ ins :: post) :
     ∀ p ∈ extraEdges t.function ins (post.foldr (liveBefore t.function) (t.liveness.after[i]?.getD {})),
       ∀ y ∈ p.2, p.1 ≠ y → Loc.diff (locOf t.coloring p.1) (locOf t.coloring y) := by
-  obtain ⟨hsz, hp, _, _⟩ := trace_coloring h hslot
+  obtain ⟨hsz, hp, _, _⟩ := trace_coloring_of h hslot
   obtain ⟨hins, hA⟩ := trace_live_bnd h i b hb pre ins post hsplit
   intro p hp' y hy hne
   have h1 : p.1 < t.function.variables.size := by
