@@ -35,9 +35,9 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     preservation, with no upstream counterpart), RTLSupportedOps.lean (the
     operations and chunks Asmgen supports), RTLSupportedOpsPasses.lean
     (their preservation by Constprop, CSE and Deadcode),
-    SelectionSupportedOps.lean, RTLgenSupportedOps.lean and
-    RTLSupportedOpsPreserve.lean (Selection and RTLgen establish them, and
-    the remaining RTL passes keep them);
+    SelectionSupportedOps.lean, RTLgenSupportedOps.lean,
+    RTLSupportedOpsPreserve.lean and InliningSupportedOps.lean (Selection and
+    RTLgen establish them, and the remaining RTL passes keep them);
   - Driver/CompilerTyping.lean, which composes those proofs along the RTL
     pipeline.
   The short round loops replaying the allocator's spill rounds in Demand.lean
