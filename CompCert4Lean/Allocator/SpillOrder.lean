@@ -49,7 +49,7 @@ theorem spillTraversal_ordered (P : List Equation → Prop)
     (hP : ∀ (index : Nat) (block : XBlock), O.blocks[index]? = some block →
       ∀ (s0 s1 : SpillState), O.variables.size ≤ s0.variables.size → s0.code = #[] →
       P s0.equations →
-      (block.instructions.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) →
+      (block.instructions.forM (spillStep spilled maxAge (touchesOutside block))).run s0 = .ok ((), s1) →
       P s1.equations) :
     ∀ (pending : List (Nat × List Equation)) (visited : IndexSet) (blocks : Array XBlock)
       (state : SpillState) (rec : Nat → SpillState × SpillState) (ord : Nat → Nat) (N : Nat)
@@ -98,7 +98,7 @@ theorem spillTraversal_ordered (P : List Equation → Prop)
         have hord : ∀ p, visited.contains p = true → ord1 p = ord p := by
           intro p hp; simp [ord1, hne p hp]
         have hs01 : s0.variables.size ≤ s1.variables.size :=
-          run_size_le spilled maxAge _ s0 s1 hr
+          run_size_le spilled maxAge _ _ s0 s1 hr
         have hP0 : P equations := (hpend (index, equations) (by simp)).2
         have hP1 : P s1.equations := hP index block hblock s0 s1 hgrow rfl hP0 hr
         have hlt : index < blocks.size := by
@@ -190,7 +190,7 @@ theorem insertSpills_ordered {O F : XFunction} {spilled : IndexSet} {round n : N
     (hP : ∀ (index : Nat) (block : XBlock), O.blocks[index]? = some block →
       ∀ (s0 s1 : SpillState), O.variables.size ≤ s0.variables.size → s0.code = #[] →
       P s0.equations →
-      (block.instructions.forM (spillInstruction spilled (SpillTraversal.roundAge round))).run s0 =
+      (block.instructions.forM (spillStep spilled (SpillTraversal.roundAge round) (touchesOutside block))).run s0 =
         .ok ((), s1) → P s1.equations)
     (h : insertSpills O spilled round = .ok (F, n)) :
     ∃ (rec : Nat → SpillState × SpillState) (ord : Nat → Nat), F.blocks.size = O.blocks.size ∧

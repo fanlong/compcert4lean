@@ -48,6 +48,14 @@ theorem bind {α β : Type} {m : SpillM α} {f : α → SpillM β} {R : SpillSta
       rw [hm] at h
       exact ⟨a, s', h1 s a s' hm, h2 a s' b s'' h⟩
 
+/-- A run of `spillStep` from a run of `spillInstruction` between the clears. -/
+theorem spillStep {sp : IndexSet} {age : Nat} {b : Bool} {x : XInstruction}
+    {P : SpillState → Unit → SpillState → Prop} (h : Run (spillInstruction sp age x) P)
+    (hP : ∀ s s1, P (SpillStep.clearIf b s) () s1 → P s () (SpillStep.clearIf b s1)) :
+    Run (CompCert4Lean.Allocator.spillStep sp age b x) P := fun s _ _ hr => by
+  obtain ⟨s1, h1, rfl⟩ := SpillStep.spillStep_run hr
+  exact hP s s1 (h _ () s1 h1)
+
 theorem pure {α : Type} (a : α) : Run (Pure.pure a : SpillM α) (fun s b s' => b = a ∧ s' = s) := by
   intro s b s' h
   simp only [StateT.run_pure] at h
@@ -492,6 +500,35 @@ theorem run_spill_def (spilled : IndexSet) (maxAge : Nat) {x : XInstruction} {a 
   · subst hd; exact run_spill_op _ _ _ _ _
   · subst hd; exact run_spill_load _ _ _ _ _ _
 
+theorem run_step_move (spilled : IndexSet) (maxAge : Nat) (b : Bool) (a d : Nat) :
+    Run (spillStep spilled maxAge b (.move a d)) (fun s _ s' =>
+      s.variables.size ≤ s'.variables.size ∧
+        ∃ o, s'.code.toList = s.code.toList ++ o ∧ MoveO a d s o) :=
+  Run.spillStep (run_spill_move spilled maxAge a d) fun s s1 h => by
+    cases b
+    · exact h
+    · obtain ⟨h1, o, hc, hm⟩ := h
+      refine ⟨h1, o, hc, ?_⟩
+      rcases hm with hm | ⟨r, ho, hr | ⟨e, he, -⟩⟩ | hm
+      · exact .inl hm
+      · exact .inr (.inl ⟨r, ho, .inl hr⟩)
+      · simp at he
+      · exact .inr (.inr hm)
+
+theorem run_step_branch (spilled : IndexSet) (maxAge : Nat) (b : Bool) (n : Backend.RTL.node) :
+    Run (spillStep spilled maxAge b (.branch n)) (fun s _ s' =>
+      s.variables.size ≤ s'.variables.size ∧ s'.code.toList = s.code.toList ++ [.branch n]) :=
+  Run.spillStep (run_spill_branch spilled maxAge n) fun _ _ h => by cases b <;> exact h
+
+theorem run_step_def (spilled : IndexSet) (maxAge : Nat) (b : Bool) {x : XInstruction} {a : Nat}
+    (hx : ShapeKeys.isDefInstr x = true) (hd : SlotSeparation.instrDefs x = [a]) :
+    Run (spillStep spilled maxAge b x) (fun s _ s' => OpR a s s') :=
+  Run.spillStep (run_spill_def spilled maxAge hx hd) fun _ _ h => by
+    cases b
+    · exact h
+    · obtain ⟨h1, o, hc, hdo, d', he, -⟩ := h
+      exact ⟨h1, o, hc, hdo, d', he, fun e he => by simp at he⟩
+
 section Block
 
 variable (NR : Nat → Prop) (N : Nat)
@@ -507,9 +544,9 @@ theorem allNR_append {o o' : List XInstruction} (h : AllNR NR o) (h' : AllNR NR 
 
 variable {NR N}
 
-theorem run_moves (spilled : IndexSet) (maxAge : Nat) (hN : ∀ z, N ≤ z → NR z) :
+theorem run_moves (spilled : IndexSet) (maxAge : Nat) (b : Bool) (hN : ∀ z, N ≤ z → NR z) :
     ∀ A : List XInstruction, (∀ y ∈ A, ∃ a d, y = .move a d ∧ NR d) →
-      Run (A.forM (spillInstruction spilled maxAge)) (fun s _ s' => N ≤ s.variables.size →
+      Run (A.forM (spillStep spilled maxAge b)) (fun s _ s' => N ≤ s.variables.size →
         s.variables.size ≤ s'.variables.size ∧
           ∃ o, s'.code.toList = s.code.toList ++ o ∧ AllNR NR o)
   | [], _ => by
@@ -519,8 +556,8 @@ theorem run_moves (spilled : IndexSet) (maxAge : Nat) (hN : ∀ z, N ≤ z → N
   | y :: A, hA => by
       obtain ⟨a, d, rfl, hd⟩ := hA _ (List.mem_cons_self ..)
       rw [forM_cons']
-      refine (Run.bind (run_spill_move spilled maxAge a d) fun _ =>
-        run_moves spilled maxAge hN A fun y hy => hA y (List.mem_cons_of_mem _ hy)).mono
+      refine (Run.bind (run_step_move spilled maxAge b a d) fun _ =>
+        run_moves spilled maxAge b hN A fun y hy => hA y (List.mem_cons_of_mem _ hy)).mono
         fun s _ s' ⟨_, s1, ⟨hs1, o1, hc1, ho1⟩, h2⟩ hN0 => ?_
       obtain ⟨hs2, o2, hc2, ho2⟩ := h2 (by omega)
       refine ⟨by omega, o1 ++ o2, by rw [hc2, hc1, List.append_assoc], allNR_append NR ?_ ho2⟩
@@ -598,15 +635,15 @@ theorem noSpill_move {v t a d : Nat} {n : Backend.RTL.node} {p q : List XInstruc
 
 /-- **Spilling a covered operation or load block** gives `DefShapeV`, and keeps a definition
 of `v`. -/
-theorem spill_block (spilled : IndexSet) (maxAge : Nat) (hN : ∀ z, N ≤ z → NR z) {v : Nat}
+theorem spill_block (spilled : IndexSet) (maxAge : Nat) (b : Bool) (hN : ∀ z, N ≤ z → NR z) {v : Nat}
     {A T : List XInstruction} (hA : ∀ y ∈ A, ∃ a d, y = .move a d ∧ NR d)
     (hT : TForm (NR := NR) v T) {s0 s1 : SpillState} (hs0 : N ≤ s0.variables.size) (hc : s0.code = #[])
-    (h : ((A ++ T).forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1)) :
+    (h : ((A ++ T).forM (spillStep spilled maxAge b)).run s0 = .ok ((), s1)) :
     DefShapeV (NR := NR) v s1.code.toList ∧
       ((∃ y ∈ T, v ∈ SlotSeparation.instrDefs y) →
         ∃ y ∈ s1.code.toList, v ∈ SlotSeparation.instrDefs y) := by
   rw [forM_append'] at h
-  obtain ⟨_, sA, hA', hTrun⟩ := Run.bind (run_moves spilled maxAge hN A hA) (fun _ => run_self _)
+  obtain ⟨_, sA, hA', hTrun⟩ := Run.bind (run_moves spilled maxAge b hN A hA) (fun _ => run_self _)
     s0 () s1 h
   obtain ⟨hsA, oA, hcA, hoA⟩ := hA' hs0
   rw [hc] at hcA
@@ -615,15 +652,15 @@ theorem spill_block (spilled : IndexSet) (maxAge : Nat) (hN : ∀ z, N ≤ z →
   obtain ⟨n, hT | ⟨x0, a0, hx0, hd0, ⟨rfl, ha0⟩ | ⟨rfl, ha0, hav⟩⟩⟩ := hT
   · subst hT
     rw [forM_cons', forM_nil'] at hTrun
-    obtain ⟨_, s2, ⟨-, hc2⟩, _, -, rfl⟩ := Run.bind (run_spill_branch spilled maxAge n)
+    obtain ⟨_, s2, ⟨-, hc2⟩, _, -, rfl⟩ := Run.bind (run_step_branch spilled maxAge b n)
       (fun _ => Run.pure ()) sA () s1 hTrun
     rw [hc2, hcA]
     refine ⟨.inl (allNR_append NR hoA fun y hy z hz => ?_), fun ⟨y, hy, hvy⟩ => ?_⟩
     · simp at hy; subst hy; simp [SlotSeparation.instrDefs] at hz
     · simp at hy; subst hy; simp [SlotSeparation.instrDefs] at hvy
   · rw [forM_cons', forM_cons', forM_nil'] at hTrun
-    obtain ⟨_, sx, hOp, _, s2, ⟨-, hc2⟩, _, -, rfl⟩ := Run.bind (run_spill_def spilled maxAge hx0 hd0)
-      (fun _ => Run.bind (run_spill_branch spilled maxAge n) fun _ => Run.pure ()) sA () s1 hTrun
+    obtain ⟨_, sx, hOp, _, s2, ⟨-, hc2⟩, _, -, rfl⟩ := Run.bind (run_step_def spilled maxAge b hx0 hd0)
+      (fun _ => Run.bind (run_step_branch spilled maxAge b n) fun _ => Run.pure ()) sA () s1 hTrun
     obtain ⟨hsx, ox, hcx, hdx, d', hend, -⟩ := hOp
     have hox : ∀ y ∈ ox, ∀ z ∈ SlotSeparation.instrDefs y, NR z ∨ z = a0 := fun y hy z hz => by
       rcases hdx y hy z hz with h | h
@@ -674,9 +711,9 @@ theorem spill_block (spilled : IndexSet) (maxAge : Nat) (hN : ∀ z, N ≤ z →
         · simp [SlotSeparation.instrDefs] at hvy
   · rw [forM_cons', forM_cons', forM_cons', forM_nil'] at hTrun
     obtain ⟨_, sx, hOp, _, sm, ⟨-, om, hcm, hom⟩, _, s2, ⟨-, hc2⟩, _, -, rfl⟩ :=
-      Run.bind (run_spill_def spilled maxAge hx0 hd0) (fun _ =>
-        Run.bind (run_spill_move spilled maxAge a0 v) fun _ =>
-        Run.bind (run_spill_branch spilled maxAge n) fun _ => Run.pure ()) sA () s1 hTrun
+      Run.bind (run_step_def spilled maxAge b hx0 hd0) (fun _ =>
+        Run.bind (run_step_move spilled maxAge b a0 v) fun _ =>
+        Run.bind (run_step_branch spilled maxAge b n) fun _ => Run.pure ()) sA () s1 hTrun
     obtain ⟨hsx, ox, hcx, hdx, d', hend, heq⟩ := hOp
     have hox : AllNR NR ox := fun y hy z hz => by
       rcases hdx y hy z hz with h | h
@@ -890,6 +927,11 @@ theorem grows_spillInstruction (spilled : IndexSet) (maxAge : Nat) (x : XInstruc
 theorem grows_forM_spill (spilled : IndexSet) (maxAge : Nat) (l : List XInstruction) :
     Grows (l.forM (spillInstruction spilled maxAge)) :=
   grows_forM (grows_spillInstruction spilled maxAge) l
+
+theorem grows_forM_step (spilled : IndexSet) (maxAge : Nat) (b : Bool) (l : List XInstruction) :
+    Grows (l.forM (spillStep spilled maxAge b)) :=
+  grows_forM (fun x => Run.spillStep (grows_spillInstruction spilled maxAge x)
+    fun _ _ h => by cases b <;> exact h) l
 
 /-! ## Dead-code elimination of a covered operation or load block -/
 
@@ -1700,7 +1742,7 @@ theorem final_shape {cfg : Config.CompilerConfig} {context : AllocationContext}
   obtain ⟨bD, hbD, hsrc, hrel, hent⟩ : ∃ bD, D.blocks[i]? = some bD ∧ b.source = bD.source ∧
       (b.instructions = bD.instructions ∨ ∃ (s0 s1 : SpillState) (maxAge : Nat),
         t.ranges.parents.size ≤ s0.variables.size ∧ s0.code = #[] ∧
-        (bD.instructions.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1) ∧
+        (bD.instructions.forM (spillStep spilled maxAge (touchesOutside bD))).run s0 = .ok ((), s1) ∧
         b.instructions = s1.code.toList) ∧ t.function.entry = t.initial.entry := by
     by_cases h0 : round = 0
     · subst h0
@@ -1728,7 +1770,7 @@ theorem final_shape {cfg : Config.CompilerConfig} {context : AllocationContext}
             (fun _ => trivial) (fun _ _ _ _ _ => trivial) (fun _ _ => trivial)
             (fun _ _ _ _ _ _ => trivial)
             (fun _ _ _ s0 s1 _ hS0 _ _ hrun =>
-              ⟨Nat.le_trans hS0 (grows_forM_spill _ _ _ s0 () s1 hrun), trivial, trivial⟩)
+              ⟨Nat.le_trans hS0 (grows_forM_step _ _ _ _ s0 () s1 hrun), trivial, trivial⟩)
             (by simp only [D, eliminateDeadCode_variables]; exact hN0) hround
           obtain ⟨visited, hd⟩ := hall i b hb
           unfold SpillTraversal.Done at hd
@@ -1812,7 +1854,7 @@ theorem final_shape {cfg : Config.CompilerConfig} {context : AllocationContext}
     exact ⟨this.1, fun h => this.2 (hlive h), hroot⟩
   · rw [hbDins] at hrun
     rw [hins]
-    have := spill_block (NR := NonRoot origin) spilled maxAge hfresh hA' hT hs0 hc0 hrun
+    have := spill_block (NR := NonRoot origin) spilled maxAge _ hfresh hA' hT hs0 hc0 hrun
     exact ⟨this.1, fun h => this.2 (hlive h), hroot⟩
 
 end Final

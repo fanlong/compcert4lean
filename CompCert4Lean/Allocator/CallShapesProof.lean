@@ -228,6 +228,7 @@ theorem spill_shape {P : XInstruction → Prop} (hh : Helpers P) (sp : IndexSet)
       | exact hreload _ fun args' ha => hsaveK args' ha _ fun _ => pres_pure _ _
       | exact pres_bind (codeP_modify P _ fun _ => rfl) fun _ =>
           hreload _ fun args' ha => hsaveK args' ha _ fun _ => codeP_modify P _ fun _ => rfl
+      | exact pres_bind (pres_forM_mem _ _ fun v _ => codeP_killValue P v) fun _ => hsave args rfl
 
 /-! ## Dead-code elimination keeps shapes -/
 
@@ -405,9 +406,10 @@ theorem callShapes (cfg : CompilerConfig) (context : AllocationContext) (f : RTL
     obtain ⟨x0, hx0, A', h⟩ := mem_eliminateBlock _ _ code y hy
     exact elim_shape _ x0 A' h (h1 x0 hx0)
   have hx : x ∈ b.instructions := by rw [hxs]; simp
-  rcases hfin with he | ⟨s0, s1, sp, maxAge, -, hs0, hrun, he⟩
+  rcases hfin with he | ⟨s0, s1, sp, maxAge, iso, -, hs0, hrun, he⟩
   · rw [he] at hx; exact h2 x hx
-  · have hP := pres_forM_mem (spillInstruction sp maxAge) _ fun x0 hx0 =>
+  · have hP := pres_forM_mem (spillStep sp maxAge iso) _ fun x0 hx0 =>
+      pres_spillStep (fun _ h => h) <|
       spill_shape (helpers ins) sp maxAge x0 fun y hy => callShape_of_shape hy (h2 x0 hx0)
     have := (pres_unfold.1 hP) s0 (by intro y hy; simp [hs0] at hy) () s1 hrun
     rw [he] at hx; exact this x hx
