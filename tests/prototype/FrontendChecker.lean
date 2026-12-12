@@ -1,12 +1,13 @@
 import CompCert4Lean.Prototype.Main
 import CompCert4Lean.Cfrontend.CsyntaxOk
-import CompCert4Lean.Cfrontend.ClightTy
+import CompCert4Lean.Cfrontend.SimplLocalsTy
 
 /-!
 Runs `CsyntaxOk.programOk` on CompCert C interchange files (`csyntax.json`).
 For each rejected function it prints the innermost subexpressions that are
 neither a well-typed rvalue nor a well-typed lvalue. On accepted files it runs
-SimplExpr and SimplLocals and checks `ClightTy.programTy` on the result,
+SimplExpr and checks `SimplLocalsTy.functionPre` and fresh temporaries on its
+output, then SimplLocals and checks `ClightTy.programTy` on the result,
 printing the statements it rejects. The exit code is the number of rejected
 files.
 -/
@@ -107,6 +108,15 @@ def main (args : List String) : IO UInt32 := do
       match SimplExpr.transl_program fresh p with
       | .Error _ => IO.println "  SimplExpr failed"
       | .OK p1 =>
+        for (i, d) in p1.prog_defs do
+          match d with
+          | .Gfun (.Internal f) =>
+              let fresh := f.fn_temps.all fun t => !(f.fn_vars.map Prod.fst).contains t.1
+              unless SimplLocalsTy.functionPre p1.prog_comp_env f && fresh do
+                rejected := rejected + 1
+                IO.println s!"  SimplLocals input check rejected function \
+                  {Foundation.Numbers.Rocq.Coq.posToNat i}: fresh {fresh}"
+          | _ => pure ()
         match SimplLocals.transf_program configuration p1 with
         | .Error _ => IO.println "  SimplLocals failed"
         | .OK p2 =>

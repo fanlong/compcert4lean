@@ -31,6 +31,7 @@ import CompCert4Lean.Cfrontend.CsyntaxOk
 import CompCert4Lean.Cfrontend.FrontendOk
 import CompCert4Lean.Backend.CminortypingComplete
 import CompCert4Lean.Cfrontend.ClightTy
+import CompCert4Lean.Cfrontend.SimplLocalsTy
 import CompCert4Lean.Prototype.SwitchBound
 import CompCert4Lean.Cfrontend.FrontendFresh
 import CompCert4Lean.Cfrontend.FrontendForms
@@ -394,3 +395,4 @@ import CompCert4Lean.Allocator.EntryConflicts
 #print axioms CompCert4Lean.Cfrontend.FrontendOk.cshmgen_ok
 #print axioms CompCert4Lean.Backend.Cminortyping.type_function_complete
 #print axioms CompCert4Lean.Cfrontend.ClightTy.cminor_type_function
+#print axioms CompCert4Lean.Cfrontend.SimplLocalsTy.cminor_type_function
