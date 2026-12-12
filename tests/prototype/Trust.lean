@@ -423,6 +423,7 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.BoundaryRegisters.trace_machine_dead
 #print axioms CompCert4Lean.Allocator.DegenerateOfPeeling.degenerate_of_peel
 #print axioms CompCert4Lean.Allocator.LocalCompetitors.local_neighbours
+#print axioms CompCert4Lean.Allocator.LocalCompetitors.local_foot
 #print axioms CompCert4Lean.Allocator.Provenance.findColoring_registerTemp
 #print axioms CompCert4Lean.Allocator.Provenance.insertSpills_spec
 #print axioms CompCert4Lean.Allocator.Provenance.round_registers

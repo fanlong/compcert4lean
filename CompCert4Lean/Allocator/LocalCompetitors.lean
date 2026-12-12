@@ -165,13 +165,38 @@ theorem local_position (hr : analyzeLiveness f = .ok L) (hpost : PostFixpoint f 
         rw [hFpost]; simp [hk]
       · exact hl.outside ins (by rw [hFpost]; simp) hu
 
+/-- **D1, positional form.** Every interference edge at a local variable comes from the footprint
+of an instruction of its segment, at the live set after that instruction. -/
+theorem local_foot (cfg : Config.CompilerConfig) (hr : analyzeLiveness f = .ok L)
+    (hpost : PostFixpoint f L) (hl : Local f L u j Fpre seg Fpost) {w : Nat}
+    (hadj : Adj (buildInterference cfg f L) u w) :
+    ∃ a ins c, seg = a ++ ins :: c ∧
+      (Foot cfg f ins ((c ++ Fpost).foldr (liveBefore f) (L.after[j]?.getD {})) u w ∨
+        Foot cfg f ins ((c ++ Fpost).foldr (liveBefore f) (L.after[j]?.getD {})) w u) := by
+  have hdead := local_boundary hr hpost hl
+  rcases buildInterference_foot cfg f L hadj with h | h
+  · rcases h with ⟨m, _, hx, _⟩ | ⟨i, b, pre, ins, post, hb, hs, hf⟩
+    · exact absurd hx (hl.not_machine m)
+    · obtain ⟨hx, -⟩ := foot_sides cfg f ins _ hf
+      have hux : u ∈ instrVars ins := by
+        simp only [FX, List.mem_append, List.mem_map] at hx
+        rcases hx with hx | ⟨m, _, hm⟩
+        · exact hx
+        · exact absurd hm.symm (hl.not_machine m)
+      obtain ⟨rfl, a, c, hseg, rfl⟩ := local_position hr hpost hl hb hs (.inr hux)
+      exact ⟨a, ins, c, hseg, .inl hf⟩
+  · rcases h with ⟨m, _, _, hy⟩ | ⟨i, b, pre, ins, post, hb, hs, hf⟩
+    · exact absurd hy (hdead f.entry).1
+    · obtain ⟨-, hy⟩ := foot_sides cfg f ins _ hf
+      obtain ⟨rfl, a, c, hseg, rfl⟩ := local_position hr hpost hl hb hs hy
+      exact ⟨a, ins, c, hseg, .inr hf⟩
+
 /-- **D1, structural part.** Every interference neighbour of a local variable is mentioned or
 clobbered by an instruction of its segment, or live at the segment's end. -/
 theorem local_neighbours (cfg : Config.CompilerConfig) (hr : analyzeLiveness f = .ok L)
     (hpost : PostFixpoint f L) (hl : Local f L u j Fpre seg Fpost) {w : Nat}
     (hadj : Adj (buildInterference cfg f L) u w) :
     (∃ ins ∈ seg, w ∈ FX cfg ins) ∨ w ∈ Fpost.foldr (liveBefore f) (L.after[j]?.getD {}) := by
-  have hdead := local_boundary hr hpost hl
   -- What is live after an instruction of `seg` is used later in `seg` or live at its end.
   have later : ∀ a c ins, seg = a ++ ins :: c → ∀ y,
       y ∈ (c ++ Fpost).foldr (liveBefore f) (L.after[j]?.getD {}) ∨ y ∈ instrVars ins →
@@ -183,22 +208,9 @@ theorem local_neighbours (cfg : Config.CompilerConfig) (hr : analyzeLiveness f =
       · exact .inr h
       · refine .inl ⟨k, by rw [hseg]; simp [hk], List.mem_append_left _ (lUse_vars hk')⟩
     · exact .inl ⟨ins, by rw [hseg]; simp, List.mem_append_left _ hy⟩
-  rcases buildInterference_foot cfg f L hadj with h | h
-  · rcases h with ⟨m, _, hx, _⟩ | ⟨i, b, pre, ins, post, hb, hs, hf⟩
-    · exact absurd hx (hl.not_machine m)
-    · obtain ⟨hx, hy⟩ := foot_sides cfg f ins _ hf
-      have hux : u ∈ instrVars ins := by
-        simp only [FX, List.mem_append, List.mem_map] at hx
-        rcases hx with hx | ⟨m, _, hm⟩
-        · exact hx
-        · exact absurd hm.symm (hl.not_machine m)
-      obtain ⟨rfl, a, c, hseg, rfl⟩ := local_position hr hpost hl hb hs (.inr hux)
-      exact later a c ins hseg w hy
-  · rcases h with ⟨m, _, _, hy⟩ | ⟨i, b, pre, ins, post, hb, hs, hf⟩
-    · exact absurd hy (hdead f.entry).1
-    · obtain ⟨hx, hy⟩ := foot_sides cfg f ins _ hf
-      obtain ⟨rfl, a, c, hseg, rfl⟩ := local_position hr hpost hl hb hs hy
-      exact .inl ⟨ins, by rw [hseg]; simp, hx⟩
+  obtain ⟨a, ins, c, hseg, hf | hf⟩ := local_foot cfg hr hpost hl hadj
+  · exact later a c ins hseg w (foot_sides cfg f ins _ hf).2
+  · exact .inl ⟨ins, by rw [hseg]; simp, (foot_sides cfg f ins _ hf).1⟩
 
 end
 
