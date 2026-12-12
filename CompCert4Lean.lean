@@ -44,6 +44,7 @@ import CompCert4Lean.Allocator.RangeOrigins
 import CompCert4Lean.Allocator.BudgetObligations
 import CompCert4Lean.Allocator.EntryMoves
 import CompCert4Lean.Allocator.EntryPremises
+import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.SpillShape
 import CompCert4Lean.Allocator.LTLReady
