@@ -182,39 +182,6 @@ theorem forIn_id_all {α σ : Type} (P : σ → Prop) (l : List α) (body : α �
       | done b => simp only [Id.run] at hb ⊢; rw [hb]; simp only [Id.run] at this; rw [hb] at this; exact this
       | yield b => simp only [Id.run] at hb ⊢; rw [hb]; simp only [Id.run] at this; rw [hb] at this; exact ih b this
 
-theorem inner_loop (single : Nat → Bool) (v : Holds) :
-    ∀ (l : List Nat) (st : Array Holds) (pend : List Nat),
-      (forIn (m := Id) l (st, pend) (fun successor s =>
-        if single successor = true then pure (ForInStep.yield (s.1.setIfInBounds successor v, successor :: s.2))
-        else pure (ForInStep.yield (s.1, s.2)))).run.1.size = st.size ∧
-      ∀ j, (forIn (m := Id) l (st, pend) (fun successor s =>
-        if single successor = true then pure (ForInStep.yield (s.1.setIfInBounds successor v, successor :: s.2))
-        else pure (ForInStep.yield (s.1, s.2)))).run.1[j]?.getD {} =
-        if j ∈ l ∧ single j = true ∧ j < st.size then v else st[j]?.getD {} := by
-  intro l
-  induction l with
-  | nil => intro st pend; simp
-  | cons x l ih =>
-      intro st pend
-      rw [List.forIn_cons]
-      by_cases hx : single x = true
-      · simp only [hx, ite_true, pure_bind]
-        obtain ⟨h1, h2⟩ := ih (st.setIfInBounds x v) (x :: pend)
-        refine ⟨by rw [Array.size_setIfInBounds] at h1; exact h1, fun j => ?_⟩
-        rw [h2]
-        simp only [Array.size_setIfInBounds, Array.getElem?_setIfInBounds, List.mem_cons]
-        by_cases hj : j = x
-        · subst hj; by_cases hs : j < st.size <;> simp [hs, hx]
-        · simp only [Ne.symm hj, hj, false_or, ite_false]
-      · simp only [hx, ite_false, pure_bind, Bool.false_eq_true]
-        obtain ⟨h1, h2⟩ := ih st pend
-        refine ⟨h1, fun j => ?_⟩
-        rw [h2]
-        simp only [List.mem_cons]
-        by_cases hj : j = x
-        · subst hj; simp [hx]
-        · simp [hj]
-
 /-- Block `j` has exactly one predecessor. -/
 def single (f : XFunction) (j : Nat) : Bool :=
   (f.blocks[j]?.map (·.predecessors.length == 1)).getD false
@@ -226,82 +193,110 @@ def HoldsInv (f : XFunction) (st fi : Array Holds) : Prop :=
   ∀ (i j : Nat) (bi : XBlock), f.blocks[i]? = some bi → j ∈ bi.successors → single f j = true →
     st[j]?.getD {} = fi[i]?.getD {}
 
+theorem pushSingles_get (blocks : Array XBlock) (out : Holds) :
+    ∀ (l : List Nat) (st : Array Holds),
+      (pushSingles blocks out l st).size = st.size ∧
+      ∀ j, (pushSingles blocks out l st)[j]?.getD {} =
+        if j ∈ l ∧ (blocks[j]?.map (·.predecessors.length == 1)).getD false = true ∧ j < st.size
+        then out else st[j]?.getD {} := by
+  intro l
+  induction l with
+  | nil => intro st; simp [pushSingles]
+  | cons x l ih =>
+      intro st
+      simp only [pushSingles, List.foldl_cons] at ih ⊢
+      by_cases hx : (blocks[x]?.map (·.predecessors.length == 1)).getD false = true
+      · simp only [hx, ite_true]
+        obtain ⟨h1, h2⟩ := ih (st.set! x out)
+        refine ⟨by rw [h1, Array.set!_eq_setIfInBounds, Array.size_setIfInBounds], fun j => ?_⟩
+        rw [h2]
+        simp only [Array.set!_eq_setIfInBounds, Array.size_setIfInBounds, Array.getElem?_setIfInBounds,
+          List.mem_cons]
+        by_cases hj : j = x
+        · subst hj; by_cases hs : j < st.size <;> simp [hs, hx]
+        · simp only [Ne.symm hj, hj, false_or, ite_false]
+      · simp only [hx, Bool.false_eq_true, ite_false]
+        obtain ⟨h1, h2⟩ := ih st
+        refine ⟨h1, fun j => ?_⟩
+        rw [h2]
+        simp only [List.mem_cons]
+        by_cases hj : j = x
+        · subst hj; simp [hx]
+        · simp [hj]
+
+/-- An invariant of the start/finish arrays kept by every visit is kept by `holdsTraversal`. -/
+theorem holdsTraversal_inv (blocks : Array XBlock) (origin : Array (List Nat))
+    (P : Array Holds → Array Holds → Prop)
+    (hstep : ∀ st fi index block, blocks[index]? = some block → P st fi →
+      P (pushSingles blocks (block.instructions.foldl (holdsStep origin) (st[index]?.getD {}))
+          block.successors st)
+        (fi.set! index (block.instructions.foldl (holdsStep origin) (st[index]?.getD {})))) :
+    ∀ pending visited st fi, P st fi →
+      P (holdsTraversal blocks origin pending visited st fi).1
+        (holdsTraversal blocks origin pending visited st fi).2 := by
+  intro pending visited st fi h
+  fun_induction holdsTraversal blocks origin pending visited st fi with
+  | case1 => exact h
+  | case2 => rename_i ih; exact ih h
+  | case3 => rename_i ih; exact ih h
+  | case4 =>
+      rename_i hblock ih
+      exact ih (hstep _ _ _ _ hblock h)
+
 /-- A block with one predecessor starts with what its predecessor ends with; other blocks start
 empty. -/
 theorem holdsAtBlocks_spec (t : Trace) (origin : Array (List Nat)) (hpred : PredWF t.function) :
     HoldsInv t.function (holdsAtBlocks t origin).1 (holdsAtBlocks t origin).2 := by
   unfold holdsAtBlocks
-  simp only [Id.run_bind]
-  rw [Std.Legacy.Range.forIn_eq_forIn_range']
-  refine forIn_id_all (fun (s : Array Holds × Array Holds × IndexSet × List Nat) => HoldsInv t.function s.1 s.2.1) _ _ ?_ _ ?_
-  · intro x s hs
-    obtain ⟨st, fi, vis, pend⟩ := s
-    dsimp only at hs ⊢
-    split
-    · exact hs
-    · split
-      · exact hs
-      · split
-        · next index rest _ _ block hblock =>
-          simp only [Array.set!_eq_setIfInBounds]
-          have hin := inner_loop (single t.function)
-            (List.foldl (holdsStep origin) (st[index]?.getD ∅) block.instructions) block.successors st rest
-          obtain ⟨hsz, hget⟩ := hin
-          simp only [Id.run_bind]
-          obtain ⟨hs1, hs2, hsA, hsB⟩ := hs
-          have hidx : index < t.function.blocks.size := (Array.getElem?_eq_some_iff.1 hblock).1
-          refine ⟨?_, ?_, ?_, ?_⟩
-          · simp only [Id.run_pure, ForInStep.value]
-            exact hsz.trans hs1
-          · simp only [Id.run_pure, ForInStep.value]
-            rw [Array.size_setIfInBounds, hs2]
-          · intro j hj
-            simp only [Id.run_pure, ForInStep.value]
-            refine (hget j).trans ?_
-            have : ¬ single t.function j = true := by rw [hj]; simp
-            split
-            · next h => exact absurd h.2.1 this
-            · exact hsA j hj
-          · intro i j bi hbi hj hsj
-            simp only [Id.run_pure, ForInStep.value]
-            refine (hget j).trans ?_
-            rw [Array.getElem?_setIfInBounds]
-            have hsj' := hsj
-            simp only [single] at hsj'
-            have hjlt : j < st.size := by
-              rw [hs1]
-              cases hb : t.function.blocks[j]? with
-              | none => rw [hb] at hsj'; simp at hsj'
-              | some _ => exact (Array.getElem?_eq_some_iff.1 hb).1
-            by_cases hi : i = index
-            · subst hi
-              rw [hbi] at hblock; cases hblock
-              split
-              · split
-                · split
-                  · rfl
-                  · next h => exact absurd (by omega) h
-                · next h => exact absurd rfl h
-              · next h => exact absurd ⟨hj, hsj, hjlt⟩ h
-            · have hother : ¬ (j ∈ block.successors ∧ single t.function j = true ∧ j < st.size) := by
-                rintro ⟨hj', _, _⟩
-                cases hb : t.function.blocks[j]? with
-                | none => rw [hb] at hsj'; simp at hsj'
-                | some bj =>
-                    rw [hb] at hsj'
-                    simp at hsj'
-                    have h1 := hpred i bi hbi j hj bj hb
-                    have h2 := hpred index block hblock j hj' bj hb
-                    obtain ⟨p, hp⟩ := List.length_eq_one_iff.1 hsj'
-                    rw [hp] at h1 h2
-                    simp at h1 h2
-                    exact hi (h1.trans h2.symm)
-              rw [ite_eq_right hother, ite_eq_right (fun e => hi e.symm)]
-              exact hsB i j bi hbi hj hsj
-        · exact hs
+  refine holdsTraversal_inv _ _ (HoldsInv t.function) ?_ _ _ _ _ ?_
+  · intro st fi index block hblock hs
+    obtain ⟨hsz, hget⟩ := pushSingles_get t.function.blocks
+      (List.foldl (holdsStep origin) (st[index]?.getD ∅) block.instructions) block.successors st
+    obtain ⟨hs1, hs2, hsA, hsB⟩ := hs
+    simp only [Array.set!_eq_setIfInBounds]
+    refine ⟨hsz.trans hs1, by rw [Array.size_setIfInBounds, hs2], ?_, ?_⟩
+    · intro j hj
+      refine (hget j).trans ?_
+      have : ¬ single t.function j = true := by rw [hj]; simp
+      split
+      · next h => exact absurd h.2.1 this
+      · exact hsA j hj
+    · intro i j bi hbi hj hsj
+      refine (hget j).trans ?_
+      rw [Array.getElem?_setIfInBounds]
+      have hsj' := hsj
+      simp only [single] at hsj'
+      have hjlt : j < st.size := by
+        rw [hs1]
+        cases hb : t.function.blocks[j]? with
+        | none => rw [hb] at hsj'; simp at hsj'
+        | some _ => exact (Array.getElem?_eq_some_iff.1 hb).1
+      have hidx : index < fi.size := by
+        rw [hs2]; exact (Array.getElem?_eq_some_iff.1 hblock).1
+      by_cases hi : i = index
+      · subst hi
+        rw [hbi] at hblock; cases hblock
+        rw [ite_eq_left ⟨hj, hsj, hjlt⟩]
+        simp [hidx]
+      · have hother : ¬ (j ∈ block.successors ∧
+            (t.function.blocks[j]?.map (·.predecessors.length == 1)).getD false = true ∧
+            j < st.size) := by
+          rintro ⟨hj', _, _⟩
+          cases hb : t.function.blocks[j]? with
+          | none => rw [hb] at hsj'; simp at hsj'
+          | some bj =>
+              rw [hb] at hsj'
+              simp at hsj'
+              have h1 := hpred i bi hbi j hj bj hb
+              have h2 := hpred index block hblock j hj' bj hb
+              obtain ⟨p, hp⟩ := List.length_eq_one_iff.1 hsj'
+              rw [hp] at h1 h2
+              simp at h1 h2
+              exact hi (h1.trans h2.symm)
+        rw [ite_eq_right hother, ite_eq_right (fun e => hi e.symm)]
+        exact hsB i j bi hbi hj hsj
   · refine ⟨by simp, by simp, fun j _ => ?_, fun i j bi _ _ _ => ?_⟩ <;>
       simp only [Array.getElem?_replicate] <;> (try split) <;> (try split) <;> rfl
-
 
 theorem holdsOf_empty {origin : Array (List Nat)} {x : Nat} (h : holdsOf origin {} x ≠ []) (H : Holds) :
     holdsOf origin H x = holdsOf origin {} x := by

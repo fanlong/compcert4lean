@@ -1,3 +1,6 @@
+import CompCert4Lean.Allocator.LiveLeast
+import CompCert4Lean.Allocator.EntryBlockProof
+import CompCert4Lean.Allocator.EntryShapes
 import CompCert4Lean.Allocator.AnnotationEdges
 import CompCert4Lean.Allocator.XTLFixed
 import CompCert4Lean.Allocator.TraceConflicts
@@ -89,6 +92,10 @@ import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.EmitReady
 import CompCert4Lean.Allocator.ShapeObligations
 import CompCert4Lean.Allocator.EmissionObligations
+import CompCert4Lean.Allocator.LTLReady
+import CompCert4Lean.Allocator.ClassRespect
+import CompCert4Lean.Allocator.EmitEdges
+import CompCert4Lean.Allocator.MoveStep
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -414,7 +421,23 @@ import CompCert4Lean.Allocator.EmissionObligations
 #print axioms CompCert4Lean.Backend.Cminortyping.type_function_complete
 #print axioms CompCert4Lean.Cfrontend.ClightTy.cminor_type_function
 #print axioms CompCert4Lean.Cfrontend.SimplLocalsTy.cminor_type_function
+#print axioms CompCert4Lean.Allocator.EntryShapes.entry_obligation
+#print axioms CompCert4Lean.Allocator.SlotSeparation.trace_slotBlocks
+#print axioms CompCert4Lean.Allocator.EntryShapes.Ctx.case_parmove
+#print axioms CompCert4Lean.Allocator.EntryShapes.Ctx.case_spill
+#print axioms CompCert4Lean.Allocator.SpillShape.insertSpills_spec_shape
+#print axioms CompCert4Lean.Allocator.LTLReady.neededSpills_ready
+#print axioms CompCert4Lean.Allocator.LTLReady.emitLTL_ready
+#print axioms CompCert4Lean.Allocator.LTLReady.allocate_errors_ready
+#print axioms CompCert4Lean.Allocator.LTLReady.findColoring_classRespecting
+#print axioms CompCert4Lean.Allocator.LTLReady.buildInterference_emitEdges
+#print axioms CompCert4Lean.Allocator.SpillLiveness.trace_live_original
+#print axioms CompCert4Lean.Allocator.EntryBlockProof.entryBlockFacts
+#print axioms CompCert4Lean.Allocator.ParMoves.subst_loc_ok
+#print axioms CompCert4Lean.Allocator.ParMoves.track_ok
 #print axioms CompCert4Lean.Allocator.ParMoves.parallelMoves_ok
 #print axioms CompCert4Lean.Allocator.ParMoves.parmoveTrack
 #print axioms CompCert4Lean.Allocator.EmissionObligations.pairs
 #print axioms CompCert4Lean.Allocator.EmissionObligations.split_long
+#print axioms CompCert4Lean.Allocator.MoveStep.moveStepFacts
+#print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
