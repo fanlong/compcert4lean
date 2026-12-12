@@ -225,17 +225,17 @@ theorem pushSingles_get (blocks : Array XBlock) (out : Holds) :
         · simp [hj]
 
 /-- An invariant of the start/finish arrays kept by every visit is kept by `holdsTraversal`. -/
-theorem holdsTraversal_inv (blocks : Array XBlock) (origin : Array (List Nat))
+theorem holdsTraversal_inv (blocks : Array XBlock) (step : Holds → XInstruction → Holds)
     (P : Array Holds → Array Holds → Prop)
     (hstep : ∀ st fi index block, blocks[index]? = some block → P st fi →
-      P (pushSingles blocks (block.instructions.foldl (holdsStep origin) (st[index]?.getD {}))
+      P (pushSingles blocks (block.instructions.foldl step (st[index]?.getD {}))
           block.successors st)
-        (fi.set! index (block.instructions.foldl (holdsStep origin) (st[index]?.getD {})))) :
+        (fi.set! index (block.instructions.foldl step (st[index]?.getD {})))) :
     ∀ pending visited st fi, P st fi →
-      P (holdsTraversal blocks origin pending visited st fi).1
-        (holdsTraversal blocks origin pending visited st fi).2 := by
+      P (holdsTraversal blocks step pending visited st fi).1
+        (holdsTraversal blocks step pending visited st fi).2 := by
   intro pending visited st fi h
-  fun_induction holdsTraversal blocks origin pending visited st fi with
+  fun_induction holdsTraversal blocks step pending visited st fi with
   | case1 => exact h
   | case2 => rename_i ih; exact ih h
   | case3 => rename_i ih; exact ih h
