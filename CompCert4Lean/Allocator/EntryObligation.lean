@@ -261,4 +261,129 @@ theorem origin_sound {t : Trace} {origin : Array (List Nat)} (ho : rangeOrigins 
     · exact OkThen.pure hinv
   exact hO _ ho
 
+open EntryPremises RangeOrigins in
+/-- A variable is a live range of at most one RTL register. -/
+theorem rangeOf_functional {cfg : Config.CompilerConfig} {context : AllocationContext}
+    {source : RTL.function} {t : Trace} (h : allocateTrace cfg context source = .ok t)
+    {x k k' : Nat} (hk : RangeOf t x k) (hk' : RangeOf t x k') : k = k' := by
+  obtain ⟨types, instrs, hs⟩ := trace_split h
+  obtain ⟨owner, ho, hg⟩ := splitLiveRanges_owned hs
+  have hmaps : ∀ m ∈ t.parameters :: List.flatMap (fun entry : RangeInfo =>
+      [entry.before, entry.after, entry.uses, entry.definitions]) t.ranges.entries.toList,
+      Good owner m := by
+    intro m hm
+    rcases List.mem_cons.1 hm with rfl | hm
+    · exact hg
+    · obtain ⟨e, he, hm⟩ := List.mem_flatMap.1 hm
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem he
+      have hgj := ho.entries j
+      rw [Array.getElem?_eq_getElem (by simpa using hj)] at hgj
+      simp only [Option.getD_some, Array.getElem_toList] at hgj hm ⊢
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+      rcases hm with rfl | rfl | rfl | rfl
+      · exact hgj.1
+      · exact hgj.2.1
+      · exact hgj.2.2.1
+      · exact hgj.2.2.2
+  have own : ∀ k, RangeOf t x k → owner x = some k := by
+    rintro k ⟨m, hm, i, hi, rfl⟩
+    exact (owner_rangeRoot ho i).trans (hmaps m hm k i hi)
+  have := (own k hk).symm.trans (own k' hk')
+  simpa using this
+
+/-! ## Holds through the entry block -/
+
+open EntryPremises
+
+/-- Every key `H` records for `x` satisfies `K x`. -/
+def HoldsIn (H : Holds) (K : Nat → Nat → Prop) : Prop := ∀ x k, k ∈ H.getD x [] → K x k
+
+theorem holdsIn_empty (K : Nat → Nat → Prop) : HoldsIn {} K := by
+  intro x k hk; simp [Std.TreeMap.getD_emptyc] at hk
+
+theorem setHolds_in {origin : Array (List Nat)} {H : Holds} {K : Nat → Nat → Prop} {x : Nat}
+    {keys : List Nat} (hH : HoldsIn H K) (hk : ∀ k ∈ keys, K x k) :
+    HoldsIn (setHolds origin x keys H) K := by
+  intro y k hy
+  unfold setHolds at hy
+  split at hy
+  · rw [Std.TreeMap.getD_map] at hy
+    cases hg : H[y]? with
+    | none => rw [hg] at hy; simp at hy
+    | some held =>
+        rw [hg] at hy
+        simp only [Option.map_some, Option.getD_some, List.mem_filter] at hy
+        exact hH y k (by rw [Std.TreeMap.getD_eq_getD_getElem?, hg]; exact hy.1)
+  · rw [Std.TreeMap.getD_insert] at hy
+    split at hy
+    · next he => rw [Nat.compare_eq_eq] at he; subst he; exact hk k hy
+    · exact hH y k hy
+
+theorem holdsOf_mem {origin : Array (List Nat)} {H : Holds} {x k : Nat}
+    (h : k ∈ holdsOf origin H x) : (∃ l, origin[x]? = some l ∧ k ∈ l) ∨ k ∈ H.getD x [] := by
+  unfold holdsOf at h
+  split at h
+  · next heq => exact .inl ⟨_, heq, h⟩
+  · exact .inr h
+
+/-- `x` has no origin. -/
+def NoOrigin (origin : Array (List Nat)) (x : Nat) : Prop := ∀ l, origin[x]? = some l → l = []
+
+theorem holdsOf_noOrigin {origin : Array (List Nat)} {H : Holds} {K : Nat → Nat → Prop} {x : Nat}
+    (hH : HoldsIn H K) (hx : NoOrigin origin x) : ∀ k ∈ holdsOf origin H x, K x k := by
+  intro k hk
+  rcases holdsOf_mem hk with ⟨l, hl, hkl⟩ | h
+  · rw [hx l hl] at hkl; cases hkl
+  · exact hH x k h
+
+theorem parmove_fold_in {origin : Array (List Nat)} {K : Nat → Nat → Prop} :
+    ∀ (L : List (Nat × List Nat)) (H : Holds), HoldsIn H K → (∀ p ∈ L, ∀ k ∈ p.2, K p.1 k) →
+      HoldsIn (L.foldl (fun holds (d, keys) => setHolds origin d keys holds) H) K
+  | [], _, hH, _ => hH
+  | p :: L, H, hH, hL => by
+      simp only [List.foldl_cons]
+      exact parmove_fold_in L _ (setHolds_in hH (hL p (by simp))) fun q hq => hL q (by simp [hq])
+
+/-- With sources that have no origin, the entry moves leave no holds. -/
+theorem entryCode_holds {origin : Array (List Nat)} (pairs : List (Nat × Nat)) (it ft : Nat) (e : RTL.node)
+    (hs : ∀ p ∈ pairs, NoOrigin origin p.1) :
+    HoldsIn ((entryCode pairs it ft ++ [XInstruction.branch e]).foldl (holdsStep origin) {}) fun _ _ => False := by
+  have hb : ∀ H, HoldsIn H (fun _ _ => False) → HoldsIn (holdsStep origin H (.branch e)) fun _ _ => False :=
+    fun H hH => hH
+  unfold entryCode
+  split
+  · exact holdsIn_empty _
+  · next s d =>
+    simp only [List.cons_append, List.nil_append, List.foldl_cons, List.foldl_nil]
+    refine hb _ (setHolds_in (holdsIn_empty _) ?_)
+    exact holdsOf_noOrigin (K := fun _ _ => False) (holdsIn_empty _) (hs (s, d) (by simp))
+  · simp only [List.cons_append, List.nil_append, List.foldl_cons, List.foldl_nil]
+    refine hb _ (parmove_fold_in _ _ (holdsIn_empty _) ?_)
+    intro p hp k hk
+    obtain ⟨d, v, hdv, rfl⟩ : ∃ d v, (d, v) ∈ (pairs.map Prod.snd).zip
+        ((pairs.map Prod.fst).map (holdsOf origin {})) ∧ p = (d, v) := ⟨p.1, p.2, hp, rfl⟩
+    have hv := List.of_mem_zip hdv
+    obtain ⟨s, hsm, rfl⟩ := List.mem_map.1 hv.2
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hsm
+    exact holdsOf_noOrigin (K := fun _ _ => False) (holdsIn_empty _) (hs q hq) k hk
+
+/-- The reload/spill entry block leaves only the parameter's origin key in the temporary. -/
+theorem reloadSpill_holds {origin : Array (List Nat)} (s tmp d : Nat) (e : RTL.node) (hs : NoOrigin origin s)
+    (ht : NoOrigin origin tmp) :
+    HoldsIn ([XInstruction.reload s tmp, .spill tmp d, .branch e].foldl (holdsStep origin) {})
+      fun x k => x = tmp ∧ ∃ l, origin[d]? = some l ∧ k ∈ l := by
+  simp only [List.foldl_cons, List.foldl_nil]
+  show HoldsIn (holdsStep origin (holdsStep origin (holdsStep origin {} (.reload s tmp)) (.spill tmp d)) (.branch e)) _
+  have h1 : HoldsIn (holdsStep origin {} (.reload s tmp)) fun _ _ => False :=
+    setHolds_in (holdsIn_empty _) (holdsOf_noOrigin (K := fun _ _ => False) (holdsIn_empty _) hs)
+  have h2 : HoldsIn (setHolds origin d [] (holdsStep origin {} (.reload s tmp))) fun _ _ => False :=
+    setHolds_in h1 (by simp)
+  refine setHolds_in (fun x k hk => (h2 x k hk).elim) ?_
+  intro k hk
+  rcases List.mem_append.1 hk with hk | hk
+  · exact (holdsOf_noOrigin h2 ht k hk).elim
+  · rcases holdsOf_mem (List.mem_filter.1 hk).1 with ⟨l, hl, hkl⟩ | h
+    · exact ⟨rfl, l, hl, hkl⟩
+    · exact (h2 d k h).elim
+
 end CompCert4Lean.Allocator.EntryObligation

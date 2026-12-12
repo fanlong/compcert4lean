@@ -30,9 +30,9 @@ structure EntryLayout (cfg : Config.CompilerConfig) (f : RTL.function) (env : RT
   entry_preds : ∀ b : XBlock, t.function.blocks[t.function.entry]? = some b → b.predecessors = []
   fixed_fresh : ∀ (x : Nat) (l : loc), fixedAt t.function.variables x = some l →
     t.ranges.parents.size ≤ x
-  range_type : ∀ (x : Nat) (r : reg), RangeOf t x (regKey r) →
+  range_type : ∀ (x k : Nat), RangeOf t x k →
     x < t.ranges.parents.size ∧ x < t.function.variables.size ∧
-      (variableInfo t.function x).type = env r
+      ∀ r : reg, regKey r = k → (variableInfo t.function x).type = env r
   colour : ∀ x : Nat, x < t.function.variables.size → fixedAt t.function.variables x = none →
     (∃ m, locOf t.coloring x = .R m ∧ m ≠ FP0) ∨
       ∃ ofs, 0 ≤ intOfZ ofs ∧ locOf t.coloring x = .S .Local ofs (variableInfo t.function x).type
