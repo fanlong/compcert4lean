@@ -257,6 +257,64 @@ theorem ext_mem {α : Type} {m : SpillM α} (h : Ext m) {s s' : SpillState} {a :
 
 end Appear
 
+section Live
+
+open OperandChains SpillLiveness LivenessSound ShapeMatching
+
+/-- In a block shaped like a builtin, a non-move instruction is that builtin or the branch. -/
+theorem builtin_tok {ef : external_function} {args : List (builtin_arg reg)}
+    {res : builtin_res reg} {n : RTL.node} {l : List XInstruction}
+    (hT : TShaped (.Ibuiltin ef args res n) (l.map xtok)) {x : XInstruction} (hx : x ∈ l)
+    (hmv : xtok x ≠ .mv) : xtok x = .builtin ef ∨ xtok x = .branch n := by
+  obtain ⟨ms, ms', h1, h2, he⟩ := hT
+  have hm : xtok x ∈ l.map xtok := List.mem_map_of_mem hx
+  rw [he] at hm
+  simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hm
+  rcases hm with ((hm | hm | hm) | hm)
+  · exact absurd (h1 _ hm) hmv
+  · exact .inl hm
+  · exact absurd (h2 _ hm) hmv
+  · exact .inr hm
+
+/-- An operand of the core instruction is read by it. -/
+theorem pairs_luse {ins : RTL.instruction} {l : List XInstruction}
+    (hT : TShaped ins (l.map xtok)) {x : XInstruction} (hx : x ∈ l) (hmv : xtok x ≠ .mv)
+    {p : reg × Nat} (hp : p ∈ operandPairs ins x) : LUse x p.2 := by
+  unfold operandPairs at hp
+  split at hp
+  · rename_i sg ros args d s sg' tgt xargs res
+    simp only [LUse, instructionUses, List.mem_append]
+    rcases List.mem_append.1 hp with h | h
+    · exact .inl (List.of_mem_zip h).2
+    · cases ros <;> cases tgt <;> simp [targetPairs] at h
+      subst h; simp [targetUses]
+  · rename_i sg ros args sg' tgt xargs
+    simp only [LUse, instructionUses, List.mem_append]
+    rcases List.mem_append.1 hp with h | h
+    · exact .inl (List.of_mem_zip h).2
+    · cases ros <;> cases tgt <;> simp [targetPairs] at h
+      subst h; simp [targetUses]
+  · cases hp
+  · rename_i ef args res n ef' xargs xres hne
+    rcases builtin_tok hT hx hmv with h | h
+    · simp only [xtok, Tok.builtin.injEq] at h
+      subst h
+      have h2 := (List.of_mem_zip hp).2
+      cases ef' <;> first
+        | exact (hne _ _ _ rfl).elim
+        | exact h2
+    · simp [xtok] at h
+  · unfold ShapeWebs.argPairs at hp
+    split at hp
+    all_goals first
+      | (simp only [List.not_mem_nil] at hp)
+      | (simp only [LUse, instructionUses]; exact (List.of_mem_zip hp).2)
+      | (simp only [LUse, instructionUses, List.mem_cons]; exact (List.of_mem_zip hp).2)
+      | (simp only [List.mem_singleton] at hp; subst hp; simp [LUse, instructionUses])
+      | (simp only [LUse, instructionUses]; exact List.mem_of_mem_zip_right hp)
+
+end Live
+
 section Assembly
 
 open OperandChains OperandChainsProof TraceConflicts SpillLiveness LivenessSound
