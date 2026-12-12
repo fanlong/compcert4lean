@@ -50,7 +50,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     MoveSideProof.lean, SpillPreserve.lean, CallPremises.lean,
     CallSitesProof.lean, AsmgenEmission.lean, AsmgenColours.lean,
     AsmgenXC.lean, AsmgenBuild.lean, AsmgenBuildXTL.lean, ColourSlots.lean,
-    AsmgenSpill.lean, SpillReuse.lean, SpillReuseTrace.lean, TailTargetsProof.lean, IncomingProof.lean, XTLEdgeProof.lean, DstsNodupProof.lean, BudgetAssembly.lean, KeyTraceProof.lean,
+    AsmgenSpill.lean, SpillReuse.lean, SpillReuseTrace.lean, TailTargetsProof.lean, IncomingProof.lean, XTLEdgeProof.lean, DstsNodupProof.lean, BudgetAssembly.lean, KeyTraceProof.lean, MoveBlockProof.lean,
     the allocator README, COMPLETENESS.md and
     COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver

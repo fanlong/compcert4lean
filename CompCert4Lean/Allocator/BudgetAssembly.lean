@@ -4,6 +4,7 @@ import CompCert4Lean.Allocator.XTLEdgeProof
 import CompCert4Lean.Allocator.MoveSideProof
 import CompCert4Lean.Allocator.IncomingProof
 import CompCert4Lean.Allocator.DstsNodupProof
+import CompCert4Lean.Allocator.MoveBlockProof
 
 /-!
 # `BudgetObligation` from the proved fields and the remaining premises
@@ -11,7 +12,8 @@ import CompCert4Lean.Allocator.DstsNodupProof
 `budget_of_open` assembles `BudgetObligations.BudgetObligation` from
 
 * `EmissionObligations.pairs`, `XTLEdge.xtl_edge` and `EmissionObligations.split_long`;
-* the thirteen `ShapeProof` `_field` theorems, with `MoveStepFacts` from `MoveStep`, and
+* `MoveBlock.move_ok` for `BSmove` and the thirteen `ShapeProof` `_field` theorems, with
+  `MoveStepFacts` from `MoveStep`, and
   `MoveSideFacts` from `MoveSideProof` (`DstsNodup` for I-d) except I-c;
 * the open premises collected in `OpenBudget`.
 -/
@@ -32,9 +34,8 @@ structure OpenBudget (cfg : CompilerConfig) (context : AllocationContext) (f : R
   callKeys : CallPremises.CallKeys cfg context f env
   /-- Parallel-move temporaries are dead after the move (`MoveSideFacts`, I-c). -/
   tempsDead : MoveSideProof.TempsDeadFacts cfg context f
-  /-- The `BSmove` field (RTL `Omove` blocks), which `ShapeKeys` does not cover. -/
-  move : ∀ (A : Annotated cfg context f) n src dst mv s, A.code n = some (.BSmove src dst mv s) →
-    ∃ M, MapWithin (subst_reg dst src) (A.after n) M ∧ MovesWithin env mv M (A.before n)
+  /-- The renaming key trace of RTL `Omove` blocks (`MoveBlock.move_ok`). -/
+  moveKeys : MoveBlock.MoveKeys cfg context f env
 
 theorem moveSideFacts {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function}
     (htemps : MoveSideProof.TempsDeadFacts cfg context f) : ShapeKeys.MoveSideFacts cfg context f :=
@@ -53,7 +54,7 @@ theorem budget_of_open {cfg : CompilerConfig} {context : AllocationContext} {f :
     { pairs := EmissionObligations.pairs cfg context f
       xtl_edge := XTLEdge.xtl_edge
       nop := ShapeProof.nop_field P
-      move := O.move
+      move := MoveBlock.move_ok P.moves P.side O.moveKeys
       op := ShapeProof.op_field P
       opdead := ShapeProof.opdead_field P
       load := ShapeProof.load_field P
