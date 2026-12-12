@@ -450,4 +450,112 @@ theorem lt_src {V : Array Variable} {origin : Array (List Nat)} (hP : Prefix V X
 
 end Typed
 
+/-! ## The tail of a block after dead-code elimination -/
+
+section Tail
+
+open CompCert4Lean.Allocator.KeyFinishProof (elimBlock_cons elim_core elimI_move liveBefore_move
+  liveBefore_branch TF0)
+open CompCert4Lean.Allocator.LivenessSound (eliminateBlock)
+
+theorem dce_tail (fn : XFunction) {NR : Nat → Prop} {v : Nat} {x0 : XInstruction}
+    {a0 : Nat} {n : RTL.node} (hc : coreDest x0 = some a0) (hT : a0 = v ∨ NR a0) (L : IndexSet) :
+    TF0 NR v (eliminateBlock fn (x0 :: ((if a0 = v then [] else [.move a0 v]) ++
+        [.branch n])) L) := by
+  have hbr : eliminateBlock fn [.branch n] L = [.branch n] := by
+    simp [eliminateBlock, eliminateInstruction]
+  by_cases hav : a0 = v
+  · subst hav
+    simp only [ite_true, List.nil_append]
+    rw [elimBlock_cons, hbr]
+    have hL : [XInstruction.branch n].foldr (liveBefore fn) L = L := by simp [liveBefore]
+    rw [hL]
+    rcases elim_core fn hc L with ⟨he, -⟩ | ⟨x0', he, hc'⟩
+    · rw [he]; exact ⟨n, .inl rfl⟩
+    · rw [he]; exact ⟨n, .inr ⟨x0', a0, hc', .inl ⟨rfl, .inl rfl⟩⟩⟩
+  · have ha0 : NR a0 := hT.resolve_left hav
+    simp only [hav, ite_false, List.singleton_append]
+    rw [elimBlock_cons, elimBlock_cons, hbr]
+    simp only [List.foldr_cons, List.foldr_nil, liveBefore_branch, liveBefore_move, elimI_move]
+    by_cases hkeep : (L.contains v || fixedStack fn a0) = true
+    · simp only [hkeep, ite_true]
+      rcases elim_core fn hc ((L.erase v).insert a0) with ⟨he, hn⟩ | ⟨x0', he, hc'⟩
+      · simp at hn
+      · rw [he]
+        exact ⟨n, .inr ⟨x0', a0, hc', .inr ⟨rfl, ha0, hav⟩⟩⟩
+    · simp only [hkeep, Bool.false_eq_true, ite_false, List.nil_append]
+      rcases elim_core fn hc L with ⟨he, -⟩ | ⟨x0', he, hc'⟩
+      · rw [he]; exact ⟨n, .inl rfl⟩
+      · rw [he]; exact ⟨n, .inr ⟨x0', a0, hc', .inl ⟨rfl, .inr ha0⟩⟩⟩
+
+open CompCert4Lean.Allocator.SlotFlowProof (own mach TyOK NoOther TypedL mStep tgt MOwn keyT
+  mOwn_mStep)
+
+variable {env : RTLtyping.regenv} {X : XFunction} {ins : RTL.instruction}
+
+theorem tail_typed {dst : Registers.reg} {v : Nat} (hk : KeyTraceProof.resKey ins = some dst)
+    (hv : mach X v = false → own X v = env dst) {T : List XInstruction}
+    (hT : TF0 (fun a => mach X a = true ∨ own X a = env dst) v T) :
+    ∀ M, MOwn X M → TypedL env X ins M T := by
+  have hbr : ∀ n M, MOwn X M → TypedL env X ins M [.branch n] := fun n M hM =>
+    ⟨(lt_plain (env := env) (ins := ins) (plain_branch n) M hM).1,
+      (lt_plain (env := env) (ins := ins) (plain_branch n) M hM).2, trivial⟩
+  obtain ⟨n, rfl | ⟨x0, a0, hc, ⟨rfl, ha⟩ | ⟨rfl, ha, hne⟩⟩⟩ := hT
+  · exact hbr n
+  · intro M hM
+    have hl := lt_core (env := env) (X := X) hc hk (fun hm => by
+      rcases ha with rfl | (h | h)
+      · rw [hv hm]; exact KeyTypesProof.subtype_refl _
+      · rw [hm] at h; cases h
+      · rw [h]; exact KeyTypesProof.subtype_refl _) M hM
+    exact ⟨hl.1, hl.2, hbr n _ (mOwn_mStep hM x0)⟩
+  · intro M hM
+    have ha' : mach X a0 = false → subtype (env dst) (own X a0) = true := fun hm => by
+      rcases ha with h | h
+      · rw [hm] at h; cases h
+      · rw [h]; exact KeyTypesProof.subtype_refl _
+    have hl := lt_core (env := env) (X := X) hc hk ha' M hM
+    obtain ⟨h1, -, -, -⟩ := core_facts hc
+    have hM1 := mOwn_mStep (env := env) (ins := ins) hM x0
+    refine ⟨hl.1, hl.2, fun w hw => ?_, fun w _ => by simp [otherDef, moveLike],
+      hbr n _ (mOwn_mStep hM1 _)⟩
+    rw [tgt_none rfl]
+    simp only [flowSrc]
+    split
+    · subst w
+      rw [hv hw]
+      unfold mStep
+      split
+      · unfold tgt; rw [h1]; simp only [↓reduceIte]; unfold keyT; rw [hk]
+        exact KeyTypesProof.subtype_refl _
+      · rename_i hm
+        rw [hM a0 (by simpa using hm)]
+        rcases ha with h | h
+        · exact absurd h hm
+        · rw [h]; exact KeyTypesProof.subtype_refl _
+    · rw [hM1 w hw]; exact KeyTypesProof.subtype_refl _
+
+/-- **The code of a block after dead-code elimination is typed** from the own types. -/
+theorem dce_typedL {V : Array Variable} {types : RTLtyping.regenv} {origin : Array (List Nat)}
+    (F : XFunction) (L : IndexSet) {code : List XInstruction}
+    (hP : Prefix V X.variables) (henv : types = env) (hsh : BShape V types ins code)
+    (hmov : ∀ y ∈ eliminateBlock F code L, KeyTypesMoves.MovesOK origin X y) :
+    ∀ M, MOwn X M → TypedL env X ins M (eliminateBlock F code L) := by
+  subst henv
+  obtain ⟨A, T, rfl, hA, hT⟩ := hsh
+  rw [KeyFinishProof.elimBlock_append] at hmov ⊢
+  intro M hM
+  refine typedL_append _ (fun y hy => ?_) hM ?_
+  · obtain ⟨x, hx, A', hy'⟩ := SpillPreserve.mem_eliminateBlock F _ A y hy
+    exact lt_src hP (srcOK_elim F A' (hA x hx) hy') (hmov y (List.mem_append_left _ hy))
+  · rcases hT with rfl | ⟨dst, x0, a0, v, n, hk, hc, ha, hv, rfl⟩
+    · intro M' _; simp [eliminateBlock]; trivial
+    · have hv' := un_X hP hv
+      refine tail_typed hk (fun _ => hv'.1) (dce_tail F hc (.inr ?_) L)
+      rcases ha with h | h
+      · exact .inl (mr_X hP h)
+      · exact .inr (un_X hP h).1
+
+end Tail
+
 end CompCert4Lean.Allocator.SlotFlowBuild
