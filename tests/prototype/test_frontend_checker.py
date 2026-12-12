@@ -10,7 +10,9 @@ stack-size premise `FrontendForms.StackFits`, and Selection's helper premises
 `CsyntaxTy.cminor_type_function` and `CsyntaxTy.cminor_switch_keys` (which
 includes switch labels in `[0, modulus)`), and SimplExpr's temporaries must be fresh. The SimplLocals output of each accepted program must also pass
 the Clight typing check `ClightTy.programTy`, the hypothesis of
-`ClightTy.cminor_type_function`. Only the frontend runs, not the Lean pipeline.
+`ClightTy.cminor_type_function`, and every Cminor function after Cshmgen and
+Cminorgen must pass `SelectionReady.cmFunReadyB` (the hypothesis of
+`SelectionReady.rtlgen_succeeds`). Only the frontend runs, not the Lean pipeline.
 """
 
 import shutil

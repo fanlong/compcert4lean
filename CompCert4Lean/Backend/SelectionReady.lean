@@ -1197,4 +1197,88 @@ theorem rtlgen_succeeds {oracle : SelectionOracle} {p : Cminor.program}
 
 end SelProg
 
+/-! ## An executable check of `CmFunReady` -/
+
+section Check
+
+def cmVB (V : ident → Bool) : Cminor.expr → Bool
+  | .Evar id => V id
+  | .Econst _ => true
+  | .Eunop _ a | .Eload _ a => cmVB V a
+  | .Ebinop _ a b => cmVB V a && cmVB V b
+
+def optVB (V : ident → Bool) : Option ident → Bool
+  | some id => V id
+  | none => true
+
+def cmReadyB (V : ident → Bool) (R : Bool) : Nat → Cminor.stmt → Bool
+  | _, .Sskip | _, .Sreturn none | _, .Sgoto _ => true
+  | _, .Sassign id a => V id && cmVB V a
+  | _, .Sstore _ a b => cmVB V a && cmVB V b
+  | _, .Scall optid _ fn args => optVB V optid && cmVB V fn && args.all (cmVB V)
+  | _, .Stailcall _ fn args => cmVB V fn && args.all (cmVB V)
+  | _, .Sbuiltin optid _ args => optVB V optid && args.all (cmVB V)
+  | k, .Sseq s1 s2 => cmReadyB V R k s1 && cmReadyB V R k s2
+  | k, .Sifthenelse c s1 s2 => cmVB V c && cmReadyB V R k s1 && cmReadyB V R k s2
+  | k, .Sloop s | k, .Slabel _ s => cmReadyB V R k s
+  | k, .Sblock s => cmReadyB V R (k + 1) s
+  | k, .Sexit n => decide (n < k)
+  | k, .Sswitch _ a cases dfl => cmVB V a && decide (dfl < k) && cases.all (fun c => decide (c.2 < k))
+  | _, .Sreturn (some a) => R && cmVB V a
+
+theorem cmVB_sound {V : ident → Bool} : ∀ {a : Cminor.expr}, cmVB V a = true → CmV V a
+  | .Evar _, h => h
+  | .Econst _, _ => trivial
+  | .Eunop _ a, h | .Eload _ a, h => cmVB_sound (a := a) h
+  | .Ebinop _ a b, h => by
+      simp only [cmVB, Bool.and_eq_true] at h
+      exact ⟨cmVB_sound h.1, cmVB_sound h.2⟩
+
+theorem optVB_sound {V : ident → Bool} {o : Option ident} (h : optVB V o = true) :
+    ∀ id, o = some id → V id = true := by
+  rintro id rfl; exact h
+
+theorem cmReadyB_sound {V : ident → Bool} {Rb : Bool} {R : Prop} (hR : Rb = true → R) :
+    ∀ {k : Nat} {s : Cminor.stmt}, cmReadyB V Rb k s = true → CmReady V R k s
+  | _, .Sskip, _ | _, .Sgoto _, _ | _, .Sreturn none, _ => trivial
+  | _, .Sassign _ _, h => by
+      simp only [cmReadyB, Bool.and_eq_true] at h; exact ⟨h.1, cmVB_sound h.2⟩
+  | _, .Sstore _ _ _, h => by
+      simp only [cmReadyB, Bool.and_eq_true] at h; exact ⟨cmVB_sound h.1, cmVB_sound h.2⟩
+  | _, .Scall _ _ _ _, h => by
+      simp only [cmReadyB, Bool.and_eq_true, List.all_eq_true] at h
+      exact ⟨optVB_sound h.1.1, cmVB_sound h.1.2, fun a ha => cmVB_sound (h.2 a ha)⟩
+  | _, .Stailcall _ _ _, h => by
+      simp only [cmReadyB, Bool.and_eq_true, List.all_eq_true] at h
+      exact ⟨cmVB_sound h.1, fun a ha => cmVB_sound (h.2 a ha)⟩
+  | _, .Sbuiltin _ _ _, h => by
+      simp only [cmReadyB, Bool.and_eq_true, List.all_eq_true] at h
+      exact ⟨optVB_sound h.1, fun a ha => cmVB_sound (h.2 a ha)⟩
+  | _, .Sseq s1 s2, h => by
+      simp only [cmReadyB, Bool.and_eq_true] at h
+      exact ⟨cmReadyB_sound hR (s := s1) h.1, cmReadyB_sound hR (s := s2) h.2⟩
+  | _, .Sifthenelse _ s1 s2, h => by
+      simp only [cmReadyB, Bool.and_eq_true] at h
+      exact ⟨cmVB_sound h.1.1, cmReadyB_sound hR (s := s1) h.1.2, cmReadyB_sound hR (s := s2) h.2⟩
+  | _, .Sloop s, h | _, .Slabel _ s, h | _, .Sblock s, h => cmReadyB_sound hR (s := s) h
+  | _, .Sexit _, h => by simpa [cmReadyB, CmReady] using h
+  | _, .Sswitch _ _ _ _, h => by
+      simp only [cmReadyB, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+      exact ⟨cmVB_sound h.1.1, h.1.2, h.2⟩
+  | _, .Sreturn (some _), h => by
+      simp only [cmReadyB, Bool.and_eq_true] at h; exact ⟨hR h.1, cmVB_sound h.2⟩
+
+open Classical in
+/-- The executable check of `CmFunReady`. -/
+def cmFunReadyB (f : Cminor.function) : Bool :=
+  cmReadyB (fun x => decide (x ∈ f.fn_params ++ f.fn_vars)) (decide (f.fn_sig.sig_res ≠ Xvoid)) 0
+      f.fn_body &&
+    (cmLabels f.fn_body).Nodup && (cmGotos f.fn_body).all (fun g => decide (g ∈ cmLabels f.fn_body))
+
+theorem cmFunReadyB_sound {f : Cminor.function} (h : cmFunReadyB f = true) : CmFunReady f := by
+  simp only [cmFunReadyB, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  exact ⟨cmReadyB_sound (fun h => of_decide_eq_true h) h.1.1, h.1.2, h.2⟩
+
+end Check
+
 end CompCert4Lean.Backend.SelectionReady
