@@ -88,6 +88,7 @@ import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.EmissionObligations
 import CompCert4Lean.Allocator.MoveStep
 import CompCert4Lean.Allocator.MoveSideProof
+import CompCert4Lean.Allocator.SpillPreserve
 import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.SpillShape
 import CompCert4Lean.Allocator.LTLReady

@@ -91,6 +91,7 @@ import CompCert4Lean.Allocator.ParMoves
 import CompCert4Lean.Allocator.EmissionObligations
 import CompCert4Lean.Allocator.MoveStep
 import CompCert4Lean.Allocator.MoveSideProof
+import CompCert4Lean.Allocator.SpillPreserve
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -418,5 +419,12 @@ import CompCert4Lean.Allocator.MoveSideProof
 #print axioms CompCert4Lean.Allocator.MoveSideProof.trace_ready
 #print axioms CompCert4Lean.Allocator.MoveSideProof.moveRegFacts
 #print axioms CompCert4Lean.Allocator.MoveSideProof.trace_good
+#print axioms CompCert4Lean.Allocator.MoveSideProof.unfixedColourFacts
+#print axioms CompCert4Lean.Allocator.MoveSideProof.fixedKindsFacts
+#print axioms CompCert4Lean.Allocator.MoveSideProof.liveAvoidFacts'
+#print axioms CompCert4Lean.Allocator.SpillPreserve.insertSpills_preserves
+#print axioms CompCert4Lean.Allocator.SpillPreserve.spillInstruction_codeP
+#print axioms CompCert4Lean.Allocator.SpillPreserve.eliminateDeadCode_preserves
+#print axioms CompCert4Lean.Allocator.SpillPreserve.eliminateInstruction_cases
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
 #print axioms CompCert4Lean.Allocator.ColourSlots.findColoring_aligned
