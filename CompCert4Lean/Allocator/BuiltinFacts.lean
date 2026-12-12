@@ -1791,6 +1791,8 @@ theorem rs_spillInstruction (maxAge : Nat) (x : XInstruction)
   | move a d =>
       simp only
       split
+      · exact RJ.seq rj_clear (RJ.seq (nb _ (by intro _ _ _ h; cases h)) rj_clear)
+      split
       · rename_i hc
         have hca : sp.contains a = true := by simp_all
         refine RS.bind (rs_reloadValue a) fun t => ?_
@@ -1869,7 +1871,7 @@ theorem rs_spillInstruction (maxAge : Nat) (x : XInstruction)
           let (result, after) ← saveBuiltin sp res
           emitSpill (.builtin ef arguments result)
           after.forM emitSpill
-          if let .EF_inline_asm .. := ef then
+          if clearsAroundBuiltin ef then
             modify fun state => { state with equations := [] }) (fun _ => True) := by
         refine RS.bind (rs_mapM_reloadBuiltin args) fun as => ?_
         refine RS.bind (RS.keepWith (rs_saveBuiltin res) _ fun _ _ hV h =>

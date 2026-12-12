@@ -630,6 +630,12 @@ theorem spillInstruction_inv (hroot : ∀ x, V ≤ x → NonRoot origin x) (spil
   cases ins with
   | move source destination =>
       have hd : destination < V := hdefs _ (by simp [xtlDefs])
+      refine SOutcome.ite (fun _ => ?_) fun _ => ?_
+      · refine SOutcome.bind (SOutcome.mono (clear_inv (fun _ _ => True)) (fun _ h => ⟨h, trivial⟩)
+          (fun _ h => h) fun _ _ h => h.1) fun _ => ?_
+        refine SOutcome.bind (emit_ok hroot _ low) fun _ => ?_
+        exact SOutcome.mono (clear_inv (fun _ _ => True)) (fun _ h => ⟨h, trivial⟩)
+          (fun _ h => h) fun _ _ h => h.1
       refine SOutcome.ite (fun hboth => ?_) fun _ => ?_
       · simp only [Bool.and_eq_true] at hboth
         refine SOutcome.bind (reloadValue_inv hroot spilled source) fun temporary => ?_
@@ -829,6 +835,9 @@ theorem spillInstruction_inv (hroot : ∀ x, V ≤ x → NonRoot origin x) (spil
           refine SOutcome.bind (SOutcome.mono (clear_inv (fun _ _ => True)) (fun _ h => ⟨h, trivial⟩)
             (fun _ h => h) fun _ _ h => h.1) fun _ => ?_
       all_goals
+          -- inline assembly first clears the equations
+          try refine SOutcome.bind (SOutcome.mono (clear_inv (fun _ _ => True))
+            (fun _ h => ⟨h, trivial⟩) (fun _ h => h) fun _ _ h => h.1) fun _ => ?_
           refine SOutcome.bind (reloadBuiltins_inv hroot spilled arguments) fun arguments' => ?_
           refine SOutcome.bind (saveBuiltin_inv spilled result hres []) fun r => ?_
           obtain ⟨r, after⟩ := r

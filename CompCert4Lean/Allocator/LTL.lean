@@ -33,25 +33,16 @@ def isAny64Slot : loc → Bool
   | .S _ _ .Tany64 => true
   | _ => false
 
-/-- The temporary that breaks a cycle at `source`: `source`'s class, except that a `Tany64` slot
-takes the class of a pending destination of `source` that is not itself a `Tany64` slot (a copy
-between two `Tany64` slots works through either temporary), and the integer one otherwise. -/
-def cycleTemp (source : loc) (moves : List (loc × loc)) (integerTemp floatTemp : mreg) : mreg :=
-  if isAny64Slot source then
-    match moves.find? (fun (s, d) => locEqual s source && !isAny64Slot d) with
-    | some (_, d) => if locationClass d == 0 then integerTemp else floatTemp
-    | none => integerTemp
-  else if locationClass source == 0 then integerTemp else floatTemp
+/-- The temporary that breaks a cycle at `source`, of `source`'s class. (`parallelMoves` uses it
+only for sources that are not `Tany64` slots; those take `anySaveCode`.) -/
+def cycleTemp (source : loc) (integerTemp floatTemp : mreg) : mreg :=
+  if locationClass source == 0 then integerTemp else floatTemp
 
-theorem cycleTemp_cases (source : loc) (moves : List (loc × loc)) (integerTemp floatTemp : mreg) :
-    cycleTemp source moves integerTemp floatTemp = integerTemp ∨
-      cycleTemp source moves integerTemp floatTemp = floatTemp := by
+theorem cycleTemp_cases (source : loc) (integerTemp floatTemp : mreg) :
+    cycleTemp source integerTemp floatTemp = integerTemp ∨
+      cycleTemp source integerTemp floatTemp = floatTemp := by
   unfold cycleTemp
-  split
-  · split
-    · split <;> simp
-    · simp
-  · split <;> simp
+  split <;> simp
 
 def emitParallelCopy (source destination : loc) (integerTemp floatTemp : mreg)
     : Except String (List instruction) :=
@@ -287,6 +278,35 @@ theorem cycle_saved_lt (integerTemp floatTemp : mreg) (moves : List (loc × loc)
     · rw [blocksMoves_replace]; exact hblocks
   · exact blockingCount_replace_le _ _ _ (fresh_not_blocking _ _ _ hfresh)
 
+/-- Breaking a cycle at a slot by saving it to a fresh slot. -/
+theorem cycle_slot_lt (moves : List (loc × loc)) (source destination : loc)
+    (hmem : (source, destination) ∈ moves) (hblocks : blocksMoves moves source = true)
+    (fresh : Nat) (hfresh : ∀ move ∈ moves, destinationEnd move.2 ≤ fresh) (type : typ) :
+    blockingCount (replaceMoveSources source (.S .Local (ZArith.BinInt.Z.of_nat fresh) type) moves) <
+      blockingCount moves :=
+  blockingCount_replace_lt _ _ _ (fresh_not_blocking _ _ _ hfresh) destination hmem hblocks
+
+/-- As `cycle_slot_lt`, after first saving a register `r` (not the slot) to a fresh slot. -/
+theorem cycle_slot_saved_lt (moves : List (loc × loc)) (source destination : loc)
+    (hmem : (source, destination) ∈ moves) (hblocks : blocksMoves moves source = true)
+    (r : mreg) (hr : source ≠ .R r) (fresh fresh' : Nat)
+    (hfresh : ∀ move ∈ moves, destinationEnd move.2 ≤ fresh)
+    (hfresh' : ∀ move ∈ moves, destinationEnd move.2 ≤ fresh') (type : typ) :
+    blockingCount (replaceMoveSources source (.S .Local (ZArith.BinInt.Z.of_nat fresh') type)
+      (replaceMoveSources (.R r) (.S .Local (ZArith.BinInt.Z.of_nat fresh) type) moves)) <
+      blockingCount moves := by
+  have hne : locEqual source (.R r) = false := by
+    unfold locEqual; split
+    · contradiction
+    · rfl
+  apply Nat.lt_of_lt_of_le
+  · apply blockingCount_replace_lt _ _ _ ?_ destination
+    · unfold replaceMoveSources
+      exact List.mem_map.mpr ⟨_, hmem, by simp [hne]⟩
+    · rw [blocksMoves_replace]; exact hblocks
+    · rw [blocksMoves_replace]; exact fresh_not_blocking _ _ _ hfresh'
+  · exact blockingCount_replace_le _ _ _ (fresh_not_blocking _ _ _ hfresh)
+
 /-- With no ready move, every destination overlaps some source, which is then blocking. -/
 theorem blocking_of_not_ready (moves : List (loc × loc)) (hempty : moves.isEmpty = false)
     (hready : moves.findIdx? (fun (_, destination) =>
@@ -313,6 +333,69 @@ theorem moves_safe_of_disjoint (sources destinations : List loc) (integerTemp fl
   have hdest : move.2 ∈ destinations := (List.of_mem_zip hzip).2
   have := List.all_eq_true.mp hdisjoint move.2 (List.mem_append_right _ hdest)
   simpa using this
+
+/-! ### Breaking a cycle at a `Tany64` slot
+
+A `Tany64` slot may feed destinations of both classes (copy sources of different classes can
+share one colour slot), which no one register temporary suits. Such a cycle is broken by
+saving the slot, through the integer temporary, to a fresh `Tany64` slot; if the integer
+temporary is itself a pending source it is first saved to another fresh slot. -/
+
+/-- Whether the integer temporary is a pending source. -/
+def anyUsed (integerTemp : mreg) (moves : List (loc × loc)) : Bool :=
+  moves.any fun (source, _) => locEqual source (.R integerTemp)
+
+/-- The word of the save slot for the `Tany64` source (above the temporary's, if any). -/
+def anySlot (integerTemp : mreg) (moves : List (loc × loc)) (nextSlot : Nat) : Nat :=
+  freshSlot moves nextSlot + if anyUsed integerTemp moves then 2 else 0
+
+/-- The moves left after saving `source`. -/
+def anyPending (integerTemp : mreg) (source : loc) (moves : List (loc × loc)) (nextSlot : Nat) :
+    List (loc × loc) :=
+  replaceMoveSources source
+    (.S .Local (ZArith.BinInt.Z.of_nat (anySlot integerTemp moves nextSlot)) .Tany64)
+    (if anyUsed integerTemp moves then
+      replaceMoveSources (.R integerTemp)
+        (.S .Local (ZArith.BinInt.Z.of_nat (freshSlot moves nextSlot)) .Tany64) moves
+    else moves)
+
+/-- The next free slot after saving `source`. -/
+def anyNext (integerTemp : mreg) (moves : List (loc × loc)) (nextSlot : Nat) : Nat :=
+  anySlot integerTemp moves nextSlot + 2
+
+/-- The code saving `source`. -/
+def anySaveCode (integerTemp : mreg) (source : loc) (moves : List (loc × loc)) (nextSlot : Nat) :
+    List instruction :=
+  (if anyUsed integerTemp moves then
+    [.Lsetstack integerTemp .Local (ZArith.BinInt.Z.of_nat (freshSlot moves nextSlot)) .Tany64]
+  else []) ++
+  match source with
+  | .S slot offset type =>
+      [.Lgetstack slot offset type integerTemp,
+       .Lsetstack integerTemp .Local
+         (ZArith.BinInt.Z.of_nat (anySlot integerTemp moves nextSlot)) .Tany64]
+  | .R _ => []
+
+theorem movesSafe_anyPending (integerTemp floatTemp : mreg) (source : loc)
+    (moves : List (loc × loc)) (nextSlot : Nat) (h : MovesSafe integerTemp floatTemp moves) :
+    MovesSafe integerTemp floatTemp (anyPending integerTemp source moves nextSlot) := by
+  unfold anyPending
+  apply movesSafe_replace
+  split
+  · exact movesSafe_replace _ _ _ _ _ h
+  · exact h
+
+theorem anyPending_lt (integerTemp : mreg) (moves : List (loc × loc)) (nextSlot : Nat)
+    (source destination : loc) (hmem : (source, destination) ∈ moves)
+    (hblocks : blocksMoves moves source = true) (hany : isAny64Slot source = true) :
+    blockingCount (anyPending integerTemp source moves nextSlot) < blockingCount moves := by
+  have hf := (freshSlot_ge moves nextSlot).2
+  unfold anyPending anySlot
+  split
+  · exact cycle_slot_saved_lt _ _ _ hmem hblocks _
+      (by intro h; rw [h] at hany; simp [isAny64Slot] at hany) _ _ hf
+      (fun m hm => Nat.le_trans (hf m hm) (Nat.le_add_right _ _)) _
+  · exact cycle_slot_lt _ _ _ hmem hblocks _ (by simpa using hf) _
 
 end ParallelMoveTermination
 
@@ -356,7 +439,8 @@ def parallelMoves (integerTemp floatTemp : mreg) (moves : List (loc × loc)) (ne
           match hpick : moves.find? (fun (source, _) => blocksMoves moves source) with
           | none => (blocking_of_not_ready moves (by simpa using hempty) hready hpick).elim
           | some (source, sourceDestination) =>
-              let temporary := cycleTemp source moves integerTemp floatTemp
+            if hany : isAny64Slot source = false then
+              let temporary := cycleTemp source integerTemp floatTemp
               if hused : moves.any (fun (source, _) => locEqual source (.R temporary)) then
                 let fresh := freshSlot moves nextSlot
                 let type := typ.Tany64
@@ -378,6 +462,12 @@ def parallelMoves (integerTemp floatTemp : mreg) (moves : List (loc × loc)) (ne
                 | .ok copy =>
                     parallelMoves integerTemp floatTemp (replaceMoveSources source (.R temporary) moves)
                       nextSlot (code ++ copy) (movesSafe_replace _ _ _ _ _ hsafe)
+            else
+              -- a `Tany64` slot: save it to a fresh `Tany64` slot (see `anySaveCode`)
+              parallelMoves integerTemp floatTemp (anyPending integerTemp source moves nextSlot)
+                (anyNext integerTemp moves nextSlot)
+                (code ++ anySaveCode integerTemp source moves nextSlot)
+                (movesSafe_anyPending _ _ _ _ _ hsafe)
 termination_by (blockingCount moves, moves.length)
 decreasing_by
   all_goals first
@@ -395,9 +485,10 @@ decreasing_by
        have hblocks : blocksMoves moves source = true := by
          have := List.find?_some hpick; simpa using this
        first
-         | exact cycle_saved_lt _ _ _ hsafe _ _ hmem hblocks _ (cycleTemp_cases _ _ _ _) _
+         | exact anyPending_lt _ _ _ _ _ hmem hblocks (by simpa using hany)
+         | exact cycle_saved_lt _ _ _ hsafe _ _ hmem hblocks _ (cycleTemp_cases _ _ _) _
              (freshSlot_ge _ _).2 _
-         | exact cycle_lt _ _ _ hsafe _ _ hmem hblocks _ (cycleTemp_cases _ _ _ _))
+         | exact cycle_lt _ _ _ hsafe _ _ hmem hblocks _ (cycleTemp_cases _ _ _))
 
 def resolveParallelMoves (sources destinations : List loc) (integerTemp floatTemp : mreg)
     (nextSlot : Nat) : Except String (List instruction × Nat) := do

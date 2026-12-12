@@ -764,6 +764,9 @@ theorem parallelMoves_moves (t1 t2 : mreg) (moves : List (loc × loc)) (n : Nat)
        repeat' apply allMoves_append
        all_goals first
          | exact hc
+         | -- the pieces of `anySaveCode`
+           (split <;> intro x hx <;> simp at hx <;>
+             first | (subst hx; rfl) | (rcases hx with rfl | rfl <;> rfl))
          | exact emitMove_moves (by assumption)
          | exact emitParallelCopy_moves (by assumption))
 
@@ -1528,6 +1531,11 @@ theorem spillInstruction_faithful (spilled : IndexSet) (maxAge : Nat) (x : XInst
   all_goals simp only
   all_goals show EmitsF _ _
   case move src dst =>
+    split
+    · exact EmitsF.of_moves (MovesOnly.bind
+        (silent_modify (fun state => { state with equations := [] }) fun _ => rfl).movesOnly fun _ =>
+        MovesOnly.bind (movesOnly_emitSpill rfl) fun _ =>
+          (silent_modify (fun state => { state with equations := [] }) fun _ => rfl).movesOnly)
     split
     · exact EmitsF.of_moves (MovesOnly.bind (movesOnly_reloadValue spilled src) fun t =>
         MovesOnly.bind (movesOnly_emitSpill rfl) fun _ =>

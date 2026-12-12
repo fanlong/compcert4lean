@@ -21,42 +21,46 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   - in Allocator/: IndexSetCache.lean, Measures.lean, Demand.lean,
     ColorabilityProof.lean, ColoringInvariants.lean, ProvenanceProof.lean,
     SelectBoundProof.lean, ColorCoverProof.lean, Degenerate.lean, SpillPickProof.lean,
+    InterferenceFootprint.lean, UnspillableOrigin.lean,
+    BoundaryRegisters.lean, DegenerateOfPeeling.lean, LocalCompetitors.lean,
+    WindowCounts.lean, DegenerateProof.lean, SpillExpansion.lean,
     SpillProvenance.lean, SpillLoop.lean, RegallocComplete.lean, RoundObligations.lean,
-    BudgetObligations.lean, RangeOrigins.lean, EntryMoves.lean,
-    EntryPremises.lean, EntryObligation.lean, EntryConflicts.lean,
-    EntryLayout.lean, EntryShapes.lean, BudgetAnnotation.lean,
-    LivenessSound.lean, LivenessRounds.lean, InterferenceSound.lean,
-    ColoringSound.lean, ColoringProper.lean, AnnotationEdges.lean,
-    XTLFixed.lean, TraceConflicts.lean, SlotSeparation.lean, SlotShape.lean, SlotBuild.lean,
-    LiveLeast.lean, SpillTraversal.lean, SpillReuse.lean, SpillReuseTrace.lean,
-    ConventionsFacts.lean, AsmgenReady.lean, AsmgenUnfold.lean, AsmgenPipeline.lean,
-    AsmgenSupport.lean, AsmgenProgram.lean, AsmgenDebugvar.lean, BridgeCompat.lean,
-    BridgeShapes.lean, AsmgenBuiltins.lean, BridgeLinear.lean, Errors.lean, ErrorsOnly.lean,
-    RangeVarTypes.lean, AsmgenVarTypes.lean, AsmgenFinal.lean, WellFormed.lean, XTLWF.lean,
-    XTLBuildWF.lean, SpillingWF.lean, LTLWF.lean, ShapeMatching.lean, EmissionLocations.lean,
-    NoFP0.lean, BuiltinFacts.lean, RangeTypes.lean, ParMoves.lean, ShapeObligations.lean,
-    ShapeKeys.lean, ShapeProof.lean, ShapeWebs.lean, CallPremises.lean, CallSitesProof.lean,
+    BudgetObligations.lean, RangeOrigins.lean, EntryMoves.lean, EntryPremises.lean,
+    EntryObligation.lean, EntryConflicts.lean, EntryLayout.lean, EntryShapes.lean,
+    BudgetAnnotation.lean, LivenessSound.lean, LivenessRounds.lean, InterferenceSound.lean,
+    ColoringSound.lean, ColoringProper.lean, AnnotationEdges.lean, XTLFixed.lean,
+    TraceConflicts.lean, SlotSeparation.lean, SlotShape.lean, SlotBuild.lean, LiveLeast.lean,
+    SpillTraversal.lean, SpillReuse.lean, SpillReuseTrace.lean, ConventionsFacts.lean,
+    AsmgenReady.lean, AsmgenUnfold.lean, AsmgenPipeline.lean, AsmgenSupport.lean,
+    AsmgenProgram.lean, AsmgenDebugvar.lean, BridgeCompat.lean, BridgeShapes.lean,
+    AsmgenBuiltins.lean, BridgeLinear.lean, Errors.lean, ErrorsOnly.lean, RangeVarTypes.lean,
+    AsmgenVarTypes.lean, AsmgenFinal.lean, WellFormed.lean, XTLWF.lean, XTLBuildWF.lean,
+    SpillingWF.lean, LTLWF.lean, ShapeMatching.lean, EmissionLocations.lean, NoFP0.lean,
+    BuiltinFacts.lean, RangeTypes.lean, ParMoves.lean, ShapeObligations.lean, ShapeKeys.lean,
+    ShapeProof.lean, ShapeWebs.lean, CallPremises.lean, CallSitesProof.lean, SpillIncoming.lean,
+    SpillOrder.lean, SpillDefs.lean, CrossingCount.lean, SpillWindows.lean,
     TailTargetsProof.lean, EmissionObligations.lean, MoveStep.lean, SpillLiveness.lean,
     EntryBlockProof.lean, ColourTypes.lean, FixedKinds.lean, EntryLayoutProof.lean,
     SplitStable.lean, EntryLiveRoots.lean, MoveSideProof.lean, SpillPreserve.lean,
     IncomingProof.lean, XTLEdgeProof.lean, DstsNodupProof.lean, TempsDeadProof.lean,
-    StartArgsProof.lean, FilteredReuse.lean, StartCurrent.lean,
-    BudgetAssembly.lean, BridgeLTL.lean, BridgeAllocation.lean, BuiltinReadiness.lean,
-    BuiltinShapesPasses.lean, BuiltinShapesInlining.lean, BuiltinShapesRTLgen.lean,
-    BuiltinShapesSelection.lean, BuiltinShapesPipeline.lean, BuiltinBasesPrincipal.lean,
-    BuiltinShapesFront.lean, BuiltinShapesClight.lean, BuiltinShapesSimpl.lean,
-    BuiltinShapesSimplExpr.lean, AsmgenComplete.lean, AsmgenEmission.lean, AsmgenColours.lean,
-    AsmgenXC.lean, AsmgenBuild.lean, AsmgenBuildXTL.lean, ColourSlots.lean, AsmgenSpill.lean,
-    FixedTypes.lean, AsmgenRounds.lean, AsmgenNoAny32.lean, AsmgenFinalCF.lean,
-    BuiltinEmission.lean, KeyTraceProof.lean, KeyFinish.lean, KeyFinishPremises.lean,
-    KeyFinishField.lean, KeyStep.lean, KeyAssembly.lean, CallKeysProof.lean,
+    StartArgsProof.lean, FilteredReuse.lean, StartCurrent.lean, BudgetAssembly.lean,
+    BridgeLTL.lean, BridgeAllocation.lean, BuiltinReadiness.lean, BuiltinShapesPasses.lean,
+    BuiltinShapesInlining.lean, BuiltinShapesRTLgen.lean, BuiltinShapesSelection.lean,
+    BuiltinShapesPipeline.lean, BuiltinBasesPrincipal.lean, BuiltinShapesFront.lean,
+    BuiltinShapesClight.lean, BuiltinShapesSimpl.lean, BuiltinShapesSimplExpr.lean,
+    AsmgenComplete.lean, AsmgenEmission.lean, AsmgenColours.lean, AsmgenXC.lean,
+    AsmgenBuild.lean, AsmgenBuildXTL.lean, ColourSlots.lean, AsmgenSpill.lean, FixedTypes.lean,
+    AsmgenRounds.lean, AsmgenNoAny32.lean, AsmgenFinalCF.lean, BuiltinEmission.lean,
+    KeyTraceProof.lean, KeyFinish.lean, KeyFinishPremises.lean, KeyFinishField.lean,
+    SpillShape.lean, LTLReady.lean, ClassRespect.lean, EmitEdges.lean, EmitReady.lean,
+    CSECondOrSel.lean, SupportedOpsPipeline.lean, FunctionChecks.lean, ShapeWebsProof.lean,
+    MoveBlockProof.lean, OperandChains.lean, NoAny32Pipeline.lean, OperandChainsProof.lean,
+    ElimOperandsProof.lean, KeyFinishProof.lean, BuiltinFitsPipeline.lean,
+    StartCurrentProof.lean, StartChainsProof.lean, KeyStep.lean, KeyAssembly.lean,
+    CoreFactsProof.lean, MoveChainProof.lean, MoveReuseProof.lean, MoveRootsProof.lean,
+    CallKeysProof.lean, KeyFinishLive.lean, MoveKeysProof.lean,
     KeyTypesProof.lean, KeyTypesFacts.lean, KeyTypesStart.lean, KeyTypesShapes.lean,
-    KeyTypesMoves.lean,
-    SpillShape.lean, LTLReady.lean, ClassRespect.lean,
-    EmitEdges.lean, EmitReady.lean, CSECondOrSel.lean, SupportedOpsPipeline.lean,
-    ElimOperandsProof.lean, KeyFinishLive.lean,
-    FunctionChecks.lean, ShapeWebsProof.lean, MoveBlockProof.lean, OperandChains.lean,
-    OperandChainsProof.lean, KeyFinishProof.lean,
+    KeyTypesMoves.lean, KeyTypesEnd.lean,
     the allocator README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
     step; the solver it iterates keeps the INRIA terms), AllocationBounds.lean
@@ -78,8 +82,12 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     RTLSupportedOpsPreserve.lean and InliningSupportedOps.lean (Selection and
     RTLgen establish them, and the remaining RTL passes keep them), and
     DebugvarWF.lean and DebugvarTermination.lean (the fuel-free iteration of
-    Debugvar's analysis and its termination proof);
+    Debugvar's analysis and its termination proof), RTLtypingNoAny32.lean
+    (RTL type inference avoids `Tany32`), RTLSigsNAPasses.lean,
+    RTLgenSigsNA.lean and SelectionSigsNA.lean (signatures stay free of
+    `Xany32`);
   - Cfrontend/CminorgenSupportedOps.lean (Cminorgen adds no unsupported chunk);
+  - Cfrontend/CminorSigsNA.lean (Cminor signatures from C types avoid `Xany32`);
   - Cfrontend/CshmgenSupportedOps.lean (Cshmgen emits no unsupported chunk);
   - Cfrontend/CminorgenPremises.lean (Selection premises established by
     Cminorgen), Cfrontend/ClightOk.lean (a Clight checker under which
@@ -100,7 +108,8 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     (Cshmgen output is well formed for Cminorgen),
     Cfrontend/SimplLocalsReady.lean (SimplLocals preserves it),
     Cfrontend/SimplExprReady.lean (SimplExpr establishes it from a
-    control check on CompCert C);
+    control check on CompCert C), Cfrontend/GlobalsDeclared.lean (the
+    source check that every referenced global is declared);
   - Driver/CompilerTyping.lean, which composes those proofs along the RTL
     pipeline.
   The short round loops replaying the allocator's spill rounds in Demand.lean

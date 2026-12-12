@@ -1508,6 +1508,8 @@ theorem retS_spillInstruction (spilled : IndexSet) (maxAge : Nat) (x : XInstruct
       have hd : d ≠ iF := hx d (by simp [xrefs])
       simp only
       split
+      · exact RetS.seq retS_clear (RetS.seq (retS_emitSpill hx) retS_clear)
+      split
       · exact RetS.bind (retS_reloadValue spilled ha) fun t ht =>
           RetS.seq (retS_emitSpill (notF_two ht hd)) (RetS.seq (retS_killValue d)
             (retS_rememberValue hd ht))
@@ -1598,7 +1600,7 @@ theorem retS_spillInstruction (spilled : IndexSet) (maxAge : Nat) (x : XInstruct
           let (result, after) ← saveBuiltin spilled res
           emitSpill (.builtin ef arguments result)
           after.forM emitSpill
-          if let .EF_inline_asm .. := ef then
+          if clearsAroundBuiltin ef then
             modify fun state => { state with equations := [] }) (fun _ => True) := by
         refine RetS.bind (retS_reloadArgs spilled ha) fun as has => ?_
         refine RetS.bind (retS_saveBuiltin spilled res hr) fun p hp => ?_

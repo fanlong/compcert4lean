@@ -173,7 +173,7 @@ theorem pres_transl_expr : ∀ (map : mapping) (a : CminorSel.expr) rd nd, exprO
   | map, .Eexternal id sg al, rd, nd, h => by
       unfold transl_expr
       exact pres_bind (pres_alloc_regs _ _) fun _ =>
-        pres_bind (pres_add_instr _ rfl) fun _ => pres_transl_exprlist _ _ _ _ (by simpa using h)
+        pres_bind (pres_add_instr _ rfl) fun _ => pres_transl_exprlist _ _ _ _ (by simp at h; exact h.2)
 
 theorem pres_transl_exprlist : ∀ (map : mapping) (al : exprlist) rl nd, exprlistOK al = true →
     Pres (transl_exprlist map al rl nd)

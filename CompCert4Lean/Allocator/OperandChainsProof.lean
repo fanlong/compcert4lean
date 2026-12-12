@@ -688,6 +688,22 @@ theorem mv_step {sp : IndexSet} {age : Nat} (hNV : N ≤ V0) {s s' : SpillState}
       have hfs : ∀ v, v < N → ShapeKeys.flowSrc (.move a d) v < N := by
         intro v hv; simp only [ShapeKeys.flowSrc]; split <;> omega
       split at h
+      · -- a move into a machine register other than AX, CX and DX: no equation survives it
+        obtain ⟨_, s2, h2, h⟩ := run_bind h
+        have := run_modify h2; subst this
+        obtain ⟨_, s3, h3, h⟩ := run_bind h
+        have := run_emit h3; subst this
+        have := run_modify h; subst this
+        have hcl : (s1.code.push (.move a d)).toList = s1.code.toList ++ [.move a d] := by simp
+        refine ⟨⟨hI1.size, fun v hv _ => ?_, fun e he => by simp at he, fun z hz w hw => ?_⟩, ?_⟩
+        · simp only [hcl, chain_snoc, chain_snoc (C := O)]
+          exact hI1.vars _ (hfs v hv) id
+        · simp only [hcl, List.mem_append, List.mem_singleton] at hz
+          rcases hz with hz | rfl
+          · exact hI1.defs z hz w hw
+          · simp [instrDefs] at hw; subst hw; exact .inl hd
+        · exact hc1.trans ⟨[.move a d], hcl, by simp [xtok]⟩
+      split at h
       · obtain ⟨u, s2, h2, h⟩ := run_bind h
         obtain ⟨i2, -, tp2, e2⟩ := reload_inv hNV hI1 ha (fun h => h) h2
         obtain ⟨_, s3, h3, h⟩ := run_bind h
@@ -1120,7 +1136,7 @@ theorem core_step {sp : IndexSet} {age : Nat} (hNV : N ≤ V0) {s s' : SpillStat
       have hpw1 : Pw (TP N V0 E0 O s1) (params_of_builtin_args args) (params_of_builtin_args args) :=
         Pw.self fun w hw => tp_var hNV hI1 (hargs w hw) id
       cases e
-      all_goals dsimp only at h
+      all_goals dsimp only [clearsAroundBuiltin, Bool.false_eq_true, ↓reduceIte] at h
       all_goals first
         | (obtain ⟨⟨r', after⟩, s2, h2, h⟩ := run_bind h
            obtain ⟨hc2, -, hm2⟩ := run_saveBuiltin r h2
@@ -1211,6 +1227,13 @@ theorem tail_step {sp : IndexSet} {age : Nat} {s s' : SpillState} {y : XInstruct
   cases y with
   | move a d =>
       dsimp only at h
+      split at h
+      · obtain ⟨_, s2, h2, h⟩ := run_bind h
+        have := run_modify h2; subst this
+        obtain ⟨_, s3, h3, h⟩ := run_bind h
+        have := run_emit h3; subst this
+        have := run_modify h; subst this
+        exact ExtB.push (.inl rfl) rfl
       split at h
       · obtain ⟨u, s2, h2, h⟩ := run_bind h
         obtain ⟨_, s3, h3, h⟩ := run_bind h

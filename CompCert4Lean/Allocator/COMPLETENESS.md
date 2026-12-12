@@ -13,8 +13,8 @@ configurations; `pipeline_complete` for `transf_rtl_program`;
 open is exactly its hypothesis structures. `Obligations` has two fields:
 `degenerate` (every spill round's interference graph has an empty unspillable
 K-core; colourability follows, `SpillPickProof.findColoring_ok_of_degenerate`)
-and `budget` (`BudgetAssembly.OpenBudget`: `keys`, `callKeys`, `moveKeys`; the
-rest of `BudgetObligation` and the entry condition are proved). Emission is
+and `budget` (`BudgetAssembly.OpenBudget`: `keys`, `callKeys`, `keysFit` and the other
+`KeyFinish` premises; the rest of `BudgetObligation` and the entry condition are proved). Emission is
 proved (`EmitReady.emissionObligation`). For the pipeline, `AsmgenObligation`
 is built by `asmgenObligation_of` from `ReadyPremises` (`RTLSupported`, proved
 on the Csyntax path; `noAny32`, `shared` open) and `FunctionPremises`
@@ -576,7 +576,7 @@ earlier passes' success or typing; (iii) needs a premise.
 | --- | --- |
 | no `Stailcall` | proved: Csharpminor has none, `CminorgenPremises.transl_program_noTailcall` |
 | `helper_unique` | from the Csyntax predicate `FrontendHelpers.HelperUnique p` (`selectionPremises_of_source`): each runtime-helper declaration is the one its name maps to. A genuine source hypothesis (a program may redeclare a helper's identifier); checker `helperUniqueB`, run by the frontend corpus test (113/113) |
-| helpers not address-taken except as direct callees with the declared signature; `helpers` (the `get_helpers` helpers Selection calls agree with their declarations); `vars` | proved from decidable Csyntax predicates `NoHelperRefs` and `HelperUnique`: `FrontendHelpers.selectionPremises_of_source` (§7.5) |
+| helpers not address-taken except as direct callees with the declared signature; `helpers` (the `get_helpers` helpers Selection calls agree with their declarations); `vars` | proved from decidable Csyntax predicates `NoHelperRefs` and `HelperUnique`: `FrontendHelpers.selectionPremises_of_source` (§7.5); checkers `noHelperRefsB` and `helperUniqueB`, run by the frontend corpus test (113/113) |
 | builtin calls use the builtin's signature | removed: `sel_stmt` makes a builtin call only when `ef_sig ef = sg`, and otherwise keeps the ordinary call |
 | `SwitchOk` | proved for the prototype oracle: `Prototype.selectionFor_switchOk` (the jumptable guard is `span < 2^30 - 1`, so `4 * length ≤ Int.max_unsigned`) |
 
@@ -585,6 +585,16 @@ Builtin premise of `pipeline_complete_csyntax`:
 | Premise | Status |
 | --- | --- |
 | `CsyntaxReadyProgram` (`hready`) | (i) a genuine source check, not implied by `programOk`/`programTy`: it asks that each builtin and inlined external call match the x86 builtin table (operand shapes against `builtin_constraints`, simple results, signature classes of named builtins, arities), which C typing does not see. Checker `csyntaxReadyB` (`csyntaxReady_of_check`), run by the frontend corpus test (113/113) and by `AllocationReport` |
+
+
+Remaining non-allocator premises of `pipeline_complete_csyntax` / `pipeline_complete_source` (audit, 2026-12-12; (i) derivable from the existing source checks, (ii) a genuine C-source property with an executable checker, (iii) a resource or oracle hypothesis):
+
+| Premise | Class | Status |
+| --- | --- | --- |
+| `SelectionPremises (selectionFor cfg) p3` (`hsel`) | (i)/(ii)/(iii) | discharged in `pipeline_complete_source`: `frontend_inputs` derives it (`FrontendHelpers.selectionPremises_of_source_prototype`). Its parts: no `Stailcall` (i), proved; helper premises from the source checks `NoHelperRefs` and `HelperUnique` (ii), checkers `noHelperRefsB`/`helperUniqueB` run by the frontend corpus test (113/113); `SwitchOk` (iii) is a property of the switch oracle, proved for the prototype oracle (`selectionFor_switchOk`) |
+| `VariadicNoinline inlineCfg src` (`hvar`) | (iii) | an oracle hypothesis on the inlining configuration: every variadic internal function has inline status `noinline`. Upstream `C2C` sets this (`fd_vararg`, CompCert PR#15) and the bridge passes `C2C.atom_inline` through as `inlineStatus`, so it constrains the bridge-supplied `inlineCfg`, not the C program. Checker `variadicNoinlineB` (`variadicNoinline_of_check`), `AllocationReport` field `variadicNoinline` (7,849/7,849) |
+| `basesReadyB f env` for `type_function f = .OK env` (`hbases`) | (i) in principle; kept as a stated hypothesis | not a C-source property: `BA_addptr (BA r) _` is built only by Selection's `builtin_arg_addr` (`Aindexed n` on a pointer-valued base expression), so `r` holds a pointer. Principal typing is proved (`BuiltinBasesPrincipal.basesReady_of_typing`): it suffices that some well-typing gives the bases an integer class. Scoped (2026-12-12) whether the weaker invariant "each pass leaves a `BA_addptr` base register unchanged or renames it consistently" gives a short proof: the RTL passes do satisfy it (Constprop's `builtin_arg_reduction` and CSE keep the base register or replace the whole `BA r` by a constant; Inlining renames), but it does not suffice alone, because neither RTL typing nor CminorSel typing (`wt_BA_addptr` takes any `t1`) constrains the base. The integer class must come from the base's defining instruction, so a proof needs a typing invariant from Selection (strengthen `wt_barg` and `Selectiontyping`), through RTLgen's register typing (`RTLgentyping`), and through each pass's well-typing witness (Inlining's combined environment). That is well beyond a few hundred lines. Checker `basesReadyB` (`basesReady_of_check`), `AllocationReport` field `builtinBasesOK` (7,849/7,849) |
+| `rtlPrefix cfg inlineCfg src = .OK q` (`hq`) | (iii), one (ii) site | the failure sites of the passes before allocation: Tailcall, Renumber and Constprop are total; Inlining fails only when the inlined stack frame reaches `Ptrofs.max_unsigned` ("stack too big", a resource bound like `StackFits`); CSE, Deadcode and Unusedglob fail only when their fixpoint (`Kildall` / `PrimIter.iterate`, bounded by `num_iterations`) runs out of iterations (resource). The one non-resource site is Unusedglob's "reference to undefined global", kept as a stated hypothesis: every global the RTL code, a variable initialiser or `prog_public` references must be defined or declared. It holds for C (every identifier used is declared; Selection's runtime helpers by `HelpersDeclared`), and its source form is the executable check `GlobalsDeclared.globalsDeclaredB` (free variables, `Init_addrof` symbols and public names defined or `main`), run by the frontend corpus test (113/113). It is not carried through the passes: Constprop invents `Oaddrsymbol`/`Aglobal` symbols from value-analysis approximations (`Ptr (Gl id _)`), so a proof would need a symbol-support invariant over all of ValueDomain/ValueAOp; judged not worth it for a pre-allocation premise. Exercised by the pipeline on every corpus unit (all units pass) |
 
 ## Integration 4 (2026-12-12)
 
@@ -628,7 +638,7 @@ builtins-aarch64.c, builtins-powerpc.c, extasm.c and funct1.c.
 | `builtinFits context env f` | both | `builtinOverflow`, run by `allocate` (`allocate_requires_builtinFits`) | 7,849/7,849 | hypothesis (necessary) |
 | `Obligations.degenerate` | both | `tests/allocator/demand.py` (`initialCore`) | max `initialCore` 0 over 9,259 rounds (small tests O0+O2, track (B) on `2084017`) | open (owner a241bcc, track (B)); colourability proved from it (`SpillPickProof.findColoring_ok_of_degenerate`); false for the current allocator on `Jump.lean` (integration-6 section) |
 | `EmissionObligation` | both | — | — | proved (`EmitReady.emissionObligation`; no longer an `Obligations` field) |
-| `Obligations.budget` (`OpenBudget`) | both | `checkAllocation` (`budgetProblems`), `monotonicityProbe` (`monotonicityProblems`) | 0/7,849 problems each | `BudgetAssembly.budget_of_open` proves every `BudgetObligation` field: `pairs`, `split_long`, `xtl_edge` (`XTLEdge.xtl_edge`), the shape fields from `ShapeProof.Premises` with `MoveSideFacts` proved (`IncomingProof`, `TempsDeadProof`, `DstsNodupProof`), `move` (`MoveBlock.move_ok`). Open, as stated in `RegallocComplete.Obligations`: `keys` (`ShapeKeys`) and `callKeys` (`CallKeys`), owner alloc-shapes (aad2534, `KeyTraceProof`); `moveKeys` (`MoveBlock.MoveKeys`), owner alloc-emission (aa078b6) |
+| `Obligations.budget` (`OpenBudget`) | both | `checkAllocation` (`budgetProblems`), `monotonicityProbe` (`monotonicityProblems`) | 0/7,849 problems each | `BudgetAssembly.budget_of_open` proves every `BudgetObligation` field: `pairs`, `split_long`, `xtl_edge` (`XTLEdge.xtl_edge`), the shape fields from `ShapeProof.Premises` with `MoveSideFacts` proved (`IncomingProof`, `TempsDeadProof`, `DstsNodupProof`), `move` (`MoveBlock.move_ok`). Open, as stated in `RegallocComplete.Obligations`: `keys` (`ShapeKeys`) and `callKeys` (`CallKeys`), owner alloc-shapes (aad2534, `KeyTraceProof`); `keysFit` (`KeysFit`); `MoveKeys` is `MoveKeysProof.moveKeys_of` with `MoveRootsProof.moveRoots` and `MoveChainProof.moveChain` proved |
 | entry condition | both | — | — | proved (`EntryShapes.entry_obligation` from E1 `entryBlockFacts`, E4 `EntryLiveRoots.entryLiveRootsFacts`, E7 `entryLayoutFacts`); no longer a premise |
 | `wt_program cfg src` | `pipeline_complete` | `type_function` per function | 7,849/7,849 | discharged from Cminor under `SelectionPremises` (`selection_rtlgen_wt`, used by `pipeline_complete_csyntax`) |
 | `RuntimeCallsAgree src` | `pipeline_complete` | — | — | discharged with the previous row |
@@ -798,7 +808,7 @@ corpus test).
 | `Obligations.degenerate` | `Degenerate.Degenerate` of every round's interference graph | a241bcc (track (B)); false for the current allocator (`Jump.lean` below) |
 | `OpenBudget.keys` | `ShapeKeys` | alloc-shapes (aad2534, `KeyTraceProof`) |
 | `OpenBudget.callKeys` | `CallPremises.CallKeys` | alloc-shapes (aad2534, `KeyTraceProof`) |
-| `OpenBudget.moveKeys` | `MoveBlock.MoveKeys` | alloc-emission (aa078b6) |
+| `OpenBudget.keysFit` | `KeyFinish.KeysFit` (shared by `ShapeKeys` and `MoveKeysProof.moveKeys_of`) | alloc-keytypes (ac1c75) |
 | `OpenReady.noAny32` | `AsmgenNoAny32.NoAny32` | a06153c |
 | `OpenReady.shared` | `AsmgenFinal.ParmovesShared` | ac1c75 (alloc-parmove; false in general, below) |
 | `FunctionPremises` | enumeration, `FrameFits`, `CodeFits` (checks `enumerateB`, `frameB`, `codeB`) | alloc-function-premises; corpus 7,849/7,849 each (`enumerateOK`, `frameFits`, `codeFits`; largest frame 2,144, code 3,267) |

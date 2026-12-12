@@ -192,7 +192,7 @@ theorem operand_key {cfg : CompilerConfig} {context : AllocationContext} {f : RT
   rcases hW t origin ht ho i b hb hi ins hget hcl pre x post hxs hx (a, v) hp with h | h
   · have hne : origin[OperandChains.chain pre v]?.getD [] ≠ [] := fun e => by simp [e] at h
     exact root_holds hne h
-  · exact hS t origin ht ho i b hb hi ins hget pre x post hxs (a, v) hp h
+  · exact hS t origin ht ho i b hb hi ins hget hcl pre x post hxs hx (a, v) hp h
 
 /-! ## The step field -/
 

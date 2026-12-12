@@ -1,5 +1,6 @@
 import CompCert4Lean.Allocator.BridgeAllocation
 import CompCert4Lean.Backend.RTLtyping
+import CompCert4Lean.Backend.RTLSupportedOps
 
 /-!
 # RTL builtin readiness from shapes and typing
@@ -106,7 +107,7 @@ def xclass (t : xtype) : Nat := CompCert4Lean.Allocator.registerClass (proj_xtyp
 
 /-- (P1, P4) The declared signature of an inline builtin has the register
 classes its expansion needs, and volatile accesses are not `Many32`/`Many64`. -/
-def SigReady : external_function → Bool
+def SigClassReady : external_function → Bool
   | .EF_builtin name sg =>
       (!named name intNames || (sg.sig_args.all (xclass · == 0) && xclass sg.sig_res == 0)) &&
       (!(named name sqrtNames || named name fmaNames) ||
@@ -115,6 +116,12 @@ def SigReady : external_function → Bool
       (!stringEqual name "__builtin_va_start" || sg.sig_args.all (xclass · == 0))
   | .EF_vload c | .EF_vstore c => intChunk c || floatChunk c
   | _ => true
+
+/-- `SigClassReady`, and the declared result type is not `Xany32`, which C never
+produces (`NoAny32`: RTLgen gives a builtin whose result is unused a fresh result
+register when its result type is not `Xvoid`, and RTL typing gives it that type). -/
+def SigReady (ef : external_function) : Bool :=
+  SigClassReady ef && CompCert4Lean.Backend.RTLSupportedOps.xtypeNA (ef_sig ef).sig_res
 
 /-- (P6) Base registers of `BA_addptr` addresses are integer registers. -/
 def BasesOK (env : Env) (args : List (builtin_arg Reg)) : Bool :=
@@ -163,12 +170,12 @@ theorem regRes_of {env : Env} {c : Nat} {res : builtin_res Reg} {t : xtype}
 
 theorem inline_of_shape {env : Env} {name} {sg : signature} {args : List (builtin_arg Reg)}
     {res : builtin_res Reg} (hs : inlineShape name args res = true)
-    (hsig : SigReady (.EF_builtin name sg) = true)
+    (hsig : SigClassReady (.EF_builtin name sg) = true)
     (hargs : args.map (type_of_builtin_arg env) = proj_sig_args sg)
     (hres : type_of_builtin_res env res = proj_sig_res sg) :
     inlineReady env name args res = true := by
   unfold inlineShape at hs
-  unfold SigReady at hsig
+  unfold SigClassReady at hsig
   unfold proj_sig_args at hargs
   unfold proj_sig_res at hres
   simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, Bool.not_eq_true',
@@ -233,6 +240,7 @@ theorem ready_of_shape {cfg f} {v : Bool} {env : Env} {ef : external_function}
     (hwt : wt_instr cfg f env (.Ibuiltin ef args res s)) (hsig : SigReady ef = true)
     (hb : BasesOK env args = true) (hs : ShapeReady v ef args res = true) :
     RTLBuiltinReady v env ef args res = true := by
+  replace hsig := ((Bool.and_eq_true _ _).mp hsig).1
   cases hwt with
   | wt_Ibuiltin _ _ _ _ hargs hres _ =>
   have hb' := bases_of hb
@@ -292,7 +300,7 @@ theorem ready_of_shape {cfg f} {v : Bool} {env : Env} {ef : external_function}
         obtain ⟨⟨⟨hvv, hl⟩, hall⟩, hn⟩ := hs
         refine ⟨hvv, ?_⟩
         have hva : sg.sig_args.all (xclass · == 0) = true := by
-          unfold SigReady at hsig
+          unfold SigClassReady at hsig
           simp only [hv, Bool.not_true, Bool.false_or, Bool.and_eq_true] at hsig
           exact hsig.2
         match args, hl, res, hn with

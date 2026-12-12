@@ -1001,6 +1001,30 @@ def testParallelCycleAnyClass : Except String Unit := do
           "parallel move cycle copies a float through the integer temporary"
     | _ => pure ()
 
+/-- A `Tany64` colour slot (two coalesced copy sources of different classes share it) feeding a
+float and an integer register while in a cycle: no single register temporary suits both, so
+the cycle break saves the slot to a fresh `Tany64` save slot instead, and every load out of it
+targets its destination register directly. -/
+def testParallelCycleAnyMixed : Except String Unit := do
+  let any0 := loc.S .Local (number 0) .Tany64
+  let sources := [any0, any0, .R .X0]
+  let destinations := [loc.R .X0, .R .AX, any0]
+  let (code, next) ← resolveParallelMoves sources destinations .R11 .X15 4
+  checkParallel sources destinations
+  require (next ≥ 6) "Tany64 cycle break did not take a save slot"
+  require (code.any fun
+      | .Lsetstack .R11 .Local offset .Tany64 => offset != number 0
+      | _ => false) "Tany64 cycle break no longer saves the slot through the integer temporary"
+  for instruction in code do
+    match instruction with
+    | .Lop .Omove [source] destination =>
+        require (machineClass source == machineClass destination)
+          "parallel move copies between register classes"
+    | .Lgetstack _ _ type register | .Lsetstack register _ _ type =>
+        require (type == .Tany64 || machineClass register == registerClass type)
+          "parallel move copies a stack value through a register of the wrong class"
+    | _ => pure ()
+
 /-- `count` live `Olowlong` pairs. A two-address preference coalesces each `Tlong` source with its
 `Tint` result, so under register pressure a type-mixed class lands on a stack slot (in an
 intermediate round), which `classTypes` widens to `Tany64`. -/
@@ -1019,18 +1043,6 @@ def testMixedSlots : Except String Unit := do
       let (target, _) ← validate s!"type-mixed coalescing {count}" (linear (sign []) [] (mixedBody count)) context
       if count == 24 then
         require (stackOperations target > 0) s!"type-mixed coalescing {count} did not spill"
-
-def testCycleTempAnyFanout : Except String Unit := do
-  -- A `Tany64` slot breaking a cycle with a `Tany64`-slot and a float-register destination: the
-  -- temporary takes the float register's class, whichever pending move is listed first.
-  let any0 := loc.S .Local (number 0) .Tany64
-  let any2 := loc.S .Local (number 2) .Tany64
-  require (cycleTemp any0 [(any0, any2), (any0, .R .X0)] .R11 .X15 == .X15)
-    "cycle temporary follows a Tany64 destination instead of the float one"
-  require (cycleTemp any0 [(any0, any2)] .R11 .X15 == .R11)
-    "cycle temporary between Tany64 slots is not the integer one"
-  require (cycleTemp (.R .X0) [(.R .X0, any2)] .R11 .X15 == .X15)
-    "cycle temporary of a float register is not the float one"
 
 /-- `count` volatile stores whose `BR` results (well-typed, never produced by the pipeline) are
 live across a call. Upstream marks these results unspillable; with all callee-saved registers
@@ -1272,7 +1284,7 @@ def tests : Except String (List (String × AllocationStats)) := do
   testParallelSaveType
   testParallelSaveCopyClass
   testParallelCycleAnyClass
-  testCycleTempAnyFanout
+  testParallelCycleAnyMixed
   testMixedSlots
   testAnnotationResults
   testAsmgenReadyRejects

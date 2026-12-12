@@ -239,6 +239,9 @@ theorem spillInstruction_shape (hb : bound ≤ original.size) (spilled : IndexSe
   refine SOutcome.bind (trim_shape maxAge) fun _ => ?_
   cases instruction with
   | move source destination =>
+      refine SOutcome.ite (fun _ => ?_) fun _ => ?_
+      · exact SOutcome.bind clear_shape fun _ =>
+          SOutcome.bind (emitPlain_shape _ trivial) fun _ => clear_shape
       refine SOutcome.ite (fun hboth => ?_) fun _ => ?_
       · simp only [Bool.and_eq_true] at hboth
         refine SOutcome.bind (reloadValue_shape hb spilled source) fun temporary => ?_
@@ -365,7 +368,7 @@ theorem spillInstruction_shape (hb : bound ≤ original.size) (spilled : IndexSe
             let (result, after) ← saveBuiltin spilled result
             emitSpill (.builtin external arguments result)
             after.forM emitSpill
-            if let .EF_inline_asm .. := external then
+            if clearsAroundBuiltin external then
               modify fun state => { state with equations := [] } : SpillM Unit) := by
         refine SOutcome.bind (SOutcome.mono (SOutcome.mapM (Q := fun _ _ => True) _
           (fun argument => SOutcome.mono (reloadBuiltin_shape hb spilled argument) (fun _ h => h)

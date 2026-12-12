@@ -543,11 +543,18 @@ theorem spill_entry_shape (spilled : IndexSet) (maxAge : Nat) (V : Array Variabl
       simp only [Bool.and_eq_true, not_and] at hc
       have hc' : (spilled.contains src && spilled.contains dst) = false := by
         cases h1 : spilled.contains src <;> cases h2 : spilled.contains dst <;> simp_all
-      simp [hc', spillInstruction, reloadValue, spillTemporary, emitSpill, killValue, rememberValue,
-        trimEquations, StateT.run, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, set,
-        StateT.set, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, StateT.pure,
-        Except.bind, Except.pure] at h1
-      subst h1; rfl
+      by_cases hf : (fixedOutside dst && !spilled.contains dst) = true
+      · simp [hf, spillInstruction, emitSpill, killValue,
+          trimEquations, StateT.run, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, set,
+          StateT.set, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, StateT.pure,
+          Except.bind, Except.pure] at h1
+        subst h1; rfl
+      · simp only [Bool.not_eq_true] at hf
+        simp [hf, hc', spillInstruction, reloadValue, spillTemporary, emitSpill, killValue, rememberValue,
+          trimEquations, StateT.run, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, set,
+          StateT.set, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, StateT.pure,
+          Except.bind, Except.pure] at h1
+        subst h1; rfl
   · rename_i hnil hone
     simp only [List.forM] at h
     obtain ⟨u, st1, h1, h⟩ := run_bind h
@@ -674,7 +681,7 @@ theorem parallelMoves_slot {allowed : List String} (integerTemp floatTemp : X86.
         cases h.symm.trans hc
         exact ih
     · rename_i h; rw [hready] at h; cases h
-  case case7 moves nextSlot code hsafe h0 hready source sd hpick temporary hused fresh type saved
+  case case7 moves nextSlot code hsafe h0 hready source sd hpick hany temporary hused fresh type saved
       message hm =>
     rw [parallelMoves, dite_eq_right h0]
     split
@@ -684,11 +691,12 @@ theorem parallelMoves_slot {allowed : List String} (integerTemp floatTemp : X86.
       · rename_i s' d' hpick'
         rw [hpick] at hpick'; cases hpick'
         dsimp only
+        rw [dif_pos hany]
         rw [dite_eq_left (by exact hused)]
         split
         · (rename_i h; exact (hleft _ _).of_error h)
         · rename_i h; cases h.symm.trans hm
-  case case8 moves nextSlot code hsafe h0 hready source sd hpick temporary hused fresh type saved
+  case case8 moves nextSlot code hsafe h0 hready source sd hpick hany temporary hused fresh type saved
       spill hs message hc =>
     rw [parallelMoves, dite_eq_right h0]
     split
@@ -698,13 +706,14 @@ theorem parallelMoves_slot {allowed : List String} (integerTemp floatTemp : X86.
       · rename_i s' d' hpick'
         rw [hpick] at hpick'; cases hpick'
         dsimp only
+        rw [dif_pos hany]
         rw [dite_eq_left (by exact hused)]
         split
         · rename_i h; cases h.symm.trans hs
         · split
           · (rename_i h; exact (hright _ _).of_error h)
           · rename_i h; cases h.symm.trans hc
-  case case9 moves nextSlot code hsafe h0 hready source sd hpick temporary hused fresh type saved
+  case case9 moves nextSlot code hsafe h0 hready source sd hpick hany temporary hused fresh type saved
       spill hs saving copy hc ih =>
     rw [parallelMoves, dite_eq_right h0]
     split
@@ -714,6 +723,7 @@ theorem parallelMoves_slot {allowed : List String} (integerTemp floatTemp : X86.
       · rename_i s' d' hpick'
         rw [hpick] at hpick'; cases hpick'
         dsimp only
+        rw [dif_pos hany]
         rw [dite_eq_left (by exact hused)]
         split
         · rename_i h; cases h.symm.trans hs
@@ -724,7 +734,7 @@ theorem parallelMoves_slot {allowed : List String} (integerTemp floatTemp : X86.
           · rename_i copy' h
             cases h.symm.trans hc
             exact ih.mono (fun _ h => h) fun _ h => Nat.le_trans (by have := (freshSlot_ge moves nextSlot).1; omega) h
-  case case10 moves nextSlot code hsafe h0 hready source sd hpick temporary hused message hc =>
+  case case10 moves nextSlot code hsafe h0 hready source sd hpick hany temporary hused message hc =>
     rw [parallelMoves, dite_eq_right h0]
     split
     · rename_i h; rw [hready] at h; cases h
@@ -733,11 +743,12 @@ theorem parallelMoves_slot {allowed : List String} (integerTemp floatTemp : X86.
       · rename_i s' d' hpick'
         rw [hpick] at hpick'; cases hpick'
         dsimp only
+        rw [dif_pos hany]
         rw [dite_eq_right (by exact hused)]
         split
         · (rename_i h; exact (hright _ _).of_error h)
         · rename_i h; cases h.symm.trans hc
-  case case11 moves nextSlot code hsafe h0 hready source sd hpick temporary hused copy hc ih =>
+  case case11 moves nextSlot code hsafe h0 hready source sd hpick hany temporary hused copy hc ih =>
     rw [parallelMoves, dite_eq_right h0]
     split
     · rename_i h; rw [hready] at h; cases h
@@ -746,12 +757,25 @@ theorem parallelMoves_slot {allowed : List String} (integerTemp floatTemp : X86.
       · rename_i s' d' hpick'
         rw [hpick] at hpick'; cases hpick'
         dsimp only
+        rw [dif_pos hany]
         rw [dite_eq_right (by exact hused)]
         split
         · rename_i h; cases h.symm.trans hc
         · rename_i copy' h
           cases h.symm.trans hc
           exact ih
+  case case12 moves nextSlot code hsafe h0 hready source sd hpick hany ih =>
+    rw [parallelMoves, dite_eq_right h0]
+    split
+    · rename_i h; rw [hready] at h; cases h
+    · split
+      · rename_i h; rw [hpick] at h; cases h
+      · rename_i s' d' hpick'
+        rw [hpick] at hpick'; cases hpick'
+        dsimp only
+        rw [dif_neg hany]
+        exact ih.mono (fun _ h => h) fun _ h => Nat.le_trans (by
+          have := (freshSlot_ge moves nextSlot).1; unfold anyNext anySlot; omega) h
 
 /-- A postcondition of every successful result. -/
 def OkP {α : Type} (Q : α → Prop) (x : Except String α) : Prop := ∀ a, x = .ok a → Q a
