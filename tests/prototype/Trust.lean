@@ -1,5 +1,6 @@
 import CompCert4Lean.Allocator.SpillTraversal
 import CompCert4Lean.Allocator.SpillIncoming
+import CompCert4Lean.Allocator.SpillWindows
 import CompCert4Lean.Allocator.SpillReuse
 import CompCert4Lean.Allocator.SpillReuseTrace
 import CompCert4Lean.Allocator.ShapeWebsProof
@@ -572,6 +573,9 @@ import CompCert4Lean.Allocator.MoveBlockProof
 #print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs
 #print axioms CompCert4Lean.Allocator.SpillIncoming.spillTraversal_incoming
 #print axioms CompCert4Lean.Allocator.SpillIncoming.insertSpills_incoming
+#print axioms CompCert4Lean.Allocator.SpillIncoming.spillTraversal_incomingP
+#print axioms CompCert4Lean.Allocator.SpillIncoming.insertSpills_incomingP
+#print axioms CompCert4Lean.Allocator.SpillWindows.insertSpills_expansion
 #print axioms CompCert4Lean.Allocator.TempsDead.buildXTL_fresh
 #print axioms CompCert4Lean.Allocator.TempsDead.insertSpills_tq
 #print axioms CompCert4Lean.Allocator.TempsDead.tempsDeadFacts
