@@ -1693,11 +1693,10 @@ theorem insertSpills_rel (original : XFunction) (spilled : IndexSet) (round : Na
 rewritten block-wise. -/
 theorem allocationRounds_spec (cfg : Config.CompilerConfig) (ctx : AllocationContext)
     (original : XFunction) (dead : Nat) :
-    ∀ fuel round spilled {tf stats},
-      allocationRounds cfg ctx original dead fuel round spilled = .ok (tf, stats) →
+    ∀ round spilled {tf stats},
+      allocationRounds cfg ctx original dead round spilled = .ok (tf, stats) →
       ∃ X col r, BlockRel original X ∧ emitLTL X col = .ok (tf, r)
-  | 0, _, _, _, _, h => by cases h
-  | fuel + 1, round, spilled, tf, stats, h => by
+  | round, spilled, tf, stats, h => by
       unfold allocationRounds at h
       by_cases hr : (round == 0) = true
       · simp only [hr, ↓reduceIte, pure_bind] at h
@@ -1720,7 +1719,9 @@ theorem allocationRounds_spec (cfg : Config.CompilerConfig) (ctx : AllocationCon
           exact ⟨_, col, _, hX, hq⟩
         · split at h
           · cases h
-          · exact allocationRounds_spec cfg ctx original dead fuel _ _ h
+          · split at h
+            · exact allocationRounds_spec cfg ctx original dead _ _ h
+            · cases h
       · simp only [hr, Bool.false_eq_true, ↓reduceIte] at h
         cases hins : insertSpills original spilled round with
         | error e => rw [hins] at h; cases h
@@ -1746,7 +1747,10 @@ theorem allocationRounds_spec (cfg : Config.CompilerConfig) (ctx : AllocationCon
           exact ⟨_, col, _, hX, hq⟩
         · split at h
           · cases h
-          · exact allocationRounds_spec cfg ctx original dead fuel _ _ h
+          · split at h
+            · exact allocationRounds_spec cfg ctx original dead _ _ h
+            · cases h
+termination_by _ spilled => original.variables.size - spilled.size
 
 /-- What shape matching and entry pairing need of an allocation `tf` of `f`:
 every RTL instruction pairs with its emitted block, with the instruction's
@@ -1764,9 +1768,9 @@ theorem allocate_pairs_of_build (cfg : Config.CompilerConfig) (ctx : AllocationC
     (h : allocate cfg ctx f = .ok (tf, stats)) :
     PairsWith f tf := by
   have key : ∀ X0 types l, buildXTL cfg f types = .ok X0 →
-      allocationRounds cfg ctx (eliminateDeadCode X0 l).1 (eliminateDeadCode X0 l).2 40 0 ∅ =
+      allocationRounds cfg ctx (eliminateDeadCode X0 l).1 (eliminateDeadCode X0 l).2 0 ∅ =
         .ok (tf, stats) → PairsWith f tf := fun X0 types l hb hr => by
-    obtain ⟨X, col, r, hrel, hem⟩ := allocationRounds_spec cfg ctx _ _ 40 0 ∅ hr
+    obtain ⟨X, col, r, hrel, hem⟩ := allocationRounds_spec cfg ctx _ _ 0 ∅ hr
     have hx := (hbuild types X0 hb).of_rel ((eliminateDeadCode_rel X0 l).trans hrel)
     have he := emitLTL_spec X col hem
     exact ⟨pair_codes_total hx he, pair_entrypoints_total hx he⟩

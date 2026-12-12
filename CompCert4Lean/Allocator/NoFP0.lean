@@ -1689,12 +1689,11 @@ theorem insertSpills_good (original : XFunction) (spilled : IndexSet) (round : N
 rewrite of it, coloured by `findColoring`. -/
 theorem allocationRounds_emit (cfg : CompCert4Lean.Config.CompilerConfig) (ctx : AllocationContext)
     (original : XFunction) (dead : Nat) :
-    ∀ fuel round spilled {tf stats},
-      allocationRounds cfg ctx original dead fuel round spilled = .ok (tf, stats) →
+    ∀ round spilled {tf stats},
+      allocationRounds cfg ctx original dead round spilled = .ok (tf, stats) →
       ∃ X col L r, (X = original ∨ ∃ sp rd re, insertSpills original sp rd = .ok (X, re)) ∧
         findColoring cfg ctx X L = .ok col ∧ emitLTL X col = .ok (tf, r)
-  | 0, _, _, _, _, h => by cases h
-  | fuel + 1, round, spilled, tf, stats, h => by
+  | round, spilled, tf, stats, h => by
       unfold allocationRounds at h
       by_cases hr : (round == 0) = true
       · simp only [hr, ↓reduceIte, pure_bind] at h
@@ -1717,7 +1716,9 @@ theorem allocationRounds_emit (cfg : CompCert4Lean.Config.CompilerConfig) (ctx :
           exact ⟨_, col, L, _, .inl rfl, hcol, hq⟩
         · split at h
           · cases h
-          · exact allocationRounds_emit cfg ctx original dead fuel _ _ h
+          · split at h
+            · exact allocationRounds_emit cfg ctx original dead _ _ h
+            · cases h
       · simp only [hr, Bool.false_eq_true, ↓reduceIte] at h
         cases hins : insertSpills original spilled round with
         | error e => rw [hins] at h; cases h
@@ -1743,7 +1744,10 @@ theorem allocationRounds_emit (cfg : CompCert4Lean.Config.CompilerConfig) (ctx :
           exact ⟨_, col, L, _, .inr ⟨_, _, _, hins⟩, hcol, hq⟩
         · split at h
           · cases h
-          · exact allocationRounds_emit cfg ctx original dead fuel _ _ h
+          · split at h
+            · exact allocationRounds_emit cfg ctx original dead _ _ h
+            · cases h
+termination_by _ spilled => original.variables.size - spilled.size
 
 theorem good_of_ne {X : XFunction} (hb : BadOnly X.variables) {v : Nat} (hv : v ≠ iF) : Good X v := by
   intro h
@@ -1761,12 +1765,12 @@ theorem allocate_noFP0 (cfg : CompCert4Lean.Config.CompilerConfig) (ctx : Alloca
       CompCert4Lean.Lib.Maps.PTree.get pc tf.fn_code = some L →
       ∀ i ∈ L, ∀ l ∈ emittedLocations i, l ≠ .R FP0 := by
   have key : ∀ X0 types lv, buildXTL cfg f types = .ok X0 →
-      allocationRounds cfg ctx (eliminateDeadCode X0 lv).1 (eliminateDeadCode X0 lv).2 40 0 ∅ =
+      allocationRounds cfg ctx (eliminateDeadCode X0 lv).1 (eliminateDeadCode X0 lv).2 0 ∅ =
         .ok (tf, stats) → ∀ pc (L : List CompCert4Lean.Backend.LTL.instruction),
       CompCert4Lean.Lib.Maps.PTree.get pc tf.fn_code = some L →
       ∀ i ∈ L, ∀ l ∈ emittedLocations i, l ≠ .R FP0 := fun X0 types lv hb hr => by
     have g0 := eliminateDeadCode_good X0 lv (buildXTL_good cfg f types hb)
-    obtain ⟨X, col, L, r, hX, hcol, hem⟩ := allocationRounds_emit cfg ctx _ _ 40 0 ∅ hr
+    obtain ⟨X, col, L, r, hX, hcol, hem⟩ := allocationRounds_emit cfg ctx _ _ 0 ∅ hr
     have gX : XGood X := by
       rcases hX with rfl | ⟨sp, rd, re, hins⟩
       · exact g0
