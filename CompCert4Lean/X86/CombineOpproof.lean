@@ -941,13 +941,29 @@ theorem combine_op_sound
       next hdistinct =>
         split at hcombine
         next cond' operands hcond =>
-          cases Option.some.inj hcombine
-          refine ⟨result, ?_, Val.lessdef_refl _⟩
-          change some (Val.select (eval_condition cond' (List.map valu operands) memory)
-            (valu first) (valu second) ty) = some result
-          rw [combine_cond_sound ge sp memory get valu get_sound cond rest
-            cond' operands hcond]
-          exact heval
+          split at hcombine
+          next hswap =>
+            cases Option.some.inj hcombine
+            refine ⟨result, ?_, Val.lessdef_refl _⟩
+            change some (Val.select
+              (eval_condition (negate_condition cond') (List.map valu operands) memory)
+              (valu second) (valu first) ty) = some result
+            rw [eval_negate_condition, combine_cond_sound ge sp memory get valu get_sound
+              cond rest cond' operands hcond]
+            change some (Val.select (eval_condition cond (List.map valu rest) memory)
+              (valu first) (valu second) ty) = some result at heval
+            rw [← heval]
+            cases eval_condition cond (List.map valu rest) memory with
+            | none => rfl
+            | some b => cases b <;> rfl
+          next hswap =>
+            cases Option.some.inj hcombine
+            refine ⟨result, ?_, Val.lessdef_refl _⟩
+            change some (Val.select (eval_condition cond' (List.map valu operands) memory)
+              (valu first) (valu second) ty) = some result
+            rw [combine_cond_sound ge sp memory get valu get_sound cond rest
+              cond' operands hcond]
+            exact heval
         next => cases hcombine
   next => cases hcombine
 

@@ -10,13 +10,13 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from compile_c import parse_args
-from prototype import BUILD, LEAN, REPO, Bridge, CompileError, compile_source, execute, prepare, tool_environment
+from prototype import BUILD, COMPCERT_ROOT, LEAN, REPO, Bridge, CompileError, compile_source, execute, prepare, tool_environment
 
 
 class AllocatorInterchangeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = REPO.parent / "CompCert"
+        cls.root = COMPCERT_ROOT
         prepare(cls.root)
         cls.folder = Path(tempfile.mkdtemp(prefix="allocator-interchange-", dir=BUILD))
         print(f"Artifacts: {cls.folder}", flush=True)
