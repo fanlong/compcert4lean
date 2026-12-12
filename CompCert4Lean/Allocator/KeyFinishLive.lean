@@ -130,6 +130,109 @@ theorem tshaped_term {ins : RTL.instruction} {A B : List Tok} {T : Tok}
       · exact (nm ms' hms' hm).elim
       · rcases hT with rfl | ⟨_, rfl⟩ <;> cases hm
 
+/-- A token that is neither a move nor the branch sits where the block grammar puts its core. -/
+theorem tok_pos {A B : List XInstruction} {y : XInstruction} {ms rest : List Tok} {T : Tok}
+    {s : RTL.node} (hL : (A ++ y :: B).map xtok = ms ++ T :: rest) (hms : AllMv ms)
+    (hr : ∀ u ∈ rest, u = .mv ∨ u = .branch s) (hy : xtok y ≠ .mv) (hy' : xtok y ≠ .branch s) :
+    A.length = ms.length := by
+  rw [List.map_append, List.map_cons] at hL
+  rcases List.append_eq_append_iff.mp hL with ⟨a', h1, h2⟩ | ⟨c', h1, h2⟩
+  · cases a' with
+    | nil => rw [List.append_nil] at h1; rw [h1, List.length_map]
+    | cons u a'' =>
+        simp only [List.cons_append, List.cons.injEq] at h2
+        exact (hy (hms _ (by rw [h1, ← h2.1]; simp))).elim
+  · cases c' with
+    | nil => rw [List.append_nil] at h1; rw [← h1, List.length_map]
+    | cons u c'' =>
+        simp only [List.cons_append, List.cons.injEq] at h2
+        rcases hr (xtok y) (by rw [h2.2]; simp) with h | h
+        · exact (hy h).elim
+        · exact (hy' h).elim
+
+/-- Two splits of a list at elements of the same index agree. -/
+theorem split_eq {α : Type} {A B C D : List α} {y y' : α} (h : A ++ y :: B = C ++ y' :: D)
+    (hl : A.length = C.length) : A = C ∧ y = y' ∧ B = D := by
+  obtain ⟨h1, h2⟩ := List.append_inj h hl
+  simp only [List.cons.injEq] at h2
+  exact ⟨h1, h2.1, h2.2⟩
+
+theorem tshaped_call {ins : RTL.instruction} {A B : List Tok} {sg : signature}
+    (h : TShaped ins (A ++ .call sg :: B)) :
+    ∃ csg ros rargs dst succ, ins = .Icall csg ros rargs dst succ := by
+  have hmem : Tok.call sg ∈ A ++ .call sg :: B := by simp
+  have nm : ∀ ms : List Tok, AllMv ms → Tok.call sg ∉ ms := fun ms hms hm => nomatch hms _ hm
+  cases ins with
+  | Icall csg ros rargs dst succ => exact ⟨_, _, _, _, _, rfl⟩
+  | Inop | Itailcall | Ireturn | Icond | Ijumptable | Istore =>
+    obtain ⟨ms, hms, e⟩ := h
+    rw [e] at hmem
+    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hmem
+    rcases hmem with hm | hm | hm <;> first | exact (nm ms hms hm).elim | cases hm
+  | Ibuiltin =>
+    obtain ⟨ms, ms', hms, hms', e⟩ := h
+    rw [e] at hmem
+    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hmem
+    rcases hmem with (hm | hm | hm) | hm
+    · exact (nm ms hms hm).elim
+    · cases hm
+    · exact (nm ms' hms' hm).elim
+    · cases hm
+  | Iop | Iload =>
+    obtain ⟨ms, ms', hms, hms', e | e⟩ := h <;> rw [e] at hmem <;>
+      simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hmem
+    · rcases hmem with (hm | hm) | hm
+      · exact (nm ms hms hm).elim
+      · exact (nm ms' hms' hm).elim
+      · cases hm
+    · rcases hmem with (hm | hm | hm) | hm
+      · exact (nm ms hms hm).elim
+      · cases hm
+      · exact (nm ms' hms' hm).elim
+      · cases hm
+
+theorem tshaped_builtin {ins : RTL.instruction} {A B : List Tok} {ef : external_function}
+    (h : TShaped ins (A ++ .builtin ef :: B)) :
+    ∃ rargs rres succ, ins = .Ibuiltin ef rargs rres succ := by
+  have hmem : Tok.builtin ef ∈ A ++ .builtin ef :: B := by simp
+  have nm : ∀ ms : List Tok, AllMv ms → Tok.builtin ef ∉ ms := fun ms hms hm => nomatch hms _ hm
+  cases ins with
+  | Ibuiltin ef' rargs rres succ =>
+    obtain ⟨ms, ms', hms, hms', e⟩ := h
+    rw [e] at hmem
+    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hmem
+    rcases hmem with (hm | hm | hm) | hm
+    · exact (nm ms hms hm).elim
+    · cases hm; exact ⟨_, _, _, rfl⟩
+    · exact (nm ms' hms' hm).elim
+    · cases hm
+  | Inop | Itailcall | Ireturn | Icond | Ijumptable | Istore =>
+    obtain ⟨ms, hms, e⟩ := h
+    rw [e] at hmem
+    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hmem
+    rcases hmem with hm | hm | hm <;> first | exact (nm ms hms hm).elim | cases hm
+  | Icall =>
+    obtain ⟨ms, ms', hms, hms', e⟩ := h
+    rw [e] at hmem
+    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hmem
+    rcases hmem with (hm | hm | hm) | hm
+    · exact (nm ms hms hm).elim
+    · cases hm
+    · exact (nm ms' hms' hm).elim
+    · cases hm
+  | Iop | Iload =>
+    obtain ⟨ms, ms', hms, hms', e | e⟩ := h <;> rw [e] at hmem <;>
+      simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hmem
+    · rcases hmem with (hm | hm) | hm
+      · exact (nm ms hms hm).elim
+      · exact (nm ms' hms' hm).elim
+      · cases hm
+    · rcases hmem with (hm | hm | hm) | hm
+      · exact (nm ms hms hm).elim
+      · cases hm
+      · exact (nm ms' hms' hm).elim
+      · cases hm
+
 /-- **`KeyFinish.Terminal`.** Nothing is live after a return or tail call. -/
 theorem terminal (cfg : CompilerConfig) (context : AllocationContext) (f : RTL.function) :
     Terminal cfg context f := by
@@ -439,6 +542,82 @@ theorem makeBlock_crit {cfg : Config.CompilerConfig} {sg : signature} {types : R
     · refine moveList_kill hm1 hsrc x ?_ hx
       cases ef <;> first | exact hu | exact False.elim hu
     · exact moveList_use hm2 y hy x hu
+
+theorem resMatch_BR {α β : Type} {P : α → β → Prop} {x : α} {b : builtin_res β}
+    (h : BuiltinFacts.ResMatch P (.BR x) b) : ∃ y, b = .BR y := by
+  cases h; exact ⟨_, rfl⟩
+
+theorem resMatch_none {α β : Type} {P : α → β → Prop} {b : builtin_res β}
+    (h : BuiltinFacts.ResMatch P (.BR_none : builtin_res α) b) : b = .BR_none := by
+  cases h; rfl
+
+/-- Moves whose sources satisfy `U`. -/
+def MovesFrom (U : Nat → Prop) (c : List XInstruction) : Prop := ∀ y ∈ c, ∃ a b, y = .move a b ∧ U a
+
+theorem movesFrom_moveList {S D : List Nat} {c : List XInstruction} (hm : moveList S D = .ok c) :
+    MovesFrom (· ∈ S) c := by
+  obtain ⟨-, m, -⟩ := EntryLiveRoots.moveList_mem hm
+  intro y hy
+  obtain ⟨a, b, hab, -, rfl⟩ := m y hy
+  exact ⟨a, b, rfl, (List.of_mem_zip hab).1⟩
+
+open EntryLiveRoots EntryBlockProof XTLFixed EntryPremises BudgetAnnotation in
+theorem makeBlock_call {cfg : Config.CompilerConfig} {sg : signature} {types : RTLtyping.regenv}
+    {R : RangeState} {info : RangeInfo} {s s' : BuildState} {code : List XInstruction}
+    {csg : signature} {ros : Sum reg ident} {rargs : List reg} {dst : reg} {succ : RTL.node}
+    (h : (makeBlock cfg sg types R info (.Icall csg ros rargs dst succ)).run s = .ok (code, s')) :
+    ∃ c1 tgt locs m c2, code = c1 ++ .call csg tgt locs [machineIndex m] :: (c2 ++ [.branch succ]) ∧
+      MovesFrom (· = machineIndex m) c2 := by
+  unfold makeBlock at h
+  dsimp only at h
+  split at h
+  rotate_left
+  · exfalso
+    obtain ⟨_, _, h1, _⟩ := run_bind h
+    exact run_throw h1
+  obtain ⟨locs, s1, h1, h⟩ := run_bind h
+  obtain ⟨m, hm⟩ := resultLocation_eq csg
+  rw [hm, pure_bind] at h
+  obtain ⟨c1, s2, h2, h⟩ := run_bind h
+  obtain ⟨c2, s3, h3, h⟩ := run_bind h
+  obtain ⟨rfl, rfl⟩ := run_pure h
+  refine ⟨c1, _, locs, m, c2, by simp only [List.append_assoc, List.cons_append]; exact rfl, ?_⟩
+  obtain ⟨-, -, hsh⟩ := run_parallel _ _ h3
+  rcases hsh with ⟨h0, -⟩ | ⟨x, y, hx, hy, rfl⟩ | ⟨h2, -⟩
+  · cases h0
+  · simp only [List.cons.injEq, and_true] at hx
+    subst hx
+    split
+    · intro y hy; cases hy
+    · intro z hz; simp at hz; exact ⟨_, _, hz, rfl⟩
+  · simp at h2
+
+open EntryLiveRoots EntryBlockProof XTLFixed EntryPremises BudgetAnnotation in
+theorem makeBlock_builtin {cfg : Config.CompilerConfig} {sg : signature} {types : RTLtyping.regenv}
+    {R : RangeState} {info : RangeInfo} {s s' : BuildState} {code : List XInstruction}
+    {ef : external_function} {rargs : List (builtin_arg reg)} {rres : builtin_res reg}
+    {succ : RTL.node}
+    (h : (makeBlock cfg sg types R info (.Ibuiltin ef rargs rres succ)).run s = .ok (code, s')) :
+    ∃ c1 cargs cres c2, code = c1 ++ .builtin ef cargs cres :: (c2 ++ [.branch succ]) ∧
+      MovesFrom (· ∈ params_of_builtin_res cres) c2 ∧
+      (∀ d, rres = .BR d → ∃ c, cres = .BR c) ∧ (rres = .BR_none → cres = .BR_none) := by
+  unfold makeBlock at h
+  dsimp only at h
+  split at h
+  rotate_left
+  · exfalso
+    obtain ⟨_, _, h1, _⟩ := run_bind h
+    exact run_throw h1
+  obtain ⟨c1, s1, h1, h2⟩ := run_bind h
+  obtain ⟨hm1, rfl⟩ := run_liftM' h1
+  obtain ⟨c2, s2, h3, h4⟩ := run_bind h2
+  obtain ⟨hm2, rfl⟩ := run_liftM' h3
+  obtain ⟨rfl, rfl⟩ := run_pure h4
+  have hCR := (BuiltinFacts.constrainBuiltinResult_pin (map_builtin_res (defV R info) rres)
+    (builtinConstraints ef).2).1
+  refine ⟨c1, _, _, c2, by simp only [List.append_assoc, List.cons_append]; exact rfl, movesFrom_moveList hm2, fun d hd => ?_, fun hd => ?_⟩
+  · subst hd; exact resMatch_BR hCR
+  · subst hd; exact resMatch_none hCR
 
 open EntryLiveRoots EntryBlockProof XTLFixed EntryPremises LivenessSound SlotSeparation in
 /-- In the built XTL, a variable live after a non-entry block is owned by an RTL register. -/
