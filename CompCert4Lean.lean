@@ -77,6 +77,7 @@ import CompCert4Lean.Allocator.LocalCompetitors
 import CompCert4Lean.Allocator.WindowCounts
 import CompCert4Lean.Allocator.FixedRanges
 import CompCert4Lean.Allocator.D1Kinds
+import CompCert4Lean.Allocator.D1VarsPrefix
 import CompCert4Lean.Allocator.SegShapes
 import CompCert4Lean.Allocator.D1Simple
 import CompCert4Lean.Allocator.D1Temps
@@ -85,7 +86,18 @@ import CompCert4Lean.Allocator.D1Lsc
 import CompCert4Lean.Allocator.D1Op
 import CompCert4Lean.Allocator.D1Glue
 import CompCert4Lean.Allocator.D1Build
+import CompCert4Lean.Allocator.D1All
 import CompCert4Lean.Allocator.D1Call
+import CompCert4Lean.Allocator.OkRegs
+import CompCert4Lean.Allocator.D1Moves
+import CompCert4Lean.Allocator.D1Parmove
+import CompCert4Lean.Allocator.D1BuiltinCount
+import CompCert4Lean.Allocator.D1BuiltinLeaves
+import CompCert4Lean.Allocator.D1BuiltinNbrs
+import CompCert4Lean.Allocator.D1BuiltinWindow
+import CompCert4Lean.Allocator.D1BuiltinReload
+import CompCert4Lean.Allocator.D1BuiltinSave
+import CompCert4Lean.Allocator.D1Builtin
 import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
 import CompCert4Lean.Allocator.SpillDefs
