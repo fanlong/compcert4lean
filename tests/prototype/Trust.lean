@@ -89,6 +89,12 @@ import CompCert4Lean.Allocator.BuiltinEmission
 import CompCert4Lean.Allocator.BuiltinShapesSimpl
 import CompCert4Lean.Allocator.BuiltinShapesSimplExpr
 import CompCert4Lean.Allocator.AsmgenComplete
+import CompCert4Lean.Allocator.AsmgenEmission
+import CompCert4Lean.Allocator.AsmgenColours
+import CompCert4Lean.Allocator.AsmgenXC
+import CompCert4Lean.Allocator.AsmgenBuild
+import CompCert4Lean.Allocator.AsmgenBuildXTL
+import CompCert4Lean.Allocator.ColourSlots
 import CompCert4Lean.Cfrontend.CminorgenSupportedOps
 import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 import CompCert4Lean.Allocator.RegallocComplete
@@ -349,6 +355,11 @@ import CompCert4Lean.Allocator.SpillPreserve
 #print axioms CompCert4Lean.Allocator.AsmgenComplete.bridge_of_ready
 #print axioms CompCert4Lean.Allocator.AsmgenComplete.asmgenObligation_of
 #print axioms CompCert4Lean.Allocator.AsmgenComplete.pipeline_complete_csyntax
+#print axioms CompCert4Lean.Allocator.AsmgenEmission.emitLTL_asmgenReady
+#print axioms CompCert4Lean.Allocator.AsmgenColours.xl_of_xc
+#print axioms CompCert4Lean.Allocator.AsmgenBuild.makeBlock_cx
+#print axioms CompCert4Lean.Allocator.AsmgenBuildXTL.buildXTL_cx
+#print axioms CompCert4Lean.Allocator.AsmgenBuildXTL.eliminateDeadCode_cx
 #print axioms CompCert4Lean.Cfrontend.CshmgenSupportedOps.transl_program_ok
 #print axioms CompCert4Lean.Cfrontend.CminorgenSupportedOps.transl_program_ok
 #print axioms CompCert4Lean.Allocator.Colorability.assignColors_no_unspillable_error
@@ -490,4 +501,5 @@ import CompCert4Lean.Allocator.SpillPreserve
 #print axioms CompCert4Lean.Allocator.SpillPreserve.eliminateInstruction_cases
 #print axioms CompCert4Lean.Allocator.LiveLeast.analyzeLiveness_live
 #print axioms CompCert4Lean.Allocator.SplitStable.splitRanges_stable
+#print axioms CompCert4Lean.Allocator.ColourSlots.findColoring_aligned
 #print axioms CompCert4Lean.Allocator.SpillTraversal.insertSpills_runs
