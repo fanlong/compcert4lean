@@ -8,6 +8,8 @@ import CompCert4Lean.Allocator.TraceConflicts
 `entryBlockFacts`: the data-level entry-block facts `EntryPremises.EntryBlockFacts`.
 -/
 
+set_option linter.unusedSimpArgs false
+
 namespace CompCert4Lean.Allocator.EntryBlockProof
 
 open CompCert4Lean.Backend CompCert4Lean.Backend.Registers CompCert4Lean.Backend.Locations
@@ -361,5 +363,117 @@ theorem insertSpills_entry {original : XFunction} {spilled : IndexSet} {round : 
     simp only [List.cons_append, List.map_cons] at hr
     obtain ⟨st, hst, hget⟩ := spillTraversal_head _ _ _ _ _ _ _ _ _ _ block (by simp) hblock rfl hr
     exact ⟨rfl, _, st, hst, hget⟩
+
+theorem run_forM_append {σ α : Type} {f : α → StateT σ (Except String) PUnit} :
+    ∀ (l1 l2 : List α) {s s'' : σ}, ((l1 ++ l2).forM f).run s = .ok ((), s'') →
+      ∃ s', (l1.forM f).run s = .ok ((), s') ∧ (l2.forM f).run s' = .ok ((), s'')
+  | [], l2, s, s'', h => ⟨s, rfl, h⟩
+  | a :: l1, l2, s, s'', h => by
+      rw [List.cons_append] at h
+      simp only [List.forM] at h
+      obtain ⟨u, s1, h1, h⟩ := run_bind h
+      obtain ⟨s', h2, h3⟩ := run_forM_append l1 l2 h
+      refine ⟨s', ?_, h3⟩
+      simp only [List.forM]
+      simp only [StateT.run, bind, StateT.bind, Except.bind] at h1 h2 ⊢
+      rw [h1]; exact h2
+
+theorem spill_branch {spilled : IndexSet} {maxAge : Nat} {P : List XInstruction} {node : RTL.node}
+    {s0 st : SpillState}
+    (h : ((P ++ [XInstruction.branch node]).forM (spillInstruction spilled maxAge)).run s0 = .ok ((), st)) :
+    ∃ stP, (P.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), stP) ∧
+      st.code.toList = stP.code.toList ++ [.branch node] := by
+  obtain ⟨stP, h1, h⟩ := run_forM_append _ _ h
+  refine ⟨stP, h1, ?_⟩
+  simp [List.forM, spillInstruction, emitSpill, StateT.run, bind, StateT.bind,
+    modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, StateT.pure, Except.bind,
+    Except.pure] at h
+  subst h
+  simp
+
+theorem run_forM_kill : ∀ (l : List Nat) (s : SpillState),
+    ∃ s', (l.forM killValue).run s = .ok ((), s') ∧ s'.code = s.code
+  | [], s => ⟨s, rfl, rfl⟩
+  | x :: l, s => by
+      obtain ⟨s', h, hc⟩ := run_forM_kill l { s with equations := killEquation x s.equations }
+      refine ⟨s', ?_, hc⟩
+      simp only [List.forM]
+      exact h
+
+/-- A spill round rewrites the entry moves only by turning a single move between spilled variables
+into a reload into a fresh temporary and a spill. -/
+theorem spill_entry_shape (spilled : IndexSet) (maxAge : Nat) (V : Array Variable)
+    (pairs : List (Nat × Nat)) (it ft : Nat) (st : SpillState)
+    (hlt : ∀ p ∈ pairs, p.1 < V.size ∧ p.2 < V.size)
+    (h : ((entryCode pairs it ft).forM (spillInstruction spilled maxAge)).run { variables := V } =
+      .ok ((), st)) :
+    st.code.toList = entryCode pairs it ft ∨
+      ∃ s d tmp, pairs = [(s, d)] ∧ st.code.toList = [.reload s tmp, .spill tmp d] ∧
+        V.size ≤ tmp ∧ tmp ≠ s ∧ tmp ≠ d := by
+  unfold entryCode at h ⊢
+  split at h
+  · obtain ⟨-, rfl⟩ := run_pure h; exact .inl rfl
+  · rename_i src dst
+    have hs := hlt (src, dst) (by simp)
+    simp only [List.forM] at h
+    obtain ⟨u, st1, h1, h⟩ := run_bind h
+    obtain ⟨-, rfl⟩ := run_pure h
+    by_cases hc : (spilled.contains src && spilled.contains dst) = true
+    · simp only [Bool.and_eq_true] at hc
+      right
+      refine ⟨src, dst, V.size, rfl, ?_, Nat.le_refl _, by omega, by omega⟩
+      simp [spillInstruction, hc, reloadValue, spillTemporary, emitSpill, killValue, rememberValue,
+        trimEquations, StateT.run, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, set,
+        StateT.set, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, StateT.pure,
+        Except.bind, Except.pure, Array.getElem?_eq_getElem hs.1] at h1
+      subst h1; rfl
+    · left
+      simp only [Bool.and_eq_true, not_and] at hc
+      have hc' : (spilled.contains src && spilled.contains dst) = false := by
+        cases h1 : spilled.contains src <;> cases h2 : spilled.contains dst <;> simp_all
+      simp [hc', spillInstruction, reloadValue, spillTemporary, emitSpill, killValue, rememberValue,
+        trimEquations, StateT.run, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, set,
+        StateT.set, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, StateT.pure,
+        Except.bind, Except.pure] at h1
+      subst h1; rfl
+  · rename_i hnil hone
+    simp only [List.forM] at h
+    obtain ⟨u, st1, h1, h⟩ := run_bind h
+    obtain ⟨-, rfl⟩ := run_pure h
+    simp only [spillInstruction] at h1
+    obtain ⟨u, st2, h2, h1⟩ := run_bind h1
+    obtain ⟨u, st3, h3, h1⟩ := run_bind h1
+    obtain ⟨st4, h4, hc⟩ := run_forM_kill (pairs.map Prod.snd) st3
+    rw [h4] at h1; cases h1
+    left
+    simp [emitSpill, StateT.run, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+      pure, Except.pure] at h2 h3
+    subst h2; subst h3
+    rw [hc]; rfl
+
+/-! ## The entry block through dead-code elimination -/
+
+theorem elim_foldr_code (f : XFunction) (A : IndexSet) (c : List XInstruction) :
+    ∀ P : List XInstruction,
+      P.foldr (fun instruction (after, code) =>
+        (liveBefore f instruction after, eliminateInstruction f instruction after ++ code)) (A, c) =
+      ((P.foldr (fun instruction (after, code) =>
+        (liveBefore f instruction after, eliminateInstruction f instruction after ++ code)) (A, [])).1,
+       (P.foldr (fun instruction (after, code) =>
+        (liveBefore f instruction after, eliminateInstruction f instruction after ++ code)) (A, [])).2 ++ c)
+  | [] => rfl
+  | i :: P => by
+      simp only [List.foldr_cons]
+      rw [elim_foldr_code f A c P]
+      simp
+
+theorem eliminateBlock_branch (f : XFunction) (P : List XInstruction) (node : RTL.node) (A : IndexSet) :
+    eliminateBlock f (P ++ [.branch node]) A = eliminateBlock f P A ++ [.branch node] := by
+  unfold eliminateBlock
+  rw [List.foldr_append]
+  simp only [List.foldr_cons, List.foldr_nil]
+  have : (liveBefore f (.branch node) A, eliminateInstruction f (.branch node) A ++ []) = (A, [.branch node]) := by
+    simp [liveBefore, eliminateInstruction]
+  rw [this, elim_foldr_code]
 
 end CompCert4Lean.Allocator.EntryBlockProof
