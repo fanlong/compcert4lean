@@ -54,6 +54,7 @@ import CompCert4Lean.Allocator.RegallocComplete
 import CompCert4Lean.Allocator.RangeOrigins
 import CompCert4Lean.Allocator.EntryMoves
 import CompCert4Lean.Allocator.ShapeObligations
+import CompCert4Lean.Allocator.ShapeProof
 import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.EntryConflicts
 import CompCert4Lean.Allocator.LTLReady
@@ -310,6 +311,17 @@ import CompCert4Lean.Allocator.MoveStep
 #print axioms CompCert4Lean.Allocator.BudgetObligations.budget_of_obligations
 #print axioms CompCert4Lean.Allocator.BudgetObligations.entry_within
 #print axioms CompCert4Lean.Allocator.ShapeObligations.shapeObligation_of_transfer
+#print axioms CompCert4Lean.Allocator.ShapeProof.Premises.of
+#print axioms CompCert4Lean.Allocator.ShapeProof.nop_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.op_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.opdead_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.load_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.loaddead_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.store_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.cond_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.jumptable_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.return_none_field
+#print axioms CompCert4Lean.Allocator.ShapeProof.return_some_field
 #print axioms CompCert4Lean.Allocator.RangeOrigins.splitLiveRanges_owned
 #print axioms CompCert4Lean.Allocator.RangeOrigins.rangeOrigins_ok
 #print axioms CompCert4Lean.Allocator.RangeOrigins.trace_annotation_ok

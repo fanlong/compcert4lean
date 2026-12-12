@@ -4,6 +4,7 @@ import CompCert4Lean.Allocator.EntryObligation
 import CompCert4Lean.Allocator.SlotBuild
 import CompCert4Lean.Allocator.EntryBlockProof
 import CompCert4Lean.Allocator.ClassRespect
+import CompCert4Lean.Allocator.MoveStep
 
 /-!
 # The per-shape budget fields from key traces (completeness plan §5.7)
@@ -1727,5 +1728,81 @@ theorem loaddead_ok (P : Premises cfg context f env) {chunk : memory_chunk}
     cases h
 
 end Shapes
+
+/-! ## The `BudgetObligation` fields
+
+Each theorem below has the statement of the `BudgetObligation` field of the same name. -/
+
+section Fields
+
+variable {cfg : CompilerConfig} {context : AllocationContext} {f : RTL.function} {env : regenv}
+
+/-- The premises, with `MoveStepFacts` discharged by `MoveStep.moveStepFacts`. -/
+theorem Premises.of (side : MoveSideFacts cfg context f) (keys : ShapeKeys cfg context f env) :
+    Premises cfg context f env := ⟨MoveStep.moveStepFacts cfg context f, side, keys⟩
+
+variable (P : Premises cfg context f env)
+include P
+
+theorem nop_field : ∀ (A : BudgetObligations.Annotated cfg context f) n mv s, A.code n = some (.BSnop mv s) →
+    MovesWithin env mv (A.after n) (A.before n) :=
+  fun _ _ _ _ h => ShapeObligations.shapeObligation_of_transfer rfl (nop_ok P h)
+
+theorem op_field : ∀ (A : BudgetObligations.Annotated cfg context f) n op args res mv1 args' res' mv2 s,
+    A.code n = some (.BSop op args res mv1 args' res' mv2 s) →
+    ∃ M1 M2, MovesWithin env mv2 (A.after n) M1 ∧
+      Within (transfer_use_def args res args' res' (X86.Machregs.destroyed_by_op op)) M1 M2 ∧
+      MovesWithin env mv1 M2 (A.before n) :=
+  fun _ _ _ _ _ _ _ _ _ _ h => ShapeObligations.shapeObligation_of_transfer rfl (op_ok P h)
+
+theorem opdead_field : ∀ (A : BudgetObligations.Annotated cfg context f) n op args res mv s,
+    A.code n = some (.BSopdead op args res mv s) →
+    GuardWithin (reg_unconstrained res) (A.after n) ∧ MovesWithin env mv (A.after n) (A.before n) :=
+  fun _ _ _ _ _ _ _ h => ShapeObligations.shapeObligation_of_transfer rfl (opdead_ok P h)
+
+theorem load_field : ∀ (A : BudgetObligations.Annotated cfg context f) n chunk addr args dst mv1 args' dst' mv2 s,
+    A.code n = some (.BSload chunk addr args dst mv1 args' dst' mv2 s) →
+    ∃ M1 M2, MovesWithin env mv2 (A.after n) M1 ∧
+      Within (transfer_use_def args dst args' dst' (X86.Machregs.destroyed_by_load chunk addr))
+        M1 M2 ∧
+      MovesWithin env mv1 M2 (A.before n) :=
+  fun _ _ _ _ _ _ _ _ _ _ _ h => ShapeObligations.shapeObligation_of_transfer rfl (load_ok P h)
+
+theorem loaddead_field : ∀ (A : BudgetObligations.Annotated cfg context f) n chunk addr args dst mv s,
+    A.code n = some (.BSloaddead chunk addr args dst mv s) →
+    GuardWithin (reg_unconstrained dst) (A.after n) ∧ MovesWithin env mv (A.after n) (A.before n) :=
+  fun _ _ _ _ _ _ _ _ h => ShapeObligations.shapeObligation_of_transfer rfl (loaddead_ok P h)
+
+theorem store_field : ∀ (A : BudgetObligations.Annotated cfg context f) n chunk addr args src mv args' src' s,
+    A.code n = some (.BSstore chunk addr args src mv args' src' s) →
+    GuardWithin (can_undef (X86.Machregs.destroyed_by_store chunk addr)) (A.after n) ∧
+      ∃ M, Within (add_equations (src :: args) (src' :: args')) (A.after n) M ∧
+        MovesWithin env mv M (A.before n) :=
+  fun _ _ _ _ _ _ _ _ _ _ h => ShapeObligations.shapeObligation_of_transfer rfl (store_ok P h)
+
+theorem cond_field : ∀ (A : BudgetObligations.Annotated cfg context f) n cond args mv args' s1 s2,
+    A.code n = some (.BScond cond args mv args' s1 s2) →
+    GuardWithin (can_undef (X86.Machregs.destroyed_by_cond cond)) (A.after n) ∧
+      ∃ M, Within (add_equations args args') (A.after n) M ∧ MovesWithin env mv M (A.before n) :=
+  fun _ _ _ _ _ _ _ _ h => ShapeObligations.shapeObligation_of_transfer rfl (cond_ok P h)
+
+theorem jumptable_field : ∀ (A : BudgetObligations.Annotated cfg context f) n arg mv arg' tbl,
+    A.code n = some (.BSjumptable arg mv arg' tbl) →
+    GuardWithin (can_undef X86.Machregs.destroyed_by_jumptable) (A.after n) ∧
+      ∃ M, MapWithin (add_equation { ekind := .Full, ereg := arg, eloc := .R arg' }) (A.after n) M ∧
+        MovesWithin env mv M (A.before n) :=
+  fun _ _ _ _ _ _ h => ShapeObligations.shapeObligation_of_transfer rfl (jumptable_ok P h)
+
+theorem return_none_field : ∀ (A : BudgetObligations.Annotated cfg context f) n mv,
+    A.code n = some (.BSreturn none mv) → MovesWithin env mv empty_eqs (A.before n) :=
+  fun _ _ _ h => ShapeObligations.shapeObligation_of_transfer rfl (return_ok P h)
+
+theorem return_some_field : ∀ (A : BudgetObligations.Annotated cfg context f) n arg mv,
+    A.code n = some (.BSreturn (some arg) mv) →
+    ∃ e1, add_equations_res arg (proj_sig_res f.fn_sig) (X86.Conventions1.loc_result f.fn_sig)
+        empty_eqs = some e1 ∧ MovesWithin env mv e1 (A.before n) :=
+  fun _ _ _ _ h => ShapeObligations.shapeObligation_of_transfer rfl (return_ok P h)
+
+end Fields
 
 end CompCert4Lean.Allocator.ShapeProof
