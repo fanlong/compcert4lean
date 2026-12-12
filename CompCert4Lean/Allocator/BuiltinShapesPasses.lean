@@ -3,6 +3,7 @@ import CompCert4Lean.Backend.RTLtypingPreserve
 import CompCert4Lean.Backend.Constprop
 import CompCert4Lean.Backend.CSE
 import CompCert4Lean.Backend.Deadcode
+import CompCert4Lean.Backend.RTLSupportedOpsPreserve
 import CompCert4Lean.Backend.SelectionSupportedOps
 
 /-!
@@ -329,5 +330,44 @@ theorem deadcode_program_ready
     repeat' (first | (dsimp only at he) | split at he)
     all_goals first | (cases he; done) | exact hi _ _ _ _ he
   · cases hf
+
+/-! ## Tailcall, Renumber and Unusedglob -/
+
+theorem tailcall_program_ready (cfg) (p : RTL.program) (h : ShapesReadyProgram p) :
+    ShapesReadyProgram (Tailcall.transf_program cfg p) := by
+  refine transform_program_ready _ (fun f hf => ?_) p h
+  unfold Tailcall.transf_function
+  split
+  · refine transf_function_ready _ f (fun pc i _ hi => ?_) hf
+    intro ef' a' r' s' he
+    cases i with
+    | Icall sig ros args res s =>
+        simp only [Tailcall.transf_instr] at he
+        split at he <;> cases he
+    | _ => exact hi _ _ _ _ he
+  · exact hf
+
+theorem renumber_program_ready (p : RTL.program) (h : ShapesReadyProgram p) :
+    ShapesReadyProgram (Renumber.transf_program p) := by
+  refine transform_program_ready _ (fun f hf => ?_) p h
+  intro pc' ef args res s' hi'
+  obtain ⟨pc, i, hi, _, he⟩ :=
+    CompCert4Lean.Backend.RTLtyping.renum_cfg_origin _ f.fn_code pc' _ hi'
+  cases i <;> simp only [Renumber.renum_instr] at he <;> try cases he
+  exact hf pc _ _ _ _ hi
+
+theorem unusedglob_program_ready (p p' : RTL.program) (h : ShapesReadyProgram p)
+    (ht : Unusedglob.transform_program p = .OK p') : ShapesReadyProgram p' := by
+  unfold Unusedglob.transform_program at ht
+  dsimp only at ht
+  split at ht
+  · cases ht
+  · split at ht
+    · cases ht
+      intro i f hm
+      rcases CompCert4Lean.Backend.RTLtyping.filter_globdefs_mem _ [] _ _ hm with h' | h'
+      · cases h'
+      · exact h i f (List.mem_reverse.mp h')
+    · cases ht
 
 end CompCert4Lean.Allocator.BuiltinShapesPasses

@@ -32,6 +32,7 @@ import CompCert4Lean.Allocator.BridgeLTL
 import CompCert4Lean.Allocator.BridgeAllocation
 import CompCert4Lean.Allocator.BuiltinReadiness
 import CompCert4Lean.Allocator.BuiltinShapesPasses
+import CompCert4Lean.Allocator.BuiltinShapesInlining
 import CompCert4Lean.Cfrontend.CminorgenSupportedOps
 import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 import CompCert4Lean.Allocator.ColorabilityProof

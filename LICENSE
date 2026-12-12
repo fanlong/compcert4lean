@@ -26,7 +26,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     AsmgenReady.lean, AsmgenUnfold.lean, AsmgenPipeline.lean,
     AsmgenSupport.lean, AsmgenProgram.lean, AsmgenDebugvar.lean,
     BridgeCompat.lean, BridgeShapes.lean, AsmgenBuiltins.lean,
-    BridgeLinear.lean, BridgeLTL.lean, BridgeAllocation.lean, BuiltinReadiness.lean, BuiltinShapesPasses.lean, Errors.lean, ErrorsOnly.lean, WellFormed.lean,
+    BridgeLinear.lean, BridgeLTL.lean, BridgeAllocation.lean, BuiltinReadiness.lean, BuiltinShapesPasses.lean, BuiltinShapesInlining.lean, Errors.lean, ErrorsOnly.lean, WellFormed.lean,
     XTLWF.lean, XTLBuildWF.lean, SpillingWF.lean, LTLWF.lean, XTLFixed.lean,
     TraceConflicts.lean, ShapeMatching.lean, EmissionLocations.lean, NoFP0.lean,
     BuiltinFacts.lean, the allocator README, COMPLETENESS.md and
