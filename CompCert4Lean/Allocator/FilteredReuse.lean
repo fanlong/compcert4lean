@@ -1184,4 +1184,45 @@ theorem spillInstruction_invF (hroot : ∀ x, V ≤ x → NonRoot origin x) (spi
 
 end Instruction
 
+/-! ## A block -/
+
+/-- Fresh equation temporaries are variables and, for values current at the start (`B`), hold
+their values' keys. -/
+def ReuseF (origin : Array (List Nat)) (V : Nat) (B : Nat → Prop) (E : List Equation) (H : Holds)
+    (vs : Array Variable) : Prop :=
+  ∀ e ∈ E, V ≤ e.temporary ∧ e.temporary < vs.size ∧ (B e.value → OK origin e H)
+
+theorem block_reuseF {origin : Array (List Nat)} {V : Nat} {B : Nat → Prop}
+    (hroot : ∀ x, V ≤ x → NonRoot origin x)
+    (spilled : IndexSet) (maxAge : Nat) (xs : List XInstruction)
+    (hdefs : ∀ ins ∈ xs, ∀ x ∈ xtlDefs ins, x < V) (s0 s1 : SpillState) (H : Holds)
+    (hS : V ≤ s0.variables.size) (hc : s0.code = #[]) (hI : ReuseF origin V B s0.equations H s0.variables)
+    (hr : (xs.forM (spillInstruction spilled maxAge)).run s0 = .ok ((), s1)) :
+    V ≤ s1.variables.size ∧ s0.variables.size ≤ s1.variables.size ∧
+      ∀ e ∈ s1.equations, V ≤ e.temporary ∧ e.temporary < s1.variables.size ∧
+        (Cur origin B s1.code.toList e.value →
+          OK origin e (s1.code.toList.foldl (holdsStep origin) H)) := by
+  have hloop := SOutcome.forM (allowed := spillErrors)
+    (P := InvF origin V H B s0.variables.size [] [] []) _ xs fun ins hins =>
+      spillInstruction_invF hroot spilled maxAge ins (hdefs ins hins)
+  have h0 : InvF origin V H B s0.variables.size [] [] [] s0 := by
+    refine ⟨hS, Nat.le_refl _, by simp, fun e he hV => ?_, fun e he => .inl (hI e he).1⟩
+    obtain ⟨_, a, b⟩ := hI e he
+    refine ⟨a, by simp, fun _ _ hcur => ?_⟩
+    have hB : B e.value := by
+      rcases hcur.1 with h | ⟨y, hy, _⟩
+      · exact h
+      · simp [hc] at hy
+    simpa [HofF, hc] using b hB
+  have := hloop s0 h0
+  rw [show (xs.forM (spillInstruction spilled maxAge)).run s0 = _ from hr] at this
+  obtain ⟨h1, h2, -, h4, h5⟩ := this
+  refine ⟨Nat.le_trans h1 h2, h2, fun e he => ?_⟩
+  have hV : V ≤ e.temporary := by
+    rcases h5 e he with h | h
+    · exact h
+    · simp at h
+  obtain ⟨a, -, c⟩ := h4 e he hV
+  exact ⟨hV, a, c (fun ⟨_, hp, _⟩ => by simp at hp) (by simp)⟩
+
 end CompCert4Lean.Allocator.FilteredReuse
