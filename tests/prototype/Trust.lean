@@ -118,11 +118,20 @@ import CompCert4Lean.Allocator.BoundaryRegisters
 import CompCert4Lean.Allocator.DegenerateOfPeeling
 import CompCert4Lean.Allocator.LocalCompetitors
 import CompCert4Lean.Allocator.WindowCounts
+import CompCert4Lean.Allocator.FixedRanges
+import CompCert4Lean.Allocator.D1Kinds
+import CompCert4Lean.Allocator.SegShapes
+import CompCert4Lean.Allocator.D1Simple
+import CompCert4Lean.Allocator.D1Temps
+import CompCert4Lean.Allocator.OArity
+import CompCert4Lean.Allocator.D1Call
 import CompCert4Lean.Allocator.DegenerateProof
 import CompCert4Lean.Allocator.SpillExpansion
 import CompCert4Lean.Allocator.SpillDefs
 import CompCert4Lean.Allocator.CrossingCount
+import CompCert4Lean.Allocator.DegenerateGlue
 import CompCert4Lean.Allocator.MemberOrigin
+import CompCert4Lean.Allocator.SpillChains
 import CompCert4Lean.Allocator.BuiltinShapesPipeline
 import CompCert4Lean.Allocator.BuiltinBasesPrincipal
 import CompCert4Lean.Allocator.BuiltinShapesFront
@@ -486,7 +495,23 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.LocalCompetitors.local_neighbours
 #print axioms CompCert4Lean.Allocator.LocalCompetitors.local_foot
 #print axioms CompCert4Lean.Allocator.LocalCompetitors.foot_cases
+#print axioms CompCert4Lean.Allocator.LocalCompetitors.local_cases
 #print axioms CompCert4Lean.Allocator.WindowCounts.cut_registers
+#print axioms CompCert4Lean.Allocator.FixedRanges.core_rest_reads
+#print axioms CompCert4Lean.Allocator.FixedRanges.fixed_live_core
+#print axioms CompCert4Lean.Allocator.D1Kinds.d1_of_kinds
+#print axioms CompCert4Lean.Allocator.D1Kinds.d1_of_cover
+#print axioms CompCert4Lean.Allocator.D1Kinds.competes_cases
+#print axioms CompCert4Lean.Allocator.SegShapes.reloads_rls
+#print axioms CompCert4Lean.Allocator.SegShapes.rls_sum
+#print axioms CompCert4Lean.Allocator.SegShapes.reloadBuiltins_rbs
+#print axioms CompCert4Lean.Allocator.SegShapes.saveBuiltin_sb
+#print axioms CompCert4Lean.Allocator.D1Simple.d1_other
+#print axioms CompCert4Lean.Allocator.D1Temps.temps_part
+#print axioms CompCert4Lean.Allocator.D1Temps.machine_fixed
+#print axioms CompCert4Lean.Allocator.OArity.o_arity
+#print axioms CompCert4Lean.Allocator.D1Call.d1_call
+#print axioms CompCert4Lean.Allocator.D1Call.d1_tailcall
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_older_prefix
 #print axioms CompCert4Lean.Allocator.DegenerateProof.trimEquations_length_le
 #print axioms CompCert4Lean.Allocator.SpillExpansion.spillInstruction_ft
@@ -501,12 +526,25 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.SpillDefs.ordered_eqsLt
 #print axioms CompCert4Lean.Allocator.CrossingCount.peel_count
 #print axioms CompCert4Lean.Allocator.CrossingCount.foot_defs
+#print axioms CompCert4Lean.Allocator.CrossingCount.older_neighbour
+#print axioms CompCert4Lean.Allocator.CrossingCount.crossing_peel
+#print axioms CompCert4Lean.Allocator.DegenerateGlue.peel_le_of_competitors
+#print axioms CompCert4Lean.Allocator.DegenerateGlue.degenerate_of_windows
+#print axioms CompCert4Lean.Allocator.DegenerateGlue.degenerate_of_frame
+#print axioms CompCert4Lean.Allocator.DegenerateGlue.class_of
 #print axioms CompCert4Lean.Allocator.MemberOrigin.origVars
 #print axioms CompCert4Lean.Allocator.MemberOrigin.machine_lt
 #print axioms CompCert4Lean.Allocator.MemberOrigin.buildXTL_hp
 #print axioms CompCert4Lean.Allocator.MemberOrigin.insertSpills_rf
 #print axioms CompCert4Lean.Allocator.MemberOrigin.unsp_origin
 #print axioms CompCert4Lean.Allocator.MemberOrigin.scratch_local
+#print axioms CompCert4Lean.Allocator.SpillChains.spill_shape
+#print axioms CompCert4Lean.Allocator.SpillChains.frame_of
+#print axioms CompCert4Lean.Allocator.SpillChains.Frame.covers
+#print axioms CompCert4Lean.Allocator.SpillChains.Frame.disjoint
+#print axioms CompCert4Lean.Allocator.SpillChains.Frame.window_chain
+#print axioms CompCert4Lean.Allocator.SpillChains.Frame.window_created
+#print axioms CompCert4Lean.Allocator.SpillChains.Frame.window_local
 #print axioms CompCert4Lean.Allocator.Provenance.findColoring_registerTemp
 #print axioms CompCert4Lean.Allocator.Provenance.insertSpills_spec
 #print axioms CompCert4Lean.Allocator.Provenance.round_registers
