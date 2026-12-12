@@ -353,5 +353,72 @@ def runDebug : IO Unit := do
     IO.println s!"{name}: {valid}; kept debug operands {kept}; {if fails.isEmpty then "keys ok" else toString fails}"
   IO.println s!"debug: {debugTests.length} functions, {bad} failing"
 
+/-! ## A final dead-code pass
+
+How many instructions a dead-code pass over the final round, with the final liveness, would
+change. -/
+
+def changes (f : XFunction) (x : XInstruction) (after : IndexSet) : Bool :=
+  match x with
+  | .move s d => !(after.contains d || fixedStack f s)
+  | .op _ _ d | .load _ _ _ d => !after.contains d
+  | .parmove ss ds _ _ => !((ss.zip ds).all fun (s, d) => after.contains d || fixedStack f s)
+  | .builtin (.EF_debug ..) args res =>
+      let across := setRemove (params_of_builtin_res res) after
+      (keepDebugArguments (fun a => (params_of_builtin_arg a).all across.contains) args).length != args.length
+  | _ => false
+
+def dceCount (f : XFunction) (L : Liveness) : Nat × Nat :=
+  f.blocks.toList.zipIdx.foldl (fun (n, total) (b, i) =>
+      let (_, c) := b.instructions.foldr (fun x (after, c) =>
+        (liveBefore f x after, c + if changes f x after then 1 else 0))
+        (L.after[i]?.getD {}, 0)
+      (n + c, total + b.instructions.length)) (0, 0)
+
+/-- The count for the final round, or (with `initial`) for the first liveness, as a check that
+`changes` sees what the first dead-code pass removes. -/
+def finalDce (cfg : Config.CompilerConfig) (ctx : AllocationContext) (fn : RTL.function)
+    (initial : Bool := false) : Option (Nat × Nat) :=
+  match allocateTrace cfg ctx fn with
+  | .ok t => some (if initial then dceCount t.initial t.initialLiveness else dceCount t.function t.liveness)
+  | .error _ => none
+
+open Lean in
+def finalDceFile (path : String) (initial : Bool) : IO (Nat × Nat × Nat) := do
+  let text ← IO.FS.readFile path
+  let r : Except String (Nat × Nat × Nat) := do
+    let input ← Json.parse text
+    let (source, fresh) ← CompCert4Lean.Prototype.decodeSource input
+    let cfg ← CompCert4Lean.Prototype.decodeConfiguration input
+    let inl ← CompCert4Lean.Prototype.decodeInlining input
+    let ctx ← CompCert4Lean.Prototype.decodeAllocationContext input
+    let rtl ← CompCert4Lean.Prototype.reportRTL cfg inl source fresh
+    let mut fns := 0
+    let mut changed := 0
+    let mut total := 0
+    for (_, d) in rtl.prog_defs do
+      if let .Gfun (.Internal fn) := d then
+        fns := fns + 1
+        if let some (c, n) := finalDce cfg ctx fn initial then
+          changed := changed + c; total := total + n
+    return (fns, changed, total)
+  match r with
+  | .ok v => return v
+  | .error e => IO.println s!"{path}: skipped ({e.take 80})"; return (0, 0, 0)
+
+def runFinalDce (files : List String) (initial : Bool := false) : IO Unit := do
+  let mut fns := 0
+  let mut changed := 0
+  let mut total := 0
+  for f in files do
+    let (a, c, n) ← finalDceFile f initial
+    if c > 0 then IO.println s!"{f}: {c} instructions changed"
+    fns := fns + a; changed := changed + c; total := total + n
+  IO.println s!"finaldce: {files.length} files, {fns} functions, {total} instructions, {changed} changed"
+
 def main (args : List String) : IO Unit :=
-  if args == ["--debug"] then runDebug else runCorpus args
+  match args with
+  | ["--debug"] => runDebug
+  | "--finaldce" :: files => runFinalDce files
+  | "--initialdce" :: files => runFinalDce files true
+  | _ => runCorpus args
