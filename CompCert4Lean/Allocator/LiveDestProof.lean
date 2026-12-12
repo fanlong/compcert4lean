@@ -1599,4 +1599,61 @@ theorem il_bgen (sp : IndexSet) (D g : XFunction) (N : Nat) (ef : external_funct
     intro hI hN
     exact bgen_core hef hargs hI hN (inv_nil sp s) rfl rfl (.inr rfl) h1 h2 rfl rfl (.inr rfl) hI hN
 
+theorem il_builtin (sp : IndexSet) (D g : XFunction) (N age : Nat) (ef : external_function)
+    (args : List (builtin_arg Nat)) (res : builtin_res Nat)
+    (hres : ∀ v ∈ params_of_builtin_res res, v < N)
+    (hargs : ∀ v ∈ params_of_builtin_args args, v < N) :
+    Run (spillInstruction sp age (.builtin ef args res))
+      (fun s _ s' => ILc sp D g N (.builtin ef args res) s s') := by
+  unfold spillInstruction
+  refine il_trim ?_
+  cases ef <;> dsimp only
+  case EF_annot => exact il_bsave sp D g N _ args res hres
+  case EF_debug => exact il_bsave sp D g N _ args res hres
+  all_goals exact il_bgen sp D g N _ (by intro _ _ _ h; cases h) args res hargs
+
+/-- **One instruction.** Rewriting `x` keeps alive what `x` reads, through the equations. -/
+theorem il (sp : IndexSet) (D g : XFunction) (N age : Nat) (x : XInstruction)
+    (hwf : ∀ v ∈ instrVars x, v < N)
+    (hsh : ∀ op first rest r, x = .op op (first :: rest) r → twoAddress op = true →
+      first = r ∨ r ∉ rest)
+    (hfs : ∀ a < N, fixedStack g a = fixedStack D a) :
+    Run (spillInstruction sp age x) (fun s _ s' => ILc sp D g N x s s') := by
+  cases x with
+  | move a d =>
+      have ha : a < N := hwf a (by simp [instrVars])
+      exact il_move sp D g N age a d ha (hfs a ha)
+  | reload a d =>
+      unfold spillInstruction
+      refine il_trim ?_
+      exact Run.throw _ _
+  | spill a d =>
+      unfold spillInstruction
+      refine il_trim ?_
+      exact Run.throw _ _
+  | parmove ss ds it ft => exact il_parmove sp D g N age ss ds it ft
+  | op op args r =>
+      exact il_op sp D g N age op args r (fun a ha => hwf a (by simp [instrVars, ha]))
+        (hwf r (by simp [instrVars])) (fun first rest h ht => hsh op first rest r (by rw [h]) ht)
+  | load chunk addr args r =>
+      exact il_load sp D g N age chunk addr args r (fun a ha => hwf a (by simp [instrVars, ha]))
+        (hwf r (by simp [instrVars]))
+  | store chunk addr args src =>
+      exact il_store sp D g N age chunk addr args src (fun a ha => hwf a (by simp [instrVars, ha]))
+        (hwf src (by simp [instrVars]))
+  | call sg tgt args rs =>
+      exact il_call sp D g N age sg tgt args rs (fun v hv => hwf v (by simp [instrVars, hv]))
+        (fun a ha => hwf a (by simp [instrVars, ha]))
+  | tailcall sg tgt args =>
+      exact il_tailcall sp D g N age sg tgt args (fun v hv => hwf v (by simp [instrVars, hv]))
+        (fun a ha => hwf a (by simp [instrVars, ha]))
+  | builtin ef args res =>
+      exact il_builtin sp D g N age ef args res (fun v hv => hwf v (by simp [instrVars, hv]))
+        (fun v hv => hwf v (by simp [instrVars, hv]))
+  | branch n => exact il_branch sp D g N age n
+  | cond c args n1 n2 =>
+      exact il_cond sp D g N age c args n1 n2 (fun a ha => hwf a (by simp [instrVars, ha]))
+  | jumptable a tbl => exact il_jumptable sp D g N age a tbl (hwf a (by simp [instrVars]))
+  | ret args => exact il_ret sp D g N age args
+
 end CompCert4Lean.Allocator.LiveDestProof
