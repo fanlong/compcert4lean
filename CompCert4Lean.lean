@@ -40,6 +40,7 @@ import CompCert4Lean.Allocator.BuiltinBasesPrincipal
 import CompCert4Lean.Allocator.BuiltinShapesFront
 import CompCert4Lean.Allocator.BuiltinShapesClight
 import CompCert4Lean.Allocator.BuiltinEmission
+import CompCert4Lean.Allocator.BuiltinShapesSimpl
 import CompCert4Lean.Cfrontend.CminorgenSupportedOps
 import CompCert4Lean.Cfrontend.CshmgenSupportedOps
 import CompCert4Lean.Allocator.ColorabilityProof
