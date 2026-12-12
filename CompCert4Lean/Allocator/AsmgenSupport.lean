@@ -1,5 +1,6 @@
 import CompCert4Lean.Allocator.AsmgenReady
 import CompCert4Lean.Backend.RTL
+import CompCert4Lean.Backend.RTLSupportedOps
 
 /-!
 # Operations and chunks Asmgen supports
@@ -82,6 +83,47 @@ theorem ltlInstrReady_supported (cfg : CompCert4Lean.Config.CompilerConfig) (sig
   | Lstore chunk addr args src =>
       simp only [ltlInstrReady, ltlToLinear, linearInstrReady, Bool.and_eq_true] at h
       exact h.1.1.2
+  | _ => rfl
+
+/-! ## From `NoUnsupportedOps`
+
+`RTLSupported` is `NoUnsupportedOps` plus the absence of `Osel` under a
+`Cond_or` test. -/
+
+/-- No `Osel` of the function has a `Cond_or` test. -/
+def NoCondOrSel (f : CompCert4Lean.Backend.RTL.function) : Prop :=
+  ∀ pc c ty args dst s, CompCert4Lean.Lib.Maps.PTree.get pc f.fn_code =
+    some (.Iop (.Osel c ty) args dst s) → condIsOr c = false
+
+theorem loadSupported_chunkOK (chunk : memory_chunk) :
+    loadSupported chunk = CompCert4Lean.Backend.RTLSupportedOps.chunkOK chunk := by
+  cases chunk <;> rfl
+
+theorem storeSupported_chunkOK (chunk : memory_chunk) :
+    storeSupported chunk = CompCert4Lean.Backend.RTLSupportedOps.chunkOK chunk := by
+  cases chunk <;> rfl
+
+theorem rtlSupported_of_noUnsupportedOps (f : CompCert4Lean.Backend.RTL.function)
+    (h : CompCert4Lean.Backend.RTLSupportedOps.NoUnsupportedOps f) (hsel : NoCondOrSel f) :
+    RTLSupported f = true := by
+  unfold RTLSupported
+  rw [List.all_eq_true]
+  rintro ⟨pc, i⟩ hmem
+  have hget := CompCert4Lean.Lib.Maps.PTree.elements_complete_proof f.fn_code pc i hmem
+  have hi := h pc i hget
+  cases i with
+  | Iop op args dst s =>
+      cases op <;> simp_all [rtlInstrSupported, opSupported,
+        CompCert4Lean.Backend.RTLSupportedOps.instrOK,
+        CompCert4Lean.Backend.RTLSupportedOps.opOK.eq_def]
+      rename_i c ty
+      cases ty <;> simp_all [registerClass, hsel pc c _ args dst s hget]
+  | Iload chunk _ _ _ _ =>
+      simpa [rtlInstrSupported, loadSupported_chunkOK,
+        CompCert4Lean.Backend.RTLSupportedOps.instrOK] using hi
+  | Istore chunk _ _ _ _ =>
+      simpa [rtlInstrSupported, storeSupported_chunkOK,
+        CompCert4Lean.Backend.RTLSupportedOps.instrOK] using hi
   | _ => rfl
 
 end CompCert4Lean.Allocator.AsmgenReady

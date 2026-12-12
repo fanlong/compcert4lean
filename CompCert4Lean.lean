@@ -75,6 +75,7 @@ import CompCert4Lean.Backend.RTLruntimeCalls
 import CompCert4Lean.Backend.Inliningtyping
 import CompCert4Lean.Backend.CminorSeltyping
 import CompCert4Lean.Backend.RTLgentyping
+import CompCert4Lean.Backend.RTLSupportedOps
 import CompCert4Lean.Backend.RTLtypingDeadcode
 import CompCert4Lean.Backend.RTLtypingConstprop
 import CompCert4Lean.Backend.Registers
