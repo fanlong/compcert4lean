@@ -60,6 +60,11 @@ def checkFn (cfg : Config.CompilerConfig) (ctx : AllocationContext) (f : RTL.fun
         for p in [:xs.length] do
           let x := xs[p]!
           for z in [:X.variables.size] do
+            if slotVar z && flowSrc x z != z then
+              let kind := match x with | .move .. => "move" | .reload .. => "reload" | .spill .. => "spill" | .parmove .. => "parmove" | _ => "other"
+              let src := flowSrc x z
+              let fx := match (variableInfo X z).fixed with | some (.S .Incoming ..) => "I" | some (.S .Outgoing ..) => "O" | some _ => "R" | none => "-"
+              out := out ++ [s!"SFTCOUNT FLOWSTAT {kind} fixed={fx} srcSlot={slotVar src} srcfixed={(variableInfo X src).fixed.isSome} v={repr (vt p src)} own={repr (variableInfo X z).type} srcown={repr (variableInfo X src).type}"]
             if keyDest x != some z then
               unless subtype (vt p (flowSrc x z)) (vt (p+1) z) do
                 let kind := match x with | .move .. => "move" | .reload .. => "reload" | .spill .. => "spill" | .parmove .. => "parmove" | _ => "other"
@@ -93,6 +98,7 @@ def corpusFile (path : String) : IO (Nat × Nat × List String) := do
         fns := fns + 1
         let all := checkFn cfg ctx fn
         let fails := all.filter fun m => !m.startsWith "SFTCOUNT"
+        for m in all.filter (·.startsWith "SFTCOUNT FLOWSTAT") do msgs := msgs ++ [m]
         let co := (all.filter (· == "SFTCOUNT coalesced")).length
         let se := (all.filter (· == "SFTCOUNT self")).length
         if co + se > 0 then msgs := msgs ++ [s!"SFT self={se} coalesced={co}"]
