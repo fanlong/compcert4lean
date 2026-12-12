@@ -1,5 +1,6 @@
 import CompCert4Lean.Allocator.ErrorsOnly
 import CompCert4Lean.Allocator.SpillShape
+import CompCert4Lean.Allocator.ColoringProper
 
 /-!
 # The LTL emitter's semantic checks cannot fire
@@ -26,27 +27,6 @@ drops the four semantic checks from `allocate_errors_only`.
 namespace CompCert4Lean.Allocator
 
 open Common.AST Backend Backend.Locations Backend.LTL X86.Machregs
-
-namespace InterferenceSound
-
-/-- Copy of `InterferenceSound.Adj` (alloc-validator-spec). -/
-def Adj (G : Interference) (x y : Nat) : Prop := y ∈ G.adjacency[x]?.getD {}
-
-end InterferenceSound
-
-namespace ColoringSound
-
-open InterferenceSound
-
-/-- Copy of `ColoringSound.locOf` (alloc-validator-spec). -/
-def locOf (c : Coloring) (x : Nat) : loc := c.locations[x]?.getD (.R .AX)
-
-/-- Copy of `ColoringSound.Proper` (alloc-validator-spec). -/
-def Proper (G : Interference) (c : Coloring) : Prop :=
-  ∀ x y, Adj G x y → x ≠ y → x < c.locations.size → y < c.locations.size →
-    locDisjoint (locOf c x) (locOf c y) = true
-
-end ColoringSound
 
 namespace LTLReady
 
@@ -458,7 +438,7 @@ theorem Outcome.with_eq {α : Type} {allowed : List String} {Q : α → Prop} {x
 
 /-- The messages left once the colouring facts hold. -/
 def readyMessages : List String :=
-  colorMessages ++ [registerMessage, budgetMessage, spillTemporaryMessage]
+  colorMessages ++ [registerMessage]
 
 /-- Colouring facts taken as premises: `findColoring_proper`'s properness, register classes
 respected, and the parallel-move and two-address interference edges. -/
@@ -473,42 +453,70 @@ structure ColoringFacts (configuration : Config.CompilerConfig) (context : Alloc
 theorem allocationRounds_ready (configuration : Config.CompilerConfig) (context : AllocationContext)
     (facts : ColoringFacts configuration context)
     (original : XFunction) (dead : Nat) (hwf : XWellFormed original) (hno : NoSpillCode original)
-    (hshape : EmitShape original) :
-    ∀ (fuel round : Nat) (spilled : IndexSet),
+    (hready : Provenance.SpillReady original) (hshape : EmitShape original) :
+    ∀ (round : Nat) (spilled : IndexSet), SpillLoop.RoundInv original round spilled →
       Outcome readyMessages (fun _ => True)
-        (allocationRounds configuration context original dead fuel round spilled)
-  | 0, _, _ => by simp [allocationRounds, Outcome, readyMessages, budgetMessage]
-  | fuel + 1, round, spilled => by
-      simp only [allocationRounds]
+        (allocationRounds configuration context original dead round spilled)
+  | round, spilled, hinv => by
+      have hfirst : Outcome [] (fun r : XFunction × Nat => (XWellFormed r.1 ∧ EmitShape r.1) ∧
+          (if round == 0 then pure (original, 0) else insertSpills original spilled round) =
+            (.ok r : Except String (XFunction × Nat)))
+          (if round == 0 then pure (original, 0) else insertSpills original spilled round) := by
+        refine Outcome.withEq ?_
+        split
+        · exact ⟨hwf, hshape⟩
+        · exact (SpillShape.insertSpills_spec_shape original spilled round hwf hno hshape).mono
+            (fun _ h => by simp at h) fun _ h => ⟨h.1.1, h.2⟩
+      rw [allocationRounds]
       split
-      refine Outcome.bind (P := fun r : XFunction × Nat => XWellFormed r.1 ∧ EmitShape r.1)
-        (Outcome.pure ⟨hwf, hshape⟩) fun r hr => ?_
       rotate_left
-      refine Outcome.bind (P := fun r : XFunction × Nat => XWellFormed r.1 ∧ EmitShape r.1)
-        ((SpillShape.insertSpills_spec_shape original spilled round hwf hno hshape).mono
-          (fun _ h => by simp at h) fun _ h => ⟨h.1.1, h.2⟩) fun r hr => ?_
       all_goals
-        obtain ⟨liveness, hliveness⟩ := analyzeLiveness_ok r.1 fun b hb p hp => (hr.1.2 b hb).1 p hp
-        refine Outcome.bind (P := fun _ => True) (by rw [hliveness]; trivial) fun liveness _ => ?_
-        refine Outcome.bind ((Outcome.with_eq (findColoring_outcome configuration context r.1 liveness)).mono
-          (fun m hm => by simp only [readyMessages, List.mem_append]; exact Or.inl hm) fun _ h => h)
-          fun coloring ⟨hsize, hc⟩ => ?_
-        have hproper := facts.proper _ _ _ hr.1 hc
-        have hclass := facts.classes _ _ _ hr.1 hc
-        have hedges := facts.edges r.1 liveness hr.1 hr.2
-        refine Outcome.bind ((Outcome.with_eq (neededSpills_outcome r.1 coloring hr.1
-          (Nat.le_of_eq hsize.symm))).mono
-          (fun m hm => by simp_all [readyMessages]) fun _ h => h) fun needed ⟨_, hn⟩ => ?_
+        rename_i hround
+        simp only [hround, Bool.false_eq_true, ite_true, ite_false] at hfirst
+      all_goals
+        refine Outcome.bind (hfirst.mono (fun _ h => by simp at h) fun _ h => h) fun r hr => ?_
+        obtain ⟨liveness, hliveness⟩ := analyzeLiveness_ok r.1 fun b hb p hp =>
+          (hr.1.1.2 b hb).1 p hp
+        refine Outcome.bind (P := fun l => analyzeLiveness r.1 = .ok l) (by rw [hliveness]; rfl)
+          fun liveness hliveness => ?_
+        refine Outcome.bind ((findColoring_outcome configuration context r.1 liveness).withEq.mono
+          (fun m hm => by simp only [readyMessages, List.mem_append]; exact Or.inl hm)
+          fun _ h => h) fun coloring hcoloring => ?_
+        have hsize := hcoloring.1
+        have hproper := facts.proper _ _ _ hr.1.1 hcoloring.2
+        have hclass := facts.classes _ _ _ hr.1.1 hcoloring.2
+        have hedges := facts.edges r.1 liveness hr.1.1 hr.1.2
+        refine Outcome.bind ((neededSpills_outcome r.1 coloring hr.1.1
+          (Nat.le_of_eq hsize.symm)).withEq.mono
+          (fun m hm => by simp_all [readyMessages]) fun _ h => h) fun needed hneeded => ?_
         split
         · rename_i hempty
-          have hready := neededSpills_ready r.1 coloring hr.1 hsize needed hn hempty
-          exact Outcome.bind ((emitLTL_ready _ r.1 coloring hr.1 hsize hproper hclass hedges hr.2
-            hready).mono (fun m hm => by simp_all [readyMessages]) fun _ h => h) fun _ _ => trivial
-        · split
-          · exact Outcome.bind (P := fun _ => False)
-              (Outcome.throw (by simp [readyMessages, spillTemporaryMessage])) fun _ h => h.elim
-          · exact allocationRounds_ready configuration context facts original dead hwf hno hshape
-              fuel _ _
+          have hreadyI := neededSpills_ready r.1 coloring hr.1.1 hsize needed hneeded.2 hempty
+          exact Outcome.bind ((emitLTL_ready _ r.1 coloring hr.1.1 hsize hproper hclass hedges hr.1.2
+            hreadyI).mono (fun m hm => by simp_all [readyMessages]) fun _ h => h) fun _ _ => trivial
+        · rename_i hne
+          have h1 : (if round == 0 then pure (original, 0) else insertSpills original spilled round) =
+              (.ok (r.1, r.2) : Except String (XFunction × Nat)) := by
+            simp only [hround, Bool.false_eq_true, ite_true, ite_false]; exact hr.2
+          obtain ⟨⟨v, hv, hvs⟩, hlt, hinv', -⟩ := SpillLoop.allocationRounds_retry configuration
+            context original dead round spilled r.1 r.2 liveness coloring needed hready
+            hinv h1 hliveness hcoloring.2 hneeded.2 (by simpa using hne)
+          have hany : (needed.toList.any fun index => index >= original.variables.size) = false := by
+            rw [List.any_eq_false]
+            intro x hx
+            simpa using hlt x (Std.TreeSet.mem_toList.mp hx)
+          have hsize' : spilled.size < (setUnion spilled needed).size ∧
+              (setUnion spilled needed).size ≤ original.variables.size :=
+            ⟨SpillLoop.size_lt_union hv hvs, SpillLoop.size_le_of_lt fun x hx =>
+              hinv'.1 x (Std.TreeSet.mem_iff_contains.mp hx)⟩
+          rw [hany]
+          simp only [Bool.false_eq_true, ↓reduceIte, dite_eq_left hsize']
+          exact allocationRounds_ready configuration context facts original dead hwf hno hready hshape
+            (round + 1) (setUnion spilled needed) hinv'
+termination_by _ spilled => original.variables.size - spilled.size
+decreasing_by
+  all_goals simp_wf
+  all_goals omega
 
 /-- With the colouring facts as premises, the LTL emitter's four semantic checks never fire:
 `allocate` fails only with a colouring failure, an annotation result on the stack, the round
@@ -538,7 +546,9 @@ theorem allocate_errors_ready (configuration : Config.CompilerConfig) (context :
   rw [hliveness]
   obtain ⟨hwf, hno, -⟩ := eliminateDeadCode_wf initial liveness hinitial.1 hinitial.2.1
   exact allocationRounds_ready configuration context facts _ _ hwf hno
-    (eliminateDeadCode_emitShape initial liveness hinitial.2.2.2.2) 40 0 ∅
+    (eliminateDeadCode_spillReady initial liveness hinitial.2.2.2.1)
+    (eliminateDeadCode_emitShape initial liveness hinitial.2.2.2.2) 0 ∅
+    (SpillLoop.roundInv_start _)
 
 end LTLReady
 
