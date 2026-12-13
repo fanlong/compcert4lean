@@ -1,4 +1,5 @@
 import CompCert4Lean.Backend.Kildall
+import CompCert4Lean.Backend.KildallWF
 import CompCert4Lean.Backend.LTL
 import CompCert4Lean.Backend.Linear
 import CompCert4Lean.Common.AST
@@ -290,10 +291,44 @@ def reachable_aux (f : LTL.function) : Option (PMap.t Bool) :=
     f.fn_code LTL.successors_block (fun _ reachable => reachable)
     f.fn_entrypoint true
 
+/-- Lattice-height potential for the Boolean reachability analysis: a node's
+value only grows from absent to `false` to `true`. -/
+def booleanPotential :
+    CompCert4Lean.Backend.KildallWF.Potential booleanLattice (fun _ reachable => reachable) where
+  Inv := fun _ => True
+  inv_bot := trivial
+  inv_lub := fun _ _ _ _ => trivial
+  inv_transf := fun _ _ _ => trivial
+  pot := fun
+    | none => 2
+    | some false => 1
+    | some true => 0
+  fresh := by
+    intro _ x _
+    cases x <;> decide
+  grow := by
+    intro _ x old _ _ h
+    cases old <;> cases x <;> first
+      | decide
+      | exact absurd h (by decide)
+
+/-- The reachability analysis, iterated without a fuel bound (Kildall
+terminates by lattice height). It agrees with `reachable_aux` whenever that
+converges (`reachable_eq_of_aux`); CompCert instead falls back to marking
+every node when its fuel runs out. -/
 def reachable (f : LTL.function) : PMap.t Bool :=
-  match reachable_aux f with
-  | none => PMap.init true
-  | some rs => rs
+  CompCert4Lean.Backend.KildallWF.fixpoint
+    booleanLattice CompCert4Lean.Backend.Kildall.NodeSetForward
+    f.fn_code LTL.successors_block (fun _ reachable => reachable)
+    booleanPotential CompCert4Lean.Backend.KildallWF.nodeSetForwardSize
+    f.fn_entrypoint true trivial
+
+theorem reachable_eq_of_aux {f : LTL.function} {rs : PMap.t Bool}
+    (h : reachable_aux f = some rs) : reachable f = rs :=
+  CompCert4Lean.Backend.KildallWF.fixpoint_eq booleanLattice
+    CompCert4Lean.Backend.Kildall.NodeSetForward f.fn_code LTL.successors_block
+    (fun _ reachable => reachable) booleanPotential
+    CompCert4Lean.Backend.KildallWF.nodeSetForwardSize f.fn_entrypoint true trivial rs h
 
 /-! ## Proposal interface and validation -/
 

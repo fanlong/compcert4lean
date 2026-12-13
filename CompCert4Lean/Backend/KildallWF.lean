@@ -680,4 +680,208 @@ theorem backward_invariant {A : Type} (LAT : SemiLattice) (NS : NodeSetOps)
 
 end Indexed
 
+
+/-! ## Single-entry iteration
+
+Fuel-free counterpart of `Dataflow_Solver.fixpoint`, which starts from
+`start_state enode eval`. When the fuel-capped solver returns a result, the
+fuel-free one returns the same result (`fixpoint_eq`). -/
+
+/-- Every state satisfying `R` either finishes with a result satisfying `Q`
+or steps to a state satisfying `R`; then the iteration's result satisfies
+`Q`. -/
+theorem iterate_prop {A : Type} {LAT : SemiLattice} {NS : NodeSetOps}
+    (code : PTreeT A) (successors : A → List positive)
+    (transf : positive → LAT.t → LAT.t) (P : Potential LAT transf)
+    (Z : NodeSetSize NS) (R : state LAT NS → Prop) (Q : PMapT LAT.t → Prop)
+    (hstep : ∀ s, R s → match step code successors transf s with
+      | .inl r => Q r
+      | .inr s' => R s')
+    (s : state LAT NS) (hs : ValuesSat P.Inv s) (hR : R s) :
+    Q (iterate code successors transf P Z s hs) :=
+  match h : step code successors transf s with
+  | .inl r => by
+      rw [iterate_inl code successors transf P Z s hs r h]
+      have := hstep s hR
+      rw [h] at this
+      exact this
+  | .inr s' => by
+      rw [iterate_inr code successors transf P Z s s' hs h]
+      have := hstep s hR
+      rw [h] at this
+      exact iterate_prop code successors transf P Z R Q hstep s' _ this
+termination_by measure code successors P Z s
+decreasing_by exact step_decrease code successors transf P Z s s' hs h
+
+/-- When the fuel-capped iteration returns a result, the fuel-free iteration
+returns the same result. -/
+theorem iterate_eq_of_fixpoint_from {A : Type} {LAT : SemiLattice} {NS : NodeSetOps}
+    (code : PTreeT A) (successors : A → List positive)
+    (transf : positive → LAT.t → LAT.t) (P : Potential LAT transf)
+    (Z : NodeSetSize NS) (start : state LAT NS) (hs : ValuesSat P.Inv start)
+    (r : PMapT LAT.t) (h : fixpoint_from code successors transf start = some r) :
+    iterate code successors transf P Z start hs = r := by
+  have hprop := CompCert4Lean.Lib.Iteration.PrimIter.iterate_prop
+    (state LAT NS) (PMapT LAT.t) (step code successors transf)
+    (fun st => ∃ hst : ValuesSat P.Inv st,
+      iterate code successors transf P Z st hst = iterate code successors transf P Z start hs)
+    (fun r => iterate code successors transf P Z start hs = r)
+    (by
+      intro st ⟨hst, heq⟩
+      cases hstep : step code successors transf st with
+      | inl r' =>
+          dsimp only
+          rw [← heq, iterate_inl code successors transf P Z st hst r' hstep]
+      | inr st' =>
+          dsimp only
+          refine ⟨step_sat code successors transf P.Inv P.inv_bot P.inv_lub P.inv_transf
+            st st' hstep hst, ?_⟩
+          rw [← heq, iterate_inr code successors transf P Z st st' hst hstep])
+  exact hprop start r h ⟨hs, rfl⟩
+
+theorem start_state_sat {LAT : SemiLattice} {NS : NodeSetOps} (Q : LAT.t → Prop)
+    (enode : positive) (eval : LAT.t) (h : Q eval) :
+    ValuesSat Q (@start_state LAT NS enode eval) := by
+  intro k v hk
+  simp only [start_state] at hk
+  rw [getSet] at hk
+  split at hk
+  · cases hk; exact h
+  · rw [PTree.gempty] at hk; cases hk
+
+/-- Fuel-free counterpart of `Dataflow_Solver.fixpoint`. -/
+def fixpoint {A : Type} (LAT : SemiLattice) (NS : NodeSetOps)
+    (code : PTreeT A) (successors : A → List positive)
+    (transf : positive → LAT.t → LAT.t) (P : Potential LAT transf)
+    (Z : NodeSetSize NS) (enode : positive) (eval : LAT.t) (heval : P.Inv eval) :
+    PMapT LAT.t :=
+  iterate code successors transf P Z (@start_state LAT NS enode eval)
+    (start_state_sat P.Inv enode eval heval)
+
+theorem fixpoint_eq {A : Type} (LAT : SemiLattice) (NS : NodeSetOps)
+    (code : PTreeT A) (successors : A → List positive)
+    (transf : positive → LAT.t → LAT.t) (P : Potential LAT transf)
+    (Z : NodeSetSize NS) (enode : positive) (eval : LAT.t) (heval : P.Inv eval)
+    (r : PMapT LAT.t)
+    (h : Dataflow_Solver.fixpoint LAT NS code successors transf enode eval = some r) :
+    fixpoint LAT NS code successors transf P Z enode eval heval = r :=
+  iterate_eq_of_fixpoint_from code successors transf P Z _ _ r h
+
+/-- Same solution property as `Dataflow_Solver.fixpoint_solution`, without the
+`some` premise. -/
+theorem fixpoint_solution {A : Type} (LAT : SemiLattice) (NS : NodeSetOps)
+    (LATlaws : SemiLatticeLaws LAT) (NSlaws : NodeSetLaws NS)
+    (code : PTreeT A) (successors : A → List positive)
+    (transf : positive → LAT.t → LAT.t) (P : Potential LAT transf)
+    (Z : NodeSetSize NS) (enode : positive) (eval : LAT.t) (heval : P.Inv eval)
+    (n : positive) (instr : A) (s : positive)
+    (hcode : PTree.get n code = some instr) (hsucc : s ∈ successors instr)
+    (hbot : ∀ n, LAT.eq (transf n LAT.bot) LAT.bot) :
+    LAT.ge (PMap.get s (fixpoint LAT NS code successors transf P Z enode eval heval))
+      (transf n (PMap.get n (fixpoint LAT NS code successors transf P Z enode eval heval))) := by
+  rcases iterate_charact code successors transf P Z
+      (@start_state LAT NS enode eval) _ _ (steps_base _) with ⟨st, hsteps, hpick, hres⟩
+  unfold fixpoint
+  rw [hres]
+  have hgood := steps_state_good (LAT := LAT) (NS := NS)
+    LATlaws NSlaws code successors transf
+    (@start_state LAT NS enode eval) st hsteps
+    (start_state_good (LAT := LAT) (NS := NS) LATlaws NSlaws
+      code successors transf enode eval)
+  rcases hgood with ⟨hstable, hdefined⟩
+  unfold PMap.get
+  dsimp
+  cases hval : PTree.get n st.aval with
+  | none =>
+      apply LATlaws.ge_trans _ LAT.bot _
+      · exact LATlaws.ge_bot _
+      · exact LATlaws.ge_refl _ _ (LATlaws.eq_sym _ _ (hbot n))
+  | some v =>
+      have hv := hdefined n v hval
+      rcases hstable n hv with hwork | hstable'
+      · exact False.elim ((NSlaws.pick_none st.worklist n hpick) hwork)
+      · have hs := hstable' instr s hcode hsucc
+        change optge LAT (PTree.get s st.aval) (some (transf n (abstr_value n st))) at hs
+        unfold abstr_value at hs
+        rw [hval] at hs
+        cases hS : PTree.get s st.aval with
+        | none =>
+            simp only [hS] at hs
+            cases hs
+        | some w =>
+            simp only [hS] at hs
+            cases hs with
+            | optge_some h =>
+                simpa [hS] using h
+
+/-- Same entry property as `Dataflow_Solver.fixpoint_entry`, without the
+`some` premise. -/
+theorem fixpoint_entry {A : Type} (LAT : SemiLattice) (NS : NodeSetOps)
+    (LATlaws : SemiLatticeLaws LAT) (NSlaws : NodeSetLaws NS)
+    (code : PTreeT A) (successors : A → List positive)
+    (transf : positive → LAT.t → LAT.t) (P : Potential LAT transf)
+    (Z : NodeSetSize NS) (enode : positive) (eval : LAT.t) (heval : P.Inv eval) :
+    LAT.ge (PMap.get enode (fixpoint LAT NS code successors transf P Z enode eval heval))
+      eval := by
+  rcases iterate_charact code successors transf P Z
+      (@start_state LAT NS enode eval) _ _ (steps_base _) with ⟨st, hsteps, _, hres⟩
+  unfold fixpoint
+  rw [hres]
+  have hincr := steps_incr (LAT := LAT) (NS := NS)
+    LATlaws NSlaws code successors transf enode
+    (@start_state LAT NS enode eval) st hsteps
+  rcases hincr with ⟨hge, _⟩
+  have hstart : PTree.get enode
+      (@start_state LAT NS enode eval).aval = some eval := by
+    dsimp [start_state]
+    simpa using (PTree.getSet_equation enode enode eval (PTree.empty LAT.t))
+  rw [hstart] at hge
+  cases hval : PTree.get enode st.aval with
+  | none =>
+      simp only [hval] at hge
+      cases hge
+  | some w =>
+      rw [hval] at hge
+      cases hge with
+      | optge_some hgw =>
+          unfold PMap.get
+          dsimp
+          simp only [hval]
+          exact hgw
+
+namespace HeapSize
+
+open CompCert4Lean.Lib.Heaps
+
+theorem nodes_deleteMax {E : OrderedType} :
+    ∀ (h : SplayHeapSet.R.heap E) (x : E.t), SplayHeapSet.R.findMax E h = some x →
+      nodes (SplayHeapSet.R.deleteMax E h) < nodes h
+  | .Empty, _, hmax => by simp [SplayHeapSet.R.findMax] at hmax
+  | .Node b _ .Empty, _, _ => by
+      simp [SplayHeapSet.R.deleteMax, nodes]
+  | .Node b x (.Node c y .Empty), _, _ => by
+      simp [SplayHeapSet.R.deleteMax, nodes]
+  | .Node a x (.Node b y (.Node c1 z c2)), m, hmax => by
+      have ih := nodes_deleteMax (.Node c1 z c2) m (by
+        simpa [SplayHeapSet.R.findMax] using hmax)
+      simp only [SplayHeapSet.R.deleteMax, nodes] at ih ⊢
+      omega
+
+end HeapSize
+
+/-- Worklist size for the forward node set (splay heap node count). -/
+def nodeSetForwardSize : NodeSetSize NodeSetForward where
+  size := fun s => HeapSize.nodes s.1
+  pick_lt := by
+    intro s n s' hpick
+    change (match Lib.Heaps.PHeap.findMax s with
+      | some n => some (n, Lib.Heaps.PHeap.deleteMax s)
+      | none => none) = some (n, s') at hpick
+    cases hmax : Lib.Heaps.PHeap.findMax s with
+    | none => simp [hmax] at hpick
+    | some m =>
+        simp only [hmax, Option.some.injEq] at hpick
+        cases hpick
+        exact HeapSize.nodes_deleteMax s.1 _ hmax
+
 end CompCert4Lean.Backend.KildallWF

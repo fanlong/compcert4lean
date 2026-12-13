@@ -2020,23 +2020,15 @@ open CompCert4Lean.Lib.Maps
 
 theorem reachable_entrypoint : reachable_entrypointStatement := by
   intro f
-  unfold reachable
-  cases h : reachable_aux f with
-  | none =>
-      change PMap.get f.fn_entrypoint (PMap.init true) = true
-      exact PMap.gi f.fn_entrypoint true
-  | some reach =>
-      have hfix : CompCert4Lean.Backend.Linearize.DS.fixpoint
-          f.fn_code LTL.successors_block (fun _ reachable => reachable)
-          f.fn_entrypoint true = some reach := by
-        exact h
-      have hentry := CompCert4Lean.Backend.Linearize.DS.fixpoint_entry_proof
-        CompCert4Lean.Backend.Linearize.DS.law_obligation_proof
-      have hge := hentry LTL.bblock f.fn_code LTL.successors_block
-        (fun _ reachable => reachable) f.fn_entrypoint true reach hfix
-      change PMap.get f.fn_entrypoint reach = true ∨
-        PMap.get f.fn_entrypoint reach = true at hge
-      rcases hge with hge | hge <;> exact hge
+  have hge := CompCert4Lean.Backend.KildallWF.fixpoint_entry
+    CompCert4Lean.Backend.Linearize.DS.L CompCert4Lean.Backend.Kildall.NodeSetForward
+    CompCert4Lean.Backend.Linearize.DS.law_obligation_proof.1
+    CompCert4Lean.Backend.Linearize.DS.law_obligation_proof.2
+    f.fn_code LTL.successors_block (fun _ reachable => reachable) CompCert4Lean.Backend.Linearize.booleanPotential
+    CompCert4Lean.Backend.KildallWF.nodeSetForwardSize f.fn_entrypoint true trivial
+  change PMap.get f.fn_entrypoint (reachable f) = true ∨
+    PMap.get f.fn_entrypoint (reachable f) = true at hge
+  rcases hge with hge | hge <;> exact hge
 
 end CompCert4Lean.Backend.Linearizeproof
 
@@ -2048,28 +2040,17 @@ open CompCert4Lean.Lib.Maps
 
 theorem reachable_successors : reachable_successorsStatement := by
   intro f pc pc' b hcode hsucc hreach
-  unfold reachable at hreach ⊢
-  cases h : reachable_aux f with
-  | none =>
-      simp only [h] at hreach ⊢
-      exact PMap.gi pc' true
-  | some reach =>
-      simp only [h] at hreach ⊢
-      have hfix : CompCert4Lean.Backend.Linearize.DS.fixpoint
-          f.fn_code LTL.successors_block (fun _ reachable => reachable)
-          f.fn_entrypoint true = some reach := by
-        exact h
-      have hsol := CompCert4Lean.Backend.Linearize.DS.fixpoint_solution_proof
-        CompCert4Lean.Backend.Linearize.DS.law_obligation_proof
-      have hge := hsol LTL.bblock f.fn_code LTL.successors_block
-        (fun _ reachable => reachable) f.fn_entrypoint true reach pc b pc'
-        hfix hcode hsucc (by
-          intro n
-          rfl)
-      change PMap.get pc' reach = PMap.get pc reach ∨
-        PMap.get pc' reach = true at hge
-      rw [hreach] at hge
-      rcases hge with hge | hge <;> exact hge
+  have hge := CompCert4Lean.Backend.KildallWF.fixpoint_solution
+    CompCert4Lean.Backend.Linearize.DS.L CompCert4Lean.Backend.Kildall.NodeSetForward
+    CompCert4Lean.Backend.Linearize.DS.law_obligation_proof.1
+    CompCert4Lean.Backend.Linearize.DS.law_obligation_proof.2
+    f.fn_code LTL.successors_block (fun _ reachable => reachable) CompCert4Lean.Backend.Linearize.booleanPotential
+    CompCert4Lean.Backend.KildallWF.nodeSetForwardSize f.fn_entrypoint true trivial
+    pc b pc' hcode hsucc (fun _ => rfl)
+  change PMap.get pc' (reachable f) = PMap.get pc (reachable f) ∨
+    PMap.get pc' (reachable f) = true at hge
+  rw [hreach] at hge
+  rcases hge with hge | hge <;> exact hge
 
 end CompCert4Lean.Backend.Linearizeproof
 

@@ -10,21 +10,16 @@ marks present (`check_reachable`). The order is not checked. The prototype's
 oracle is `Prototype.enumerateBlocks`, a traversal from the entry that lays
 out chains of non-join branches as blocks.
 
-`enumerateBlocks_valid` proves that its proposal passes whenever the Kildall
-analysis behind `reachable` converges (`reachable_aux f ≠ none`):
+`enumerateBlocks_valid` proves that its proposal always passes:
 
-* Kildall's result marks only nodes reachable from the entry
-  (`reachable_aux_sound`), since its worklist propagates a `true` only from a
+* the Kildall analysis behind `reachable` (fuel-free, see
+  `KildallWF.fixpoint`) marks only nodes reachable from the entry
+  (`reachable_sound`), since its worklist propagates a `true` only from a
   node already marked;
 * the traversal adds a node at most once (its `visited` set), and it is closed
   under successors: its fuel, one step per edge plus one, covers every node it
   pushes, because each laid-out block pushes at most the successors of its
   last node and each node ends at most one block (the potential `pot`).
-
-If the analysis does not converge within its fuel (`PrimIter.num_iterations`,
-10^12 steps), `reachable` marks every node, including nodes Tunneling has
-bypassed, which the traversal never reaches; the validation then fails. That
-fuel is the remaining resource limit.
 -/
 
 namespace CompCert4Lean.Prototype.EnumerateValid
@@ -96,21 +91,22 @@ theorem propagate_succ_list_marked (hlub : ∀ a b, T (LAT.lub a b) → T a ∨ 
         (propagate_succ_marked code successors entry T hlub s out m hs (hl m (.head _)))
         (fun m' hm' => hl m' (.tail _ hm'))
 
-/-- The fixpoint's result satisfies `T` only at reachable nodes, when the
-transfer function is the identity. -/
+/-- The fuel-free fixpoint's result satisfies `T` only at reachable nodes,
+when the transfer function is the identity. -/
 theorem fixpoint_marked (hbot : ¬ T LAT.bot) (hlub : ∀ a b, T (LAT.lub a b) → T a ∨ T b)
-    (eval : LAT.t) (rs : PMapT LAT.t)
-    (h : fixpoint LAT NS code successors (fun _ v => v) entry eval = some rs) :
-    ∀ n, T (PMap.get n rs) → reachable code successors entry n := by
+    (P : KildallWF.Potential LAT (fun _ v => v)) (Z : KildallWF.NodeSetSize NS)
+    (eval : LAT.t) (heval : P.Inv eval) :
+    ∀ n, T (PMap.get n (KildallWF.fixpoint LAT NS code successors (fun _ v => v) P Z
+      entry eval heval)) → reachable code successors entry n := by
   have hstart : Marked code successors entry T (@start_state LAT NS entry eval) := by
     intro n v hget _
     simp only [start_state] at hget
     by_cases hn : n = entry
     · subst hn; exact reachable.reachable_refl _
     · rw [get_set_other _ _ hn, PTree.gempty] at hget; cases hget
-  refine CompCert4Lean.Lib.Iteration.PrimIter.iterate_prop _ _ _
+  refine KildallWF.iterate_prop code successors (fun _ v => v) P Z
     (Marked code successors entry T)
-    (fun rs => ∀ n, T (PMap.get n rs) → reachable code successors entry n) ?_ _ rs h hstart
+    (fun rs => ∀ n, T (PMap.get n rs) → reachable code successors entry n) ?_ _ _ hstart
   intro s hs
   unfold step
   cases hpick : NS.pick s.worklist with
@@ -140,18 +136,15 @@ theorem fixpoint_marked (hbot : ¬ T LAT.bot) (hlub : ∀ a b, T (LAT.lub a b) �
 
 end Kildall
 
-/-- `reachable_aux` marks only nodes reachable from the entry. -/
-theorem reachable_aux_sound (f : LTL.function) (rs : PMap.t Bool)
-    (h : Linearize.reachable_aux f = some rs) (n : positive)
-    (hn : PMap.get n rs = true) :
-    Kildall.reachable f.fn_code LTL.successors_block f.fn_entrypoint n := by
-  unfold Linearize.reachable_aux at h
-  have key := @fixpoint_marked LTL.bblock Linearize.DS.L Kildall.NodeSetForward f.fn_code
+/-- `reachable` marks only nodes reachable from the entry. -/
+theorem reachable_sound (f : LTL.function) (n : positive)
+    (hn : PMap.get n (Linearize.reachable f) = true) :
+    Kildall.reachable f.fn_code LTL.successors_block f.fn_entrypoint n :=
+  @fixpoint_marked LTL.bblock Linearize.DS.L Kildall.NodeSetForward f.fn_code
     LTL.successors_block f.fn_entrypoint (fun b => b = true) (fun hb => nomatch hb)
     (fun a b hab => by
       cases a <;> cases b <;> first | exact Or.inl rfl | exact Or.inr rfl | cases hab)
-    true rs h
-  exact key n hn
+    Linearize.booleanPotential KildallWF.nodeSetForwardSize true trivial n hn
 
 /-! ## Linearize's validation, converse direction -/
 
@@ -610,23 +603,20 @@ theorem enumerateBlocks_reachable (S : LTL.function) (n : positive)
       simp only [succ, hcode, Option.getD]
       exact hsucc
 
-/-- **The prototype's enumeration passes Linearize's validation** whenever the
-Kildall reachability analysis converges. -/
-theorem enumerateBlocks_valid (f : LTL.function) (hconv : Linearize.reachable_aux f ≠ none) :
+/-- **The prototype's enumeration passes Linearize's validation.** -/
+theorem enumerateBlocks_valid (f : LTL.function) :
     ∃ enum, Linearize.enumerate CompCert4Lean.Prototype.enumeration f = .OK enum := by
-  obtain ⟨rs, hrs⟩ := Option.ne_none_iff_exists'.mp hconv
   obtain ⟨hnd, _, _⟩ := enumerateBlocks_spec f
   obtain ⟨s, hs, hmem⟩ := nodeset_of_list_ok (CompCert4Lean.Prototype.enumerateBlocks f)
     Linearize.Nodeset.empty hnd (fun x _ hx => Linearize.Nodeset.empty_1_proof x hx)
-  have hcheck : Linearize.check_reachable f rs s = true := by
+  have hcheck : Linearize.check_reachable f (Linearize.reachable f) s = true := by
     apply check_reachable_ok
     intro pc i _ hr
     exact (hmem pc).mpr (Or.inr (enumerateBlocks_reachable f pc
-      (reachable_aux_sound f rs hrs pc hr)))
+      (reachable_sound f pc hr)))
   refine ⟨CompCert4Lean.Prototype.enumerateBlocks f, ?_⟩
   unfold Linearize.enumerate Linearize.enumerateWithProposal Linearize.enumerate_aux
-    Linearize.reachable
-  simp only [hrs, CompCert4Lean.Prototype.enumeration]
+  simp only [CompCert4Lean.Prototype.enumeration]
   rw [hs]
   simp only [hcheck, ↓reduceIte]
 

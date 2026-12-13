@@ -103,7 +103,6 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
       let ready := Allocator.AsmgenReady.AsmgenReady configuration target
       let supported := Allocator.AsmgenReady.RTLSupported function
       let enumerateOK := Allocator.AsmgenReady.enumerateB enumeration target
-      let reachableConverges := Allocator.AsmgenReady.reachableConvergesB target
       let frameFits := Allocator.AsmgenReady.frameB configuration enumeration target
       let codeFits := Allocator.AsmgenReady.codeB configuration enumeration target
       let codeSize := match Allocator.AsmgenReady.stackingInput configuration enumeration target with
@@ -147,7 +146,7 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
         ("coalesced", toJson stats.coalesced), ("movesRemoved", toJson stats.movesRemoved),
         ("monotonicityProblems", toJson probe), ("budgetProblems", toJson budget),
         ("asmgenReady", toJson ready), ("rtlSupported", toJson supported), ("firstUnready", unready), ("downstream", downstream),
-        ("enumerateOK", toJson enumerateOK), ("reachableConverges", toJson reachableConverges), ("frameFits", toJson frameFits),
+        ("enumerateOK", toJson enumerateOK), ("frameFits", toJson frameFits),
         ("frameSize", frameSize), ("codeFits", toJson codeFits), ("codeSize", codeSize),
         ("bridgeCompatible", bridge), ("ltlBuiltinsOK", toJson builtinsOK),
         ("rtlBuiltinsReady", toJson builtinsReady),

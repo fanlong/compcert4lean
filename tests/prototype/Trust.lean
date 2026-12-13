@@ -875,3 +875,9 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.KilledDeadProof.killedDead
 #print axioms CompCert4Lean.Prototype.EnumerateValid.enumerateBlocks_valid
 #print axioms CompCert4Lean.Allocator.AsmgenComplete.functionPremises_prototype
+#print axioms CompCert4Lean.Backend.KildallWF.fixpoint_solution
+#print axioms CompCert4Lean.Backend.KildallWF.fixpoint_entry
+#print axioms CompCert4Lean.Backend.KildallWF.fixpoint_eq
+#print axioms CompCert4Lean.Backend.Linearize.reachable_eq_of_aux
+#print axioms CompCert4Lean.Backend.Linearizeproof.reachable_entrypoint
+#print axioms CompCert4Lean.Backend.Linearizeproof.reachable_successors

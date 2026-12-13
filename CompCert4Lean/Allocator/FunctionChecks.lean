@@ -10,12 +10,10 @@ outright:
 * `enumerate`: Linearize's enumeration is an untrusted oracle, as in CompCert
   (`Linearizeaux.enumerate_aux`), whose proposal `Linearize.enumerate`
   validates: no node twice, every reachable node present. For the port's
-  service, `Prototype.enumerateBlocks`, the proposal always passes once the
-  Kildall reachability analysis behind `Linearize.reachable` converges within
-  its fuel (`Prototype.EnumerateValid.enumerateBlocks_valid`). That
-  convergence is a resource limit (`PrimIter.num_iterations`, 10^12 steps),
-  checked here (`reachableConvergesB`); `enumerateB` checks the premise for
-  any service.
+  service, `Prototype.enumerateBlocks`, the proposal always passes
+  (`Prototype.EnumerateValid.enumerateBlocks_valid`, so
+  `AsmgenComplete.functionPremises_prototype` does not take this premise);
+  `enumerateB` checks it for any service.
 * `frame`: Stacking's frame size must not exceed `Ptrofs.max_unsigned`.
   Cminorgen bounds the locals' block by the same limit (`StackFits`), and the
   frame adds the spill slots, outgoing arguments and callee-save area on top,
@@ -50,17 +48,6 @@ theorem enumerateB_sound {service : CompCert4Lean.Backend.Linearize.EnumerationS
   split at h
   · exact ⟨_, ‹_›⟩
   · cases h
-
-/-- Linearize's reachability analysis converges on the tunnelled function. -/
-def reachableConvergesB (tf : LTLFunction) : Bool :=
-  (CompCert4Lean.Backend.Linearize.reachable_aux
-    (CompCert4Lean.Backend.Tunneling.tunnel_function tf)).isSome
-
-theorem reachableConvergesB_sound {tf : LTLFunction} (h : reachableConvergesB tf = true) :
-    CompCert4Lean.Backend.Linearize.reachable_aux
-      (CompCert4Lean.Backend.Tunneling.tunnel_function tf) ≠ none := by
-  unfold reachableConvergesB at h
-  intro hn; rw [hn] at h; cases h
 
 /-- The Linear function the pipeline hands to Stacking, if Linearize and (under `-g`)
 Debugvar succeed. -/

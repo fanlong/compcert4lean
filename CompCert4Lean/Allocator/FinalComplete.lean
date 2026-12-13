@@ -120,9 +120,8 @@ theorem pipeline_complete_csyntax_final (cfg : CompilerConfig)
 `pipeline_complete_csyntax_final` for one of the two driver configurations, the empty
 allocation context and the prototype's enumeration service (`Prototype.enumeration`, as
 `Prototype.Main` uses). `hwin` and `hres` are discharged, and `FunctionPremises` is reduced to
-the convergence of Linearize's reachability analysis (`hconv`) and the `FrameFits` and
-`CodeFits` resource limits: the enumeration premise is
-`AsmgenComplete.enumerate_of_converges`. -/
+the `FrameFits` and `CodeFits` resource limits (`hframe`, `hcode`): the enumeration premise is
+`AsmgenComplete.enumerate_prototype`. -/
 theorem pipeline_complete_csyntax_driver_final (cfg : CompilerConfig)
     (hcfg : cfg = Prototype.cfg ∨ cfg = Prototype.optimizedCfg)
     (selOracle : Selection.SelectionOracle)
@@ -147,8 +146,6 @@ theorem pipeline_complete_csyntax_driver_final (cfg : CompilerConfig)
     (hasm : ∀ f, InternalIn q f →
       ∀ env, RTLtyping.type_function cfg f = .OK env →
         BuiltinFitsPipeline.inlineAsmFits AllocationContext.empty env f = true)
-    (hconv : ∀ f tf, InternalIn q f → regalloc cfg AllocationContext.empty f = .OK tf →
-      AsmgenReady.reachableConvergesB tf = true)
     (hframe : ∀ f tf, InternalIn q f → regalloc cfg AllocationContext.empty f = .OK tf →
       ∀ lf', AsmgenReady.ReachesStacking cfg Prototype.enumeration tf lf' →
         AsmgenReady.FrameFits cfg lf')
@@ -164,7 +161,7 @@ theorem pipeline_complete_csyntax_driver_final (cfg : CompilerConfig)
   exact pipeline_complete_csyntax_final cfg selOracle inlineCfg AllocationContext.empty
     Prototype.enumeration ctx p p0 p1 p2 p3 p4 src q h0 h1 h2 h3 h4 h5 hq hready hok hty hfi hvar
     hsel hbases hwin reservedAdmissible_empty hasm
-    (fun f tf hf htf => ⟨enumerate_of_converges (hconv f tf hf htf), hframe f tf hf htf,
+    (fun f tf hf htf => ⟨enumerate_prototype tf, hframe f tf hf htf,
       hcode f tf hf htf⟩)
 
 end CompCert4Lean.Allocator.FinalComplete

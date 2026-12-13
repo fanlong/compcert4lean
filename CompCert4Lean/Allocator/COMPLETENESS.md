@@ -66,6 +66,7 @@ the code end to end.
 | `Analyses.lean:49` | liveness exhausted its worklist bound | WF recursion; live sets joined monotonically (§4.4) | proved unreachable (failure site removed; `regalloc_complete_final` covers the code end to end) |
 | `LTL.lean:37` | parallel move resolution exhausted its bound | WF recursion; cycle broken at first blocking move (§4.4) | proved unreachable (failure site removed; `regalloc_complete_final` covers the code end to end) |
 | `Backend/Allocation.lean:1990` | allocation analysis diverges (validator, `10^12` fuel) | fuel-free solver `Backend/KildallWF.lean`; `analyze_isSome` (§1.5, option b) | proved unreachable (`FinalComplete.regalloc_complete_final`: `check_function` returns `.OK ()`) |
+| `Backend/Linearize.lean` `reachable` | *(silent)* reachability analysis marks every node on fuel-out (`10^12`), so the enumeration validation fails | fuel-free `KildallWF.fixpoint` (Boolean lattice-height potential `Linearize.booleanPotential`, worklist size `KildallWF.nodeSetForwardSize`); equal to the fuel-capped `reachable_aux` whenever that converges (`Linearize.reachable_eq_of_aux`); small-test assembly byte-identical | removed (fallback deleted); the convergence premise `reachableConvergesB` is gone from `FinalComplete.pipeline_complete_csyntax_driver_final` |
 
 `Spilling.lean:116` (`trimEquations`, count 0) is the intentional
 three-equation limit, not fuel.
@@ -513,7 +514,7 @@ allocator premises:
 | `RTLSupported` (no `Omakelong`/`Ohighlong`, float `Osel`, `Many32`/`Many64`, `Cond_or` `Osel`) | §5.11 | proved: `SupportedOpsPipeline.rtlSupported_clight` (every function reaching allocation, no premise; `Cond_or` via upstream a3606608 in CSE and the strengthened `RTLSupportedOps.opOK`) |
 | `DebugvarConverges` (`-g` only) | §5.11 `debugvar_preserves` | open (needs fuel-free Debugvar analysis) |
 | `BridgeAccepts` (OCaml `check_builtin`, restated as `asmProgramCompatible`) | §5.11 | open |
-| Linearize enumeration success (`FunctionPremises.enumerate`) | §5.11 | proved for the prototype's service up to a resource limit: `Prototype.EnumerateValid.enumerateBlocks_valid` shows `enumerateBlocks`' proposal passes `Linearize.enumerate`'s validation (no duplicate; every node `reachable` marks present) whenever the Kildall analysis behind `reachable` converges within `PrimIter.num_iterations` (10^12 steps); without convergence `reachable` marks every node, including nodes Tunneling bypassed, and the check fails. `AsmgenComplete.functionPremises_prototype` takes the convergence check `reachableConvergesB` (report field `reachableConverges`, 7,849/7,849) in place of the oracle premise; `enumerateB` still checks it for any service (`enumerateOK`, 7,849/7,849) |
+| Linearize enumeration success (`FunctionPremises.enumerate`) | §5.11 | proved for the prototype's service: `Prototype.EnumerateValid.enumerateBlocks_valid` shows `enumerateBlocks`' proposal always passes `Linearize.enumerate`'s validation (no duplicate; every node `reachable` marks present). `Linearize.reachable` runs its Kildall analysis fuel-free (`KildallWF.fixpoint`, terminating by lattice height), equal to the fuel-capped `reachable_aux` whenever that converges (`Linearize.reachable_eq_of_aux`), so the fallback that marked every node when the 10^12-step fuel ran out is gone; assembly is byte-identical on the corpus. `AsmgenComplete.functionPremises_prototype` drops the enumeration premise; `enumerateB` still checks it for any service (`enumerateOK`, 7,849/7,849) |
 | `FrameFits` (`FunctionPremises.frame`) | §5.11 | resource-limit hypothesis: Stacking's frame (`fe_size`) must not exceed `Ptrofs.max_unsigned`; Cminorgen bounds only the locals' block by that limit (`StackFits`), and spill slots, outgoing arguments and callee saves come on top, so valid C can exceed it; checker `frameB` (`frameB_sound`, `FunctionChecks`), report field `frameFits`, 7,849/7,849, largest frame 2,144 bytes |
 | `CodeFits` (`FunctionPremises.code`) | §5.11 | resource-limit hypothesis: Asmgen's code must have at most `Ptrofs.max_unsigned` instructions, which nothing in the pipeline bounds (unreachable in practice); checker `codeB` (`codeB_sound`, `FunctionChecks`), report field `codeFits`, 7,849/7,849, longest function 3,267 instructions |
 
@@ -1359,10 +1360,8 @@ six sources stop in the frontend.
 enumeration service (`Prototype.enumeration = enumerateBlocks`) always passes
 `Linearize.enumerate`'s validation (no node twice; every node `reachable`
 marks is present) whenever the Kildall analysis behind `Linearize.reachable`
-converges (`reachable_aux f ≠ none`). `AsmgenComplete.enumerate_of_converges`
-and `functionPremises_prototype` restate this with the executable
-convergence check `AsmgenReady.reachableConvergesB` (report field
-`reachableConverges`). No compiler change.
+converges (`reachable_aux f ≠ none`); the next change removes that condition.
+No compiler change.
 
 `FinalComplete.pipeline_complete_csyntax_driver_final` specialises
 `pipeline_complete_csyntax_final` to the driver: `hcfg : cfg = Prototype.cfg ∨
@@ -1375,11 +1374,47 @@ split into its remaining parts:
 | --- | --- | --- |
 | `hcfg` | goal premise | one of the two driver configurations; replaces `hwin` |
 | `h0`–`h5`, `hq`, `hok`, `hty`, `hfi`, `hready`, `hvar`, `hsel`, `hbases`, `hasm` | as in `pipeline_complete_csyntax_final` | `hasm` at `AllocationContext.empty` |
-| `hconv : reachableConvergesB tf` | resource limit | Kildall convergence within `PrimIter.num_iterations` (10^12 steps) for Linearize's reachability analysis; replaces the enumeration oracle premise `FunctionPremises.enumerate` |
 | `hframe : FrameFits` | resource limit | `FunctionPremises.frame`, unchanged |
 | `hcode : CodeFits` | resource limit | `FunctionPremises.code`, unchanged |
 
 Removed relative to `pipeline_complete_csyntax_final`: `hwin`, `hres` and the
-enumeration part of `hfun` (`FunctionPremises.enumerate`), the latter in
-exchange for `hconv`. The general theorem is unchanged.
+enumeration part of `hfun` (`FunctionPremises.enumerate`). Only the `FrameFits`
+and `CodeFits` resource limits remain of `hfun`. The general theorem, parametric
+in the enumeration service, is unchanged. (Before the next change the driver
+theorem took `hconv : reachableConvergesB tf` in place of the enumeration
+premise.)
 
+### Kildall convergence (alloc-enumerate `ffe9117`, completed)
+
+`Linearize.reachable` used to run the fuel-capped `Dataflow_Solver.fixpoint`
+(`reachable_aux`, `PrimIter.num_iterations` = 10^12 steps) and mark every node
+when it ran out, which makes the enumeration validation fail (nodes Tunneling
+bypassed are marked but never enumerated). It now runs the fuel-free
+`KildallWF.fixpoint` (new: single-entry iteration, `iterate_prop`,
+`fixpoint_eq`, `fixpoint_solution`, `fixpoint_entry`, worklist size
+`nodeSetForwardSize`), terminating by the Boolean lattice height
+(`Linearize.booleanPotential`). It returns the same map as `reachable_aux`
+whenever that converges (`Linearize.reachable_eq_of_aux`).
+`Linearizeproof.reachable_entrypoint` and `reachable_successors` are reproved
+on it, and `EnumerateValid.enumerateBlocks_valid` no longer takes
+`reachable_aux f ≠ none`. Removed: `AsmgenReady.reachableConvergesB`,
+`reachableConvergesB_sound`, `AsmgenComplete.enumerate_of_converges` (now
+`enumerate_prototype`, premise-free), the `hconv` premise of
+`functionPremises_prototype` and of `pipeline_complete_csyntax_driver_final`,
+and the report field `reachableConverges`.
+
+This is a compiler change (`Backend/Linearize.lean`). Small-test assembly is
+byte-identical to `43c2d0c` at O0 and O2 (486 `.s` files each, same artifact
+paths).
+
+
+### Checks (alloc-leftovers)
+
+On each commit: `lake build`, `lake build CompCert4Lean.Allocator.EntryBlockProof`,
+NoSorry as CI runs it (125,440 declarations across 458 modules after the
+Kildall change), Trust via `check_trust.py` (655 reports for 655
+`#print axioms` lines, only `propext`, `Classical.choice`, `Quot.sound`),
+`allocatorTests`, `test_interchange.py`, `compare.py` and `FinalAxioms.lean`
+(now including `pipeline_complete_csyntax_driver_final`, same three axioms)
+all pass. Small tests O0 and O2: 139 pass, 0 fail, 9 excluded; assembly
+byte-identical to `43c2d0c` (486 `.s` files each, 0 differ).
