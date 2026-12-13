@@ -1,5 +1,6 @@
 import CompCert4Lean.Prototype.Main
 import CompCert4Lean.Backend.CSEproof
+import CompCert4Lean.Backend.Inliningproof
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -20,3 +21,4 @@ import CompCert4Lean.Backend.CSEproof
 #print axioms CompCert4Lean.Lib.IEEE754_extra.binary32_exact_inverse_certificate_proof
 #print axioms CompCert4Lean.X86.CombineOpproof.combine_op_sound
 #print axioms CompCert4Lean.Backend.CSEproof.transf_program_correct
+#print axioms CompCert4Lean.Backend.Inliningproof.transf_program_correct
