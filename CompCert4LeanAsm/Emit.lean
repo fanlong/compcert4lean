@@ -456,9 +456,6 @@ def instruction (definedHere : ident → Bool) (i : instruction) : M Unit := do
       let v := signed64 n
       let u := zi (Lib.Integers.Int64.unsigned n)
       if u < 4294967296 then instr (ins .W32 (.mov (.reg (r32 rd)) (oimm u)))
-      else if v == -9223372036854775808 then
-        fail ("movabsq $-2^63 has no lowering: lean-verified-asm does not print the immediate " ++
-          "Int64.minValue (operandShape, Kraken gap 2)")
       else instr (ins .W64 (.mov (.reg (r64 rd)) (oimm v)))
   | .Pmov_rs rd id =>
       let s ← symbol id
@@ -821,6 +818,14 @@ def emitProgram (p : program) : M Lib.Program := do
       unless ← isIsoInline id do printed := printed.insert (posToNat id)
   let definedHere (id : ident) := printed.contains (posToNat id)
   let mut defined : Std.HashMap String (ident × Defined) := {}
+  -- The variables declared but not defined here (`extern`): undefined symbols of type `object`,
+  -- which the library lets non-PIC code reach directly, through a copy relocation if a shared
+  -- library defines them (`Symbol.copyable`, `Target.assumeCopyRelocs`). `as` gives an
+  -- undefined symbol no type, and the library prints `.type` only for defined symbols, so the
+  -- object is the same. Functions defined elsewhere stay untyped: the library does not accept
+  -- a direct reference to their address (`leaq f(%rip)`, which needs a canonical PLT entry),
+  -- so non-PIC code taking one is refused (`preemptibleDirect`).
+  let mut externData : Std.HashSet String := {}
   for (id, d) in p.prog_defs do
     match d with
     | .Gfun (.Internal f) =>
@@ -831,6 +836,7 @@ def emitProgram (p : program) : M Lib.Program := do
     | .Gvar v =>
         if let some k ← emitVariable id v then
           defined := defined.insert (← nameOf id) (id, .var k)
+        else externData := externData.insert (← nameOf id)
   emitMasks
   let s ← get
   let mut symbols : Array Lib.Symbol := #[]
@@ -844,7 +850,7 @@ def emitProgram (p : program) : M Lib.Program := do
               | .fn e => symbolOf n b .«function» (some (.atLabel (.untilLabel e) 4))
               | .var (.atLabel size al) => symbolOf n b .object (some (.atLabel (.bytes size) al))
               | .var (.common size al) => symbolOf n b .object (some (.common size al)))
-        | none => pure (symbolOf n .global .notype none)
+        | none => pure (symbolOf n .global (if externData.contains n then .object else .notype) none)
     symbols := symbols.push sym
   return { sections := s.sections.toList.map fun f => { name := f.name, items := f.items.toList },
            symbols := symbols.toList }
