@@ -7,7 +7,8 @@ import CFrontend.Ast.Types
 
 The C frontend gives every floating constant and every floating datum as a
 `FloatBits`: an IEEE 754 bit pattern tagged with its format (binary32 for
-`float`, binary64 for `double`; it rejects every `long double` value).
+`float`, binary64 for `double` and for `long double`, whose target,
+`x86_64-linux-ldbl64`, makes it binary64).
 CompCert's `float32` and `float` are the same bit patterns, so they are
 taken as they are. This is the only place that reads the frontend's
 representation.

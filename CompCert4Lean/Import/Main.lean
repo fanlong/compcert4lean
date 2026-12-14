@@ -99,7 +99,7 @@ def run (args : List String) : IO UInt32 := do
     return 2
   let req := { o.request with
     file := o.source, prelude := preludeText, builtins := embedderBuiltins,
-    longDoubleError := some (longDoubleError o.flags.longDouble),
+    longDouble := o.flags.longDouble,
     systemDirs := if o.request.systemDirs.isEmpty then #["/usr/local/include", "/usr/include"]
       else o.request.systemDirs,
     includeDirs := (match o.stdlib with | some d => #[d ++ "/include"] | none => #[]) ++ o.request.includeDirs,
