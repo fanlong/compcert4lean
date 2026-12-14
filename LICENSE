@@ -62,10 +62,11 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   - lean-verified-asm (https://github.com/kim-em/lean-verified-asm), Apache-2.0
     (LICENSES/Apache-2.0.txt). Its NOTICE reads "lean-verified-asm, Copyright
     (c) 2026 Lean FRO, LLC" and states that the library is original work.
-  - lean-x86-float (x86float, https://github.com/kim-em/lean-x86-float), a dependency
-    of lean-verified-asm, Apache-2.0. Its NOTICE reads "lean-x86-float,
-    Copyright (c) 2026 Lean FRO, LLC" and states that the library contains no
-    third-party source code; test oracles are fetched only at test time.
+  - lean-hardware-float (hardwarefloat, https://github.com/kim-em/lean-hardware-float),
+    a dependency of lean-verified-asm through Kraken, Apache-2.0. Its NOTICE
+    reads "Copyright (c) 2026 Lean FRO, LLC" and states that no third-party
+    source code is included in or adapted into the library; test oracles are
+    fetched only at test time.
   - Kraken (https://github.com/kim-em/kraken, a fork of AeneasVerif/kraken),
     MIT, "Copyright (c) 2026 AeneasVerif" (its LICENSE).
   The leanCompiler and the CompCert4Lean library import none of these.
