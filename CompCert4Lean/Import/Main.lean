@@ -90,12 +90,6 @@ def compcertMacros : Array (String × String) := #[
   -- takes the GNU dialect with the strict dialect's macros.
   ("D", "__STRICT_ANSI__=1"), ("U", "linux"), ("U", "unix")]
 
-/-- `__STDC_VERSION__` for `-std=c99`, which the frontend's C11 dialect
-would give as `201112L` (`Api.dialectFor`).
-WORKAROUND for kim-em/lean-c-frontend#45 (a C99 dialect). -/
-def stdcVersion (standard : String) : Array (String × String) :=
-  if standard == "c99" then #[("U", "__STDC_VERSION__"), ("D", "__STDC_VERSION__=199901L")] else #[]
-
 def run (args : List String) : IO UInt32 := do
   let o ← match parseArgs {} args with
     | .ok o => pure o
@@ -104,19 +98,19 @@ def run (args : List String) : IO UInt32 := do
     IO.eprintln "usage: leanFrontend SOURCE OUTPUT [-stdlib DIR] [options]"
     return 2
   let req := { o.request with
-    file := o.source, prelude := preludeText, rejectedNames := rejectedBuiltins,
+    file := o.source, prelude := preludeText, builtins := embedderBuiltins,
     longDoubleError := some (longDoubleError o.flags.longDouble),
     systemDirs := if o.request.systemDirs.isEmpty then #["/usr/local/include", "/usr/include"]
       else o.request.systemDirs,
     includeDirs := (match o.stdlib with | some d => #[d ++ "/include"] | none => #[]) ++ o.request.includeDirs,
-    macros := compcertMacros ++ stdcVersion o.request.standard ++ o.request.macros }
+    macros := compcertMacros ++ o.request.macros }
   let elabd ← match ← elaborate req with
     | .ok e => pure e
     | .error msg => IO.eprintln msg; return 1
   let pragmas := elabd.tokens.filterMap fun t => match t.kind with
     | .pragma text => some (t.pos.offset, text)
     | _ => none
-  let facts := { castTable elabd.tree with compositeDefs := compositeDefinitions elabd.tokens, pragmas }
+  let facts := { castTable elabd.tree with pragmas }
   match (translate elabd.program facts o.flags).run {} with
   | .error msg => IO.eprintln s!"{o.source}: error: {msg}"; return 1
   | .ok (out, _) =>

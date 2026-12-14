@@ -199,24 +199,17 @@ def convMembers (j : Nat) (c : CFrontend.Ast.Composite) : M (List member) := do
   modify fun s => { s with memberNames := s.memberNames.insert j names }
   return out.toList
 
-/-- The composites in the order in which CompCert's Elab completes their
-definitions: the frontend's composites of each tag (and the anonymous ones)
-are matched in order with the source's definitions of that tag, whose
-closing braces give the order. Composites without a match follow. -/
-def compositeOrder (p : CFrontend.Ast.Program) (defs : Array (Option String × Nat)) : Array Nat := Id.run do
-  let mut byTag : Std.HashMap (Option String) (Array Nat) := {}
-  for (tag, rank) in defs do
-    byTag := byTag.insert tag ((byTag.getD tag #[]).push rank)
-  let mut seen : Std.HashMap (Option String) Nat := {}
+/-- The complete composites in the order in which CompCert's Elab
+completes their definitions: that of their closing braces
+(`Composite.defRange`). Composites without a definition follow. -/
+def compositeOrder (p : CFrontend.Ast.Program) : Array Nat := Id.run do
   let mut ranked : Array (Nat × Nat) := #[]
   let mut rest : Array Nat := #[]
   for h : j in [0:p.composites.size] do
     let c := p.composites[j]
     if !c.complete then continue
-    let k := seen.getD c.tag 0
-    seen := seen.insert c.tag (k + 1)
-    match (byTag.getD c.tag #[])[k]? with
-    | some rank => ranked := ranked.push (rank, j)
+    match c.defRange with
+    | some r => ranked := ranked.push (r.stop.offset, j)
     | none => rest := rest.push j
   return (ranked.qsort (fun a b => a.1 < b.1)).map (·.2) ++ rest
 
@@ -230,7 +223,7 @@ partial def convComposites : M (List composite_definition) := do
   -- C2C's order is that of the definitions' completion in the source
   -- (`compositeOrder`); an explicit stack puts contained composites first
   -- if that does not.
-  for i in compositeOrder p (← get).compositeDefs do
+  for i in compositeOrder p do
     let mut stack := #[(i, false)]
     while h : stack.size > 0 do
       let (j, expanded) := stack[stack.size - 1]

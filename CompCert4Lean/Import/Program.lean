@@ -56,6 +56,7 @@ partial def exprRefs (acc : Array String × Array QualType) (e : AExpr) : Array 
   let acc := match e.node with
     | .var (.global s) => (acc.1.push s, acc.2)
     | .stringLit s => (acc.1.push s, acc.2)
+    | .sizeofType t _ | .alignofType t _ => (acc.1, acc.2.push t)
     | _ => acc
   (exprChildren e).foldl exprRefs acc
 
@@ -159,7 +160,7 @@ def stringSection (pst : PragmaState) (size : Nat) : Section :=
 
 /-- Where C2C puts a file-scope identifier: at its definition, else at its
 last tentative definition, else at its last declaration.
-WORKAROUND for kim-em/lean-c-frontend#47 (see `TopDecl`). -/
+WORKAROUND (no issue filed; see `TopDecl`). -/
 def topPosition (decls : Array TopDecl) (name : String) : Option Nat :=
   let ds := decls.filter (·.name == name)
   let last (k : TopKind) := (ds.filter (·.kind == k)).back?.map (·.offset)
@@ -222,9 +223,8 @@ def initKindOf (data : List Common.AST.init_data) : String :=
 
 /-- Translate a program. -/
 def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Output := do
-  modify fun s => { s with program := p, flags, castOperands := facts.casts, calleeNames := facts.callees,
-                           forInits := facts.forInits, funcUses := facts.funcUses, derefs := facts.derefs,
-                           compositeDefs := facts.compositeDefs }
+  modify fun s => { s with program := p, flags, castOperands := facts.casts,
+                           forInits := facts.forInits, funcUses := facts.funcUses, derefs := facts.derefs }
   -- Cleanup: what the externally visible definitions refer to.
   let globalsBy : Std.HashMap String GlobalVar := p.globals.foldl (fun m g => m.insert g.symbol g) {}
   let functionsBy : Std.HashMap String FunctionDecl := p.functions.foldl (fun m f => m.insert f.symbol f) {}
