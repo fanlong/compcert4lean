@@ -731,7 +731,9 @@ partial def convBuiltin (b : Builtin) (args : Array AExpr) (call : AExpr) : M ex
   | .overflow _ => unsupported "overflow-checking builtins (not CompCert builtins)"
   | .complex => unsupported "complex types"
 
-/-- `clzl` or `clzll`, by the name the source wrote. -/
+/-- `clzl` or `clzll`, by the name the source wrote.
+WORKAROUND for kim-em/lean-c-frontend#46 (keep the builtin's callee
+name): `calleeNames` comes from the parse tree (`Facts.callees`). -/
 partial def suffixed (l ll : String) (call : AExpr) : M String := do
   match (← get).calleeNames.get? (offsetOf call) with
   | some n => return if n == ll then ll else l

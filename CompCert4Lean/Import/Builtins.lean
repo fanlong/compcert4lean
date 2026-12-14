@@ -110,7 +110,8 @@ def findBuiltin (name : String) : Option BuiltinSig :=
   compcertBuiltins.find? (·.name == name)
 
 /-- CompCert builtins whose type depends on their arguments, which the
-frontend cannot declare: their uses are rejected before elaboration. -/
+frontend cannot declare: their uses are rejected before elaboration.
+WORKAROUND for kim-em/lean-c-frontend#46 (type-generic embedder builtins). -/
 def rejectedBuiltins : List (String × String) :=
   [("__builtin_sel", "unsupported feature: '__builtin_sel' with the Lean C frontend (its type depends on its arguments)")]
 

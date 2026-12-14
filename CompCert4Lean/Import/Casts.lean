@@ -57,7 +57,10 @@ inductive TopKind where
   | extern
   deriving Inhabited, BEq
 
-/-- A file-scope declaration of an identifier, at the offset of its name. -/
+/-- A file-scope declaration of an identifier, at the offset of its name.
+WORKAROUND for kim-em/lean-c-frontend#47 (positions of all declarations
+of an entity): `topDecls` and its users in `Program.lean` (`topPosition`,
+`topStorage`) read them from the parse tree. -/
 structure TopDecl where
   name : String
   offset : Nat
@@ -246,7 +249,9 @@ def castTable (tu : TranslationUnit) : Facts :=
 /-- The struct and union definitions of a token sequence, in the order of
 their opening braces: each tag (`none` if anonymous) with the rank of its
 closing brace among the definitions. CompCert's Elab emits a definition
-when it completes, so nested definitions come before the enclosing one. -/
+when it completes, so nested definitions come before the enclosing one.
+WORKAROUND for kim-em/lean-c-frontend#47 (positions of composite
+definitions): delete this token scan once the AST locates them. -/
 def compositeDefinitions (toks : Array Token) : Array (Option String × Nat) := Id.run do
   let mut defs : Array (Option String × Nat) := #[]
   -- Open braces: the index in `defs` of a definition's brace, or none.

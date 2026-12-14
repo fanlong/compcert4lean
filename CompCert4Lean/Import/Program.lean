@@ -158,7 +158,8 @@ def stringSection (pst : PragmaState) (size : Nat) : Section :=
 /-! ## Ordering and names -/
 
 /-- Where C2C puts a file-scope identifier: at its definition, else at its
-last tentative definition, else at its last declaration. -/
+last tentative definition, else at its last declaration.
+WORKAROUND for kim-em/lean-c-frontend#47 (see `TopDecl`). -/
 def topPosition (decls : Array TopDecl) (name : String) : Option Nat :=
   let ds := decls.filter (·.name == name)
   let last (k : TopKind) := (ds.filter (·.kind == k)).back?.map (·.offset)

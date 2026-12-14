@@ -53,7 +53,9 @@ structure Elaborated where
 accepts GNU syntax (`asm`, attributes, stray `;`) whatever the standard.
 The frontend has no C99 dialect; C11 is the nearest, and differs from C99
 only in features that C99 programs do not use (and in `__STDC_VERSION__`).
-The driver adds the macros of the strict dialect (`Main.compcertMacros`). -/
+The driver adds the macros of the strict dialect (`Main.compcertMacros`).
+WORKAROUND for kim-em/lean-c-frontend#45 (a C99 dialect): map `c99` to it
+once it exists. -/
 def dialectFor : String → Option Dialect
   | "c99" | "c11" => some ⟨.c11, true⟩
   | "c18" => some ⟨.c17, true⟩
@@ -95,6 +97,8 @@ def elaborate (req : FrontendRequest) : IO (Except String Elaborated) := do
   let name := displayName req.file
   let (toks, lexDiags, origins) := lexPreprocessed options.dialect name r.text r.provenance
   for t in toks do
+    -- WORKAROUND for kim-em/lean-c-frontend#46 (type-generic embedder
+    -- builtins): delete `rejectedNames` once `__builtin_sel` can be declared.
     if let .ident n := t.kind then
       if let some why := req.rejectedNames.lookup n then
         return .error s!"{t.pos.file}:{t.pos.line}:{t.pos.col}: error: {why}"
