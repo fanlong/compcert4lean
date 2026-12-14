@@ -22,6 +22,12 @@ names:
 
 Anything else is a `mismatch`.
 
+With `--frontend=lean` the Lean side is instead the whole all-Lean configuration,
+`compile_c.py --frontend=lean --printer=lean -S` (leanFrontend, leanCompiler, leanPrinter), and
+the OCaml side stays the default configuration (CompCert's frontend, leanCompiler, CompCert's
+printer). A Lean-side failure is then `lean_frontend_rejected` (the Lean frontend), `lean_rejected`
+(leanCompiler) or `lean_refused` (leanPrinter).
+
 Writes `census.json` and `census.md` in the artifact directory and prints the counts.
 """
 
@@ -192,12 +198,28 @@ def run_unit(unit, variant, folder, options):
         result.update(status="not_compiled", error=str(error).splitlines()[0][:300])
         return result
     unit_dir = work / "compile"
-    printer = subprocess.run([str(LEAN_PRINTER), unit_dir / "csyntax.json", unit_dir / "asm.json",
-                              work / "lean.s"], capture_output=True, text=True)
-    if printer.returncode:
-        result.update(status="lean_refused", error=printer.stderr[-4000:],
-                      kinds=refusal_kinds(printer.stderr.removeprefix("leanPrinter: ")))
-        return result
+    if options.frontend == "lean":
+        arguments = [str(source), "-" + optimization, "-S", *flags, *extra, "-o", str(work / "lean.s"),
+                     "--compcert-root", str(options.compcert_root), "--frontend", "lean", "--printer", "lean"]
+        try:
+            compile_source(compiler_options(arguments), prepared=True, artifact_dir=work / "compile-lean",
+                           timeout=options.compile_timeout)
+        except CompileError as error:
+            if error.stage == "assembly_print":
+                stderr = (work / "compile-lean" / "printer.stderr").read_text(errors="replace")
+                result.update(status="lean_refused", error=stderr[-4000:],
+                              kinds=refusal_kinds(stderr.removeprefix("leanPrinter: ")))
+            else:
+                result.update(status="lean_frontend_rejected" if error.stage == "frontend" else "lean_rejected",
+                              stage=error.stage, error=str(error).splitlines()[0][:300])
+            return result
+    else:
+        printer = subprocess.run([str(LEAN_PRINTER), unit_dir / "csyntax.json", unit_dir / "asm.json",
+                                  work / "lean.s"], capture_output=True, text=True)
+        if printer.returncode:
+            result.update(status="lean_refused", error=printer.stderr[-4000:],
+                          kinds=refusal_kinds(printer.stderr.removeprefix("leanPrinter: ")))
+            return result
     for name in ("ocaml", "lean"):
         assembled = subprocess.run(["gcc", "-m64", "-c", work / f"{name}.s", "-o", work / f"{name}.o"],
                                    capture_output=True, text=True)
@@ -249,6 +271,8 @@ def main():
     parser.add_argument("--compile-timeout", type=float, default=300)
     parser.add_argument("--compcert-root", type=Path, default=REPO.parent / "CompCert")
     parser.add_argument("--artifacts", type=Path)
+    parser.add_argument("--frontend", choices=["ocaml", "lean"], default="ocaml",
+                        help="frontend of the Lean side: 'lean' compares the all-Lean configuration")
     options = parser.parse_args()
     if not 1 <= options.jobs <= 32:
         parser.error("--jobs must be between 1 and 32")
@@ -260,7 +284,7 @@ def main():
     folder = (options.artifacts or Path(tempfile.mkdtemp(prefix="printer-equality-", dir=BUILD))).resolve()
     folder.mkdir(parents=True, exist_ok=True)
     print(f"Artifacts: {folder}", flush=True)
-    prepare(options.compcert_root, printer="lean")
+    prepare(options.compcert_root, configurations=[("ocaml", "ocaml"), (options.frontend, "lean")])
     work = [(unit, variant) for unit in units(selected) for variant in variants]
     with ThreadPoolExecutor(max_workers=options.jobs) as executor:
         results = list(executor.map(lambda item: run_unit(*item, folder, options), work))
