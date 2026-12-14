@@ -3,6 +3,7 @@ import CompCert4Lean.Lib.IEEE754_extra
 import CompCert4Lean.Lib.Integers
 import CompCert4Lean.Lib.Floats.Sqrt
 import CompCert4Lean.X86_64.Archi
+import CompCert4Lean.Lib.Floats
 
 /-!
 # The translated floating-point model (legacy)
@@ -10,22 +11,13 @@ import CompCert4Lean.X86_64.Archi
 These are the operations and theorems of CompCert's `lib/Floats.v` as they
 were before `Lib/Floats.lean` switched to lean-hardware-float: arithmetic on
 Lean core's `Float.Model`, comparison and conversions through the translated
-Flocq.  They live in `CompCert4Lean.Lib.Floats.Legacy` and are kept only
-until every `Floats` theorem is proved directly from lean-hardware-float.
-The carriers `float` and `float32` are shared with `Lib/Floats.lean`.
+Flocq.  They live in `CompCert4Lean.Lib.Floats.Legacy`.  `Lib/Floats.lean`
+no longer uses them; they remain only as the reference for the bridge
+theorems (`Lib/FloatsBridge*.lean`) and the `floatDiff` test, until the
+Flocq translation is removed.  The carriers `float` and `float32` are
+`Lib/Floats.lean`'s.
 -/
 
-namespace CompCert4Lean.Lib.Floats
-
-@[ext] structure float where
-  bits : BitVec 64
-deriving DecidableEq
-
-@[ext] structure float32 where
-  bits : BitVec 32
-deriving DecidableEq
-
-end CompCert4Lean.Lib.Floats
 
 namespace CompCert4Lean.Lib.Floats.Legacy
 

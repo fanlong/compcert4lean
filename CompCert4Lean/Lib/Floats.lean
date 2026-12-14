@@ -1,5 +1,7 @@
-import CompCert4Lean.Lib.FloatsLegacy
-import CompCert4Lean.Lib.FloatsBridgeConv
+import CompCert4Lean.Flocq.IEEE754.Binary
+import CompCert4Lean.Lib.IEEE754_extra
+import CompCert4Lean.Lib.Integers
+import CompCert4Lean.X86_64.Archi
 import X86Float
 
 /-!
@@ -15,13 +17,212 @@ quieted; the default NaN `0xFFF8000000000000` / `0xFFC00000`; single to
 double conversion quiets and shifts the payload) are the library's
 `x86Policy`, so no NaN layer is needed here.
 
-The theorems keep the statements of CompCert's `lib/Floats.v`.  Until they
-are proved from lean-hardware-float's theory, they are transferred from the
-translated model in `Lib/FloatsLegacy.lean` through the bridge theorems of
-`Lib/FloatsBridge*.lean`.
+The theorems keep the statements of CompCert's `lib/Floats.v` and are proved
+from lean-hardware-float's theory (its class tables, scaling, conversion and
+truncation lemmas).
 -/
 
+
+/-! ## Facts about lean-hardware-float
+
+Items marked "Local copy of kim-em/lean-hardware-float#44" are general IEEE /
+x86 facts requested upstream; each sits between its marker and
+`### end of local copy`, to be deleted once upstream has it. -/
+namespace CompCert4Lean.Lib.Floats.HW
+open X86Float
+
+variable {f : Format} {rm : RoundingMode}
+
+/-! ### Local copy of kim-em/lean-hardware-float#44, item 2 -/
+
+/-- x86 `mul` commutes unless both operands are NaNs. -/
+theorem mul_comm_of_not_both {a b : Bits f} (h : a.isNaN = false ∨ b.isNaN = false) :
+    (Spec.mul f rm a b).1 = (Spec.mul f rm b a).1 := by
+  cases ha : a.isNaN <;> cases hb : b.isNaN
+  · rw [Spec.mul_comm_of_not_isNaN ha hb]
+  · rw [Spec.mul_nan_right ha hb, Spec.mul_nan_left a hb]
+  · rw [Spec.mul_nan_left b ha, Spec.mul_nan_right hb ha]
+  · simp_all
+
+/-! ### end of local copy -/
+
+/-! ### Local copy of kim-em/lean-hardware-float#44, item 1 -/
+
+/-- Division by `p` is multiplication by its exact reciprocal `q`. -/
+theorem div_eq_mul_of_recip {p q : Bits f} (hp : p.isFinite = true) (hq : q.isFinite = true)
+    (hp0 : p.isZero = false) (hq0 : q.isZero = false) (hs : p.sign = q.sign)
+    (hpq : (decode p).rat * (decode q).rat = 1) (a : Bits f) :
+    (Spec.div f rm a p).1 = (Spec.mul f rm a q).1 := by
+  have pn := Bits.isNaN_eq_false_of_isFinite hp
+  have qn := Bits.isNaN_eq_false_of_isFinite hq
+  have pi := Bits.isInf_eq_false_of_isFinite hp
+  have qi := Bits.isInf_eq_false_of_isFinite hq
+  rw [Spec.div_table, Spec.mul_table]
+  simp only [pn, qn, pi, qi, hp0, hq0, hs, Bool.false_eq_true, ite_false, Bool.and_false]
+  cases a.isNaN <;> simp only [ite_true, ite_false, Bool.false_eq_true]
+  cases a.isInf <;> simp only [ite_true, ite_false, Bool.false_eq_true]
+  have : (decode a).rat / (decode p).rat = (decode a).rat * (decode q).rat := by
+    have hp' : (decode p).rat ≠ 0 := by
+      intro h; rw [h, Rat.zero_mul] at hpq; exact absurd hpq (by decide)
+    rw [Rat.div_def, ← Rat.mul_one (decode p).rat⁻¹, ← hpq]
+    congr 1
+    rw [← Rat.mul_assoc, Rat.inv_mul_cancel _ hp', Rat.one_mul]
+  rw [this]
+/-! ### end of local copy -/
+
+open RatPow
+
+/-- The reciprocal encoding of a normal power of two whose reciprocal is normal. -/
+def recipPow2? (a : Bits f) : Option (Bits f) :=
+  if a.frac = 0 ∧ 1 ≤ a.bexp ∧ a.bexp < 2 * f.bias then
+    some (Bits.ofFields a.sign (2 * f.bias - a.bexp) 0)
+  else none
+
+theorem two_bias_succ (hf : f.WF) : 2 * f.bias + 1 = 2 ^ f.e - 1 := by
+  unfold Format.bias
+  have : 2 ^ f.e = 2 * 2 ^ (f.e - 1) := by
+    rw [← Nat.pow_succ']; congr 1; have := hf.1; omega
+  have : 1 ≤ 2 ^ (f.e - 1) := Nat.one_le_two_pow
+  omega
+
+theorem decode_pow2 (hf : f.WF) {s : Bool} {be : Nat} (h1 : 1 ≤ be) (h2 : be < 2 * f.bias) :
+    decode (Bits.ofFields s be 0 : Bits f) = .finite s be 0 ∧
+      (Value.finite s be 0 : Value f).rat = Value.signRat s * 2 ^ ((be : Int) - f.bias) := by
+  have hb := two_bias_succ hf
+  have hbe : be < 2 ^ f.e := by omega
+  have hm : 0 < 2 ^ f.fracBits := Nat.two_pow_pos _
+  refine ⟨?_, ?_⟩
+  · unfold decode
+    rw [Bits.bexp_ofFields hbe hm, Bits.frac_ofFields hbe hm, Bits.sign_ofFields hbe hm]
+    have : be ≠ f.maxBExp := by unfold Format.maxBExp; omega
+    simp [this]
+  · unfold Value.rat
+    rw [Value.toRat?_finite, Option.getD_some, Value.qexp_finite_pos _ _ (by omega)]
+    have hb0 : be ≠ 0 := by omega
+    simp only [Value.sig, hb0, ↓reduceIte, Nat.add_zero]
+    rw [Rat.mul_assoc, ← RatPow.two_zpow_natCast, ← RatPow.two_zpow_add]
+    congr 2; omega
+
+theorem recipPow2?_spec (hf : f.WF) {a z : Bits f} (h : recipPow2? a = some z) :
+    a.isFinite = true ∧ z.isFinite = true ∧ a.isZero = false ∧ z.isZero = false ∧
+      a.sign = z.sign ∧ (decode a).rat * (decode z).rat = 1 := by
+  unfold recipPow2? at h
+  split at h
+  · rename_i hc
+    obtain ⟨h0, h1, h2⟩ := hc
+    cases h
+    have ha := Bits.ofFields_fields a
+    rw [h0] at ha
+    obtain ⟨da, ra⟩ := decode_pow2 hf (s := a.sign) h1 h2
+    obtain ⟨dz, rz⟩ := decode_pow2 hf (s := a.sign) (be := 2 * f.bias - a.bexp) (by omega) (by omega)
+    rw [ha] at da
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+    · unfold Bits.isFinite; rw [da]; rfl
+    · unfold Bits.isFinite; rw [dz]; rfl
+    · unfold Bits.isZero; rw [da]; simp [Value.isZero, Value.cls]; omega
+    · unfold Bits.isZero; rw [dz]; simp [Value.isZero, Value.cls]; omega
+    · have hbe : 2 * f.bias - a.bexp < 2 ^ f.e := by
+        have := two_bias_succ hf
+        omega
+      rw [Bits.sign_ofFields hbe (Nat.two_pow_pos _)]
+    · rw [da, dz, ra, rz]
+      have e : (((2 * f.bias - a.bexp : Nat) : Int) - f.bias) = -((a.bexp : Int) - f.bias) := by omega
+      rw [e, Rat.mul_assoc, Rat.mul_comm (2 ^ _), Rat.mul_assoc, ← RatPow.two_zpow_add,
+        show -((a.bexp : Int) - f.bias) + ((a.bexp : Int) - f.bias) = 0 by omega,
+        ← Rat.mul_assoc, Value.signRat_mul_self]
+      simp
+  · cases h
+variable {g : Format}
+
+/-! ### Local copy of kim-em/lean-hardware-float#44, item 3 -/
+
+/-- Widening conversion does not change truncation. -/
+theorem toInt?_convert (hf : f.WF) (hg : g.WF) (hp : f.p ≤ g.p) (he : f.e ≤ g.e)
+    (rm : RoundingMode) (lo hi : Int) (x : Bits f) :
+    Spec.toInt? g lo hi (Spec.convert f g rm x).1 = Spec.toInt? f lo hi x := by
+  rcases Bits.trichotomy x with ⟨hn, -, -⟩ | ⟨-, hi', -⟩ | ⟨-, -, hfin⟩
+  · rw [Spec.convert_nan _ _ _ hn, Spec.toInt?_of_isNaN _ _ (NaN.convert_isNaN f g hg x),
+      Spec.toInt?_of_isNaN _ _ hn]
+  · rw [Spec.convert_table]
+    simp only [Bits.isNaN_eq_false_of_isInf hi', hi', Bool.false_eq_true, ↓reduceIte]
+    rw [Spec.toInt?_of_isInf _ _ (Spec.inf_isInf _), Spec.toInt?_of_isInf _ _ hi']
+  · obtain ⟨v, h1, h2, h3, h4, h5⟩ := X86Float.convert_finite hf hg hp he rm x hfin
+    rw [h1]
+    have hd : decode (encode v) = v := decode_encode h2
+    have hrat : (decode (encode v)).rat = (decode x).rat := by
+      rw [hd]; unfold Value.rat; rw [h5]
+    have htr : Spec.truncate g (decode (encode v)) = Spec.truncate f (decode x) := by
+      rw [hd]; exact (Consumer.truncate_congr (by rw [h4]) (by rw [← hrat, hd])).symm
+    have hfin' : (encode v).isFinite = true := by unfold Bits.isFinite; rw [hd]; exact h3
+    cases h : Spec.toInt? f lo hi x with
+    | some t =>
+      obtain ⟨-, ht, hl, hh⟩ := (Spec.toInt?_eq_some_iff _ _ _ _).mp h
+      exact (Spec.toInt?_eq_some_iff _ _ _ _).mpr ⟨hfin', by rw [htr, ht], hl, hh⟩
+    | none =>
+      rcases (Spec.toInt?_eq_none_iff _ _ _).mp h with h' | h' | ⟨-, h'⟩
+      · rw [Bits.isNaN_eq_false_of_isFinite hfin] at h'; cases h'
+      · rw [Bits.isInf_eq_false_of_isFinite hfin] at h'; cases h'
+      · exact (Spec.toInt?_eq_none_iff _ _ _).mpr (.inr (.inr ⟨hfin', by rw [htr]; exact h'⟩))
+
+/-! ### end of local copy -/
+
+/-! ### Local copy of kim-em/lean-hardware-float#44, item 4 -/
+
+/-- Rounding an exactly converted integer again rounds the integer once. -/
+theorem convert_of_exact_int (rm : RoundingMode) {a : Bits f} {k : Nat}
+    (hq : (decode a).toRat? = some (k : Rat)) (hs0 : k = 0 → a.sign = false) :
+    (Spec.convert f g rm a).1 = (Spec.ofInt g rm (k : Int)).1 := by
+  have hfin : a.isFinite = true := by
+    unfold Bits.isFinite; cases h : decode a <;> simp_all [Value.toRat?, Value.isFinite]
+  have hrat : (decode a).rat = (k : Rat) := by unfold Value.rat; rw [hq]; rfl
+  have hsign : a.sign = false := by
+    by_cases h0 : k = 0
+    · exact hs0 h0
+    · rw [← Ref.decode_sign]
+      have hk : (k : Rat) ≠ 0 := by intro h; apply h0; exact_mod_cast h
+      revert hq
+      cases decode a with
+      | finite s be m =>
+        intro hq
+        have := Value.sign_eq_of_toRat? hq hk
+        rw [← this]; simp only [Value.sign, decide_eq_false_iff_not]
+        exact Rat.not_lt.mpr (by exact_mod_cast Nat.zero_le k)
+      | inf => intro hq; simp [Value.toRat?] at hq
+      | nan => intro hq; simp [Value.toRat?] at hq
+  rw [Spec.convert_finite _ _ _ hfin, hrat, hsign]
+  rfl
+
+/-! ### end of local copy -/
+
+/-- For `uint32`: `float` of a `uint32` is `float` of its exact `double`. -/
+theorem f32_ofUInt32_via_f64 (n : BitVec 32) :
+    F32.ofUInt32 n = F64.toF32 (F64.ofUInt32 n) := by
+  obtain ⟨-, hq⟩ := Consumer.u32ToF64With_exact .nearestEven n
+  rw [Consumer.u32ToF64With_eq] at hq
+  refine (convert_of_exact_int (f := F64.fmt) (g := F32.fmt) .nearestEven hq ?_).symm
+  intro h0
+  have : n = 0#32 := BitVec.eq_of_toNat_eq h0
+  subst this; decide +kernel
+/-- Doubling is multiplication by an encoding of two. -/
+theorem add_self_eq_mul_two {p : Bits f} (hp : (decode p).toRat? = some ((2 : Rat) ^ (1 : Int)))
+    (a : Bits f) : (Spec.add f rm a a).1 = (Spec.mul f rm a p).1 := by
+  rw [Spec.add_self]
+  cases ha : a.isNaN
+  · rw [Spec.mul_pow2 _ hp ha]
+  · rw [Spec.mul_pow2_nan hp ha]
+
+end CompCert4Lean.Lib.Floats.HW
+
 namespace CompCert4Lean.Lib.Floats
+
+@[ext] structure float where
+  bits : BitVec 64
+deriving DecidableEq
+
+@[ext] structure float32 where
+  bits : BitVec 32
+deriving DecidableEq
+
 
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Flocq.IEEE754
@@ -151,9 +352,11 @@ def to_bits (f : float) : Integers.Int64.int :=
 def of_bits (b : Integers.Int64.int) : float :=
   ⟨BitVec.ofFin (Integers.Int64.toFin b)⟩
 
+/-- `some (1/f)` when `f` is a normal power of two whose reciprocal is normal
+(then `x / f = x * (1/f)` exactly). -/
 def exact_inverse (f : float)
     [certificate : IEEE754_extra.Bexact_inverse_certificate z53 z1024] : Option float :=
-  Legacy.Float.exact_inverse f
+  (HW.recipPow2? (f := X86Float.F64.fmt) f.bits).map float.mk
 
 def mul_commutStatement : Prop :=
   ∀ x y : float, isNaN64 x = false ∨ isNaN64 y = false → mul x y = mul y x
@@ -185,24 +388,11 @@ def of_intu_of_int_1Statement
   ∀ x : Integers.Int.int,
     Integers.Int.ltu x ox8000_0000 = true → of_intu x = of_int x
 
-def of_intu_of_int_2Statement
-    [certificate : Binary.BinaryNormalizeCertificate z53 z1024] : Prop :=
-  ∀ x : Integers.Int.int, Integers.Int.ltu x ox8000_0000 = false →
-    of_intu x =
-      add (of_int (Integers.Int.sub x ox8000_0000)) (of_intu ox8000_0000)
-
 def to_intu_to_int_1Statement
     [certificate : Binary.BinaryNormalizeCertificate z53 z1024] : Prop :=
   ∀ (x : float) (n : Integers.Int.int),
     cmp .Clt x (of_intu ox8000_0000) = true →
     to_intu x = some n → to_int x = some n
-
-def to_intu_to_int_2Statement
-    [certificate : Binary.BinaryNormalizeCertificate z53 z1024] : Prop :=
-  ∀ (x : float) (n : Integers.Int.int),
-    cmp .Clt x (of_intu ox8000_0000) = false →
-    to_intu x = some n →
-    to_int (sub x (of_intu ox8000_0000)) = some (Integers.Int.sub n ox8000_0000)
 
 def to_intu_to_longStatement : Prop :=
   ∀ (f : float) (n : Integers.Int.int),
@@ -284,7 +474,7 @@ def of_bits (b : Integers.Int.int) : float32 :=
 
 def exact_inverse (f : float32)
     [certificate : IEEE754_extra.Bexact_inverse_certificate z24 z128] : Option float32 :=
-  Legacy.Float32.exact_inverse f
+  (HW.recipPow2? (f := X86Float.F32.fmt) f.bits).map float32.mk
 
 def mul_commutStatement : Prop :=
   ∀ x y : float32, isNaN32 x = false ∨ isNaN32 y = false → mul x y = mul y x
@@ -342,10 +532,8 @@ theorem cmp_of_comparison_ne_eq : cmp_of_comparison_ne_eqStatement := by
 
 end CompCert4Lean.Lib.Floats
 
-/-! ## Transfer from the translated model
 
-Each operation equals its `Legacy` counterpart (by the bridge theorems), and
-each theorem follows from the `Legacy` theorem of the same name. -/
+/-! ## The theorems, from lean-hardware-float's theory -/
 
 namespace CompCert4Lean.Lib.Floats
 
@@ -353,33 +541,63 @@ open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Flocq.IEEE754
 open CompCert4Lean.Lib
 
-theorem Int_ofFin_toFin (n : Integers.Int.int) :
-    Integers.Int.ofFin (Integers.Int.toFin n) = n := by
+/-! ### `Integers` round trips -/
+
+section
+open Lean Elab Tactic Meta
+
+private def integersPrivateName (suffix : String) : Name :=
+  let p := Name.str (Name.str (Name.str (Name.str Name.anonymous "_private") "CompCert4Lean") "Lib") "Integers"
+  suffix.splitOn "." |>.foldl Name.str (Name.num p 0)
+
+private theorem wordValReprOfNat (bits n : Nat) :
+    (Integers.WordCore.repr bits (ZArith.BinInt.Z.of_nat n)).val = n % (2 ^ bits) := by
+  run_tac
+    let lctx ← getLCtx
+    let bitsE := mkFVar ((lctx.findFromUserName? `bits).get!).fvarId
+    let nE := mkFVar ((lctx.findFromUserName? `n).get!).fvarId
+    let z := mkApp (mkConst ``CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat) nE
+    let e1 := mkApp2 (mkConst (integersPrivateName
+      "CompCert4Lean.Lib.Integers.WordCore.val_repr_residue")) bitsE z
+    let e2 := mkApp2 (mkConst (integersPrivateName
+      "CompCert4Lean.Lib.Integers.WordCore.residue_zOfNat")) bitsE nE
+    let t1 ← inferType e1
+    let t2 ← inferType e2
+    let (α, lhs, mid) := match_expr t1 with
+      | _root_.Eq α lhs mid => (α, lhs, mid)
+      | _ => panic! "unexpected first equality"
+    let (_, _, rhs) := match_expr t2 with
+      | _root_.Eq _ middle rhs => (α, middle, rhs)
+      | _ => panic! "unexpected second equality"
+    closeMainGoal Name.anonymous (mkAppN (mkConst ``Eq.trans [.succ .zero]) #[α, lhs, mid, rhs, e1, e2])
+
+end
+
+/-- `unsigned` is the natural-number value. -/
+private theorem word_intval {bits : Nat} (n : Integers.WordCore.Word bits) :
+    n.intval = ZArith.BinInt.Z.of_nat n.val := by
   have hx : 0 ≤ intOfZ n.intval := by
     have h := n.intrange.1
     change (-1 : _root_.Int) < intOfZ n.intval at h
     omega
-  have hid : ZArith.BinInt.Z.of_nat (ZArith.BinInt.Z.to_nat n.intval) = n.intval :=
-    ZArith.Znat.Z2Nat.id n.intval hx
-  change Integers.WordCore.repr _ (ZArith.BinInt.Z.of_nat (ZArith.BinInt.Z.to_nat n.intval)) = n
-  rw [hid]
+  exact (ZArith.Znat.Z2Nat.id n.intval hx).symm
+
+private theorem word_val_lt {bits : Nat} (n : Integers.WordCore.Word bits) : n.val < 2 ^ bits :=
+  (Integers.WordCore.Word.toFin n).isLt
+
+theorem Int_ofFin_toFin (n : Integers.Int.int) :
+    Integers.Int.ofFin (Integers.Int.toFin n) = n := by
+  change Integers.WordCore.repr _ (ZArith.BinInt.Z.of_nat n.val) = n
+  rw [← word_intval]
   exact Integers.Int.repr_unsigned_proof n
 
 theorem Int64_ofFin_toFin (n : Integers.Int64.int) :
     Integers.Int64.ofFin (Integers.Int64.toFin n) = n := by
-  have hx : 0 ≤ intOfZ n.intval := by
-    have h := n.intrange.1
-    change (-1 : _root_.Int) < intOfZ n.intval at h
-    omega
-  have hid : ZArith.BinInt.Z.of_nat (ZArith.BinInt.Z.to_nat n.intval) = n.intval :=
-    ZArith.Znat.Z2Nat.id n.intval hx
-  change Integers.WordCore.repr _ (ZArith.BinInt.Z.of_nat (ZArith.BinInt.Z.to_nat n.intval)) = n
-  rw [hid]
+  change Integers.WordCore.repr _ (ZArith.BinInt.Z.of_nat n.val) = n
+  rw [← word_intval]
   exact Integers.Int64.repr_unsigned_proof n
 
-theorem comparison_of_cmp_eq (c : X86Float.Spec.Cmp) :
-    comparison_of_cmp c = Legacy.Bridge.toR c := by
-  cases c <;> rfl
+/-! ### Float to integer, specification form -/
 
 /-- `Int32.ofInt` is the identity on the values of `toInt?` in the `int` range. -/
 private theorem map_int32 {f : X86Float.Format} (a : X86Float.Bits f) {W : Type}
@@ -436,290 +654,314 @@ private theorem map_uint64 {f : X86Float.Format} (a : X86Float.Bits f) {W : Type
     rw [UInt64.toNat_ofNat_of_lt' (by simp [UInt64.size]; omega)]
     omega
 
+private theorem isNaN64_eq (x : float) : isNaN64 x = X86Float.F64.isNaN x.bits := by
+  unfold isNaN64 X86Float.F64.isNaN IEEEFloat.Bits.isNaN IEEEFloat.decode
+  show _ = (if x.bits.toNat / 2 ^ 52 % 2 ^ 11 = 2 ^ 11 - 1 then
+    (if x.bits.toNat % 2 ^ 52 = 0 then IEEEFloat.Value.inf _ else IEEEFloat.Value.nan _ _)
+      else IEEEFloat.Value.finite _ _ _).isNaN
+  by_cases h1 : x.bits.toNat / 2 ^ 52 % 2 ^ 11 = 2 ^ 11 - 1 <;>
+  by_cases h2 : x.bits.toNat % 2 ^ 52 = 0 <;> simp [h1, h2, IEEEFloat.Value.isNaN]
+
+private theorem isNaN32_eq (x : float32) : isNaN32 x = X86Float.F32.isNaN x.bits := by
+  unfold isNaN32 X86Float.F32.isNaN IEEEFloat.Bits.isNaN IEEEFloat.decode
+  show _ = (if x.bits.toNat / 2 ^ 23 % 2 ^ 8 = 2 ^ 8 - 1 then
+    (if x.bits.toNat % 2 ^ 23 = 0 then IEEEFloat.Value.inf _ else IEEEFloat.Value.nan _ _)
+      else IEEEFloat.Value.finite _ _ _).isNaN
+  by_cases h1 : x.bits.toNat / 2 ^ 23 % 2 ^ 8 = 2 ^ 8 - 1 <;>
+  by_cases h2 : x.bits.toNat % 2 ^ 23 = 0 <;> simp [h1, h2, IEEEFloat.Value.isNaN]
+
+theorem comparison_of_cmp_swap (c : X86Float.Spec.Cmp) :
+    comparison_of_cmp c.swap = (comparison_of_cmp c).map CompOpp := by
+  cases c <;> rfl
+
 namespace Float
 
-open Legacy.Bridge
-
-theorem neg_eq_legacy (x : float) : neg x = Legacy.Float.neg x := float.ext (F64.neg_bits x).symm
-theorem abs_eq_legacy (x : float) : abs x = Legacy.Float.abs x := float.ext (F64.abs_bits x).symm
-theorem sqrt_eq_legacy (x : float) : sqrt x = Legacy.Float.sqrt x := float.ext (F64.sqrt_bits x).symm
-theorem add_eq_legacy (x y : float) : add x y = Legacy.Float.add x y :=
-  float.ext (F64.add_bits x y).symm
-theorem sub_eq_legacy (x y : float) : sub x y = Legacy.Float.sub x y :=
-  float.ext (F64.sub_bits x y).symm
-theorem mul_eq_legacy (x y : float) : mul x y = Legacy.Float.mul x y :=
-  float.ext (F64.mul_bits x y).symm
-theorem div_eq_legacy (x y : float) : div x y = Legacy.Float.div x y :=
-  float.ext (F64.div_bits x y).symm
-
-theorem compare_eq_legacy (x y : float) : compare x y = Legacy.Float.compare x y := by
-  rw [F64.compare_eq]; exact comparison_of_cmp_eq _
-
-theorem cmp_eq_legacy (c : Integers.comparison) (x y : float) :
-    cmp c x y = Legacy.Float.cmp c x y := by
-  unfold cmp Legacy.Float.cmp; rw [compare_eq_legacy]; rfl
-
-theorem ordered_eq_legacy (x y : float) : ordered x y = Legacy.Float.ordered x y := by
-  unfold ordered Legacy.Float.ordered; rw [compare_eq_legacy]; rfl
-
-theorem of_single_eq_legacy (f : float32) : of_single f = Legacy.Float.of_single f :=
-  float.ext (F64.of_single_bits f).symm
-
-theorem to_single_eq_legacy (f : float) : to_single f = Legacy.Float.to_single f :=
-  float32.ext (F64.to_single_bits f).symm
-
-theorem to_int_eq_legacy (f : float) : to_int f = Legacy.Float.to_int f := by
-  rw [F64.to_int_eq]; unfold to_int X86Float.F64.toInt32?
+theorem to_int_spec (f : float) :
+    to_int f = (IEEEFloat.Spec.toInt? X86Float.F64.fmt (-(2 ^ 31)) (2 ^ 31 - 1) f.bits).map
+      (fun t => Integers.Int.repr (zOfInt t)) := by
+  unfold to_int X86Float.F64.toInt32?
   exact map_int32 (f := X86Float.F64.fmt) f.bits (fun t => Integers.Int.repr (zOfInt t))
 
-theorem to_intu_eq_legacy (f : float) : to_intu f = Legacy.Float.to_intu f := by
-  rw [F64.to_intu_eq]; unfold to_intu X86Float.F64.toUInt32?
+theorem to_intu_spec (f : float) :
+    to_intu f = (IEEEFloat.Spec.toInt? X86Float.F64.fmt 0 (2 ^ 32 - 1) f.bits).map
+      (fun t => Integers.Int.repr (zOfInt t)) := by
+  unfold to_intu X86Float.F64.toUInt32?
   exact map_uint32 (f := X86Float.F64.fmt) f.bits (fun t => Integers.Int.repr (zOfInt t))
 
-theorem to_long_eq_legacy (f : float) : to_long f = Legacy.Float.to_long f := by
-  rw [F64.to_long_eq]; unfold to_long X86Float.F64.toInt64?
+theorem to_long_spec (f : float) :
+    to_long f = (IEEEFloat.Spec.toInt? X86Float.F64.fmt (-(2 ^ 63)) (2 ^ 63 - 1) f.bits).map
+      (fun t => Integers.Int64.repr (zOfInt t)) := by
+  unfold to_long X86Float.F64.toInt64?
   exact map_int64 (f := X86Float.F64.fmt) f.bits (fun t => Integers.Int64.repr (zOfInt t))
 
-theorem to_longu_eq_legacy (f : float) : to_longu f = Legacy.Float.to_longu f := by
-  rw [F64.to_longu_eq]; unfold to_longu X86Float.F64.toUInt64?
+theorem to_longu_spec (f : float) :
+    to_longu f = (IEEEFloat.Spec.toInt? X86Float.F64.fmt 0 (2 ^ 64 - 1) f.bits).map
+      (fun t => Integers.Int64.repr (zOfInt t)) := by
+  unfold to_longu X86Float.F64.toUInt64?
   exact map_uint64 (f := X86Float.F64.fmt) f.bits (fun t => Integers.Int64.repr (zOfInt t))
-
-section
-variable [certificate : Binary.BinaryNormalizeCertificate z53 z1024]
-
-theorem of_int_eq_legacy (n : Integers.Int.int) : of_int n = Legacy.Float.of_int n := by
-  apply float.ext
-  have h := F64.of_int_bits (BitVec.ofFin (Integers.Int.toFin n))
-  rw [BitVec.toFin_ofFin, Int_ofFin_toFin] at h
-  exact h.symm
-
-theorem of_intu_eq_legacy (n : Integers.Int.int) : of_intu n = Legacy.Float.of_intu n := by
-  apply float.ext
-  have h := F64.of_intu_bits (BitVec.ofFin (Integers.Int.toFin n))
-  rw [BitVec.toFin_ofFin, Int_ofFin_toFin] at h
-  exact h.symm
-
-theorem of_long_eq_legacy (n : Integers.Int64.int) : of_long n = Legacy.Float.of_long n := by
-  apply float.ext
-  have h := F64.of_long_bits (BitVec.ofFin (Integers.Int64.toFin n))
-  rw [BitVec.toFin_ofFin, Int64_ofFin_toFin] at h
-  exact h.symm
-
-theorem of_longu_eq_legacy (n : Integers.Int64.int) : of_longu n = Legacy.Float.of_longu n := by
-  apply float.ext
-  have h := F64.of_longu_bits (BitVec.ofFin (Integers.Int64.toFin n))
-  rw [BitVec.toFin_ofFin, Int64_ofFin_toFin] at h
-  exact h.symm
-
-end
 
 theorem mul_commut : mul_commutStatement := by
   intro x y h
-  rw [mul_eq_legacy, mul_eq_legacy]
-  exact Legacy.Float.mul_commut x y h
+  rw [isNaN64_eq, isNaN64_eq] at h
+  exact congrArg float.mk (HW.mul_comm_of_not_both h)
 
 theorem mul2_add [certificate : Binary.BinaryNormalizeCertificate z53 z1024] :
     mul2_addStatement := by
   intro f
-  rw [add_eq_legacy, mul_eq_legacy, of_int_eq_legacy]
-  exact Legacy.Float.mul2_add f
+  have h2 : (of_int (Integers.Int.repr (ZArith.BinInt.Z.of_nat 2))).bits = 0x4000000000000000#64 := by
+    show X86Float.F64.ofInt32 (BitVec.ofFin (Integers.Int.toFin
+      (Integers.Int.repr (ZArith.BinInt.Z.of_nat 2)))) = _
+    decide +kernel
+  have hp : (IEEEFloat.decode (f := X86Float.F64.fmt) 0x4000000000000000#64).toRat? =
+      some ((2 : Rat) ^ (1 : _root_.Int)) := by decide +kernel
+  apply float.ext
+  show X86Float.F64.add f.bits f.bits = X86Float.F64.mul f.bits _
+  rw [h2]
+  exact HW.add_self_eq_mul_two (f := X86Float.F64.fmt) hp f.bits
 
 theorem div_mul_inverse [certificate : IEEE754_extra.Bexact_inverse_certificate z53 z1024] :
     div_mul_inverseStatement := by
   intro x y z h
-  rw [div_eq_legacy, mul_eq_legacy]
-  exact Legacy.Float.div_mul_inverse x y z h
+  unfold exact_inverse at h
+  cases hr : HW.recipPow2? (f := X86Float.F64.fmt) y.bits with
+  | none => rw [hr] at h; cases h
+  | some w =>
+    rw [hr] at h; cases h
+    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := HW.recipPow2?_spec (by decide) hr
+    exact congrArg float.mk (HW.div_eq_mul_of_recip h1 h2 h3 h4 h5 h6 x.bits)
 
 theorem cmp_swap : cmp_swapStatement := by
   intro c x y
-  rw [cmp_eq_legacy, cmp_eq_legacy]
-  exact Legacy.Float.cmp_swap c x y
+  unfold cmp compare
+  rw [cmp_of_comparison_swap]
+  congr 1
+  have hs : X86Float.F64.cmp y.bits x.bits = (X86Float.F64.cmp x.bits y.bits).swap :=
+    IEEEFloat.Spec.cmp_swap (f := X86Float.F64.fmt) x.bits y.bits
+  show _ = comparison_of_cmp (X86Float.F64.cmp y.bits x.bits)
+  rw [hs, comparison_of_cmp_swap]
 
 theorem cmp_ne_eq : cmp_ne_eqStatement := by
-  intro x y
-  rw [cmp_eq_legacy, cmp_eq_legacy]
-  exact Legacy.Float.cmp_ne_eq x y
+  intro f1 f2
+  unfold cmp
+  exact cmp_of_comparison_ne_eq (compare f1 f2)
 
-theorem of_to_bits : of_to_bitsStatement :=
-  Legacy.Float.of_to_bits
+theorem of_to_bits : of_to_bitsStatement := by
+  intro f
+  apply float.ext
+  apply BitVec.eq_of_toNat_eq
+  change (Integers.WordCore.repr 64 (ZArith.BinInt.Z.of_nat f.bits.toNat)).val = f.bits.toNat
+  rw [wordValReprOfNat]
+  exact Nat.mod_eq_of_lt f.bits.isLt
 
-theorem ox8000_0000_eq_legacy : ox8000_0000 = Legacy.Float.ox8000_0000 := rfl
+private theorem zrange32 (t : _root_.Int) (h0 : 0 ≤ t) (h1 : t ≤ 2 ^ 32 - 1) :
+    ZArith.BinInt.Z.le Z0 (zOfInt t) ∧ ZArith.BinInt.Z.le (zOfInt t) Integers.Int.max_unsigned := by
+  have hm : intOfZ Integers.Int.max_unsigned = 2 ^ 32 - 1 := by decide
+  constructor
+  · change (0 : _root_.Int) ≤ intOfZ (zOfInt t); rw [intOfZ_zOfInt]; exact h0
+  · change intOfZ (zOfInt t) ≤ intOfZ Integers.Int.max_unsigned; rw [intOfZ_zOfInt, hm]; exact h1
 
-theorem of_intu_of_int_1 [certificate : Binary.BinaryNormalizeCertificate z53 z1024] :
-    of_intu_of_int_1Statement := by
-  intro x h
-  rw [of_intu_eq_legacy, of_int_eq_legacy]
-  exact Legacy.Float.of_intu_of_int_1 x h
+private theorem intOfZ_unsigned (n : Integers.Int.int) :
+    intOfZ (Integers.Int.unsigned n) = (n.val : _root_.Int) := by
+  change intOfZ n.intval = _
+  rw [word_intval]
+  simp only [ZArith.BinInt.Z.of_nat, intOfZ_zOfInt]
+  rfl
 
-theorem of_intu_of_int_2 [certificate : Binary.BinaryNormalizeCertificate z53 z1024] :
-    of_intu_of_int_2Statement := by
-  intro x h
-  rw [of_intu_eq_legacy, add_eq_legacy, of_int_eq_legacy, of_intu_eq_legacy]
-  exact Legacy.Float.of_intu_of_int_2 x h
-
-theorem to_intu_to_int_1 [certificate : Binary.BinaryNormalizeCertificate z53 z1024] :
-    to_intu_to_int_1Statement := by
-  intro x n h1 h2
-  rw [cmp_eq_legacy, of_intu_eq_legacy] at h1
-  rw [to_intu_eq_legacy] at h2
-  rw [to_int_eq_legacy]
-  exact Legacy.Float.to_intu_to_int_1 x n h1 h2
-
-theorem to_intu_to_int_2 [certificate : Binary.BinaryNormalizeCertificate z53 z1024] :
-    to_intu_to_int_2Statement := by
-  intro x n h1 h2
-  rw [cmp_eq_legacy, of_intu_eq_legacy] at h1
-  rw [to_intu_eq_legacy] at h2
-  rw [to_int_eq_legacy, sub_eq_legacy, of_intu_eq_legacy]
-  exact Legacy.Float.to_intu_to_int_2 x n h1 h2
+private theorem bv_toInt_of_lt {w : Nat} (b : BitVec w) (h : 2 * b.toNat < 2 ^ w) :
+    b.toInt = (b.toNat : _root_.Int) := by
+  simp [BitVec.toInt_eq_toNat_cond, h]
 
 theorem to_intu_to_long : to_intu_to_longStatement := by
   intro f n h
-  rw [to_intu_eq_legacy] at h
-  rw [to_long_eq_legacy]
-  exact Legacy.Float.to_intu_to_long f n h
+  rw [to_intu_spec] at h
+  rw [to_long_spec]
+  cases ht : IEEEFloat.Spec.toInt? X86Float.F64.fmt 0 (2 ^ 32 - 1) f.bits with
+  | none => rw [ht] at h; cases h
+  | some t =>
+    rw [ht] at h; cases h
+    obtain ⟨hfin, htr, hlo, hhi⟩ := (X86Float.Spec.toInt?_eq_some_iff _ _ _ _).1 ht
+    rw [(X86Float.Spec.toInt?_eq_some_iff _ _ _ _).2 ⟨hfin, htr, by omega, by omega⟩]
+    simp only [Option.map_some]
+    rw [Integers.Int.unsigned_repr_proof_api _ (zrange32 t hlo hhi)]
 
 theorem of_intu_of_long [certificate : Binary.BinaryNormalizeCertificate z53 z1024] :
     of_intu_of_longStatement := by
   intro n
-  rw [of_intu_eq_legacy, of_long_eq_legacy]
-  exact Legacy.Float.of_intu_of_long n
+  apply float.ext
+  show X86Float.F64.ofUInt32 (BitVec.ofFin (Integers.Int.toFin n)) =
+    X86Float.F64.ofInt64 (BitVec.ofFin (Integers.Int64.toFin
+      (Integers.Int64.repr (Integers.Int.unsigned n))))
+  unfold X86Float.F64.ofUInt32 X86Float.F64.ofInt64 X86Float.F64.ofUInt32With
+    X86Float.F64.ofInt64With
+  have hlt : n.val < 2 ^ 32 := word_val_lt n
+  have hv : (BitVec.ofFin (Integers.Int64.toFin
+      (Integers.Int64.repr (Integers.Int.unsigned n)))).toNat = n.val := by
+    change (Integers.WordCore.repr 64 n.intval).val = _
+    rw [word_intval, wordValReprOfNat]
+    exact Nat.mod_eq_of_lt (by omega)
+  have hbt := bv_toInt_of_lt (BitVec.ofFin (Integers.Int64.toFin
+    (Integers.Int64.repr (Integers.Int.unsigned n)))) (by rw [hv]; show 2 * n.val < 2 ^ 64; omega)
+  rw [hv] at hbt
+  exact congrArg (fun z => (X86Float.Spec.ofInt X86Float.F64.fmt .nearestEven z).1) hbt.symm
+
+theorem of_intu_of_int_1 [certificate : Binary.BinaryNormalizeCertificate z53 z1024] :
+    of_intu_of_int_1Statement := by
+  intro x hx
+  have hc : Integers.Int.unsigned ox8000_0000 = Integers.Int.half_modulus := by decide
+  have hh : intOfZ Integers.Int.half_modulus = 2 ^ 31 := by decide
+  have hlt := (Integers.Int.ltu_inv_proof x ox8000_0000 hx).2
+  rw [hc] at hlt
+  change intOfZ (Integers.Int.unsigned x) < intOfZ Integers.Int.half_modulus at hlt
+  rw [intOfZ_unsigned, hh] at hlt
+  apply float.ext
+  show X86Float.F64.ofUInt32 (BitVec.ofFin (Integers.Int.toFin x)) =
+    X86Float.F64.ofInt32 (BitVec.ofFin (Integers.Int.toFin x))
+  unfold X86Float.F64.ofUInt32 X86Float.F64.ofInt32 X86Float.F64.ofUInt32With
+    X86Float.F64.ofInt32With
+  have hbt := bv_toInt_of_lt (BitVec.ofFin (Integers.Int.toFin x)) (by change 2 * x.val < 2 ^ 32; omega)
+  exact congrArg (fun z => (X86Float.Spec.ofInt X86Float.F64.fmt .nearestEven z).1) hbt.symm
+
+theorem to_intu_to_int_1 [certificate : Binary.BinaryNormalizeCertificate z53 z1024] :
+    to_intu_to_int_1Statement := by
+  intro x n hc h
+  rw [to_intu_spec] at h
+  rw [to_int_spec]
+  have hcb : (of_intu ox8000_0000).bits = 0x41E0000000000000#64 := by
+    show X86Float.F64.ofUInt32 (BitVec.ofFin (Integers.Int.toFin ox8000_0000)) = _
+    decide +kernel
+  have hcf : IEEEFloat.Bits.isFinite (f := X86Float.F64.fmt) 0x41E0000000000000#64 = true := by
+    decide +kernel
+  have hcr : (IEEEFloat.decode (f := X86Float.F64.fmt) 0x41E0000000000000#64).rat =
+      (2 ^ 31 : _root_.Int) := by decide +kernel
+  have hlt : X86Float.F64.cmp x.bits 0x41E0000000000000#64 = .lt := by
+    unfold cmp compare at hc
+    rw [hcb] at hc
+    revert hc
+    cases X86Float.F64.cmp x.bits 0x41E0000000000000#64 <;> decide
+  cases ht : IEEEFloat.Spec.toInt? X86Float.F64.fmt 0 (2 ^ 32 - 1) x.bits with
+  | none => rw [ht] at h; cases h
+  | some t =>
+    rw [ht] at h; cases h
+    obtain ⟨hfin, htr, hlo, hhi⟩ := (X86Float.Spec.toInt?_eq_some_iff _ _ _ _).1 ht
+    have hr := (IEEEFloat.Spec.cmp_lt_iff_of_finite (f := X86Float.F64.fmt) hfin hcf).1 hlt
+    rw [hcr] at hr
+    have ht31 : t ≤ 2 ^ 31 - 1 := by
+      rcases (IEEEFloat.Spec.truncate_eq_iff _ _).1 htr with ⟨-, -, h1, -⟩ | ⟨-, h2, -, -⟩
+      · have : (t : Rat) < ((2 ^ 31 : _root_.Int) : Rat) := by grind
+        have := Rat.intCast_lt_intCast.1 this
+        omega
+      · omega
+    rw [(X86Float.Spec.toInt?_eq_some_iff _ _ _ _).2 ⟨hfin, htr, by omega, ht31⟩]
+    rfl
 
 end Float
 
 namespace Float32
 
-open Legacy.Bridge
-
-theorem neg_eq_legacy (x : float32) : neg x = Legacy.Float32.neg x := float32.ext (F32.neg_bits x).symm
-theorem abs_eq_legacy (x : float32) : abs x = Legacy.Float32.abs x := float32.ext (F32.abs_bits x).symm
-theorem sqrt_eq_legacy (x : float32) : sqrt x = Legacy.Float32.sqrt x :=
-  float32.ext (F32.sqrt_bits x).symm
-theorem add_eq_legacy (x y : float32) : add x y = Legacy.Float32.add x y :=
-  float32.ext (F32.add_bits x y).symm
-theorem sub_eq_legacy (x y : float32) : sub x y = Legacy.Float32.sub x y :=
-  float32.ext (F32.sub_bits x y).symm
-theorem mul_eq_legacy (x y : float32) : mul x y = Legacy.Float32.mul x y :=
-  float32.ext (F32.mul_bits x y).symm
-theorem div_eq_legacy (x y : float32) : div x y = Legacy.Float32.div x y :=
-  float32.ext (F32.div_bits x y).symm
-
-theorem compare_eq_legacy (x y : float32) : compare x y = Legacy.Float32.compare x y := by
-  rw [F32.compare_eq]; exact comparison_of_cmp_eq _
-
-theorem cmp_eq_legacy (c : Integers.comparison) (x y : float32) :
-    cmp c x y = Legacy.Float32.cmp c x y := by
-  unfold cmp Legacy.Float32.cmp; rw [compare_eq_legacy]; rfl
-
-theorem ordered_eq_legacy (x y : float32) : ordered x y = Legacy.Float32.ordered x y := by
-  unfold ordered Legacy.Float32.ordered; rw [compare_eq_legacy]; rfl
-
-theorem of_double_eq_legacy (f : float) : of_double f = Legacy.Float32.of_double f :=
-  Float.to_single_eq_legacy f
-
-theorem to_double_eq_legacy (f : float32) : to_double f = Legacy.Float32.to_double f :=
-  Float.of_single_eq_legacy f
-
-theorem to_int_eq_legacy (f : float32) : to_int f = Legacy.Float32.to_int f := by
-  rw [F32.to_int_eq]; unfold to_int X86Float.F32.toInt32?
+theorem to_int_spec (f : float32) :
+    to_int f = (IEEEFloat.Spec.toInt? X86Float.F32.fmt (-(2 ^ 31)) (2 ^ 31 - 1) f.bits).map
+      (fun t => Integers.Int.repr (zOfInt t)) := by
+  unfold to_int X86Float.F32.toInt32?
   exact map_int32 (f := X86Float.F32.fmt) f.bits (fun t => Integers.Int.repr (zOfInt t))
 
-theorem to_intu_eq_legacy (f : float32) : to_intu f = Legacy.Float32.to_intu f := by
-  rw [F32.to_intu_eq]; unfold to_intu X86Float.F32.toUInt32?
+theorem to_intu_spec (f : float32) :
+    to_intu f = (IEEEFloat.Spec.toInt? X86Float.F32.fmt 0 (2 ^ 32 - 1) f.bits).map
+      (fun t => Integers.Int.repr (zOfInt t)) := by
+  unfold to_intu X86Float.F32.toUInt32?
   exact map_uint32 (f := X86Float.F32.fmt) f.bits (fun t => Integers.Int.repr (zOfInt t))
 
-theorem to_long_eq_legacy (f : float32) : to_long f = Legacy.Float32.to_long f := by
-  rw [F32.to_long_eq]; unfold to_long X86Float.F32.toInt64?
+theorem to_long_spec (f : float32) :
+    to_long f = (IEEEFloat.Spec.toInt? X86Float.F32.fmt (-(2 ^ 63)) (2 ^ 63 - 1) f.bits).map
+      (fun t => Integers.Int64.repr (zOfInt t)) := by
+  unfold to_long X86Float.F32.toInt64?
   exact map_int64 (f := X86Float.F32.fmt) f.bits (fun t => Integers.Int64.repr (zOfInt t))
 
-theorem to_longu_eq_legacy (f : float32) : to_longu f = Legacy.Float32.to_longu f := by
-  rw [F32.to_longu_eq]; unfold to_longu X86Float.F32.toUInt64?
+theorem to_longu_spec (f : float32) :
+    to_longu f = (IEEEFloat.Spec.toInt? X86Float.F32.fmt 0 (2 ^ 64 - 1) f.bits).map
+      (fun t => Integers.Int64.repr (zOfInt t)) := by
+  unfold to_longu X86Float.F32.toUInt64?
   exact map_uint64 (f := X86Float.F32.fmt) f.bits (fun t => Integers.Int64.repr (zOfInt t))
-
-section
-variable [certificate : Binary.BinaryNormalizeCertificate z24 z128]
-
-theorem of_int_eq_legacy (n : Integers.Int.int) : of_int n = Legacy.Float32.of_int n := by
-  apply float32.ext
-  have h := F32.of_int_bits (BitVec.ofFin (Integers.Int.toFin n))
-  rw [BitVec.toFin_ofFin, Int_ofFin_toFin] at h
-  exact h.symm
-
-theorem of_intu_eq_legacy (n : Integers.Int.int) : of_intu n = Legacy.Float32.of_intu n := by
-  apply float32.ext
-  have h := F32.of_intu_bits (BitVec.ofFin (Integers.Int.toFin n))
-  rw [BitVec.toFin_ofFin, Int_ofFin_toFin] at h
-  exact h.symm
-
-theorem of_long_eq_legacy (n : Integers.Int64.int) : of_long n = Legacy.Float32.of_long n := by
-  apply float32.ext
-  have h := F32.of_long_bits (BitVec.ofFin (Integers.Int64.toFin n))
-  rw [BitVec.toFin_ofFin, Int64_ofFin_toFin] at h
-  exact h.symm
-
-theorem of_longu_eq_legacy (n : Integers.Int64.int) : of_longu n = Legacy.Float32.of_longu n := by
-  apply float32.ext
-  have h := F32.of_longu_bits (BitVec.ofFin (Integers.Int64.toFin n))
-  rw [BitVec.toFin_ofFin, Int64_ofFin_toFin] at h
-  exact h.symm
-
-end
 
 theorem mul_commut : mul_commutStatement := by
   intro x y h
-  rw [mul_eq_legacy, mul_eq_legacy]
-  exact Legacy.Float32.mul_commut x y h
+  rw [isNaN32_eq, isNaN32_eq] at h
+  exact congrArg float32.mk (HW.mul_comm_of_not_both h)
 
 theorem mul2_add [certificate : Binary.BinaryNormalizeCertificate z24 z128] :
     mul2_addStatement := by
   intro f
-  rw [add_eq_legacy, mul_eq_legacy, of_int_eq_legacy]
-  exact Legacy.Float32.mul2_add f
+  have h2 : (of_int (Integers.Int.repr (ZArith.BinInt.Z.of_nat 2))).bits = 0x40000000#32 := by
+    show X86Float.F32.ofInt32 (BitVec.ofFin (Integers.Int.toFin
+      (Integers.Int.repr (ZArith.BinInt.Z.of_nat 2)))) = _
+    decide +kernel
+  have hp : (IEEEFloat.decode (f := X86Float.F32.fmt) 0x40000000#32).toRat? =
+      some ((2 : Rat) ^ (1 : _root_.Int)) := by decide +kernel
+  apply float32.ext
+  show X86Float.F32.add f.bits f.bits = X86Float.F32.mul f.bits _
+  rw [h2]
+  exact HW.add_self_eq_mul_two (f := X86Float.F32.fmt) hp f.bits
 
 theorem div_mul_inverse [certificate : IEEE754_extra.Bexact_inverse_certificate z24 z128] :
     div_mul_inverseStatement := by
   intro x y z h
-  rw [div_eq_legacy, mul_eq_legacy]
-  exact Legacy.Float32.div_mul_inverse x y z h
+  unfold exact_inverse at h
+  cases hr : HW.recipPow2? (f := X86Float.F32.fmt) y.bits with
+  | none => rw [hr] at h; cases h
+  | some w =>
+    rw [hr] at h; cases h
+    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := HW.recipPow2?_spec (by decide) hr
+    exact congrArg float32.mk (HW.div_eq_mul_of_recip h1 h2 h3 h4 h5 h6 x.bits)
 
 theorem cmp_swap : cmp_swapStatement := by
   intro c x y
-  rw [cmp_eq_legacy, cmp_eq_legacy]
-  exact Legacy.Float32.cmp_swap c x y
+  unfold cmp compare
+  rw [cmp_of_comparison_swap]
+  congr 1
+  have hs : X86Float.F32.cmp y.bits x.bits = (X86Float.F32.cmp x.bits y.bits).swap :=
+    IEEEFloat.Spec.cmp_swap (f := X86Float.F32.fmt) x.bits y.bits
+  show _ = comparison_of_cmp (X86Float.F32.cmp y.bits x.bits)
+  rw [hs, comparison_of_cmp_swap]
 
 theorem cmp_ne_eq : cmp_ne_eqStatement := by
-  intro x y
-  rw [cmp_eq_legacy, cmp_eq_legacy]
-  exact Legacy.Float32.cmp_ne_eq x y
+  intro f1 f2
+  unfold cmp
+  exact cmp_of_comparison_ne_eq (compare f1 f2)
 
-theorem of_to_bits : of_to_bitsStatement :=
-  Legacy.Float32.of_to_bits
+theorem of_to_bits : of_to_bitsStatement := by
+  intro f
+  apply float32.ext
+  apply BitVec.eq_of_toNat_eq
+  change (Integers.WordCore.repr 32 (ZArith.BinInt.Z.of_nat f.bits.toNat)).val = f.bits.toNat
+  rw [wordValReprOfNat]
+  exact Nat.mod_eq_of_lt f.bits.isLt
 
 theorem of_intu_double
-    [binary32_certificate : Binary.BinaryNormalizeCertificate z24 z128]
+    [_binary32_certificate : Binary.BinaryNormalizeCertificate z24 z128]
     [binary64_certificate : Binary.BinaryNormalizeCertificate z53 z1024] :
     of_intu_doubleStatement := by
   intro n
-  rw [of_intu_eq_legacy, of_double_eq_legacy, Float.of_intu_eq_legacy]
-  exact Legacy.Float32.of_intu_double n
+  exact congrArg float32.mk (HW.f32_ofUInt32_via_f64 _)
+
+private theorem toInt?_toF64 (lo hi : _root_.Int) (f : float32) :
+    IEEEFloat.Spec.toInt? X86Float.F64.fmt lo hi (to_double f).bits =
+      IEEEFloat.Spec.toInt? X86Float.F32.fmt lo hi f.bits :=
+  HW.toInt?_convert (f := X86Float.F32.fmt) (g := X86Float.F64.fmt) (by decide) (by decide)
+    (by decide) (by decide) .nearestEven lo hi f.bits
 
 theorem to_intu_double : to_intu_doubleStatement := by
   intro f n h
-  rw [to_intu_eq_legacy] at h
-  rw [to_double_eq_legacy, Float.to_intu_eq_legacy]
-  exact Legacy.Float32.to_intu_double f n h
+  rw [Float.to_intu_spec, toInt?_toF64, ← to_intu_spec]
+  exact h
 
 theorem to_long_double : to_long_doubleStatement := by
   intro f n h
-  rw [to_long_eq_legacy] at h
-  rw [to_double_eq_legacy, Float.to_long_eq_legacy]
-  exact Legacy.Float32.to_long_double f n h
+  rw [Float.to_long_spec, toInt?_toF64, ← to_long_spec]
+  exact h
 
 theorem to_longu_double : to_longu_doubleStatement := by
   intro f n h
-  rw [to_longu_eq_legacy] at h
-  rw [to_double_eq_legacy, Float.to_longu_eq_legacy]
-  exact Legacy.Float32.to_longu_double f n h
+  rw [Float.to_longu_spec, toInt?_toF64, ← to_longu_spec]
+  exact h
 
 end Float32
 

@@ -83,6 +83,8 @@ import CompCert4Lean.Lib.FloatsBridgeBuiltins
 #print axioms CompCert4Lean.Lib.Floats.Float.of_to_bits
 #print axioms CompCert4Lean.Lib.Floats.Float.to_intu_to_long
 #print axioms CompCert4Lean.Lib.Floats.Float.of_intu_of_long
+#print axioms CompCert4Lean.Lib.Floats.Float.of_intu_of_int_1
+#print axioms CompCert4Lean.Lib.Floats.Float.to_intu_to_int_1
 #print axioms CompCert4Lean.Lib.Floats.Float32.mul_commut
 #print axioms CompCert4Lean.Lib.Floats.Float32.mul2_add
 #print axioms CompCert4Lean.Lib.Floats.Float32.div_mul_inverse
