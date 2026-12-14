@@ -89,9 +89,10 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   LICENSES/Apache-2.0.txt and LICENSES/CFrontend-NOTICE.txt. The compiler library
   does not import it. Import/{Api,Casts,Emit,Float}.lean are MIT. The modules
   of Import/ that mirror CompCert's C2C and cparser passes carry the
-  dual-licensed terms above, and Import/{Data,Main}.lean, which follow
-  cfrontend/Initializers.v and driver/Frontend.ml, the INRIA agreement; their
-  .license files list the sources.
+  dual-licensed terms above, and Import/{Data,Main,Asm}.lean, which follow
+  cfrontend/Initializers.v, driver/Frontend.ml and (for Asm.lean, with
+  cparser/ExtendedAsm.ml) x86/Machregs.v, the INRIA agreement; their .license
+  files list the sources.
 
 Upstream copyright and license texts
 

@@ -1,4 +1,4 @@
-import CompCert4Lean.Import.Expr
+import CompCert4Lean.Import.Asm
 
 /-!
 # Statements and function definitions
@@ -53,6 +53,8 @@ inductive IStmt where
   | label (n : String) (s : IStmt)
   | goto (n : String)
   | ret (e : Option AExpr)
+  /-- An `asm` statement, with its output lvalues and input expressions. -/
+  | asm (info : CFrontend.Ast.AsmInfo) (outputs inputs : Array AExpr)
   deriving Inhabited
 
 /-- `Cutil.sseq`: a sequence without `skip`s. -/
@@ -163,7 +165,7 @@ partial def unblockStmt (s : AStmt) : M IStmt := do
   | .null => return .skip
   | .vmDecl _ => return .skip
   | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vlaExit .. => excluded "variable length arrays"
-  | .asm .. => unsupported "inline 'asm' statement with the Lean C frontend"
+  | .asm info outs ins => return .asm info outs ins
 
 /-- `Unblock.unblock_block`, which also puts a `for` loop's initialising
 expression back in the loop. -/
@@ -249,6 +251,10 @@ partial def spStmt (casts : CastTable) : IStmt → StateM (Array (Nat × QualTyp
       spExpr casts e
   | .labeled _ s | .label _ s => spStmt casts s
   | .ret (some e) => spExpr casts e
+  -- `StructPassing.transf_stmt` maps the inputs, then the outputs.
+  | .asm _ outs ins => do
+      for e in ins do spExpr casts e
+      for e in outs do spExpr casts e
   | _ => pure ()
 
 /-! ## Rename -/
@@ -273,6 +279,43 @@ def renameIn (used : Std.HashSet String) (base : String) : String × Std.HashSet
 modulo 2^32 or 2^64. -/
 def caseValue (is64 : Bool) (v : Int) : Z :=
   zInt (if is64 then v % 2 ^ 64 else v % 2 ^ 32)
+
+/-- `C2C.convertAsm`: the `EF_inline_asm` builtin of an `asm` statement, assigned to its
+register output if it has one. -/
+def convAsm (info : CFrontend.Ast.AsmInfo) (outs ins : Array AExpr) : M expr := do
+  unless (← get).flags.inlineAsm do
+    unsupported "inline 'asm' statement (consider adding option [-finline-asm])"
+  let (txt, output, inputs) ← asmTransf info outs ins
+  -- `Cutil.eaddrof`: the address of `*p` is `p`.
+  let derefs := (← get).derefs
+  let inputs := inputs.map fun
+    | .address lv => match lv.node with
+        | .deref p => if derefs.contains (offsetOf lv) then AsmArg.value p else .address lv
+        | _ => .address lv
+    | a => a
+  let clobbers := info.clobbers.toList.map String.toUpper
+  -- `convertTypAnnotArgs`: the types after the usual unary conversions; an address is a
+  -- pointer without attributes.
+  let tinputs ← inputs.mapM fun
+    | .value e => annotArgType e
+    | .address lv => do return .Tpointer (← convType lv.ty) noattr
+  let toutput ← match output with
+    | some lhs => convType lhs.ty
+    | none => pure .Tvoid
+  -- `convertExprList`, right to left; each operand is an `Unblock.expand_expr` boundary.
+  let mut args : List expr := []
+  for a in inputs.reverse do
+    let r ← match a with
+      | .value e => convTop .val e
+      | .address lv => expandExpr (do eaddrof (← convLV lv))
+    args := r :: args
+  let e : expr := .Ebuiltin
+    (.EF_inline_asm (rocqString txt) (signature_of_type tinputs toutput Common.AST.cc_default)
+      (clobbers.map rocqString))
+    tinputs (exprList args) toutput
+  match output with
+  | none => return e
+  | some lhs => return .Eassign (← convLV lhs) e toutput
 
 /-- `C2C.convertStmt`, in its order of translation. -/
 partial def convStmt : IStmt → M statement
@@ -326,6 +369,7 @@ partial def convStmt : IStmt → M statement
           let r ← convTop .val e
           return .Ssequence (.Sdo (← eassign dst r)) (.Sreturn none)
       | none => return .Sreturn (some (← convTop .val e))
+  | .asm info outs ins => do return .Sdo (← convAsm info outs ins)
 
 /-- The Lean C frontend puts `main`'s implicit `return 0` (C11 5.1.2.2.3)
 at the end of the body's block, at the position of the definition;

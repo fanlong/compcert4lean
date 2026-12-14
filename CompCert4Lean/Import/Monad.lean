@@ -70,6 +70,8 @@ structure St where
   calleeNames : Std.HashMap Nat String := {}
   /-- The offsets of `for` loops' initialising expressions. -/
   forInits : Std.HashSet Nat := {}
+  /-- The offsets of the source's unary `*` operators (`Facts.derefs`). -/
+  derefs : Std.HashSet Nat := {}
   /-- The struct-return temporaries of the current function: call offset ↦
   CompCert name. -/
   tempNames : Std.HashMap Nat String := {}
