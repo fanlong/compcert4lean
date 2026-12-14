@@ -8,12 +8,21 @@ preprocessing environment, preprocessing, parsing, elaborating and checking.
 The rest of `CompCert4Lean.Import` sees only `CFrontend.Ast` and
 `CFrontend.Syntax` values.
 
-The entry point used is the pinned revision's `Env.probe` with the built-in
-preprocessor and the `elaborateIO` pipeline (lean-c-frontend #38). We repeat
-`elaboratePreprocessed`'s five steps here because the translator also reads
-the parse tree, to find the casts the source writes (see `Casts.lean`).
-When the frontend records casts in the elaborated AST, `parseTree` can go,
-and `elaborate` becomes a single call of `CFrontend.elaborateIO`.
+The environment is explicit (`CFrontend.Env`, lean-c-frontend #38): the
+x86-64 glibc target, the search list the driver gives (CompCert's `-stdlib`
+and `-I` directories, then the frontend's own headers, then the system
+directories of the C compiler CompCert preprocesses with), the dialect, the
+profile and the macros. Nothing probes a host compiler. Headers are read
+from the disk as the preprocessor asks for them (`InternalCpp.runEnvIO`, as
+`elaborateIO` does).
+
+The preprocessed text then goes through the frontend's own
+`elaboratePreprocessed` (lexer, parser, elaborator, checker). The
+translator also reads the tokens and the parse tree (`Casts.lean`), so
+they are lexed and parsed once more here: the pure `CFrontend.elaborate`
+returns only the program. When the AST carries what the translator now
+reads from the parse tree (lean-c-frontend #44, #46, #47), this becomes a
+single call of `CFrontend.elaborateIO`.
 
 The profile rejects every feature class that CompCert does not support
 (lean-c-frontend #40), so the translator never sees them.
@@ -27,8 +36,10 @@ open CFrontend
 structure FrontendRequest where
   /-- The C source file. -/
   file : String
-  /-- `-I` directories, in order. -/
+  /-- User include directories (`-stdlib`'s `include`, then `-I`), in order. -/
   includeDirs : Array String := #[]
+  /-- System include directories, searched after the frontend's own headers. -/
+  systemDirs : Array String := #[]
   /-- `-D` and `-U`, in order: `("D", "NAME=VALUE")` or `("U", "NAME")`. -/
   macros : Array (String × String) := #[]
   /-- `c99`, `c11` or `c18`, as for the OCaml frontend. -/
@@ -77,42 +88,39 @@ def macroOption : String × String → Option MacroOption
 def renderDiagnostics (ds : Array Diagnostic) : String :=
   String.intercalate "\n" (ds.toList.map Diagnostic.render)
 
-/-- Preprocess, parse, elaborate and check the request's file. -/
-def elaborate (req : FrontendRequest) : IO (Except String Elaborated) := do
+/-- The frontend's environment for a request. -/
+def envFor (req : FrontendRequest) : IO (Except String Env) := do
   let some dialect := dialectFor req.standard
     | return .error s!"unsupported C standard {req.standard}"
-  let opts : Options :=
-    { dialect, hostCC := "gcc", includeDirs := req.includeDirs,
-      macros := req.macros.filterMap macroOption, profile := profileFor req }
-  let env ← match ← Env.probe opts with
-    | .error d => return .error (renderDiagnostics #[d])
+  let (date, time) ← InternalCpp.dateAndTime
+  return .ok { Env.x86_64LinuxGlibc req.systemDirs req.includeDirs with
+    dialect, profile := profileFor req, macros := req.macros.filterMap macroOption, date, time }
+
+/-- Preprocess, parse, elaborate and check the request's file. -/
+def elaborate (req : FrontendRequest) : IO (Except String Elaborated) := do
+  let env ← match ← envFor req with
+    | .error e => return .error e
     | .ok env => pure env
   let body ← IO.FS.readBinFile req.file
   let source := if req.prelude.isEmpty then body else
     (req.prelude ++ s!"#line 1 \"{req.file}\"\n").toUTF8 ++ body
-  let record ← IO.mkRef ({} : InternalCpp.Recorded)
-  let r ← InternalCpp.runEnvIO env req.file (some source) (track := true) (record := some record)
+  let r ← InternalCpp.runEnvIO env req.file (some source) (track := true)
   if !r.ok then return .error (renderDiagnostics r.diagnostics)
   let options := env.toOptions
   let name := displayName req.file
-  let (toks, lexDiags, origins) := lexPreprocessed options.dialect name r.text r.provenance
+  let (toks, _, _) := lexPreprocessed options.dialect name r.text r.provenance
   for t in toks do
     -- WORKAROUND for kim-em/lean-c-frontend#46 (type-generic embedder
     -- builtins): delete `rejectedNames` once `__builtin_sel` can be declared.
     if let .ident n := t.kind then
       if let some why := req.rejectedNames.lookup n then
         return .error s!"{t.pos.file}:{t.pos.line}:{t.pos.col}: error: {why}"
-  let sys := toks.foldl (fun (acc : Std.HashSet String) t =>
-    if t.sysHeader then acc.insert t.pos.file else acc) {}
-  let (tu, parseDiags) := Syntax.parse options.dialect toks
-  let front := r.diagnostics ++
-    TokenOrigins.annotate origins (lexDiags.map (lexDiagnostic options) ++ parseDiags)
-  if front.any (·.severity == .error) then return .error (renderDiagnostics front)
-  let (p, ds) := Elab.elaborate options sys tu
-  let diags := front ++ TokenOrigins.annotate origins ds
-  if diags.any (·.severity == .error) then return .error (renderDiagnostics diags)
-  match Check.checkWellTyped options.target p with
-  | .ok () => return .ok { program := p, tree := tu, tokens := toks, warnings := diags }
-  | .error e => return .error s!"internal error in the C frontend: the elaborated program is not well typed ({e.msg})"
+  match elaboratePreprocessed options name r.text r.provenance r.diagnostics with
+  | .error ds => return .error (renderDiagnostics ds)
+  | .ok e =>
+    -- The parse tree of the tokens just elaborated (no diagnostics: the
+    -- same parse succeeded in `elaboratePreprocessed`).
+    let (tu, _) := Syntax.parse options.dialect toks
+    return .ok { program := e.program, tree := tu, tokens := toks, warnings := e.diagnostics }
 
 end CompCert4Lean.Import

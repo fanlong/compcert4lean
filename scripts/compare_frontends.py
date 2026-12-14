@@ -91,7 +91,7 @@ def run_ocaml(root, source, flags, std, output, folder):
 
 
 def run_lean(root, source, flags, std, output):
-    command = [str(LEAN_FRONTEND), str(source), str(output), "-stdlib", str(root / "runtime"),
+    command = [str(LEAN_FRONTEND), str(source), str(output), *prototype.lean_frontend_includes(root),
                *flags, "-std=" + std, "-O0"]
     result = subprocess.run(command, capture_output=True, text=True, timeout=300)
     if result.returncode != 0:

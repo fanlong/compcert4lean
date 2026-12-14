@@ -19,6 +19,41 @@ ALLOCATOR = "irc"
 BUILD = REPO / ".lake" / "prototype"
 LEAN = REPO / ".lake" / "build" / "bin" / "leanCompiler"
 LEAN_FRONTEND = REPO / ".lake" / "build" / "bin" / "leanFrontend"
+_SYSTEM_INCLUDE_DIRS = {}
+
+
+def system_include_dirs(root):
+    """The `#include <...>` search list of the preprocessor CompCert runs
+    (`prepro` and `prepro_options` of its `compcert.ini`), for the Lean
+    frontend's explicit environment (`leanFrontend -isystem`)."""
+    root = Path(root)
+    if root not in _SYSTEM_INCLUDE_DIRS:
+        config = {}
+        ini = root / "compcert.ini"
+        if ini.exists():
+            for line in ini.read_text().splitlines():
+                key, sep, value = line.partition("=")
+                if sep:
+                    config[key.strip()] = value.strip()
+        prepro = config.get("prepro", "gcc")
+        options = [o for o in config.get("prepro_options", "-m64").split() if o.startswith("-m")]
+        result = subprocess.run([prepro, *options, "-xc", "-E", "-v", os.devnull],
+                                capture_output=True, text=True, check=True)
+        lines = result.stderr.splitlines()
+        start = lines.index("#include <...> search starts here:") + 1
+        end = lines.index("End of search list.")
+        _SYSTEM_INCLUDE_DIRS[root] = [line.strip() for line in lines[start:end]]
+    return _SYSTEM_INCLUDE_DIRS[root]
+
+
+def lean_frontend_includes(root):
+    """The include options of `leanFrontend` for the CompCert checkout `root`."""
+    options = ["-stdlib", str(Path(root) / "runtime")]
+    for d in system_include_dirs(root):
+        options += ["-isystem", d]
+    return options
+
+
 def reference_flags(optimization="O0"):
     if optimization not in {"O0", "O2"}:
         raise ValueError("unsupported normalized optimization profile")
@@ -465,7 +500,7 @@ def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, 
                         # the Csyntax interchange file; the bridge prints the
                         # assembly from its names and declaration facts.
                         record("frontend", lambda: execute([LEAN_FRONTEND, source, unit / "csyntax.json",
-                               "-stdlib", root / "runtime", *options.preprocessor, *options.language,
+                               *lean_frontend_includes(root), *options.preprocessor, *options.language,
                                "-std=" + options.std, "-" + options.optimization,
                                "-fpic" if options.pic else "-fno-pic",
                                "-fcommon" if options.common else "-fno-common"],

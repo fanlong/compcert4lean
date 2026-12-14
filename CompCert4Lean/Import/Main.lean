@@ -40,6 +40,7 @@ def allFlags (on : Bool) : Flags :=
 partial def parseArgs (o : Options) : List String → Except String Options
   | [] => .ok o
   | "-stdlib" :: d :: rest => parseArgs { o with stdlib := some d } rest
+  | "-isystem" :: d :: rest => parseArgs { o with request.systemDirs := o.request.systemDirs.push d } rest
   | "-I" :: d :: rest => parseArgs { o with request.includeDirs := o.request.includeDirs.push d } rest
   | "-D" :: d :: rest => parseArgs { o with request.macros := o.request.macros.push ("D", d) } rest
   | "-U" :: d :: rest => parseArgs { o with request.macros := o.request.macros.push ("U", d) } rest
@@ -97,6 +98,8 @@ def run (args : List String) : IO UInt32 := do
     return 2
   let req := { o.request with
     file := o.source, prelude := preludeText, rejectedNames := rejectedBuiltins,
+    systemDirs := if o.request.systemDirs.isEmpty then #["/usr/local/include", "/usr/include"]
+      else o.request.systemDirs,
     includeDirs := (match o.stdlib with | some d => #[d ++ "/include"] | none => #[]) ++ o.request.includeDirs,
     macros := compcertMacros ++ stdcVersion o.request.standard ++ o.request.macros }
   let elabd ← match ← elaborate req with
