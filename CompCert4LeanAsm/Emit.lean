@@ -25,6 +25,16 @@ symbols defined elsewhere carry `@PLT` in position-dependent code (`as` emits
 `R_X86_64_PLT32` for them either way), and the cross-section jump-table entries
 `.L1 - .L2` are written relative to themselves (`.L1 + 4k - .`, the same value and
 relocation).
+
+Of CompCert's assembler comments, which no object contains, the annotations of
+`__builtin_annot` and `__builtin_annot_intval` are kept, with CompCert's text
+(`annotation: "..."`, operands substituted, OCaml string escapes), as library comment items,
+printed on a line of their own after a tab. The others are not: the header naming the CompCert
+version and the `ccomp` command line, which this back end does not see; the decimal value
+CompCert writes at the end of a line loading or defining a float constant, which a comment
+item could only put on a line of its own; those around inline assembly, which this back end
+refuses; and those of debug annotations, which the frontend makes only with `-g` (whose line
+annotations this back end refuses).
 -/
 
 namespace CompCert4LeanAsm.Emit
@@ -268,6 +278,132 @@ def signed64 (n : Lib.Integers.int64) : Int := zi (Lib.Integers.Int64.signed n)
 
 def bits64 (n : Lib.Integers.int64) : UInt64 := (zi (Lib.Integers.Int64.unsigned n)).toNat.toUInt64
 def bits32 (n : Lib.Integers.int) : UInt32 := (zi (Lib.Integers.Int.unsigned n)).toNat.toUInt32
+
+/-! ## Annotations (`PrintAsmaux.annot_text`) -/
+
+/-- C's `printf("%.18g", x)` (glibc, exact round-half-even) for the finite nonzero value
+`m * 2 ^ e`, as OCaml's `sprintf "%.18g"` prints a float. -/
+def formatG18 (m : Nat) (e : Int) : String := Id.run do
+  -- The value is `num / den`.
+  let (num, den) := if e ≥ 0 then (m * 2 ^ e.toNat, 1) else (m, 2 ^ (-e).toNat)
+  -- `x`, the decimal exponent: `10 ^ x ≤ num / den < 10 ^ (x + 1)`.
+  let atLeast (k : Int) : Bool :=
+    if k ≥ 0 then num ≥ den * 10 ^ k.toNat else num * 10 ^ (-k).toNat ≥ den
+  let mut x : Int := ((Nat.log2 num : Int) - Nat.log2 den) * 3 / 10
+  while !atLeast x do x := x - 1
+  while atLeast (x + 1) do x := x + 1
+  -- Eighteen significant digits, rounded to nearest, ties to even.
+  let s := 17 - x
+  let (n, d) := if s ≥ 0 then (num * 10 ^ s.toNat, den) else (num, den * 10 ^ (-s).toNat)
+  let mut q := n / d
+  let r := n % d
+  if 2 * r > d || (2 * r == d && q % 2 == 1) then q := q + 1
+  if q == 10 ^ 18 then
+    q := 10 ^ 17
+    x := x + 1
+  let digits := (toString q).toList
+  let stripFraction (int frac : List Char) : String :=
+    let frac := (frac.reverse.dropWhile (· == '0')).reverse
+    String.ofList (if frac.isEmpty then int else int ++ '.' :: frac)
+  if x < -4 || x ≥ 18 then
+    let mag := toString x.natAbs
+    let exp := (if x < 0 then "-" else "+") ++ (if x.natAbs < 10 then "0" else "") ++ mag
+    return stripFraction (digits.take 1) (digits.drop 1) ++ "e" ++ exp
+  else if x ≥ 0 then
+    return stripFraction (digits.take (x.toNat + 1)) (digits.drop (x.toNat + 1))
+  else
+    return stripFraction ['0'] (List.replicate ((-x).toNat - 1) '0' ++ digits)
+
+/-- `%.18g` of an IEEE binary float of `bits` with `fracBits` fraction bits and `expBits`
+exponent bits (a `float32` is printed as the double it converts to exactly). -/
+def formatFloat (bits fracBits expBits : Nat) : String :=
+  let frac := bits % 2 ^ fracBits
+  let biased := bits / 2 ^ fracBits % 2 ^ expBits
+  let sign := if bits / 2 ^ (fracBits + expBits) % 2 == 1 then "-" else ""
+  let bias : Int := 2 ^ (expBits - 1) - 1
+  if biased == 2 ^ expBits - 1 then sign ++ (if frac == 0 then "inf" else "nan")
+  else if biased == 0 && frac == 0 then sign ++ "0"
+  else if biased == 0 then sign ++ formatG18 frac (1 - bias - fracBits)
+  else sign ++ formatG18 (2 ^ fracBits + frac) (biased - bias - fracBits)
+
+/-- `camlint_of_coqint` (`Z.to_int32`) of a value: its low 32 bits, signed. -/
+def wrap32 (z : Int) : Int :=
+  let u := z % 2 ^ 32
+  if u ≥ 2 ^ 31 then u - 2 ^ 32 else u
+
+/-- `TargetPrinter.preg_annot`. -/
+def pregAnnot : preg → M String
+  | .IR r => return "%" ++ (match r with
+      | .RAX => "rax" | .RBX => "rbx" | .RCX => "rcx" | .RDX => "rdx"
+      | .RSI => "rsi" | .RDI => "rdi" | .RBP => "rbp" | .RSP => "rsp"
+      | .R8 => "r8" | .R9 => "r9" | .R10 => "r10" | .R11 => "r11"
+      | .R12 => "r12" | .R13 => "r13" | .R14 => "r14" | .R15 => "r15")
+  | .FR r => return "%xmm" ++ toString (match r with
+      | .XMM0 => 0 | .XMM1 => 1 | .XMM2 => 2 | .XMM3 => 3 | .XMM4 => 4 | .XMM5 => 5
+      | .XMM6 => 6 | .XMM7 => 7 | .XMM8 => 8 | .XMM9 => 9 | .XMM10 => 10 | .XMM11 => 11
+      | .XMM12 => 12 | .XMM13 => 13 | .XMM14 => 14 | .XMM15 => 15 : Nat)
+  | _ => fail "an annotation operand is not an integer or float register"
+
+/-- `annot_arg preg_annot "esp"`: an annotation operand as CompCert's x86-64 printer writes it
+(the stack pointer is written `esp` there, as in CompCert). -/
+def annotArg : builtin_arg preg → M String
+  | .BA r => pregAnnot r
+  | .BA_int n => return toString (signed32 n)
+  | .BA_long n => return toString (signed64 n)
+  | .BA_float f => return formatFloat (bits64 (Lib.Floats.Float.to_bits f)).toNat 52 11
+  | .BA_single f => return formatFloat (bits32 (Lib.Floats.Float32.to_bits f)).toNat 23 8
+  | .BA_loadstack chunk ofs =>
+      return s!"mem(esp + {wrap32 (zi (Lib.Integers.Ptrofs.unsigned ofs))}, \
+        {wrap32 (zi (Common.Memdata.size_chunk chunk))})"
+  | .BA_addrstack ofs => return s!"(esp + {wrap32 (zi (Lib.Integers.Ptrofs.unsigned ofs))})"
+  | .BA_loadglobal chunk id ofs =>
+      return s!"mem(\"{← nameOf id}\" + {wrap32 (zi (Lib.Integers.Ptrofs.unsigned ofs))}, \
+        {wrap32 (zi (Common.Memdata.size_chunk chunk))})"
+  | .BA_addrglobal id ofs =>
+      return s!"(\"{← nameOf id}\" + {wrap32 (zi (Lib.Integers.Ptrofs.unsigned ofs))})"
+  | .BA_splitlong hi lo => return s!"({← annotArg hi} * 0x100000000 + {← annotArg lo})"
+  | .BA_addptr a1 a2 => return s!"({← annotArg a1} + {← annotArg a2})"
+
+/-- `annot_text`: the annotation's bytes with `%%` as `%` and `%n` as the `n`th operand. -/
+def annotText (txt : List UInt8) (args : List (builtin_arg preg)) : M (List UInt8) := do
+  let isDigit (b : UInt8) := '0'.toNat.toUInt8 ≤ b && b ≤ '9'.toNat.toUInt8
+  let pct := '%'.toNat.toUInt8
+  let mut out : Array UInt8 := #[]
+  let mut rest := txt
+  while !rest.isEmpty do
+    match rest with
+    | b :: b' :: more =>
+        if b == pct && b' == pct then
+          out := out.push pct
+          rest := more
+        else if b == pct && isDigit b' && b' != '0'.toNat.toUInt8 then
+          let ds := (b' :: more).takeWhile isDigit
+          rest := (b' :: more).drop ds.length
+          let n := ds.foldl (fun n d => 10 * n + (d.toNat - '0'.toNat)) 0
+          let text ← match args[n - 1]? with
+            | some a => annotArg a
+            | none => pure s!"<bad parameter %{n}>"
+          out := out ++ text.toUTF8.toList
+        else
+          out := out.push b
+          rest := b' :: more
+    | b :: more =>
+        out := out.push b
+        rest := more
+    | [] => pure ()
+  return out.toList
+
+/-- OCaml's `%S`: a string literal, with `"`, `\`, `\n`, `\t`, `\r` and `\b` escaped by a
+backslash and every other byte outside `' '`..`'~'` as `\ddd` in decimal. Its text is printable
+ASCII, so it is a valid comment (`commentOk`). -/
+def camlString (bytes : List UInt8) : String :=
+  let esc (b : UInt8) : String :=
+    match b.toNat with
+    | 0x22 => "\\\"" | 0x5c => "\\\\" | 0x0a => "\\n" | 0x09 => "\\t" | 0x0d => "\\r"
+    | 0x08 => "\\b"
+    | n => if 0x20 ≤ n && n ≤ 0x7e then Char.ofNat n |>.toString
+           else String.ofList ('\\' :: (toString (1000 + n)).toList.drop 1)
+  "\"" ++ String.join (bytes.map esc) ++ "\""
 
 /-- `label_literal64`. -/
 def literal64 (b : UInt64) : M String := do
@@ -536,12 +672,14 @@ def instruction (definedHere : ident → Bool) (i : instruction) : M Unit := do
   | .Psubq_ri rd n => instr (ins .W64 (.sub (.reg (r64 rd)) (← intconst64 n)))
   | .Plabel l => labelItem (← translLabel l)
   | .Pallocframe .. | .Pfreeframe .. => fail "a frame pseudo-instruction survived expansion"
-  | .Pbuiltin ef _ _ =>
+  | .Pbuiltin ef args _ =>
       match ef with
-      | .EF_annot kind _ _ =>
+      | .EF_annot kind txt _ =>
           match posToNat kind with
-          -- A comment in CompCert's output; nothing in the object.
-          | 1 => pure ()
+          -- A comment in CompCert's output (`# annotation: "..."`); nothing in the object.
+          | 1 =>
+              let text ← annotText (Expand.rocqBytes txt) args
+              item (.comment s!"annotation: {camlString text}")
           | 2 => unsupported "an aiT annotation (__builtin_ais_annot)"
           | _ => fail "invalid annotation kind"
       | .EF_debug kind _ _ =>
