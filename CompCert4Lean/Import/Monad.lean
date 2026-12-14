@@ -1,0 +1,126 @@
+import CompCert4Lean.Cfrontend.Csyntax
+import CompCert4Lean.Import.Api
+import CompCert4Lean.Import.Casts
+
+/-!
+# The translator's state
+
+Identifiers are interned by name, as CompCert's `intern_string` does: one
+positive identifier per distinct string, numbered from 1 in order of first
+use. Equal names are equal identifiers, so locals of different functions
+share identifiers, as in the OCaml frontend.
+-/
+
+namespace CompCert4Lean.Import
+
+open Foundation.Numbers.Rocq.Coq
+open Cfrontend.Ctypes
+
+abbrev Ident := Common.AST.ident
+
+instance : Inhabited type := ⟨.Tvoid⟩
+
+/-- A string literal object, numbered in order of first use. -/
+structure StringLit where
+  /-- The CompCert name, `__stringlit_N`. -/
+  name : String
+  /-- The element kind and the code units, including the terminating null. -/
+  elem : CFrontend.IntKind
+  units : Array Nat
+  deriving Inhabited
+
+structure LocalInfo where
+  name : String
+  type : type
+  deriving Inhabited
+
+/-- CompCert's language options (`-fstruct-passing`, ...). -/
+structure Flags where
+  structPassing : Bool := false
+  varargCalls : Bool := false
+  unprototyped : Bool := false
+  packedStructs : Bool := false
+  inlineAsm : Bool := false
+  longDouble : Bool := false
+  deriving Inhabited
+
+structure St where
+  flags : Flags := {}
+  atoms : Std.HashMap String Nat := {}
+  atomNames : Array String := #[]
+  /-- The composite environment, once the composites are translated. -/
+  compEnv : composite_env := Lib.Maps.PTree.empty _
+  /-- CompCert's name for each composite of the frontend's table. -/
+  compositeNames : Array String := #[]
+  /-- The string literals of the frontend (by symbol) that are used. -/
+  strings : Std.HashMap String StringLit := {}
+  stringOrder : Array String := #[]
+  /-- Locals of the current function: frontend name ↦ CompCert name, type. -/
+  locals : Std.HashMap String LocalInfo := {}
+  /-- Extra locals the translation introduces: struct-return temporaries
+  (placeholder name, type), in the order the translator makes them. -/
+  temps : Array (String × type) := #[]
+  /-- Block-scope compound literals' locals, in the order they are met. -/
+  compounds : Array (String × type) := #[]
+  /-- CompCert's name for each global symbol of the frontend. -/
+  globalNames : Std.HashMap String String := {}
+  /-- CompCert's member names, per composite of the frontend's table. -/
+  memberNames : Std.HashMap Nat (Array String) := {}
+  /-- The callee named at each call site (offset of the call). -/
+  calleeNames : Std.HashMap Nat String := {}
+  /-- The offsets of `for` loops' initialising expressions. -/
+  forInits : Std.HashSet Nat := {}
+  /-- The struct-return temporaries of the current function: call offset ↦
+  CompCert name. -/
+  tempNames : Std.HashMap Nat String := {}
+  /-- Global symbols referenced by the code (for dead-declaration removal). -/
+  referenced : Std.HashSet String := {}
+  /-- Explicit casts recovered from the parse tree: operand offset ↦ count. -/
+  castOperands : CastTable := {}
+  /-- Symbols whose functions are referenced with a type that the translator
+  needs to declare (helpers such as `memcpy`). -/
+  needed : Std.HashMap String type := {}
+  /-- The return type of the current function, after struct-return lowering. -/
+  structReturn : Option type := none
+  /-- The offsets of the uses of `__func__`. -/
+  funcUses : Std.HashSet Nat := {}
+  /-- CompCert's name and type of the current function's `__func__`. -/
+  funcGlobal : Option (String × type) := none
+  /-- The body of the function being translated. -/
+  currentBody : Option CFrontend.Ast.FunctionBody := none
+  /-- The frontend program. -/
+  program : CFrontend.Ast.Program := default
+
+abbrev M := StateT St (Except String)
+
+def fail {α : Type} (msg : String) : M α := throw msg
+
+def intern (name : String) : M Ident := do
+  let s ← get
+  match s.atoms.get? name with
+  | some n => return PArith.BinPos.Pos.of_nat n
+  | none =>
+      let n := s.atomNames.size + 1
+      set { s with atoms := s.atoms.insert name n, atomNames := s.atomNames.push name }
+      return PArith.BinPos.Pos.of_nat n
+
+def zOfNat (n : Nat) : Z := zOfInt (Int.ofNat n)
+def zInt (n : Int) : Z := zOfInt n
+def natOfZ (z : Z) : Nat := (intOfZ z).toNat
+
+def mkInt (n : Int) : Lib.Integers.int := Lib.Integers.Int.repr (zInt n)
+def mkLong (n : Int) : Lib.Integers.int64 := Lib.Integers.Int64.repr (zInt n)
+def mkPtrofs (n : Int) : Lib.Integers.ptrofs := Lib.Integers.Ptrofs.repr (zInt n)
+
+/-- A Rocq string (bytes) from a Lean string. -/
+def rocqString (value : String) : Foundation.RocqString.Rocq.Coq.Strings.String.string :=
+  value.toUTF8.toList.foldr .String .EmptyString
+
+def resOk {α : Type} (what : String) : Common.Errors.res α → M α
+  | .OK a => pure a
+  | .Error _ => fail s!"internal error: {what}"
+
+def sizeofT (t : type) : M Int := do return intOfZ (sizeof (← get).compEnv t)
+def alignofT (t : type) : M Int := do return intOfZ (alignof (← get).compEnv t)
+
+end CompCert4Lean.Import

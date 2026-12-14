@@ -1,0 +1,428 @@
+import CompCert4Lean.Import.Stmt
+import CompCert4Lean.Import.Data
+
+/-!
+# Programs
+
+The frontend's translation unit becomes a CompCert C program as the OCaml
+frontend makes it:
+
+* only what `Cleanup` keeps is translated: objects with external linkage
+  that are defined, external function definitions, and what they refer to;
+* identifiers get `Rename`'s names: public ones keep theirs, others get
+  `x__N` when `x` is taken;
+* the definitions are in C2C's order: the runtime helpers, the string
+  literals, CompCert's builtins and `__builtin_debug`, then the program's
+  globals at the position of their definition (or of their last
+  declaration, `C2C.cleanupGlobals`);
+* the facts the assembly printer needs about each symbol (storage,
+  section, alignment, size, inline status) are C2C's `decl_atom`.
+-/
+
+namespace CompCert4Lean.Import
+
+open Foundation.Numbers.Rocq.Coq
+open Cfrontend.Ctypes Cfrontend.Csyntax
+open CFrontend.Ast (QualType CType StaticInit GlobalVar FunctionDecl Linkage DefStatus FunctionDef)
+
+/-- `Sections.section_name`, as the interchange file spells it. -/
+inductive Section where
+  | text
+  | data (init : String)
+  | smallData (init : String)
+  | const (init : String)
+  | smallConst (init : String)
+  | string (size : Nat)
+  | literal (size : Nat)
+  | jumptable
+  | user (name : String) (writable executable : Bool)
+  deriving Inhabited
+
+/-- `C2C.atom_info`. -/
+structure DeclInfo where
+  storage : String
+  defined : Bool
+  size : Option Int
+  alignment : Option Nat
+  sections : List Section
+  access : String := "default"
+  inline : String := "none"
+  deriving Inhabited
+
+structure Output where
+  defs : List (Ident × Common.AST.globdef (fundef function) type)
+  publics : List Ident
+  main : Ident
+  composites : List composite_definition
+  decls : Array (Ident × DeclInfo)
+  names : Array (Nat × String)
+  fresh : Nat
+
+/-! ## References (`Cleanup`) -/
+
+partial def exprChildren (e : AExpr) : List AExpr :=
+  match e.node with
+  | .conv _ x | .unary _ _ x | .logNot x | .deref x | .addrOf x | .member x .. | .bitField x ..
+  | .complexPart _ x | .incDec _ _ x _ _ | .ptrIncDec _ _ x _ | .vaArg x | .atomicLoad x _ => [x]
+  | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _
+  | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ => [a, b]
+  | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .cond a b c | .atomicCompareExchange a b c .. => [a, b, c]
+  | .call f args _ => f :: args.toList
+  | .builtin _ args => args.toList
+  | .compoundLit _ steps => steps.toList.filterMap fun
+      | .store _ v => some v
+      | _ => none
+  | _ => []
+
+/-- The global symbols and types an expression refers to. -/
+partial def exprRefs (acc : Array String × Array QualType) (e : AExpr) : Array String × Array QualType :=
+  let acc := (acc.1, acc.2.push e.ty)
+  let acc := match e.node with
+    | .var (.global s) => (acc.1.push s, acc.2)
+    | .stringLit s => (acc.1.push s, acc.2)
+    | _ => acc
+  (exprChildren e).foldl exprRefs acc
+
+partial def stmtExprs : CFrontend.Ast.Stmt → List AExpr
+  | .expr e | .vlaBound _ e | .vlaAlloc _ e _ => [e]
+  | .init _ steps => steps.toList.filterMap fun
+      | .store _ v => some v
+      | _ => none
+  | .block _ b => b.toList.flatMap stmtExprs
+  | .ite c t e => c :: stmtExprs t ++ stmtExprs e
+  | .while c b | .doWhile b c => c :: stmtExprs b
+  | .for c st b => c.toList ++ st.toList ++ stmtExprs b
+  | .switch e b => e :: stmtExprs b
+  | .case _ _ s | .default s | .label _ s => stmtExprs s
+  | .ret e => e.toList
+  | .vlaExit _ s => stmtExprs s
+  | .asm _ outs ins => outs.toList ++ ins.toList
+  | _ => []
+
+partial def staticInitExprs : StaticInit → List AExpr
+  | .scalar e => [e]
+  | .array es | .struct es => es.toList.flatMap staticInitExprs
+  | .union _ i => staticInitExprs i
+  | _ => []
+
+/-- The composites a type refers to (`Cleanup.add_typ`). -/
+partial def typeComposites (acc : Array Nat) (q : QualType) : Array Nat :=
+  match q.ty with
+  | .pointer p => typeComposites acc p
+  | .array e _ => typeComposites acc e
+  | .function f => f.params.foldl typeComposites (typeComposites acc f.ret)
+  | .composite id => acc.push id
+  | .atomic b _ _ => typeComposites acc (.ofType b)
+  | _ => acc
+
+partial def typedefNames (acc : Array String) (q : QualType) : Array String :=
+  let acc := match q.written with
+    | some n => acc.push n
+    | none => acc
+  match q.ty with
+  | .pointer p => typedefNames acc p
+  | .array e _ => typedefNames acc e
+  | .function f => f.params.foldl typedefNames (typedefNames acc f.ret)
+  | _ => acc
+
+/-! ## Facts about symbols (`C2C.decl_atom`) -/
+
+/-- The value of the type's top-level (or, for an array, element)
+qualifiers (`Cutil.attributes_of_type`). -/
+partial def topQuals (q : QualType) : CFrontend.Ast.Quals :=
+  match q.ty with
+  | .array e _ => (topQuals e).union q.quals
+  | _ => q.quals
+
+def isComplete (q : QualType) : M Bool := do
+  match q.ty with
+  | .array _ (.fixed _) => return true
+  | .array _ _ => return false
+  | .composite id => return (← get).program.composites[id]?.any (·.complete)
+  | .void => return false
+  | _ => return true
+
+/-- `Sections.for_variable`. -/
+def variableSection (g : GlobalVar) (size : Int) (complete : Bool) (initKind : String) : Section :=
+  let q := topQuals g.type
+  let readonly := q.const && !q.volatile
+  match g.attrs.sectionName with
+  | some n => .user n (!readonly) false
+  | none =>
+      let small := complete && size ≤ 0
+      if readonly then (if small then .smallConst initKind else .const initKind)
+      else (if small then .smallData initKind else .data initKind)
+
+def functionSections (f : FunctionDecl) : List Section :=
+  [match f.attrs.sectionName with | some n => .user n false true | none => .text, .literal 0, .jumptable]
+
+/-! ## Ordering and names -/
+
+/-- Where C2C puts a file-scope identifier: at its definition, else at its
+last tentative definition, else at its last declaration. -/
+def topPosition (decls : Array TopDecl) (name : String) : Option Nat :=
+  let ds := decls.filter (·.name == name)
+  let last (k : TopKind) := (ds.filter (·.kind == k)).back?.map (·.offset)
+  (last .definition).orElse fun _ => (last .tentative).orElse fun _ => last .extern
+
+/-- A sort key: position, then rank among the objects emitted at that
+position (an enclosing function's `__func__` and block-scope statics come
+before it), then source offset. -/
+abbrev Key := Nat × Nat × Nat
+
+def keyLt (a b : Key) : Bool :=
+  a.1 < b.1 || (a.1 == b.1 && (a.2.1 < b.2.1 || (a.2.1 == b.2.1 && a.2.2 < b.2.2)))
+
+inductive Entity where
+  | var (g : GlobalVar)
+  | fn (f : FunctionDecl)
+  /-- The `__func__` of the function definition `f`. -/
+  | func (f : FunctionDecl)
+
+def Entity.symbol : Entity → String
+  | .var g => g.symbol
+  | .fn f => f.symbol
+  | .func f => s!"__func__ of {f.symbol}"
+
+/-! ## The program -/
+
+def defaultFlags : Flags := {}
+
+def extFunction (name : String) (t : type) : M (fundef function) := do
+  match t with
+  | .Tfunction args res cc =>
+      let sg := signature_of_type args res cc
+      let ef : Common.AST.external_function :=
+        if name == "malloc" then .EF_malloc
+        else if name == "free" then .EF_free
+        else .EF_external (rocqString name) sg
+      return .External ef args res cc
+  | _ => fail s!"internal error: function {name} without function type"
+
+def initKindOf (data : List Common.AST.init_data) : String :=
+  if data.any (fun d => match d with | .Init_addrof .. => true | _ => false) then "init_reloc" else "init"
+
+/-- Translate a program. -/
+def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Output := do
+  modify fun s => { s with program := p, flags, castOperands := facts.casts, calleeNames := facts.callees,
+                           forInits := facts.forInits, funcUses := facts.funcUses }
+  -- Cleanup: what the externally visible definitions refer to.
+  let globalsBy : Std.HashMap String GlobalVar := p.globals.foldl (fun m g => m.insert g.symbol g) {}
+  let functionsBy : Std.HashMap String FunctionDecl := p.functions.foldl (fun m f => m.insert f.symbol f) {}
+  let roots : Array String :=
+    (p.globals.filter (fun g => g.linkage == .external && g.status != .declaration)).map (·.symbol) ++
+    (p.functions.filter (fun f => f.definition == .external)).map (·.symbol)
+  let mut kept : Std.HashSet String := {}
+  let mut types : Array QualType := #[]
+  let mut work := roots.toList
+  while h : work ≠ [] do
+    let s := work.head h
+    work := work.tail
+    if kept.contains s then continue
+    kept := kept.insert s
+    let mut acc : Array String × Array QualType := (#[], #[])
+    if let some g := globalsBy.get? s then
+      acc := (acc.1, acc.2.push g.type)
+      if let some i := g.init then
+        acc := (staticInitExprs i.typed).foldl exprRefs acc
+    if let some f := functionsBy.get? s then
+      acc := (acc.1, acc.2.push (.ofType (.function f.type)))
+      if let some b := f.body then
+        acc := (acc.1, acc.2 ++ b.params.map (·.var.type) ++ b.locals.map (·.type))
+        acc := (stmtExprs b.body).foldl exprRefs acc
+    types := types ++ acc.2
+    work := acc.1.toList.filter (!kept.contains ·) ++ work
+  -- The composites kept: those the kept types refer to, and their members'.
+  let mut keptComposites : Std.HashSet Nat := {}
+  let mut cwork := (types.foldl typeComposites #[]).toList
+  while h : cwork ≠ [] do
+    let c := cwork.head h
+    cwork := cwork.tail
+    if keptComposites.contains c then continue
+    keptComposites := keptComposites.insert c
+    if let some co := p.composites[c]? then
+      for m in co.members do
+        cwork := (typeComposites #[] m.type).toList ++ cwork
+  -- Names.
+  let builtinNames := compcertBuiltins.map (·.name) ++ ["__builtin_va_list", "__builtin_debug"]
+  let isBuiltin (n : String) := builtinNames.contains n
+  let publicNames : List String :=
+    (p.globals.filter (fun g => g.linkage == .external && kept.contains g.symbol)).toList.map (·.name) ++
+    (p.functions.filter (fun f => f.linkage == .external && kept.contains f.symbol)).toList.map (·.name)
+  let reserved : Std.HashSet String := (builtinNames ++ publicNames).foldl (·.insert ·) {}
+  nameComposites reserved
+  let compDefs ← convComposites
+  checkLayouts
+  let compositeNames := (← get).compositeNames
+  let mut used := reserved
+  for i in [0:compositeNames.size] do
+    if keptComposites.contains i then used := used.insert compositeNames[i]!
+  for t in types do
+    for n in typedefNames #[] t do used := used.insert n
+  for en in p.enums do
+    if let some t := en.tag then used := used.insert t
+    for (n, _) in en.enumerators do used := used.insert n
+  -- The program's globals in C2C's order.
+  let defOffsets : Array (Nat × FunctionDecl) :=
+    (p.functions.filter (·.body.isSome)).filterMap fun f =>
+      (topPosition facts.topDecls f.name).map (·, f)
+  let enclosing (ofs : Nat) : Option Nat :=
+    (defOffsets.filter (·.1 < ofs)).foldl (fun acc (o, _) => some (max o (acc.getD 0))) none
+  let mut entities : Array (Key × Entity) := #[]
+  for g in p.globals do
+    if !kept.contains g.symbol then continue
+    let key : Key := match g.linkage with
+      | .none => ((enclosing g.loc.offset).getD g.loc.offset, 1, g.loc.offset)
+      | _ => ((topPosition facts.topDecls g.name).getD g.loc.offset, 2, 0)
+    entities := entities.push (key, .var g)
+  for f in p.functions do
+    if !kept.contains f.symbol || isBuiltin f.name then continue
+    let pos := (topPosition facts.topDecls f.name).getD f.loc.offset
+    entities := entities.push ((pos, 2, 0), .fn f)
+    if f.body.isSome && facts.funcUsers.contains f.name then
+      entities := entities.push ((pos, 0, 0), .func f)
+  let ordered := entities.qsort (fun a b => keyLt a.1 b.1)
+  -- Rename the globals that are not public, in order.
+  let mut globalNames : Std.HashMap String String := {}
+  let mut funcNames : Std.HashMap String String := {}
+  let mut usedBefore : Std.HashMap String (Std.HashSet String) := {}
+  for (_, ent) in ordered do
+    match ent with
+    | .var g =>
+        if g.linkage == .external then globalNames := globalNames.insert g.symbol g.name
+        else
+          let (n, u) := renameIn used g.name
+          used := u
+          globalNames := globalNames.insert g.symbol n
+    | .fn f =>
+        if f.linkage == .external then globalNames := globalNames.insert f.symbol f.name
+        else
+          let (n, u) := renameIn used f.name
+          used := u
+          globalNames := globalNames.insert f.symbol n
+        if f.body.isSome then usedBefore := usedBefore.insert f.symbol used
+    | .func f =>
+        let (n, u) := renameIn used "__func__"
+        used := u
+        funcNames := funcNames.insert f.symbol n
+  modify fun s => { s with globalNames }
+  -- Translate.
+  let mut userDefs : Array (Ident × Common.AST.globdef (fundef function) type) := #[]
+  let mut decls : Array (Ident × DeclInfo) := #[]
+  for (_, ent) in ordered do
+    match ent with
+    | .func f =>
+        let some n := funcNames.get? f.symbol | fail "internal error: __func__"
+        let bytes := f.name.toUTF8.toList.map (·.toNat) ++ [0]
+        let ty : type := .Tarray (.Tint .I8 .Signed noattr) (zOfNat bytes.length) noattr
+        let x ← intern n
+        let data := bytes.map fun b => Common.AST.init_data.Init_int8 (mkInt (Int.ofNat b))
+        let gv : Common.AST.globvar type :=
+          { gvar_info := ty, gvar_init := data, gvar_readonly := true, gvar_volatile := false }
+        userDefs := userDefs.push (x, .Gvar gv)
+        decls := decls.push (x, ⟨"static", true, some bytes.length, some 1, [.const "init"], "default", "none"⟩)
+    | .var g =>
+        let name ← globalName g.symbol
+        let x ← intern name
+        let ty ← convType g.type
+        let size ← sizeofT ty
+        let align ← alignofT ty
+        let complete ← isComplete g.type
+        -- A block-scope static without initialiser has none for C2C.
+        let init := match g.linkage, g.init with
+          | .none, some i => if i.typed.isZero then none else some i
+          | _, i => if g.status == DefStatus.definition then i else none
+        let data ← match init with
+          | some i => do translInit ty (← shapeInit g.type i.typed)
+          | none => pure (if g.status == DefStatus.declaration then [] else [Common.AST.init_data.Init_space (zInt size)])
+        let initKind := if init.isNone then "uninit" else initKindOf data
+        let q := topQuals g.type
+        let gv : Common.AST.globvar type :=
+          { gvar_info := ty, gvar_init := data, gvar_readonly := q.const && !q.volatile, gvar_volatile := q.volatile }
+        userDefs := userDefs.push (x, .Gvar gv)
+        let storage := match g.linkage, g.status with
+          | .external, .declaration => "extern"
+          | .external, _ => "default"
+          | _, _ => "static"
+        let info : DeclInfo := ⟨storage, init.isSome, some size, some align.toNat,
+          [variableSection g size complete initKind], "default", "none"⟩
+        decls := decls.push (x, info)
+    | .fn f =>
+        let name ← globalName f.symbol
+        let x ← intern name
+        match f.body with
+        | none =>
+            let t ← convFunType f.type
+            userDefs := userDefs.push (x, .Gfun (← extFunction name t))
+        | some body =>
+            let usedHere := (usedBefore.get? f.symbol).getD used
+            let funcGlobal ← match funcNames.get? f.symbol with
+              | some n => pure (some (n, Cfrontend.Ctypes.type.Tarray (.Tint .I8 .Signed noattr)
+                  (zOfNat (f.name.toUTF8.size + 1)) noattr))
+              | none => pure none
+            modify fun s => { s with funcGlobal }
+            let fd ← convFunction f body usedHere
+            userDefs := userDefs.push (x, .Gfun (.Internal fd))
+            let inline := if f.noinline || f.type.variadic then "noinline"
+              else if f.isInline then "inline" else "none"
+            let info : DeclInfo := ⟨if f.linkage == .external then "default" else "static", true, none, none,
+              functionSections f, "default", inline⟩
+            decls := decls.push (x, info)
+  -- String literals, in C2C's numbering (OCaml's hash table order cannot be
+  -- reproduced; the definitions are in numbering order).
+  let mut stringDefs : Array (Ident × Common.AST.globdef (fundef function) type) := #[]
+  let s ← get
+  for key in s.stringOrder do
+    let some lit := s.strings.get? key | fail "internal error: string"
+    let elemTy ← stringElemType lit.elem
+    let elemSize := (← sizeofT elemTy).toNat
+    let x ← intern lit.name
+    let data := lit.units.toList.map fun u => match elemSize with
+      | 1 => Common.AST.init_data.Init_int8 (mkInt u)
+      | 2 => .Init_int16 (mkInt u)
+      | _ => .Init_int32 (mkInt u)
+    let gv : Common.AST.globvar type :=
+      { gvar_info := .Tarray elemTy (zOfNat lit.units.size) noattr, gvar_init := data, gvar_readonly := true,
+        gvar_volatile := false }
+    stringDefs := stringDefs.push (x, .Gvar gv)
+    let mergeable := if (lit.units.toList.dropLast).contains 0 then 0 else elemSize
+    let info : DeclInfo := ⟨"static", true, some (lit.units.size * elemSize), some elemSize,
+      [.string mergeable], "default", "none"⟩
+    decls := decls.push (x, info)
+  -- CompCert's builtins, `__builtin_debug`, and the runtime helpers.
+  let mut builtinDefs : Array (Ident × Common.AST.globdef (fundef function) type) := #[]
+  for b in compcertBuiltins do
+    let sg := signature_of_type b.args b.res (builtinCallconv b)
+    builtinDefs := builtinDefs.push (← intern b.name,
+      .Gfun (.External (.EF_builtin (rocqString b.name) sg) b.args b.res (builtinCallconv b)))
+  let debugCc : Common.AST.calling_convention := { cc_vararg := some (zOfNat 1), cc_unproto := false, cc_structret := false }
+  let debugArgs : List type := [.Tint .I32 .Signed noattr]
+  builtinDefs := builtinDefs.push (← intern "__builtin_debug",
+    .Gfun (.External (.EF_external (rocqString "__builtin_debug") (signature_of_type debugArgs .Tvoid debugCc))
+      debugArgs .Tvoid debugCc))
+  let mut helperDefs : Array (Ident × Common.AST.globdef (fundef function) type) := #[]
+  for (n, res, args) in runtimeHelpers do
+    let sg := signature_of_type args res Common.AST.cc_default
+    helperDefs := helperDefs.push (← intern n,
+      .Gfun (.External (.EF_runtime (rocqString n) sg) args res Common.AST.cc_default))
+  let defs := (helperDefs ++ stringDefs ++ builtinDefs ++ userDefs).toList
+  let declsBy : Std.HashMap Nat DeclInfo := decls.foldl (fun m (x, d) => m.insert (PArith.BinPos.Pos.to_nat x) d) {}
+  let publics := defs.foldl (fun acc (x, _) =>
+    match declsBy.get? (PArith.BinPos.Pos.to_nat x) with
+    | some d => if d.storage == "static" then acc else x :: acc
+    | none => x :: acc) []
+  let main ← intern "main"
+  let s ← get
+  let keptIdents : Std.HashSet Nat := (List.range compositeNames.size).foldl (fun acc i =>
+    if keptComposites.contains i then
+      match s.atoms.get? compositeNames[i]! with
+      | some n => acc.insert n
+      | none => acc
+    else acc) {}
+  let composites := compDefs.filter fun d => match d with
+    | .Composite x _ _ _ => keptIdents.contains (PArith.BinPos.Pos.to_nat x)
+  let names := s.atomNames.toList.zipIdx.toArray.map fun (n, i) => (i + 1, n)
+  return { defs, publics, main, composites, decls, names, fresh := s.atomNames.size + 1 }
+
+end CompCert4Lean.Import

@@ -1,0 +1,253 @@
+import CompCert4Lean.Import.Monad
+
+/-!
+# Types and composites
+
+The frontend's types become CompCert C types as the OCaml frontend's C2C
+makes them (`cfrontend/C2C.ml`, `convertTyp`): `const` and `restrict` are
+dropped, `volatile` is kept, enumerated types are `int`, `long` is 64-bit,
+`long double` is `double` (as with `-flongdouble`; the frontend rejects every
+`long double` value, so only declarations reach here), and an incomplete
+array has length 0.
+
+Composite layouts are never recomputed silently: after the composite
+environment is built with CompCert's own rules (`Ctypes.build_composite_env`),
+`checkLayouts` compares every size, alignment, member offset and bit-field
+placement with the frontend's table, and a mismatch is a diagnostic.
+-/
+
+namespace CompCert4Lean.Import
+
+open Foundation.Numbers.Rocq.Coq
+open Cfrontend.Ctypes
+open CFrontend.Ast (QualType CType FunType)
+
+def attrOf (volatile : Bool) (alignas : Option Nat := none) : attr :=
+  { attr_volatile := volatile,
+    attr_alignas := alignas.map fun n => if n == 0 then .N0 else .Npos (PArith.BinPos.Pos.of_nat n) }
+
+def log2 (n : Nat) : Nat := if n ≤ 1 then 0 else 1 + log2 (n / 2)
+
+def withAttr (a : attr) : type → type := change_attributes (fun _ => a)
+
+def addVolatile (t : type) : type :=
+  change_attributes (fun a => { a with attr_volatile := true }) t
+
+def setAlignas (log : Nat) (t : type) : type :=
+  change_attributes (fun a => { a with attr_alignas := (attrOf false (some log)).attr_alignas }) t
+
+def intType (k : CFrontend.IntKind) (a : attr) : M type :=
+  match k with
+  | .bool => return .Tint .IBool .Unsigned a
+  | .char | .schar => return .Tint .I8 .Signed a
+  | .uchar => return .Tint .I8 .Unsigned a
+  | .short => return .Tint .I16 .Signed a
+  | .ushort => return .Tint .I16 .Unsigned a
+  | .int => return .Tint .I32 .Signed a
+  | .uint => return .Tint .I32 .Unsigned a
+  | .long | .llong => return .Tlong .Signed a
+  | .ulong | .ullong => return .Tlong .Unsigned a
+  | .int128 | .uint128 => fail "unsupported feature: '__int128' type"
+
+def compositeIdent (id : Nat) : M Ident := do
+  let some name := (← get).compositeNames[id]? | fail s!"internal error: composite {id}"
+  intern name
+
+def isUnionComposite (id : Nat) : M Bool := do
+  let some c := (← get).program.composites[id]? | fail s!"internal error: composite {id}"
+  return c.isUnion
+
+mutual
+/-- The CompCert type of a frontend type. -/
+partial def convType (q : QualType) : M type := do
+  let a := attrOf q.quals.volatile
+  convCType q.ty a
+
+partial def convCType (t : CType) (a : attr) : M type := do
+  match t with
+  | .void => return .Tvoid
+  | .int k => intType k a
+  | .enum _ => return .Tint .I32 .Signed a
+  | .float .float => return .Tfloat .F32 a
+  | .float .double | .float .longDouble => return .Tfloat .F64 a
+  | .complex _ => fail "unsupported feature: complex types"
+  | .pointer p => return .Tpointer (← convType p) a
+  | .array elem len =>
+      let n ← match len with
+        | .fixed n => pure (Int.ofNat n)
+        | .incomplete => pure 0
+        | _ => fail "unsupported feature: variable length arrays"
+      return .Tarray (← convType elem) (zInt n) a
+  | .function f => convFunType f
+  | .composite id =>
+      let x ← compositeIdent id
+      return if ← isUnionComposite id then .Tunion x a else .Tstruct x a
+  | .nullptr => fail "unsupported feature: 'nullptr_t'"
+  | .atomic .. => fail "unsupported feature: '_Atomic' types"
+
+/-- A function type, after `StructPassing`'s rewriting with
+`-fstruct-passing` (x86-64: `SR_ref`, `SP_ref_callee`): a structure or
+union result is returned through a pointer passed first, and the type
+records it (`cc_structret`). Without the option, C2C rejects such types. -/
+partial def convFunType (f : FunType) : M type := do
+  let ret ← convType f.ret
+  let ps ← if f.prototyped then f.params.mapM convType else pure []
+  let composite (t : type) := match t with | .Tstruct .. | .Tunion .. => true | _ => false
+  if !(← get).flags.structPassing then
+    if composite ret then
+      fail "unsupported feature: function returning a struct or union (consider adding option [-fstruct-passing])"
+    if ps.any composite then
+      fail "unsupported feature: function parameter of struct or union type (consider adding option [-fstruct-passing])"
+  if composite ret then
+    let ps := if f.prototyped then .Tpointer ret noattr :: ps else ps
+    return .Tfunction ps .Tvoid (callconv f ps.length true)
+  return .Tfunction ps ret (callconv f ps.length false)
+
+partial def callconv (f : FunType) (nparams : Nat) (structret : Bool) :
+    Common.AST.calling_convention :=
+  { cc_vararg := if f.prototyped && f.variadic then some (zOfNat nparams) else none,
+    cc_unproto := !f.prototyped, cc_structret := structret }
+end
+
+/-- The integer kind and signedness of a bit-field's declared type, as C2C
+gives them (`convertTyp ~bitwidth`): an enumerated bit-field is unsigned
+when all its enumerators are representable as unsigned in its width. -/
+def bitfieldKind (t : CType) (width : Nat) : M (intsize × signedness) := do
+  match t with
+  | .int k =>
+      match ← intType k noattr with
+      | .Tint sz sg _ => return (sz, sg)
+      | _ => fail "unsupported feature: bit-field of 64-bit type"
+  | .enum id =>
+      let some info := (← get).program.enums[id]? | fail "internal error: enum"
+      let fits (signed : Bool) := info.enumerators.all fun (_, v) =>
+        if signed then -(2 ^ (width - 1) : Int) ≤ v ∧ v < 2 ^ (width - 1)
+        else 0 ≤ v ∧ v < 2 ^ width
+      if fits false then return (.I32, .Unsigned)
+      else return (.I32, .Signed)
+  | _ => fail "bit-field must have integer type"
+
+/-- The names of the composites, as CompCert's Rename gives them: the tag,
+`<tag>__N` when a tag is reused, and `_N` for an untagged one. -/
+def nameComposites (reserved : Std.HashSet String) : M Unit := do
+  let p := (← get).program
+  let mut used := reserved
+  let mut names := #[]
+  let mut anon := 0
+  for c in p.composites do
+    let base ← match c.tag with
+      | some t => pure t
+      | none => anon := anon + 1; pure s!"_{anon}"
+    let mut name := base
+    if used.contains name then
+      let mut k := 1
+      while used.contains s!"{base}__{k}" do k := k + 1
+      name := s!"{base}__{k}"
+    used := used.insert name
+    names := names.push name
+  modify fun s => { s with compositeNames := names }
+
+/-- The composites a composite contains by value. -/
+partial def containedComposites (t : CType) : List Nat :=
+  match t with
+  | .composite id => [id]
+  | .array e _ => containedComposites e.ty
+  | _ => []
+
+/-- The member list of a composite, with C2C's names for anonymous members. -/
+def convMembers (j : Nat) (c : CFrontend.Ast.Composite) : M (List member) := do
+  let mut out := #[]
+  let mut names := #[]
+  let mut anon := 0
+  for m in c.members do
+    match m.bitField with
+    | some bf =>
+        let (sz, sg) ← bitfieldKind m.type.ty bf.width
+        let name := m.name.getD ""
+        names := names.push name
+        out := out.push (.Member_bitfield (← intern name) sz sg (attrOf m.type.quals.volatile)
+          (zOfNat bf.width) m.name.isNone)
+    | none =>
+        let name ← match m.name with
+          | some n => pure n
+          | none => do let n := s!"<anon>_{anon}"; anon := anon + 1; pure n
+        names := names.push name
+        let mut t ← convType m.type
+        let natural ← pure (intOfZ (alignof (← get).compEnv t))
+        if c.packed then
+          t := setAlignas (log2 (min m.align (Int.toNat natural))) t
+        else if (m.align : Int) > natural then
+          t := setAlignas (log2 m.align) t
+        out := out.push (.Member_plain (← intern name) t)
+  modify fun s => { s with memberNames := s.memberNames.insert j names }
+  return out.toList
+
+/-- The CompCert composite definitions of the frontend's table, each after
+the composites it contains, and the composite environment. Entry 0 (the
+`va_list` structure) is translated only if it is used, like any other. -/
+partial def convComposites : M (List composite_definition) := do
+  let p := (← get).program
+  let mut done : Std.HashSet Nat := {}
+  let mut out : Array composite_definition := #[]
+  -- An explicit stack gives a dependency order: contained composites first.
+  for i in [0:p.composites.size] do
+    let mut stack := #[(i, false)]
+    while h : stack.size > 0 do
+      let (j, expanded) := stack[stack.size - 1]
+      stack := stack.pop
+      if done.contains j then continue
+      let some c := p.composites[j]? | fail "internal error: composite"
+      if !c.complete then done := done.insert j; continue
+      if expanded then
+        done := done.insert j
+        let ms ← convMembers j c
+        let x ← compositeIdent j
+        let natural := c.members.foldl (fun acc m =>
+          if m.bitField.isSome then acc else max acc m.align) 1
+        let a := if c.align > natural && !c.packed then attrOf false (some (log2 c.align))
+          else if c.packed && c.align > 1 then attrOf false (some (log2 c.align))
+          else noattr
+        let d := Composite x (if c.isUnion then .Union else .Struct) ms a
+        out := out.push d
+        match add_composite_definitions (← get).compEnv [d] with
+        | .OK env => modify fun s => { s with compEnv := env }
+        | .Error _ => fail s!"incorrect struct or union definition: {(← get).compositeNames[j]!}"
+      else
+        stack := stack.push (j, true)
+        for m in c.members.toList.reverse do
+          for k in containedComposites m.type.ty do
+            if !done.contains k then stack := stack.push (k, false)
+  return out.toList
+
+/-- Compare CompCert's layout of every complete composite with the
+frontend's. -/
+def checkLayouts : M Unit := do
+  let s ← get
+  for h : j in [0:s.program.composites.size] do
+    let c := s.program.composites[j]
+    if !c.complete then continue
+    let x ← compositeIdent j
+    let name := s.compositeNames[j]!
+    let some co := Lib.Maps.PTree.get x s.compEnv | continue
+    let mismatch (what : String) : M Unit :=
+      fail s!"layout of '{name}': {what} differs between the C frontend and CompCert (unsupported layout)"
+    unless intOfZ co.co_sizeof == c.size do mismatch "the size"
+    unless intOfZ co.co_alignof == c.align do mismatch "the alignment"
+    let ms : List member := co.co_members
+    for m in c.members, cm in ms do
+      let fid := name_member cm
+      let r := if c.isUnion then union_field_offset s.compEnv fid ms else field_offset s.compEnv fid ms
+      match m.bitField, r with
+      | none, .OK (ofs, .Full) =>
+          unless intOfZ ofs == m.offset do mismatch s!"the offset of member {m.name.getD "?"}"
+      | some bf, .OK (ofs, .Bits sz _ pos width) =>
+          let unit : Nat := match sz with | .I8 | .IBool => 1 | .I16 => 2 | .I32 => 4
+          unless intOfZ ofs == bf.unitOffset && unit == bf.unitSize && intOfZ pos == bf.bitPos &&
+              intOfZ width == bf.width do
+            mismatch s!"the placement of bit-field {m.name.getD "<unnamed>"}"
+      | some bf, .Error _ =>
+          -- Zero-width and unnamed bit-fields have no placement of their own.
+          unless bf.width == 0 || m.name.isNone do mismatch s!"bit-field {m.name.getD "?"}"
+      | _, _ => mismatch s!"member {m.name.getD "?"}"
+
+end CompCert4Lean.Import

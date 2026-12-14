@@ -16,3 +16,14 @@ root = "tests.allocator.Main"
 [[lean_exe]]
 name = "coreDiagnostics"
 root = "tests.prototype.CSEReproducer"
+
+# The Lean C frontend (Apache-2.0), used only by the opt-in `--frontend=lean`
+# driver path. The compiler library does not import it.
+[[require]]
+name = "CFrontend"
+git = "https://github.com/kim-em/lean-c-frontend"
+rev = "1eec287d9babaf35e383c6d6424559c5813af364"
+
+[[lean_exe]]
+name = "leanFrontend"
+root = "CompCert4Lean.Import.Main"
