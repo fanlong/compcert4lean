@@ -98,10 +98,11 @@ def constInt (v : Int) (t : type) : M expr := do
   | .Tlong sg _ => return econstLong v sg
   | _ => fail "internal error: integer constant of non-integer type"
 
-def constFloat (bits : Nat) (t : type) : M expr := do
+def constFloat (v : CFrontend.Ast.FloatBits) (t : type) : M expr := do
   match t with
-  | .Tfloat .F32 _ => return .Eval (.Vsingle (singleOfBits bits)) (.Tfloat .F32 noattr)
-  | .Tfloat .F64 _ => return .Eval (.Vfloat (floatOfBits bits)) (.Tfloat .F64 noattr)
+  | .Tfloat sz _ =>
+      unless floatSizeOf v == sz do fail "internal error: floating constant of another format than its type"
+      return .Eval (floatVal v) (.Tfloat sz noattr)
   | _ => fail "internal error: floating constant of non-floating type"
 
 /-! ## Recovering casts -/
@@ -392,7 +393,7 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
   | .var _ | .deref _ | .member .. | .bitField .. | .stringLit _ =>
       evalof (← convLV e)
   | .intConst v => constInt v (← convType e.ty)
-  | .floatConst bits => constFloat bits (← convType e.ty)
+  | .floatConst v => constFloat v (← convType e.ty)
   | .complexConst .. => excluded "complex types"
   | .unary op _ x =>
       let r ← convRV .val x

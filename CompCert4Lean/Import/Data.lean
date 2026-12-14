@@ -28,8 +28,8 @@ open CFrontend.Ast (QualType CType StaticInit)
 /-- A scalar value of an initialiser. -/
 inductive SVal where
   | int (n : Int)
-  | single (bits : Nat)
-  | double (bits : Nat)
+  /-- A floating constant, in the format of its type. -/
+  | float (v : CFrontend.Ast.FloatBits)
   /-- The address of a symbol (CompCert's name) plus an offset. -/
   | addr (sym : String) (ofs : Int)
 
@@ -43,12 +43,13 @@ inductive SInit where
 /-- An initialisation datum, before it is a CompCert `init_data`. -/
 inductive Datum where
   | i8 (n : Int) | i16 (n : Int) | i32 (n : Int) | i64 (n : Int)
-  | f32 (bits : Nat) | f64 (bits : Nat)
+  | float (v : CFrontend.Ast.FloatBits)
   | space (n : Int)
   | addr (sym : String) (ofs : Int)
 
 def Datum.size : Datum → Int
-  | .i8 _ => 1 | .i16 _ => 2 | .i32 _ | .f32 _ => 4 | .i64 _ | .f64 _ | .addr .. => 8
+  | .i8 _ => 1 | .i16 _ => 2 | .i32 _ => 4 | .i64 _ | .addr .. => 8
+  | .float v => v.size
   | .space n => max n 0
 
 /-! ## Values of the frontend's static scalars -/
@@ -59,9 +60,7 @@ null or integer-valued pointer, or an address constant). -/
 partial def staticValue (e : AExpr) : M SVal := do
   match e.node with
   | .intConst v => return .int v
-  | .floatConst bits => match e.ty.ty with
-      | .float .float => return .single bits
-      | _ => return .double bits
+  | .floatConst v => return .float v
   | .conv k x =>
       match k with
       | .arrayDecay | .functionDecay => staticAddress x
@@ -118,8 +117,7 @@ partial def defaultInit (t : QualType) : M SInit := do
       else
         return .struct (← named.mapM fun i => defaultInit c.members[i]!.type)
   | .pointer _ => return .single (.int 0)
-  | .float .float => return .single (.single 0)
-  | .float _ => return .single (.double 0)
+  | .float fk => return .single (.float (.zero fk))
   | _ => return .single (.int 0)
 
 /-- Whether a typed initialiser initialises nothing explicitly. -/
@@ -186,8 +184,7 @@ partial def normalize (il : List Datum) (depth : Int) : M (List Datum) := do
   | .i16 n :: il => return addRevBytes (encodeInt 2 n) (← normalize il (depth - 2))
   | .i32 n :: il => return addRevBytes (encodeInt 4 n) (← normalize il (depth - 4))
   | .i64 n :: il => return addRevBytes (encodeInt 8 n) (← normalize il (depth - 8))
-  | .f32 b :: il => return addRevBytes (encodeInt 4 b) (← normalize il (depth - 4))
-  | .f64 b :: il => return addRevBytes (encodeInt 8 b) (← normalize il (depth - 8))
+  | .float v :: il => return addRevBytes (encodeInt v.size v.toNat) (← normalize il (depth - v.size))
   | .addr .. :: _ => initErr "normalize: Init_addrof"
   | .space n :: il =>
       let n := max 0 n
@@ -240,8 +237,7 @@ def initSingle (t : type) (v : SVal) : M Datum := do
   | .int n, .Tint .I16 _ _ => return .i16 n
   | .int n, .Tint .I32 _ _ => return .i32 n
   | .int n, .Tlong .. | .int n, .Tpointer .. => return .i64 n
-  | .single b, .Tfloat .F32 _ => return .f32 b
-  | .double b, .Tfloat .F64 _ => return .f64 b
+  | .float v, .Tfloat sz _ => if floatSizeOf v == sz then return .float v else initErr "type mismatch in initializer"
   | .addr s o, .Tlong .. | .addr s o, .Tpointer .. => return .addr s o
   | _, _ => initErr "type mismatch in initializer"
 
@@ -315,8 +311,7 @@ def Datum.toInitData : Datum → M Common.AST.init_data
   | .i16 n => return .Init_int16 (mkInt n)
   | .i32 n => return .Init_int32 (mkInt n)
   | .i64 n => return .Init_int64 (mkLong n)
-  | .f32 b => return .Init_float32 (singleOfBits b)
-  | .f64 b => return .Init_float64 (floatOfBits b)
+  | .float v => return floatInitData v
   | .space n => return .Init_space (zInt n)
   | .addr s o => return .Init_addrof (← intern s) (mkPtrofs o)
 
