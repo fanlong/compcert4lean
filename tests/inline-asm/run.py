@@ -6,7 +6,10 @@
 * refused.c: each CASE must be refused by the Lean printer with the expected diagnostic, and
   compiled by the OCaml printer.
 
-Usage: python3 tests/inline-asm/run.py [--jobs N] [--artifacts DIR]
+With `--frontend=lean`, the Lean side is the all-Lean configuration (`--frontend=lean
+--printer=lean`), as in `printer_equality.py --frontend=lean`.
+
+Usage: python3 tests/inline-asm/run.py [--frontend=lean] [--jobs N] [--artifacts DIR]
 """
 
 import argparse
@@ -39,7 +42,7 @@ REFUSED = {
 }
 
 
-def refused(case, folder, root, timeout):
+def refused(case, folder, root, timeout, frontend):
     function, expected = REFUSED[case]
     work = folder / f"refused-{case}"
     work.mkdir(parents=True, exist_ok=True)
@@ -51,7 +54,8 @@ def refused(case, folder, root, timeout):
     except CompileError as error:
         return f"refused.c CASE={case}: the OCaml printer fails: {str(error).splitlines()[0]}"
     try:
-        compile_source(compiler_options([*common, "--printer=lean", "-o", str(work / "lean.s")]),
+        compile_source(compiler_options([*common, "--printer=lean", f"--frontend={frontend}",
+                                         "-o", str(work / "lean.s")]),
                        prepared=True, artifact_dir=work / "lean", timeout=timeout)
     except CompileError as error:
         message = str(error)
@@ -67,6 +71,7 @@ def main():
     parser.add_argument("--compile-timeout", type=float, default=300)
     parser.add_argument("--compcert-root", type=Path, default=REPO.parent / "CompCert")
     parser.add_argument("--artifacts", type=Path)
+    parser.add_argument("--frontend", choices=["ocaml", "lean"], default="ocaml")
     options = parser.parse_args()
     if not 1 <= options.jobs <= 32:
         parser.error("--jobs must be between 1 and 32")
@@ -75,15 +80,15 @@ def main():
     folder = (options.artifacts or Path(tempfile.mkdtemp(prefix="inline-asm-", dir=BUILD))).resolve()
     folder.mkdir(parents=True, exist_ok=True)
     print(f"Artifacts: {folder}", flush=True)
-    prepare(root, printer="lean")
+    prepare(root, configurations=[("ocaml", "ocaml"), (options.frontend, "lean")])
     unit = ("inline-asm:templates.c", HERE / "templates.c", ["-finline-asm"])
     unit_options = SimpleNamespace(compcert_root=root, compile_timeout=options.compile_timeout,
-                                   allow_symbol_order=False)
+                                   allow_symbol_order=False, frontend=options.frontend)
     failures = []
     with ThreadPoolExecutor(max_workers=options.jobs) as executor:
         results = list(executor.map(lambda v: run_unit(unit, v, folder, unit_options), VARIANTS))
         problems = list(executor.map(
-            lambda c: refused(c, folder, root, options.compile_timeout), sorted(REFUSED)))
+            lambda c: refused(c, folder, root, options.compile_timeout, options.frontend), sorted(REFUSED)))
     for result in results:
         label = f"templates.c {result['optimization']} {' '.join(result['flags'])}".strip()
         print(f"{label}: {result['status']}")
