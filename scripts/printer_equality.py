@@ -3,10 +3,24 @@
 
 Each C source of the corpus is compiled once to `csyntax.json` and `asm.json` (OCaml printer
 path, `-S`). The same `asm.json` is then printed by `leanPrinter`. Both `.s` files are assembled
-with `gcc -m64 -c` and the two objects are compared section by section: headers, contents,
-relocations and the symbol table. The bytes of executable sections that no function symbol
-covers (inter-function alignment padding) are compared only by length: CompCert's `.align 16`
-lets `as` pick multi-byte nops, while lean-verified-asm prints explicit `.p2align` fills.
+with `gcc -m64 -c`. Byte-equal objects are `identical`. Otherwise the comparison is strict,
+section by section (names and order, type, flags, size, alignment, entry size, info; contents;
+relocations as offset, symbol name, type and addend; symbols as name, binding and type,
+visibility, section, value and size), except for exactly two normalisations, which the status
+names:
+
+* `equal_modulo_padding`: in executable sections, bytes that no `STT_FUNC` symbol covers may
+  differ (the section sizes and all function bytes may not). These are the alignment fills
+  between functions: CompCert's `.align 16` lets `as` choose multi-byte nops, lean-verified-asm
+  prints explicit `.p2align` fills.
+* `equal_modulo_padding_and_symbol_order`: in addition, the symbol table may be a permutation
+  that keeps the relative order of every symbol other than section symbols, local `STT_NOTYPE`
+  symbols and `_GLOBAL_OFFSET_TABLE_`. `as` creates those at the first `.section`, first mention
+  and first `@GOTPCREL` respectively, and lean-verified-asm prints every symbol declaration before
+  the first section. The string table is then compared as a multiset of names, and the
+  relocation sections by resolved symbol name rather than by symbol index.
+
+Anything else is a `mismatch`.
 
 Writes `census.json` and `census.md` in the artifact directory and prints the counts.
 """
@@ -87,8 +101,8 @@ def elf(path):
     return headers, symbols, relocations
 
 
-def padding_mask(headers, symbols, section):
-    """The offsets of an executable section that no function symbol covers."""
+def function_bytes(headers, symbols, section):
+    """For each offset of an executable section, whether a function symbol covers it."""
     covered = bytearray(section["size"])
     for symbol in symbols:
         if symbol["section"] == section["name"] and symbol["info"] & 0xF == 2:
@@ -127,17 +141,20 @@ def compare_objects(reference, candidate):
             extra = [s for s in new_set if s not in ref_set][:3]
             differences.append(f"symtab: missing {missing} extra {extra}")
     for ref, new in zip(ref_headers, new_headers):
-        if ref["type"] in (2, 4):
-            continue
         for field in ("type", "flags", "size", "align", "entsize", "info"):
             if ref[field] != new[field]:
                 differences.append(f"{ref['name']}: {field} {ref[field]} vs {new[field]}")
+        if ref["type"] in (2, 4):
+            # The symbol table and relocations are compared, by name, below.
+            if ref["type"] == 4 and not reordered and ref["data"] != new["data"]:
+                differences.append(f"{ref['name']}: contents differ")
+            continue
         if ref["name"] == ".strtab" and reordered:
             if sorted(ref["data"].split(b"\0")) != sorted(new["data"].split(b"\0")):
                 differences.append(".strtab: names differ")
             continue
         if ref["data"] != new["data"] and ref["size"] == new["size"]:
-            mask = padding_mask(ref_headers, ref_symbols, ref) if ref["flags"] & 4 else bytearray(ref["size"])
+            mask = function_bytes(ref_headers, ref_symbols, ref) if ref["flags"] & 4 else bytearray(ref["size"])
             uncovered = [i for i in range(ref["size"]) if ref["data"][i] != new["data"][i]]
             if all(not mask[i] for i in uncovered) and ref["flags"] & 4:
                 continue
