@@ -1,0 +1,43 @@
+import X86Asm.Interface
+
+/-!
+# The assembly library, as this package uses it
+
+Every module of `CompCert4LeanAsm` reaches lean-verified-asm (`X86Asm`, `VerifiedAsm`) and
+Kraken through this file only. The library is reorganising its modules (its milestone 13), so
+an import or namespace change upstream should need an edit here and nowhere else.
+-/
+
+namespace CompCert4LeanAsm.Lib
+
+/-- An x86-64 assembly program of the library. -/
+abbrev Program := X86Asm.Program
+abbrev Item := X86Asm.Item
+abbrev Section := X86Asm.Section
+abbrev SectionName := VerifiedAsm.SectionName
+abbrev SectionFlags := VerifiedAsm.SectionFlags
+abbrev Symbol := VerifiedAsm.Symbol
+abbrev CfiDirective := VerifiedAsm.CfiDirective
+abbrev CodeModel := VerifiedAsm.CodeModel
+abbrev Target := X86Asm.Target
+abbrev Error := X86Asm.Error
+abbrev CheckedProgram := X86Asm.CheckedProgram
+
+/-- Kraken's x86-64 instructions and operands. -/
+abbrev Instr := _root_.Instr
+abbrev ConstExpr := _root_.ConstExpr
+abbrev AddrExpr := _root_.AddrExpr
+
+def symAbs := X86Asm.Item.symAbs
+def symPcRel32 := X86Asm.Item.symPcRel32
+
+/-- Run every checker of the library for `t`. -/
+def check (t : Target) (p : Program) : Except (Array Error) CheckedProgram := X86Asm.check t p
+
+/-- GNU `as` source for a checked program. -/
+def print (c : CheckedProgram) : String := X86Asm.print c
+
+/-- The ELF object the library writes directly for a checked program. -/
+def encodeObject (c : CheckedProgram) : Except Error ByteArray := X86Asm.encodeObject c
+
+end CompCert4LeanAsm.Lib
