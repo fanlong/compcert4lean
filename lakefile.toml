@@ -24,7 +24,7 @@ root = "tests.prototype.CSEReproducer"
 [[require]]
 name = "lean-verified-asm"
 git = "https://github.com/kim-em/lean-verified-asm.git"
-rev = "598269288cdf93b7f09d49f2c618a9de23fc598e"
+rev = "3ae5057275ce8056b13214c62f961560e49db103"
 
 # The Lean assembly expansion and printer (`--printer=lean`). Not a default
 # target: build it with `lake build leanPrinter`.
