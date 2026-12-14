@@ -7,6 +7,7 @@ import CompCert4Lean.Common.Memory
 import CompCert4Lean.Common.Values
 import CompCert4Lean.Lib.Floats
 import CompCert4Lean.Lib.Integers
+import CompCert4Lean.Lib.FloatsTheory
 
 /-!
 # Correctness surface for x86 constant-propagation strength reduction

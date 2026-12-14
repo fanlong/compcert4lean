@@ -9,6 +9,7 @@ import CompCert4Lean.Lib.Coqlib
 import CompCert4Lean.Lib.Floats
 import CompCert4Lean.Lib.Integers
 import CompCert4Lean.X86.SelectLongproof
+import CompCert4Lean.Lib.FloatsTheory
 
 /-!
 # Correctness surface for integer and floating-point division selection

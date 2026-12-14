@@ -127,6 +127,7 @@ import CompCert4Lean.Lib.FSetFacts
 import CompCert4Lean.Lib.FSetInterface
 import CompCert4Lean.Lib.FSetProperties
 import CompCert4Lean.Lib.Floats
+import CompCert4Lean.Lib.FloatsTheory
 import CompCert4Lean.Lib.Heaps
 import CompCert4Lean.Lib.Integers
 import CompCert4Lean.Lib.Intv

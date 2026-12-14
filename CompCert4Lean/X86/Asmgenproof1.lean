@@ -3,6 +3,7 @@ import CompCert4Lean.Common.Memory
 import CompCert4Lean.Common.Values
 import CompCert4Lean.X86.Asmgen
 import CompCert4Lean.X86.Op
+import CompCert4Lean.Lib.FloatsTheory
 
 /-!
 # Auxiliary correctness surface for x86-64 generation

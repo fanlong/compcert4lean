@@ -1,4 +1,5 @@
 import CompCert4Lean.X86.SelectOp
+import CompCert4Lean.Lib.FloatsTheory
 
 /-!
 # Correctness surface for x86 instruction-selection smart constructors

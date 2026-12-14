@@ -3,6 +3,7 @@ import CompCert4Lean.Common.Builtins
 import CompCert4Lean.Common.Globalenvs
 import CompCert4Lean.Common.Memory
 import CompCert4Lean.X86.SelectOpproof
+import CompCert4Lean.Lib.FloatsTheory
 
 /-!
 # Correctness surface for 64-bit integer splitting
