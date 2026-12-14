@@ -16,7 +16,7 @@ Items marked "Local copy of kim-em/lean-hardware-float#44" are general IEEE /
 x86 facts requested upstream; each sits between its marker and
 `### end of local copy`, to be deleted once upstream has it. -/
 namespace CompCert4Lean.Lib.Floats.HW
-open X86Float
+open IEEEFloat X86Float
 
 variable {f : Format} {rm : RoundingMode}
 
@@ -73,7 +73,7 @@ theorem decode_pow2 (hf : f.WF) {s : Bool} {be : Nat} (h1 : 1 ≤ be) (h2 : be <
   have hbe : be < 2 ^ f.e := by omega
   have hm : 0 < 2 ^ f.fracBits := Nat.two_pow_pos _
   refine ⟨?_, ?_⟩
-  · unfold decode
+  · rw [decode_eq_decodeFields]; unfold decodeFields
     rw [Bits.bexp_ofFields hbe hm, Bits.frac_ofFields hbe hm, Bits.sign_ofFields hbe hm]
     have : be ≠ f.maxBExp := by unfold Format.maxBExp; omega
     simp [this]
@@ -282,7 +282,7 @@ theorem Int64_ofFin_toFin (n : Integers.Int64.int) :
 /-! ### Float to integer, specification form -/
 
 /-- `Int32.ofInt` is the identity on the values of `toInt?` in the `int` range. -/
-private theorem map_int32 {f : X86Float.Format} (a : X86Float.Bits f) {W : Type}
+private theorem map_int32 {f : IEEEFloat.Format} (a : IEEEFloat.Bits f) {W : Type}
     (g : _root_.Int → W) :
     ((IEEEFloat.Spec.toInt? f (-(2 ^ 31)) (2 ^ 31 - 1) a).map Int32.ofInt).map (fun i => g i.toInt) =
       (IEEEFloat.Spec.toInt? f (-(2 ^ 31)) (2 ^ 31 - 1) a).map g := by
@@ -294,7 +294,7 @@ private theorem map_int32 {f : X86Float.Format} (a : X86Float.Bits f) {W : Type}
     simp only [Option.map_some, Function.comp_apply, Option.some.injEq]
     exact congrArg g (Int32.toInt_ofInt_of_le (by omega) (by omega))
 
-private theorem map_int64 {f : X86Float.Format} (a : X86Float.Bits f) {W : Type}
+private theorem map_int64 {f : IEEEFloat.Format} (a : IEEEFloat.Bits f) {W : Type}
     (g : _root_.Int → W) :
     ((IEEEFloat.Spec.toInt? f (-(2 ^ 63)) (2 ^ 63 - 1) a).map Int64.ofInt).map (fun i => g i.toInt) =
       (IEEEFloat.Spec.toInt? f (-(2 ^ 63)) (2 ^ 63 - 1) a).map g := by
@@ -306,7 +306,7 @@ private theorem map_int64 {f : X86Float.Format} (a : X86Float.Bits f) {W : Type}
     simp only [Option.map_some, Function.comp_apply, Option.some.injEq]
     exact congrArg g (Int64.toInt_ofInt_of_le (by omega) (by omega))
 
-private theorem map_uint32 {f : X86Float.Format} (a : X86Float.Bits f) {W : Type}
+private theorem map_uint32 {f : IEEEFloat.Format} (a : IEEEFloat.Bits f) {W : Type}
     (g : _root_.Int → W) :
     ((IEEEFloat.Spec.toInt? f 0 (2 ^ 32 - 1) a).map (fun t => UInt32.ofNat t.toNat)).map
         (fun i => g (i.toNat : _root_.Int)) =
@@ -321,7 +321,7 @@ private theorem map_uint32 {f : X86Float.Format} (a : X86Float.Bits f) {W : Type
     rw [UInt32.toNat_ofNat_of_lt' (by simp [UInt32.size]; omega)]
     omega
 
-private theorem map_uint64 {f : X86Float.Format} (a : X86Float.Bits f) {W : Type}
+private theorem map_uint64 {f : IEEEFloat.Format} (a : IEEEFloat.Bits f) {W : Type}
     (g : _root_.Int → W) :
     ((IEEEFloat.Spec.toInt? f 0 (2 ^ 64 - 1) a).map (fun t => UInt64.ofNat t.toNat)).map
         (fun i => g (i.toNat : _root_.Int)) =
@@ -337,7 +337,8 @@ private theorem map_uint64 {f : X86Float.Format} (a : X86Float.Bits f) {W : Type
     omega
 
 private theorem isNaN64_eq (x : float) : isNaN64 x = X86Float.F64.isNaN x.bits := by
-  unfold isNaN64 X86Float.F64.isNaN IEEEFloat.Bits.isNaN IEEEFloat.decode
+  unfold isNaN64 X86Float.F64.isNaN IEEEFloat.Bits.isNaN
+  rw [IEEEFloat.decode_eq_decodeFields]; unfold IEEEFloat.decodeFields
   show _ = (if x.bits.toNat / 2 ^ 52 % 2 ^ 11 = 2 ^ 11 - 1 then
     (if x.bits.toNat % 2 ^ 52 = 0 then IEEEFloat.Value.inf _ else IEEEFloat.Value.nan _ _)
       else IEEEFloat.Value.finite _ _ _).isNaN
@@ -345,14 +346,15 @@ private theorem isNaN64_eq (x : float) : isNaN64 x = X86Float.F64.isNaN x.bits :
   by_cases h2 : x.bits.toNat % 2 ^ 52 = 0 <;> simp [h1, h2, IEEEFloat.Value.isNaN]
 
 private theorem isNaN32_eq (x : float32) : isNaN32 x = X86Float.F32.isNaN x.bits := by
-  unfold isNaN32 X86Float.F32.isNaN IEEEFloat.Bits.isNaN IEEEFloat.decode
+  unfold isNaN32 X86Float.F32.isNaN IEEEFloat.Bits.isNaN
+  rw [IEEEFloat.decode_eq_decodeFields]; unfold IEEEFloat.decodeFields
   show _ = (if x.bits.toNat / 2 ^ 23 % 2 ^ 8 = 2 ^ 8 - 1 then
     (if x.bits.toNat % 2 ^ 23 = 0 then IEEEFloat.Value.inf _ else IEEEFloat.Value.nan _ _)
       else IEEEFloat.Value.finite _ _ _).isNaN
   by_cases h1 : x.bits.toNat / 2 ^ 23 % 2 ^ 8 = 2 ^ 8 - 1 <;>
   by_cases h2 : x.bits.toNat % 2 ^ 23 = 0 <;> simp [h1, h2, IEEEFloat.Value.isNaN]
 
-theorem comparison_of_cmp_swap (c : X86Float.Spec.Cmp) :
+theorem comparison_of_cmp_swap (c : IEEEFloat.Spec.Cmp) :
     comparison_of_cmp c.swap = (comparison_of_cmp c).map CompOpp := by
   cases c <;> rfl
 

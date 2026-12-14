@@ -407,11 +407,11 @@ def libCmp {w : Nat} (eq lt le : BitVec w → BitVec w → Bool) (c : comparison
 def rcmpName : Option Foundation.Numbers.Rocq.Coq.comparison → String
   | none => "none" | some .Lt => "Lt" | some .Eq => "Eq" | some .Gt => "Gt"
 
-def specCmpName : X86Float.Spec.Cmp → String
+def specCmpName : IEEEFloat.Spec.Cmp → String
   | .lt => "Lt" | .eq => "Eq" | .gt => "Gt" | .unordered => "none"
 
 def compareCheck {w : Nat} (cls : BitVec w → String) (hex : BitVec w → String)
-    (cc : Option Foundation.Numbers.Rocq.Coq.comparison) (lib : X86Float.Spec.Cmp)
+    (cc : Option Foundation.Numbers.Rocq.Coq.comparison) (lib : IEEEFloat.Spec.Cmp)
     (x y : BitVec w) : Bool × (Unit → String) × (Unit → String) :=
   let a := rcmpName cc
   let b := specCmpName lib
@@ -430,7 +430,7 @@ def fToInt {w : Nat} (cls : BitVec w → String) (hex : BitVec w → String) (iw
   (cc == lib, fun _ => s!"{cls x} -> cc {optCls iw cc} / lib {optCls iw lib}",
     fun _ => s!"x={hex x}: CompCert {optHex iw cc}, library {optHex iw lib}")
 
-open X86Float in
+open IEEEFloat X86Float in
 /-- `__builtin_fmin` / `__builtin_fmax` through CompCert's builtin semantics. -/
 def ccBuiltin (b : X86.Builtins1.platform_builtin) (x y : BitVec 64) : Option (BitVec 64) :=
   match (X86.Builtins1.platform_builtin_sem b).bs_sem

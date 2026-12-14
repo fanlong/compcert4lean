@@ -22,7 +22,7 @@ lean-hardware-float's theory.
 -/
 
 namespace CompCert4Lean.Lib.Floats.HW
-open X86Float
+open IEEEFloat X86Float
 
 variable {f : Format}
 
@@ -81,7 +81,7 @@ def cmp_of_comparison_ne_eqStatement : Prop :=
 
 /-- lean-hardware-float's four-way comparison result as CompCert's optional
 `comparison` (`none` when the operands are unordered). -/
-def comparison_of_cmp : X86Float.Spec.Cmp → Option RCmp
+def comparison_of_cmp : IEEEFloat.Spec.Cmp → Option RCmp
   | .lt => some .Lt
   | .eq => some .Eq
   | .gt => some .Gt
