@@ -57,6 +57,13 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   terms (for example, allocator reference routines in tests/allocator/Main.lean
   and tests/optimization/).
 
+* Lake dependency. lean-hardware-float (https://github.com/kim-em/lean-hardware-float,
+  package hardwarefloat, pinned in lake-manifest.json) is copyright Lean FRO,
+  LLC and licensed under the Apache License 2.0 (LICENSES/Apache-2.0.txt). Its
+  NOTICE file is reproduced in LICENSES/lean-hardware-float-NOTICE.txt and must
+  accompany any distribution that includes it. Only the float differential test
+  (tests/floats/, MIT) imports it; the CompCert4Lean library does not.
+
 Upstream copyright and license texts
 
 CompCert is copyright INRIA and AbsInt Angewandte Informatik GmbH. The complete
