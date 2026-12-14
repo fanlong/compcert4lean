@@ -26,4 +26,4 @@ rev = "1eec287d9babaf35e383c6d6424559c5813af364"
 
 [[lean_exe]]
 name = "leanFrontend"
-root = "CompCert4Lean.Import.Main"
+root = "LeanFrontend"

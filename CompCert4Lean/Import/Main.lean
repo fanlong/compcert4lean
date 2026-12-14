@@ -110,5 +110,3 @@ def run (args : List String) : IO UInt32 := do
           return 0
 
 end CompCert4Lean.Import
-
-def main (args : List String) : IO UInt32 := CompCert4Lean.Import.run args

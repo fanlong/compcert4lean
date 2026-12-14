@@ -43,6 +43,11 @@ jobs:
           lake env lean tests/prototype/TargetHeader.lean
           lake env lean tests/prototype/CodecDecoding.lean
 
+      # The opt-in Lean C frontend is not a default target; NoSorry below
+      # imports every tracked module, including CompCert4Lean/Import/.
+      - name: Lean C frontend
+        run: lake build leanFrontend
+
       - name: Reject admitted declarations in CompCert4Lean
         shell: bash
         run: |
