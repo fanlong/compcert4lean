@@ -73,7 +73,8 @@ partial def convCType (t : CType) (a : attr) : M type := do
   | .int k => intType k a
   | .enum _ => return .Tint .I32 .Signed a
   | .float .float => return .Tfloat .F32 a
-  | .float .double | .float .longDouble => return .Tfloat .F64 a
+  | .float .double => return .Tfloat .F64 a
+  | .float .longDouble => fail (longDoubleError (← get).flags.longDouble)
   | .complex _ => excluded "complex types"
   | .pointer p => return .Tpointer (← convType p) a
   -- `va_list` is `unsigned long[3]` for CompCert (`Machine.x86_64`), and

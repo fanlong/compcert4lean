@@ -51,6 +51,9 @@ structure FrontendRequest where
   prelude : String := ""
   /-- Identifiers rejected before elaboration, with the reason. -/
   rejectedNames : List (String × String) := []
+  /-- The error for `long double` written outside system headers, if any
+  (`Main.longDoubleError`). -/
+  longDoubleError : Option String := none
 
 /-- An elaborated translation unit with its parse tree. -/
 structure Elaborated where
@@ -89,6 +92,24 @@ def macroOption : String × String → Option MacroOption
 def renderDiagnostics (ds : Array Diagnostic) : String :=
   String.intercalate "\n" (ds.toList.map Diagnostic.render)
 
+/-- The first `long double` type specifier outside system headers: a run of
+keywords with both `long` and `double` (C11 6.7.2p2 allows any order and
+qualifiers in between). The elaborated program keeps no trace of a
+`long double` in a `sizeof` or `_Alignof` operand (lean-c-frontend #44),
+so it is found in the tokens.
+WORKAROUND for kim-em/lean-c-frontend#44 (sizeof operand types). -/
+def longDoubleAt? (toks : Array Syntax.Token) : Option Syntax.Token := Id.run do
+  let mut hasLong := false
+  let mut hasDouble := false
+  for t in toks do
+    match t.kind with
+    | .kw k =>
+        if k == .long then hasLong := true
+        if k == .double then hasDouble := true
+        if hasLong && hasDouble && !t.sysHeader then return some t
+    | _ => hasLong := false; hasDouble := false
+  return none
+
 /-- The frontend's environment for a request. -/
 def envFor (req : FrontendRequest) : IO (Except String Env) := do
   let some dialect := dialectFor req.standard
@@ -116,6 +137,9 @@ def elaborate (req : FrontendRequest) : IO (Except String Elaborated) := do
     if let .ident n := t.kind then
       if let some why := req.rejectedNames.lookup n then
         return .error s!"{t.pos.file}:{t.pos.line}:{t.pos.col}: error: {why}"
+  if let some why := req.longDoubleError then
+    if let some t := longDoubleAt? toks then
+      return .error s!"{t.pos.file}:{t.pos.line}:{t.pos.col}: error: {why}"
   match elaboratePreprocessed options name r.text r.provenance r.diagnostics with
   | .error ds => return .error (renderDiagnostics ds)
   | .ok e =>

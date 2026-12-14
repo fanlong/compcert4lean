@@ -50,6 +50,10 @@ Known differences that the corpus does not show, or shows only as above
   frontend folded to `0` and did not cast, e.g. an enumeration constant
   `0`: the Csyntax then has `(void *) 0` where C2C has the constant, with
   the same value.
+- `long double` outside system headers is rejected: without `-flongdouble`
+  with C2C's message (CompCert rejects it too, but only where C2C meets
+  it), with `-flongdouble` (which `-fall` sets) because CompCert then makes
+  it `double` and the frontend cannot. The corpus has none.
 - StructPassing temporaries for structure-returning calls inside the
   initialisers of compound literals are allocated in the translator's
   traversal order, which may number them differently from CompCert.
