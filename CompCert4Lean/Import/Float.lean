@@ -1,25 +1,35 @@
-import CompCert4Lean.Lib.Floats
+import CompCert4Lean.Common.Values
+import CompCert4Lean.Cfrontend.Ctypes
+import CFrontend.Ast.Types
 
 /-!
-# Floating-point bit patterns from the C frontend
+# Floating constants from the C frontend
 
-The C frontend gives every floating constant and every floating data item as
-the bit pattern of its format. Today the pattern is a `Nat`
-(lean-c-frontend issue #41 will make it a `BitVec`). These two functions are
-the only place that reads the frontend's representation; switching to
-`BitVec` changes only their argument types.
+The C frontend gives every floating constant and every floating datum as a
+`FloatBits`: an IEEE 754 bit pattern tagged with its format (binary32 for
+`float`, binary64 for `double`; it rejects every `long double` value).
+CompCert's `float32` and `float` are the same bit patterns, so they are
+taken as they are. This is the only place that reads the frontend's
+representation.
 -/
 
 namespace CompCert4Lean.Import
 
-open Foundation.Numbers.Rocq.Coq
+open CFrontend.Ast (FloatBits)
 
-/-- A binary64 constant from its bit pattern. -/
-def floatOfBits (bits : Nat) : Lib.Floats.float :=
-  Lib.Floats.Float.of_bits (Lib.Integers.Int64.repr (zOfInt (Int.ofNat (bits % 2 ^ 64))))
+/-- The CompCert size of a bit pattern's format. -/
+def floatSizeOf : FloatBits → Cfrontend.Ctypes.floatsize
+  | .binary32 _ => .F32
+  | .binary64 _ => .F64
 
-/-- A binary32 constant from its bit pattern. -/
-def singleOfBits (bits : Nat) : Lib.Floats.float32 :=
-  Lib.Floats.Float32.of_bits (Lib.Integers.Int.repr (zOfInt (Int.ofNat (bits % 2 ^ 32))))
+/-- A floating constant as a CompCert value. -/
+def floatVal : FloatBits → Common.Values.val
+  | .binary32 b => .Vsingle ⟨b⟩
+  | .binary64 b => .Vfloat ⟨b⟩
+
+/-- A floating datum as a CompCert initialisation datum. -/
+def floatInitData : FloatBits → Common.AST.init_data
+  | .binary32 b => .Init_float32 ⟨b⟩
+  | .binary64 b => .Init_float64 ⟨b⟩
 
 end CompCert4Lean.Import

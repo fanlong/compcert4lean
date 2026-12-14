@@ -164,7 +164,7 @@ partial def unblockStmt (s : AStmt) : M IStmt := do
   | .ret e => return .ret e
   | .null => return .skip
   | .vmDecl _ => return .skip
-  | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vlaExit .. => excluded "variable length arrays"
+  | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vlaExit .. | .vmStatic .. => excluded "variable length arrays"
   | .asm info outs ins => return .asm info outs ins
 
 /-- `Unblock.unblock_block`, which also puts a `for` loop's initialising
