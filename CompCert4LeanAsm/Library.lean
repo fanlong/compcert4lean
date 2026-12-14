@@ -1,4 +1,5 @@
 import X86Asm.Interface
+import X86Asm.InlineAsm
 
 /-!
 # The assembly library, as this package uses it
@@ -37,6 +38,34 @@ def check (t : Target) (p : Program) : Except (Array Error) CheckedProgram := X8
 /-- GNU `as` source for a checked program, with each symbol's declarations just before the
 first item that mentions it (`PrintOptions.declsAtUse`), as CompCert places them. -/
 def print (c : CheckedProgram) : String := X86Asm.print c { declsAtUse := true }
+
+/-- The optional CPU features instructions may use. -/
+abbrev FeatureSet := X86Asm.FeatureSet
+
+/-! ### Inline assembly -/
+
+/-- A refusal of `parseTemplate`: its position in the template, the statement and the reason. -/
+abbrev InlineAsmError := X86Asm.InlineAsm.Error
+/-- A declared register output of an inline-asm block. -/
+abbrev InlineAsmOutput := X86Asm.InlineAsm.Output
+abbrev ClobberCheckError := X86Asm.InlineAsm.ClobberCheckError
+
+/-- A GNU extended inline-asm template, after operand substitution, as checked instructions in
+the current section, or a refusal. `clobbers` are GCC clobber names (lower case). -/
+def parseTemplate (template : String) (clobbers : List String) (features : FeatureSet) :
+    Except InlineAsmError (Array Item) :=
+  X86Asm.InlineAsm.parseTemplate template clobbers features
+
+/-- The instructions' writes against the declared outputs and clobbers. -/
+def checkClobbers (items : Array Item) (outputs : List InlineAsmOutput) (clobbers : List String) :
+    Except ClobberCheckError Unit :=
+  X86Asm.InlineAsm.checkClobbers items outputs clobbers
+
+/-- The vector register number of an `xmm` register. -/
+def vectorIndex (r : _root_.RegMm) : Nat := X86Asm.InlineAsm.mmIndex r
+
+/-- The names an item mentions, in order. -/
+def mentions (i : Item) : List String := VerifiedAsm.Print.mentions i
 
 /-- The ELF object the library writes directly for a checked program. -/
 def encodeObject (c : CheckedProgram) : Except Error ByteArray := X86Asm.encodeObject c

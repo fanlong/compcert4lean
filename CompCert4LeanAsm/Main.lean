@@ -121,6 +121,12 @@ def decodeInput (csyntax asm : Json) : CodecResult Input := do
            common := ← (← field configuration "common").getBool?
            names := nameMap, declarations := declMap }
 
+/-- The CPU features of the library target. CompCert expands `__builtin_fmadd` and its family
+to FMA3 instructions whatever the CPU, so the feature `fma` is enabled; no other instruction
+CompCert emits needs an optional feature. Inline assembly may use these features and no
+others. -/
+def features : Lib.FeatureSet := [.fma]
+
 /-- The library program for an input. -/
 def lower (input : Input) : CodecResult Lib.Program := do
   -- `Asmexpand` interns `__compcert_va_saveregs`: an existing identifier of that name, or a
@@ -134,11 +140,9 @@ def lower (input : Input) : CodecResult Lib.Program := do
   let nameOf (id : ident) := names[posToNat id]?
   let expanded ← Expand.expandProgram (posOfNat vaId) (fun id => (nameOf id).getD "?") input.program
   Emit.run { pic := input.pic, common := input.common, name := nameOf
-             declaration := fun id => input.declarations[posToNat id]? } expanded
+             declaration := fun id => input.declarations[posToNat id]?, features } expanded
 
-/-- The library target. CompCert expands `__builtin_fmadd` and its family to FMA3 instructions
-whatever the CPU, so the feature `fma` is enabled; no other instruction CompCert emits needs an
-optional feature.
+/-- The library target, with `features`.
 
 Without `-fpic`, CompCert's code reaches every global variable directly (`movl x(%rip), %eax`,
 as GCC's `-fno-pic` code does), including those defined elsewhere and common symbols, which
@@ -148,7 +152,7 @@ statically or with a copy relocation. That is a property of the whole link, whic
 a non-PIC object guarantees as with CompCert's own output (the contract in lean-verified-asm's
 `docs/ASM.md`, *Copy relocations*: such objects are linked into non-PIE executables). -/
 def target (input : Input) : Lib.Target :=
-  { codeModel := if input.pic then .pic else .nonPic, features := [.fma]
+  { codeModel := if input.pic then .pic else .nonPic, features
     assumeCopyRelocs := !input.pic }
 
 /-- Compile one input to assembly text and, optionally, the library's ELF object. -/
