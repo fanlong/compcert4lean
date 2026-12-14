@@ -35,7 +35,7 @@ root = "LeanFrontend"
 [[require]]
 name = "lean-verified-asm"
 git = "https://github.com/kim-em/lean-verified-asm.git"
-rev = "b18303855033dd914bcf8af361f1261c7abaf75e"
+rev = "7fc52d3d2848009c479399a951cf7dcad8bf6f31"
 
 # The Lean assembly expansion and printer (`--printer=lean`). Not a default
 # target: build it with `lake build leanPrinter`.

@@ -136,8 +136,11 @@ def lower (input : Input) : CodecResult Lib.Program := do
   Emit.run { pic := input.pic, common := input.common, name := nameOf
              declaration := fun id => input.declarations[posToNat id]? } expanded
 
+/-- The library target. CompCert expands `__builtin_fmadd` and its family to FMA3 instructions
+whatever the CPU, so the feature `fma` is enabled; no other instruction CompCert emits needs an
+optional feature. -/
 def target (input : Input) : Lib.Target :=
-  { codeModel := if input.pic then .pic else .nonPic }
+  { codeModel := if input.pic then .pic else .nonPic, features := [.fma] }
 
 /-- Compile one input to assembly text and, optionally, the library's ELF object. -/
 def printFiles (csyntax asm output : System.FilePath) (object : Option System.FilePath) :
