@@ -197,7 +197,7 @@ def log2 (n : Nat) : Nat := if n ≤ 1 then 0 else 1 + log2 (n / 2)
 /-- `print_align`: `.align n`, for a power of two `n`. -/
 def align (n : Nat) : M Unit := do
   unless n > 0 && n &&& (n - 1) == 0 do fail s!"alignment {n} is not a power of two"
-  item (VerifiedAsm.Item.align (log2 n))
+  item (VerifiedAsm.Item.align (log2 n) .explicit)
 
 /-! ## Registers, operands and instructions -/
 
