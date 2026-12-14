@@ -47,10 +47,23 @@ Known differences that the corpus does not show, or shows only as above
   frontend folded to `0` and did not cast, e.g. an enumeration constant
   `0`: the Csyntax then has `(void *) 0` where C2C has the constant, with
   the same value.
-- `long double` outside system headers is rejected: without `-flongdouble`
-  with C2C's message (CompCert rejects it too, but only where C2C meets
-  it), with `-flongdouble` (which `-fall` sets) because CompCert then makes
-  it `double` and the frontend cannot. The corpus has none.
+- `long double` (`tests/long-double/cases.c`). The frontend's target is
+  `x86_64-linux-ldbl64`, so `long double` has CompCert's size and alignment,
+  8 and 8, and with `-flongdouble` (which `-fall` sets) it is `double`, as
+  for CompCert. Without `-flongdouble` the profile rejects `long double`
+  written anywhere outside the system headers, and its values; CompCert
+  rejects it only where C2C meets the type, so it accepts a `sizeof
+  (long double)` that Elab folds (an array bound, a `case` label, an
+  enumerator) and an unused typedef or declaration, which the frontend
+  rejects. The target's `__SIZEOF_LONG_DOUBLE__` is 8 where CompCert's
+  preprocessor (GCC's, x87 `long double`) has 16, and its `__LDBL_*__`
+  macros are binary64's; `<float.h>` is CompCert's in both.
+- `<math.h>`'s classification and comparison macros (`isnan`, `signbit`,
+  `isgreater`, ...) are the frontend's own, generic selections of inline
+  functions, where CompCert has glibc's, a choice by `sizeof` among calls
+  of `__isnanf`, `__isnan` and `__isnanl`: the Csyntax differs, and without
+  `-flongdouble` CompCert rejects every use, since the call of the `long
+  double` function reaches C2C, while the frontend accepts it.
 - An `asm` clobber written with a leading `%` (`"%rax"`), which CompCert
   rejects, is taken as `"rax"`: the frontend's `AsmInfo.clobbers` drop the
   `%`.
@@ -212,17 +225,17 @@ def compare_files(ocaml, lean):
 
 # -- Corpus --------------------------------------------------------------------
 
-def corpus_units(cases):
+def corpus_units(cases, extra=()):
     manifest = json.loads((CORPUS / "manifest.json").read_text())
     for case in manifest["cases"]:
         if cases and not any(case["id"].startswith(c) for c in cases):
             continue
         group = "regression" if case["group"] == "supplemental" else case["group"]
         if group == "abi":
-            yield case["id"], None, case["flags"], "generated ABI fixture (not compared)"
+            yield case["id"], None, case["flags"] + list(extra), "generated ABI fixture (not compared)"
             continue
         for name in case["sources"]:
-            yield case["id"], CORPUS / group / Path(name).name, case["flags"], None
+            yield case["id"], CORPUS / group / Path(name).name, case["flags"] + list(extra), None
 
 
 def compare_unit(root, folder, index, case, source, flags, std):
@@ -256,7 +269,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("files", nargs="*", type=Path, help="C files to compare instead of the corpus")
     parser.add_argument("--case", action="append", default=[], help="corpus case id prefix")
-    parser.add_argument("--flag", action="append", default=[], help="flag for the given files")
+    parser.add_argument("--flag", action="append", default=[], help="flag for the given files, or added to every corpus case's flags")
     parser.add_argument("-std", default="c99")
     parser.add_argument("--compcert-root", type=Path, default=REPO.parent / "CompCert")
     parser.add_argument("--jobs", type=int, default=8)
@@ -268,7 +281,7 @@ def main():
     if options.files:
         units = [("file", f.resolve(), options.flag, None) for f in options.files]
     else:
-        units = list(corpus_units(options.case))
+        units = list(corpus_units(options.case, options.flag))
     records = []
     with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
         futures = []
