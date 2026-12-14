@@ -102,7 +102,7 @@ def shapeOf : TypeName → CastShape
   | .mk _ specs (.mk ptrs direct) =>
       let base := specs.foldl (fun acc s => match s with
         | .type (.base _ .void) => .void
-        | .type (.struct _ (.mk isUnion _ (some tag) _ _)) => .tag isUnion tag
+        | .type (.struct _ (.mk isUnion _ (some tag) _ _ _)) => .tag isUnion tag
         | .type (.struct ..) => .unknown
         | .type (.typedefName _ n) => .typedefName n
         | .type (.base ..) | .type (.enum ..) => match acc with

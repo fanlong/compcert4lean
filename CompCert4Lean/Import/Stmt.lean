@@ -211,7 +211,7 @@ partial def spExpr (casts : CastTable) (e : AExpr) : StateM (Array (Nat × QualT
       | .call fn args _ => go l; spCall casts r' fn args
       | _ => go r; go l
   | .call fn args _ => spCall casts e fn args
-  | .builtin _ args => for a in args.toList.reverse do go a
+  | .builtin _ args _ => for a in args.toList.reverse do go a
   | .compoundLit _ steps => for st in steps do
       match st with
       | .store _ v => go v

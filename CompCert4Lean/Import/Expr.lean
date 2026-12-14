@@ -354,7 +354,8 @@ partial def exprChildren (e : AExpr) : List AExpr :=
   | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ => [a, b]
   | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .cond a b c | .atomicCompareExchange a b c .. => [a, b, c]
   | .call f args _ => f :: args.toList
-  | .builtin _ args => args.toList
+  | .builtin _ args _ => args.toList
+  | .vlaSizeof _ size => [size]
   | .compoundLit _ steps => steps.toList.filterMap fun
       | .store _ v => some v
       | _ => none
@@ -459,7 +460,9 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
       let id : incr_or_decr := if inc then .Incr else .Decr
       if pre then epreincr id l' else epostincr id l'
   | .call fn args _ => convCall ctx none fn args e
-  | .builtin b args => convBuiltin b args e
+  | .builtin b args _ => convBuiltin b args e
+  | .sizeofType _ v | .alignofType _ v => constInt v (← convType e.ty)
+  | .vlaSizeof .. => excluded "variable length arrays"
   | .vaArg ap => do
       let ty ← convType e.ty
       vaArg ty (← convRV .val ap)
@@ -731,6 +734,7 @@ partial def convBuiltin (b : Builtin) (args : Array AExpr) (call : AExpr) : M ex
   | .memcpy => unsupported "'__builtin_memcpy' (not a CompCert builtin)"
   | .overflow _ => unsupported "overflow-checking builtins (not CompCert builtins)"
   | .complex => excluded "complex types"
+  | .embedder => fail "internal error: an embedder builtin, none of which is declared"
 
 /-- `clzl` or `clzll`, by the name the source wrote.
 WORKAROUND for kim-em/lean-c-frontend#46 (keep the builtin's callee
