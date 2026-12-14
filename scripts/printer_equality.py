@@ -26,7 +26,13 @@ With `--frontend=lean` the Lean side is instead the whole all-Lean configuration
 `compile_c.py --frontend=lean --printer=lean -S` (leanFrontend, leanCompiler, leanPrinter), and
 the OCaml side stays the default configuration (CompCert's frontend, leanCompiler, CompCert's
 printer). A Lean-side failure is then `lean_frontend_rejected` (the Lean frontend), `lean_rejected`
-(leanCompiler) or `lean_refused` (leanPrinter).
+(leanCompiler) or `lean_refused` (leanPrinter). The two frontends agree on the numbering of the
+string literals `__stringlit_N` but not on their order: C2C emits them in the iteration order of
+an OCaml hash table, the Lean frontend in numbering order (compare_frontends.py, normalisation 2).
+In this mode only, a third normalisation, named by the suffix `_and_string_order`, therefore
+puts the string literals of each section, in both objects, in numbering order before the
+comparison (`order_string_literals`: their bytes, symbols, and the addends of relocations against
+the section symbol that point into them).
 
 Writes `census.json` and `census.md` in the artifact directory and prints the counts.
 """
@@ -117,15 +123,90 @@ def function_bytes(headers, symbols, section):
     return covered
 
 
-def compare_objects(reference, candidate):
-    """The differences between two objects, as short descriptions; empty if equal modulo padding."""
+STRING_LITERAL = re.compile(r"__stringlit_(\d+)$")
+
+
+def order_string_literals(headers, symbols, relocations):
+    """In every section, put the contiguous run of string literals that no other symbol
+    interrupts in numbering order, in place: their bytes, their symbols' values and positions in
+    the symbol table, and the addends of the relocations against the section's own symbol that
+    point at the start of, or into, one of them. A run with any other relocation into it is left
+    alone. Whether anything moved."""
+    absolute, relative = {1, 10, 11}, {2, 4, 24}
+    number = lambda s: int(STRING_LITERAL.match(s["name"])[1])
+    moved = False
+    for header in headers:
+        literals = sorted((s for s in symbols if s["section"] == header["name"] and s["info"] == 1
+                           and STRING_LITERAL.match(s["name"])), key=lambda s: s["value"])
+        if not literals or header["type"] == 8:
+            continue
+        start, end = literals[0]["value"], literals[0]["value"]
+        for literal in literals:
+            if literal["value"] != end:
+                break
+            end += literal["size"]
+        else:
+            if any(start <= s["value"] < end for s in symbols if s["section"] == header["name"]
+                   and s["info"] & 0xF != 3 and s not in literals):
+                continue
+            ordered = sorted(literals, key=number)
+            if ordered == literals:
+                continue
+            position, offset = {}, start
+            for literal in ordered:
+                position[literal["name"]] = offset
+                offset += literal["size"]
+            updates = {}
+            for name, entries in relocations.items():
+                for index, (where, target, kind, addend) in enumerate(entries):
+                    if target != header["name"]:
+                        continue
+                    bias = 0 if kind in absolute else 4 if kind in relative else None
+                    if bias is None:
+                        if start <= addend < end:
+                            break
+                        continue
+                    into = [l for l in literals if l["value"] <= addend + bias < l["value"] + l["size"]]
+                    if into:
+                        updates[name, index] = (where, target, kind, position[into[0]["name"]]
+                                                + addend + bias - into[0]["value"] - bias)
+                else:
+                    continue
+                break
+            else:
+                moved = True
+                for (name, index), entry in updates.items():
+                    relocations[name][index] = entry
+                header["data"] = (header["data"][:start]
+                                  + b"".join(header["data"][l["value"]:l["value"] + l["size"]] for l in ordered)
+                                  + header["data"][end:])
+                for literal in ordered:
+                    literal["value"] = position[literal["name"]]
+    # The symbol table lists the literals of all sections in definition order.
+    indices = [i for i, s in enumerate(symbols) if s["info"] == 1 and STRING_LITERAL.match(s["name"])]
+    ordered = sorted((symbols[i] for i in indices), key=number)
+    if [symbols[i] for i in indices] != ordered:
+        moved = True
+        for i, literal in zip(indices, ordered):
+            symbols[i] = literal
+    return moved
+
+
+def compare_objects(reference, candidate, strings=False):
+    """The differences between two objects, as short descriptions; empty if equal modulo padding
+    (and, with `strings`, the order of the string literals). Also whether the symbol table was
+    reordered and whether string literals were."""
     ref_headers, ref_symbols, ref_relocations = elf(reference)
     new_headers, new_symbols, new_relocations = elf(candidate)
+    strings_moved = False
+    if strings:
+        strings_moved = order_string_literals(ref_headers, ref_symbols, ref_relocations)
+        strings_moved = order_string_literals(new_headers, new_symbols, new_relocations) or strings_moved
     differences = []
     names = [h["name"] for h in ref_headers]
     if names != [h["name"] for h in new_headers]:
         differences.append(f"sections: {names} vs {[h['name'] for h in new_headers]}")
-        return differences, False
+        return differences, False, strings_moved
     reordered = False
     if ref_symbols != new_symbols:
         ref_set = [(s["name"], s["info"], s["other"], s["section"], s["value"], s["size"]) for s in ref_symbols]
@@ -152,10 +233,10 @@ def compare_objects(reference, candidate):
                 differences.append(f"{ref['name']}: {field} {ref[field]} vs {new[field]}")
         if ref["type"] in (2, 4):
             # The symbol table and relocations are compared, by name, below.
-            if ref["type"] == 4 and not reordered and ref["data"] != new["data"]:
+            if ref["type"] == 4 and not reordered and not strings_moved and ref["data"] != new["data"]:
                 differences.append(f"{ref['name']}: contents differ")
             continue
-        if ref["name"] == ".strtab" and reordered:
+        if ref["name"] == ".strtab" and (reordered or strings_moved):
             if sorted(ref["data"].split(b"\0")) != sorted(new["data"].split(b"\0")):
                 differences.append(".strtab: names differ")
             continue
@@ -172,7 +253,7 @@ def compare_objects(reference, candidate):
             first = next((i for i, (a, b) in enumerate(zip(ref, new)) if a != b), min(len(ref), len(new)))
             differences.append(f"{name}: relocation {first}: "
                                f"{ref[first] if first < len(ref) else None} vs {new[first] if first < len(new) else None}")
-    return differences, reordered
+    return differences, reordered, strings_moved
 
 
 def refusal_kinds(message):
@@ -229,14 +310,16 @@ def run_unit(unit, variant, folder, options):
     if (work / "ocaml.o").read_bytes() == (work / "lean.o").read_bytes():
         result["status"] = "identical"
         return result
-    differences, reordered = compare_objects(work / "ocaml.o", work / "lean.o")
+    differences, reordered, strings_moved = compare_objects(work / "ocaml.o", work / "lean.o",
+                                                            strings=options.frontend == "lean")
     if differences:
         result.update(status="mismatch", differences=differences)
         for name in ("ocaml", "lean"):
             dump = subprocess.run(["objdump", "-dr", work / f"{name}.o"], capture_output=True, text=True)
             (work / f"{name}.objdump").write_text(dump.stdout.split("\n", 2)[-1])
     else:
-        result["status"] = "equal_modulo_padding_and_symbol_order" if reordered else "equal_modulo_padding"
+        result["status"] = (("equal_modulo_padding_and_symbol_order" if reordered else "equal_modulo_padding")
+                            + ("_and_string_order" if strings_moved else ""))
     return result
 
 
