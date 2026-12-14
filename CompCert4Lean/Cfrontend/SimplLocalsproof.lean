@@ -71,9 +71,6 @@ private abbrev ptrofs := CompCert4Lean.Lib.Integers.ptrofs
 private abbrev compilenv := CompCert4Lean.Cfrontend.SimplLocals.compilenv
 private abbrev CompilerConfig := CompCert4Lean.Config.CompilerConfig
 private abbrev Res := CompCert4Lean.Common.Errors.res
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
 /-! ## Generated finite-set facts surface -/
 
@@ -335,79 +332,47 @@ def val_casted_list_paramsStatement : Prop :=
   ∀ params vl, val_casted_list vl (type_of_params params) →
     CompCert4Lean.Lib.Coqlib.list_forall2 val_casted vl (params.map Prod.snd)
 
-def make_cast_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_cast_correctStatement : Prop :=
   ∀ (tprog : program) e le m a v1 tto v2,
-    eval_expr
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) (globalenv tprog) e le m a v1 →
-    sem_cast
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) v1 (typeof a) tto m = some v2 →
-    eval_expr
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) (globalenv tprog) e le m
+    eval_expr (globalenv tprog) e le m a v1 →
+    sem_cast v1 (typeof a) tto m = some v2 →
+    eval_expr (globalenv tprog) e le m
         (make_cast a tto) v2
 
-def cast_typeconvStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def cast_typeconvStatement : Prop :=
   ∀ v ty m, val_casted v ty →
-    sem_cast
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) v ty (typeconv ty) m = some v
+    sem_cast v ty (typeconv ty) m = some v
 
-def step_Sdebug_tempStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def step_Sdebug_tempStatement : Prop :=
   ∀ (xi : ExternalCalls) (tprog : program) f id ty k e le m v,
     PTree.get id le = some v → val_casted v ty →
-    step2
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi (globalenv tprog)
+    step2 xi (globalenv tprog)
       (.State f (Sdebug_temp id ty) k e le m) E0
       (.State f .Sskip k e le m)
 
-def step_Sdebug_varStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def step_Sdebug_varStatement : Prop :=
   ∀ (xi : ExternalCalls) (tprog : program) f id ty k e le m b,
     PTree.get id e = some (b, ty) →
-    step2
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi (globalenv tprog)
+    step2 xi (globalenv tprog)
       (.State f (Sdebug_var id ty) k e le m) E0
       (.State f .Sskip k e le m)
 
-def step_Sset_debugStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def step_Sset_debugStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (tprog : program)
     f id ty a k e le m v v',
-    eval_expr
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) (globalenv tprog) e le m a v →
-    sem_cast
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) v (typeof a) ty m = some v' →
+    eval_expr (globalenv tprog) e le m a v →
+    sem_cast v (typeof a) ty m = some v' →
     plus
-      (step2
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi)
+      (step2 xi)
       (globalenv tprog) (.State f (Sset_debug cfg id ty a) k e le m) E0
       (.State f .Sskip k e (PTree.set id v' le) m)
 
-def step_add_debug_varsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def step_add_debug_varsStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (tprog : program)
     f s e le m vars k,
     (∀ id ty, (id, ty) ∈ vars → ∃ b, PTree.get id e = some (b, ty)) →
     star
-      (step2
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi)
+      (step2 xi)
       (globalenv tprog) (.State f (add_debug_vars cfg vars s) k e le m) E0
       (.State f s k e le m)
 
@@ -416,18 +381,14 @@ def bind_parameter_temps_invStatement : Prop :=
     bind_parameter_temps params args le = some le' →
     id ∉ var_names params → PTree.get id le' = PTree.get id le
 
-def step_add_debug_paramsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def step_add_debug_paramsStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (tprog : program)
     f s k e le m params vl le1,
     CompCert4Lean.Lib.Coqlib.list_norepet (var_names params) →
     CompCert4Lean.Lib.Coqlib.list_forall2 val_casted vl (params.map Prod.snd) →
     bind_parameter_temps params vl le1 = some le →
     star
-      (step2
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi)
+      (step2 xi)
       (globalenv tprog) (.State f (add_debug_params cfg params s) k e le m) E0
       (.State f s k e le m)
 
@@ -642,9 +603,7 @@ def assign_loc_nextblockStatement : Prop :=
   ∀ ge ty m b ofs bf v m', assign_loc ge ty m b ofs bf v m' →
     m'.nextblock = m.nextblock
 
-def store_params_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def store_params_correctStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (p tp : program),
     match_prog cfg p tp →
     let ge := globalenv p
@@ -660,9 +619,7 @@ def store_params_correctStatement
     (∀ id, id ∈ var_names params → PTree.get id le = none) →
     ∃ tle tm',
       star
-        (step2
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi)
+        (step2 xi)
         tge (.State f (store_params cenv params s) k te tle tm) E0
         (.State f s k te tle tm') ∧
       bind_parameter_temps params targs tle2 = some tle ∧
@@ -745,9 +702,7 @@ def deref_loc_injectStatement : Prop :=
     Val.inject f (.Vptr loc ofs) (.Vptr loc' ofs') →
     ∃ tv, deref_loc ty tm loc' ofs' bf tv ∧ Val.inject f v tv
 
-def eval_simpl_exprStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_simpl_exprStatement : Prop :=
   ∀ (cfg : CompilerConfig) (p tp : program), match_prog cfg p tp →
     let ge := globalenv p
     let tge := globalenv tp
@@ -755,19 +710,13 @@ def eval_simpl_exprStatement
     match_envs f cenv e le m lo hi te tle tlo thi → Mem.inject f m tm →
     (∃ bound, match_globalenvs p f bound) →
     ∀ a v,
-      eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) ge e le m a v →
+      eval_expr ge e le m a v →
       compat_cenv (addr_taken_expr a) cenv →
       ∃ tv,
-        eval_expr
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) tge te tle tm
+        eval_expr tge te tle tm
             (simpl_expr cenv a) tv ∧ Val.inject f v tv
 
-def eval_simpl_lvalueStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_simpl_lvalueStatement : Prop :=
   ∀ (cfg : CompilerConfig) (p tp : program), match_prog cfg p tp →
     let ge := globalenv p
     let tge := globalenv tp
@@ -775,21 +724,15 @@ def eval_simpl_lvalueStatement
     match_envs f cenv e le m lo hi te tle tlo thi → Mem.inject f m tm →
     (∃ bound, match_globalenvs p f bound) →
     ∀ a b ofs bf,
-      eval_lvalue
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) ge e le m a b ofs bf →
+      eval_lvalue ge e le m a b ofs bf →
     compat_cenv (addr_taken_expr a) cenv →
     (match a with | .Evar id _ => VSet.mem id cenv = false | _ => True) →
     ∃ b' ofs',
-      eval_lvalue
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) tge te tle tm
+      eval_lvalue tge te tle tm
           (simpl_expr cenv a) b' ofs' bf ∧
       Val.inject f (.Vptr b ofs) (.Vptr b' ofs')
 
-def eval_simpl_exprlistStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_simpl_exprlistStatement : Prop :=
   ∀ (cfg : CompilerConfig) (p tp : program), match_prog cfg p tp →
     let ge := globalenv p
     let tge := globalenv tp
@@ -797,15 +740,11 @@ def eval_simpl_exprlistStatement
     match_envs f cenv e le m lo hi te tle tlo thi → Mem.inject f m tm →
     (∃ bound, match_globalenvs p f bound) →
     ∀ al tyl vl,
-      eval_exprlist
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) ge e le m al tyl vl →
+      eval_exprlist ge e le m al tyl vl →
     compat_cenv (addr_taken_exprlist al) cenv →
     val_casted_list vl tyl ∧
       ∃ tvl,
-        eval_exprlist
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) tge te tle tm
+        eval_exprlist tge te tle tm
             (simpl_exprlist cenv al) tyl tvl ∧
         Val.inject_list f vl tvl
 
@@ -941,24 +880,18 @@ def find_label_add_debug_paramsStatement : Prop :=
   ∀ cfg lbl s k vars,
     find_label lbl (add_debug_params cfg vars s) k = find_label lbl s k
 
-def step_simulationStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def step_simulationStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (p tp : program),
     match_prog cfg p tp →
     let ge := globalenv p
     let tge := globalenv tp
     ∀ S1 t S2,
-      step1
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge S1 t S2 →
+      step1 xi ge S1 t S2 →
       ∀ S1',
       match_states cfg p S1 S1' →
       ∃ S2',
         plus
-          (step2
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) xi)
+          (step2 xi)
           tge S1' t S2' ∧ match_states cfg p S2 S2'
 
 def initial_states_simulationStatement : Prop :=
@@ -970,18 +903,12 @@ def final_states_simulationStatement : Prop :=
   ∀ (cfg : CompilerConfig) (p : program) S R result,
     match_states cfg p S R → final_state S result → final_state R result
 
-def transf_program_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transf_program_correctStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (p tp : program),
     match_prog cfg p tp →
     forward_simulation
-      (semantics1
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi p)
-      (semantics2
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi tp)
+      (semantics1 xi p)
+      (semantics2 xi tp)
 
 def TransfSimplLocalsLinkStatement
     (cfg : CompilerConfig)
@@ -1960,15 +1887,11 @@ end CompCert4Lean.Cfrontend.SimplLocalsproof
 
 namespace CompCert4Lean.Cfrontend.SimplLocalsproof
 
-theorem step_Sdebug_var
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem step_Sdebug_var :
     step_Sdebug_varStatement := by
   intro xi tprog f id ty k e le m b henv
   unfold CompCert4Lean.Cfrontend.SimplLocals.Sdebug_var
-  change CompCert4Lean.Cfrontend.Clight.step
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) xi
+  change CompCert4Lean.Cfrontend.Clight.step xi
     (CompCert4Lean.Cfrontend.Clight.globalenv tprog)
       (CompCert4Lean.Cfrontend.Clight.function_entry2
       (CompCert4Lean.Cfrontend.Clight.globalenv tprog)) _ _ _
@@ -2002,9 +1925,7 @@ end CompCert4Lean.Cfrontend.SimplLocalsproof
 
 namespace CompCert4Lean.Cfrontend.SimplLocalsproof
 
-theorem cast_typeconv
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem cast_typeconv :
     cast_typeconvStatement := by
   intro v ty m h
   cases h with
@@ -2099,15 +2020,11 @@ end CompCert4Lean.Cfrontend.SimplLocalsproof
 
 namespace CompCert4Lean.Cfrontend.SimplLocalsproof
 
-theorem step_Sdebug_temp
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem step_Sdebug_temp :
     step_Sdebug_tempStatement := by
   intro xi tprog f id ty k e le m v hfind hcasted
   unfold CompCert4Lean.Cfrontend.SimplLocals.Sdebug_temp
-  change CompCert4Lean.Cfrontend.Clight.step
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) xi
+  change CompCert4Lean.Cfrontend.Clight.step xi
     (CompCert4Lean.Cfrontend.Clight.globalenv tprog)
     (CompCert4Lean.Cfrontend.Clight.function_entry2
       (CompCert4Lean.Cfrontend.Clight.globalenv tprog)) _ _ _
@@ -2135,14 +2052,10 @@ end CompCert4Lean.Cfrontend.SimplLocalsproof
 
 namespace CompCert4Lean.Cfrontend.SimplLocalsproof
 
-theorem make_cast_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_cast_correct :
     make_cast_correctStatement := by
   intro tprog e le m a v1 tto v2 ha hsem
   have hcast : CompCert4Lean.Cfrontend.Clight.eval_expr
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       (CompCert4Lean.Cfrontend.Clight.globalenv tprog) e le m
       (.Ecast a tto) v2 :=
     CompCert4Lean.Cfrontend.Clight.eval_expr.cast a tto v1 v2 ha hsem
@@ -2268,9 +2181,7 @@ open CompCert4Lean.Cfrontend.SimplLocals
 open CompCert4Lean.Driver.Compopts
 open CompCert4Lean.Lib.Maps
 
-theorem step_add_debug_vars
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem step_add_debug_vars :
     step_add_debug_varsStatement := by
   intro cfg xi tprog f s e le m vars k h
   unfold add_debug_vars
@@ -2311,9 +2222,7 @@ open CompCert4Lean.Lib.Coqlib
 open CompCert4Lean.Lib.Maps
 open CompCert4Lean.Driver.Compopts
 
-theorem step_add_debug_params
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem step_add_debug_params :
     step_add_debug_paramsStatement := by
   intro cfg xi tprog f s k e le m params vl le1 hnr hcast hbind
   unfold add_debug_params
@@ -7111,9 +7020,7 @@ open CompCert4Lean.Cfrontend.Cop
 open CompCert4Lean.Driver.Compopts
 open CompCert4Lean.Lib.Maps
 
-theorem step_Sset_debug
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem step_Sset_debug :
     step_Sset_debugStatement := by
   intro cfg xi tprog f id ty a k e le m v v' heval hcast
   by_cases hd : CompCert4Lean.Driver.Compopts.debug cfg = true
@@ -7135,12 +7042,8 @@ theorem step_Sset_debug
             (PTree.set id v' le) m
         · apply star_one
           exact step_Sdebug_temp
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             xi tprog f id ty k e (PTree.set id v' le) m v'
             (PTree.gss id v' le) (CompCert4Lean.Cfrontend.Cop.cast_val_is_casted
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate)
               v (CompCert4Lean.Cfrontend.Clight.typeof a) ty v' m hcast)
         · rfl
       · rfl
@@ -7493,8 +7396,6 @@ open CompCert4Lean.Lib.Integers
 open CompCert4Lean.Lib.Maps
 
 private theorem slp_lifted_rvalue
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (sourceGlobals targetGlobals : genv) (environment targetEnvironment : env)
     (temporaries targetTemporaries : temp_env) (memory targetMemory : mem)
     (mapping : meminj) (compilationEnvironment : compilenv)
@@ -7553,8 +7454,6 @@ private theorem slp_nonlifted_expression (compilationEnvironment : compilenv) (e
 
 set_option maxHeartbeats 2400000 in
 private theorem slp_eval_simpl_mutual
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (configuration : CompilerConfig) (sourceProgram targetProgram : program)
     (programs : match_prog configuration sourceProgram targetProgram)
     (environment targetEnvironment : env) (temporaries targetTemporaries : temp_env)
@@ -7767,10 +7666,8 @@ private theorem slp_eval_simpl_mutual
             exact Ptrofs.add_commut_proof_api _ _
 
 theorem eval_simpl_expr :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      eval_simpl_exprStatement := by
-  intro binary64Certificate binary32Certificate configuration sourceProgram targetProgram programs
+    eval_simpl_exprStatement := by
+  intro configuration sourceProgram targetProgram programs
   dsimp only
   intro environment targetEnvironment temporaries targetTemporaries memory targetMemory mapping
     compilationEnvironment low high targetLow targetHigh matched memoryInjection globals
@@ -7783,10 +7680,8 @@ end CompCert4Lean.Cfrontend.SimplLocalsproof
 namespace CompCert4Lean.Cfrontend.SimplLocalsproof
 
 theorem eval_simpl_lvalue :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      eval_simpl_lvalueStatement := by
-  intro binary64Certificate binary32Certificate configuration sourceProgram targetProgram programs
+    eval_simpl_lvalueStatement := by
+  intro configuration sourceProgram targetProgram programs
   dsimp only
   intro environment targetEnvironment temporaries targetTemporaries memory targetMemory mapping
     compilationEnvironment low high targetLow targetHigh matched memoryInjection globals
@@ -7804,10 +7699,8 @@ open CompCert4Lean.Cfrontend.Cop
 open CompCert4Lean.Cfrontend.SimplLocals
 
 theorem eval_simpl_exprlist :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      eval_simpl_exprlistStatement := by
-  intro binary64Certificate binary32Certificate configuration sourceProgram targetProgram programs
+    eval_simpl_exprlistStatement := by
+  intro configuration sourceProgram targetProgram programs
   dsimp only
   intro environment targetEnvironment temporaries targetTemporaries memory targetMemory mapping
     compilationEnvironment low high targetLow targetHigh matched memoryInjection globals
@@ -7893,10 +7786,8 @@ private theorem slp_lifted_assignment_memory
 
 set_option maxHeartbeats 2400000 in
 theorem store_params_correct :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      store_params_correctStatement := by
-  intro binary64Certificate binary32Certificate configuration externalCalls
+    store_params_correctStatement := by
+  intro configuration externalCalls
     sourceProgram targetProgram programs
   dsimp only
   intro mapping targetFunction targetContinuation compilationEnvironment temporaries
@@ -8085,8 +7976,6 @@ private theorem slp_switch_inject mapping value targetValue expressionType numbe
   all_goals cases injected <;> first | exact selected | contradiction
 
 private theorem slp_regular_simulation
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (configuration : CompilerConfig) (externalCalls : ExternalCalls) (sourceProgram targetProgram : program)
     (programs : match_prog configuration sourceProgram targetProgram)
     (sourceFunction : function) (sourceStatement : statement) (continuation : cont) (environment : env)
@@ -8488,9 +8377,7 @@ open CompCert4Lean.Cfrontend.SimplLocals
 open CompCert4Lean.Lib.Coqlib
 open CompCert4Lean.Lib.Maps
 
-theorem step_simulation
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem step_simulation :
     step_simulationStatement := by
   intro configuration externalCalls sourceProgram targetProgram programs
   dsimp only
@@ -8660,9 +8547,7 @@ end CompCert4Lean.Cfrontend.SimplLocalsproof
 
 namespace CompCert4Lean.Cfrontend.SimplLocalsproof
 
-theorem transf_program_correct
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transf_program_correct :
     transf_program_correctStatement := by
   intro configuration externalCalls sourceProgram targetProgram programs
   exact CompCert4Lean.Common.Smallstep.forward_simulation_plus

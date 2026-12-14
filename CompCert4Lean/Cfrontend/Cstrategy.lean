@@ -46,10 +46,6 @@ private abbrev state := CompCert4Lean.Cfrontend.Csem.state
 private abbrev cont := CompCert4Lean.Cfrontend.Csem.cont
 private abbrev kind := CompCert4Lean.Cfrontend.Csem.kind
 private abbrev ExternalCalls := CompCert4Lean.Common.ExternalCalls.ExternalCalls
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-
-private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
 /-! ## Strategy definitions -/
 
@@ -83,144 +79,84 @@ def simplelist : exprlist → Bool
 
 mutual
   inductive eval_simple_lvalue
-      [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
       (ge : genv) (e : env) (m : mem) :
       expr → block → ptrofs → bitfield → Prop where
     | esl_loc {b ofs ty bf} :
         eval_simple_lvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           ge e m (.Eloc b ofs bf ty) b ofs bf
     | esl_var_local {x ty b} :
         PTree.get x e = some (b, ty) →
         eval_simple_lvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           ge e m (.Evar x ty) b Ptrofs.zero .Full
     | esl_var_global {x ty b} :
         PTree.get x e = none →
         Genv.find_symbol ge.genv_genv x = some b →
         eval_simple_lvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           ge e m (.Evar x ty) b Ptrofs.zero .Full
     | esl_deref {r ty b ofs} :
-        eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m r (.Vptr b ofs) →
+        eval_simple_rvalue ge e m r (.Vptr b ofs) →
         eval_simple_lvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           ge e m (.Ederef r ty) b ofs .Full
     | esl_field_struct {r f ty b ofs id co a delta bf} :
-        eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m r (.Vptr b ofs) →
+        eval_simple_rvalue ge e m r (.Vptr b ofs) →
         typeof r = .Tstruct id a →
         PTree.get id ge.genv_cenv = some co →
         field_offset ge.genv_cenv f co.co_members = .OK (delta, bf) →
         eval_simple_lvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           ge e m (.Efield r f ty) b
           (Ptrofs.add ofs (Ptrofs.repr delta)) bf
     | esl_field_union {r f ty b ofs id co a delta bf} :
-        eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m r (.Vptr b ofs) →
+        eval_simple_rvalue ge e m r (.Vptr b ofs) →
         typeof r = .Tunion id a →
         union_field_offset ge.genv_cenv f co.co_members = .OK (delta, bf) →
         PTree.get id ge.genv_cenv = some co →
         eval_simple_lvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           ge e m (.Efield r f ty) b
           (Ptrofs.add ofs (Ptrofs.repr delta)) bf
 
   inductive eval_simple_rvalue
-      [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
       (ge : genv) (e : env) (m : mem) :
       expr → val → Prop where
     | esr_val {v ty} :
-        eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m (.Eval v ty) v
+        eval_simple_rvalue ge e m (.Eval v ty) v
     | esr_rvalof {b ofs bf l ty v} :
-        eval_simple_lvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m l b ofs bf →
+        eval_simple_lvalue ge e m l b ofs bf →
         ty = typeof l →
         type_is_volatile ty = false →
         Csem.deref_loc ge ty m b ofs bf E0 v →
-        eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m (.Evalof l ty) v
+        eval_simple_rvalue ge e m (.Evalof l ty) v
     | esr_addrof {b ofs l ty} :
-        eval_simple_lvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m l b ofs .Full →
-        eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m (.Eaddrof l ty) (.Vptr b ofs)
+        eval_simple_lvalue ge e m l b ofs .Full →
+        eval_simple_rvalue ge e m (.Eaddrof l ty) (.Vptr b ofs)
     | esr_unop {op r1 ty v1 v} :
-        eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m r1 v1 →
-        sem_unary_operation
-          (binary64_certificate := binary64_certificate) op v1 (typeof r1) m = some v →
-        eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m (.Eunop op r1 ty) v
+        eval_simple_rvalue ge e m r1 v1 →
+        sem_unary_operation op v1 (typeof r1) m = some v →
+        eval_simple_rvalue ge e m (.Eunop op r1 ty) v
     | esr_binop {op r1 r2 ty v1 v2 v} :
-        eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m r1 v1 →
-        eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m r2 v2 →
+        eval_simple_rvalue ge e m r1 v1 →
+        eval_simple_rvalue ge e m r2 v2 →
         sem_binary_operation
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           ge.genv_cenv op v1 (typeof r1) v2 (typeof r2) m = some v →
-        eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m (.Ebinop op r1 r2 ty) v
+        eval_simple_rvalue ge e m (.Ebinop op r1 r2 ty) v
     | esr_cast {ty r1 v1 v} :
-        eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m r1 v1 →
-        sem_cast
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) v1 (typeof r1) ty m = some v →
-        eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m (.Ecast r1 ty) v
+        eval_simple_rvalue ge e m r1 v1 →
+        sem_cast v1 (typeof r1) ty m = some v →
+        eval_simple_rvalue ge e m (.Ecast r1 ty) v
     | esr_sizeof {ty1 ty} :
-        eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m (.Esizeof ty1 ty)
+        eval_simple_rvalue ge e m (.Esizeof ty1 ty)
           (CompCert4Lean.Common.Values.Vptrofs (Ptrofs.repr (sizeof ge.genv_cenv ty1)))
     | esr_alignof {ty1 ty} :
-        eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m (.Ealignof ty1 ty)
+        eval_simple_rvalue ge e m (.Ealignof ty1 ty)
           (CompCert4Lean.Common.Values.Vptrofs (Ptrofs.repr (alignof ge.genv_cenv ty1)))
 end
 
 section EvalSimpleLvalueSourceEndpoints
 
-variable
-  [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-  [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 def esl_var_local
     (ge : genv) (e : env) (m : mem) (x : ident) (ty : type) (b : block)
     (hlocal : PTree.get x e = some (b, ty)) :
     eval_simple_lvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge e m (.Evar x ty) b Ptrofs.zero .Full :=
   eval_simple_lvalue.esl_var_local hlocal
 
@@ -229,8 +165,6 @@ def esl_var_global
     (hlocal : PTree.get x e = none)
     (hglobal : Genv.find_symbol ge.genv_genv x = some b) :
     eval_simple_lvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge e m (.Evar x ty) b Ptrofs.zero .Full :=
   eval_simple_lvalue.esl_var_global hlocal hglobal
 
@@ -238,15 +172,11 @@ def esl_field_struct
     (ge : genv) (e : env) (m : mem) (r : expr) (f : ident) (ty : type)
     (b : block) (ofs : ptrofs) (id : ident) (co : composite) (a : attr)
     (delta : Z) (bf : bitfield)
-    (heval : eval_simple_rvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m r (.Vptr b ofs))
+    (heval : eval_simple_rvalue ge e m r (.Vptr b ofs))
     (htype : typeof r = .Tstruct id a)
     (hcomposite : PTree.get id ge.genv_cenv = some co)
     (hoffset : field_offset ge.genv_cenv f co.co_members = .OK (delta, bf)) :
     eval_simple_lvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge e m (.Efield r f ty) b (Ptrofs.add ofs (Ptrofs.repr delta)) bf :=
   eval_simple_lvalue.esl_field_struct heval htype hcomposite hoffset
 
@@ -254,15 +184,11 @@ def esl_field_union
     (ge : genv) (e : env) (m : mem) (r : expr) (f : ident) (ty : type)
     (b : block) (ofs : ptrofs) (id : ident) (co : composite) (a : attr)
     (delta : Z) (bf : bitfield)
-    (heval : eval_simple_rvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m r (.Vptr b ofs))
+    (heval : eval_simple_rvalue ge e m r (.Vptr b ofs))
     (htype : typeof r = .Tunion id a)
     (hoffset : union_field_offset ge.genv_cenv f co.co_members = .OK (delta, bf))
     (hcomposite : PTree.get id ge.genv_cenv = some co) :
     eval_simple_lvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge e m (.Efield r f ty) b (Ptrofs.add ofs (Ptrofs.repr delta)) bf :=
   eval_simple_lvalue.esl_field_union heval htype hoffset hcomposite
 
@@ -274,31 +200,15 @@ export eval_simple_rvalue
   (esr_val esr_rvalof esr_addrof esr_unop esr_binop esr_cast esr_sizeof esr_alignof)
 
 inductive eval_simple_list
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (ge : genv) (e : env) (m : mem) :
     exprlist → List type → List val → Prop where
   | esrl_nil :
-      eval_simple_list
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) ge e m .Enil [] []
+      eval_simple_list ge e m .Enil [] []
   | esrl_cons {r rl ty tyl v vl v'} :
-      eval_simple_rvalue
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) ge e m r v' →
-      sem_cast
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) v' (typeof r) ty m = some v →
-      eval_simple_list
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) ge e m rl tyl vl →
-      eval_simple_list
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) ge e m (.Econs r rl) (ty :: tyl) (v :: vl)
+      eval_simple_rvalue ge e m r v' →
+      sem_cast v' (typeof r) ty m = some v →
+      eval_simple_list ge e m rl tyl vl →
+      eval_simple_list ge e m (.Econs r rl) (ty :: tyl) (v :: vl)
 
 export eval_simple_list (esrl_nil esrl_cons)
 
@@ -394,268 +304,165 @@ export leftcontext
 export leftcontextlist (lctx_list_head lctx_list_tail)
 
 inductive estep
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) : state → trace → state → Prop where
   | step_expr {f r k e m v ty} :
-      eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m r v →
+      eval_simple_rvalue ge e m r v →
       (match r with | .Eval _ _ => False | _ => True) →
       ty = typeof r →
       estep
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge (.ExprState f r k e m) E0
         (.ExprState f (.Eval v ty) k e m)
   | step_rvalof_volatile {f C l ty k e m b ofs bf t v} :
       leftcontext .RV .RV C →
-      eval_simple_lvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m l b ofs bf →
+      eval_simple_lvalue ge e m l b ofs bf →
       Csem.deref_loc ge ty m b ofs bf t v →
       ty = typeof l →
       type_is_volatile ty = true →
       estep
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge (.ExprState f (C (.Evalof l ty)) k e m) t
         (.ExprState f (C (.Eval v ty)) k e m)
   | step_seqand_true {f C r1 r2 ty k e m v} :
       leftcontext .RV .RV C →
-      eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m r1 v →
+      eval_simple_rvalue ge e m r1 v →
       bool_val v (typeof r1) m = some true →
       estep
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge (.ExprState f (C (.Eseqand r1 r2 ty)) k e m) E0
         (.ExprState f (C (.Eparen r2 type_bool ty)) k e m)
   | step_seqand_false {f C r1 r2 ty k e m v} :
       leftcontext .RV .RV C →
-      eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m r1 v →
+      eval_simple_rvalue ge e m r1 v →
       bool_val v (typeof r1) m = some false →
       estep
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge (.ExprState f (C (.Eseqand r1 r2 ty)) k e m) E0
         (.ExprState f (C (.Eval (.Vint Int.zero) ty)) k e m)
   | step_seqor_true {f C r1 r2 ty k e m v} :
       leftcontext .RV .RV C →
-      eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m r1 v →
+      eval_simple_rvalue ge e m r1 v →
       bool_val v (typeof r1) m = some true →
       estep
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge (.ExprState f (C (.Eseqor r1 r2 ty)) k e m) E0
         (.ExprState f (C (.Eval (.Vint Int.one) ty)) k e m)
   | step_seqor_false {f C r1 r2 ty k e m v} :
       leftcontext .RV .RV C →
-      eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m r1 v →
+      eval_simple_rvalue ge e m r1 v →
       bool_val v (typeof r1) m = some false →
       estep
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge (.ExprState f (C (.Eseqor r1 r2 ty)) k e m) E0
         (.ExprState f (C (.Eparen r2 type_bool ty)) k e m)
   | step_condition {f C r1 r2 r3 ty k e m v b} :
       leftcontext .RV .RV C →
-      eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m r1 v →
+      eval_simple_rvalue ge e m r1 v →
       bool_val v (typeof r1) m = some b →
       estep
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge (.ExprState f (C (.Econdition r1 r2 r3 ty)) k e m) E0
         (.ExprState f (C (.Eparen (if b then r2 else r3) ty ty)) k e m)
   | step_assign {f C l r ty k e m b ofs bf v v1 t m' v'} :
       leftcontext .RV .RV C →
-      eval_simple_lvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m l b ofs bf →
-      eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m r v →
-      sem_cast
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) v (typeof r) (typeof l) m = some v1 →
+      eval_simple_lvalue ge e m l b ofs bf →
+      eval_simple_rvalue ge e m r v →
+      sem_cast v (typeof r) (typeof l) m = some v1 →
       Csem.assign_loc ge (typeof l) m b ofs bf v1 t m' v' →
       ty = typeof l →
       estep
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge (.ExprState f (C (.Eassign l r ty)) k e m) t
         (.ExprState f (C (.Eval v' ty)) k e m')
   | step_assignop {f C op l r tyres ty k e m b ofs bf v1 v2 v3 v4 t1 t2 m' v' t} :
       leftcontext .RV .RV C →
-      eval_simple_lvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m l b ofs bf →
+      eval_simple_lvalue ge e m l b ofs bf →
       Csem.deref_loc ge (typeof l) m b ofs bf t1 v1 →
-      eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m r v2 →
+      eval_simple_rvalue ge e m r v2 →
       sem_binary_operation
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           ge.genv_cenv op v1 (typeof l) v2 (typeof r) m = some v3 →
-      sem_cast
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) v3 tyres (typeof l) m = some v4 →
+      sem_cast v3 tyres (typeof l) m = some v4 →
       Csem.assign_loc ge (typeof l) m b ofs bf v4 t2 m' v' →
       ty = typeof l →
       t = Eapp t1 t2 →
       estep
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge (.ExprState f (C (.Eassignop op l r tyres ty)) k e m) t
         (.ExprState f (C (.Eval v' ty)) k e m')
   | step_assignop_stuck {f C op l r tyres ty k e m b ofs bf v1 v2 t} :
       leftcontext .RV .RV C →
-      eval_simple_lvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m l b ofs bf →
+      eval_simple_lvalue ge e m l b ofs bf →
       Csem.deref_loc ge (typeof l) m b ofs bf t v1 →
-      eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m r v2 →
+      eval_simple_rvalue ge e m r v2 →
       (match sem_binary_operation
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           ge.genv_cenv op v1 (typeof l) v2 (typeof r) m with
        | none => True
        | some v3 =>
-           match sem_cast
-             (binary64_certificate := binary64_certificate)
-             (binary32_certificate := binary32_certificate) v3 tyres (typeof l) m with
+           match sem_cast v3 tyres (typeof l) m with
            | none => True
            | some v4 => ∀ t2 m' v', ¬ Csem.assign_loc ge (typeof l) m b ofs bf v4 t2 m' v') →
       ty = typeof l →
       estep
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge (.ExprState f (C (.Eassignop op l r tyres ty)) k e m) t .Stuckstate
   | step_postincr {f C id l ty k e m b ofs bf v1 v2 v3 t1 t2 m' v' t} :
       leftcontext .RV .RV C →
-      eval_simple_lvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m l b ofs bf →
+      eval_simple_lvalue ge e m l b ofs bf →
       Csem.deref_loc ge ty m b ofs bf t1 v1 →
-      sem_incrdecr
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge.genv_cenv id v1 ty m = some v2 →
-      sem_cast
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) v2 (incrdecr_type ty) ty m = some v3 →
+      sem_incrdecr ge.genv_cenv id v1 ty m = some v2 →
+      sem_cast v2 (incrdecr_type ty) ty m = some v3 →
       Csem.assign_loc ge ty m b ofs bf v3 t2 m' v' →
       ty = typeof l →
       t = Eapp t1 t2 →
       estep
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge (.ExprState f (C (.Epostincr id l ty)) k e m) t
         (.ExprState f (C (.Eval v1 ty)) k e m')
   | step_postincr_stuck {f C id l ty k e m b ofs bf v1 t} :
       leftcontext .RV .RV C →
-      eval_simple_lvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m l b ofs bf →
+      eval_simple_lvalue ge e m l b ofs bf →
       Csem.deref_loc ge ty m b ofs bf t v1 →
-      (match sem_incrdecr
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge.genv_cenv id v1 ty m with
+      (match sem_incrdecr ge.genv_cenv id v1 ty m with
        | none => True
        | some v2 =>
-           match sem_cast
-             (binary64_certificate := binary64_certificate)
-             (binary32_certificate := binary32_certificate) v2 (incrdecr_type ty) ty m with
+           match sem_cast v2 (incrdecr_type ty) ty m with
            | none => True
            | some v3 => ∀ t2 m' v', ¬ Csem.assign_loc ge (typeof l) m b ofs bf v3 t2 m' v') →
       ty = typeof l →
       estep
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge (.ExprState f (C (.Epostincr id l ty)) k e m) t .Stuckstate
   | step_comma {f C r1 r2 ty k e m v} :
       leftcontext .RV .RV C →
-      eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m r1 v →
+      eval_simple_rvalue ge e m r1 v →
       ty = typeof r2 →
       estep
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge (.ExprState f (C (.Ecomma r1 r2 ty)) k e m) E0
         (.ExprState f (C r2) k e m)
   | step_paren {f C r tycast ty k e m v1 v} :
       leftcontext .RV .RV C →
-      eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m r v1 →
-      sem_cast
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) v1 (typeof r) tycast m = some v →
+      eval_simple_rvalue ge e m r v1 →
+      sem_cast v1 (typeof r) tycast m = some v →
       estep
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge (.ExprState f (C (.Eparen r tycast ty)) k e m) E0
         (.ExprState f (C (.Eval v ty)) k e m)
   | step_call {f C rf rargs ty k e m targs tres cconv vf vargs fd} :
       leftcontext .RV .RV C →
       Cop.classify_fun (typeof rf) = .fun_case_f targs tres cconv →
-      eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m rf vf →
-      eval_simple_list
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m rargs targs vargs →
+      eval_simple_rvalue ge e m rf vf →
+      eval_simple_list ge e m rargs targs vargs →
       Genv.find_funct ge.genv_genv vf = some fd →
       Csyntax.type_of_fundef fd = .Tfunction targs tres cconv →
       estep
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge (.ExprState f (C (.Ecall rf rargs ty)) k e m) E0
         (.Callstate fd vargs (.Kcall f e C ty k) m)
   | step_builtin {f C ef tyargs rargs ty k e m vargs t vres m'} :
       leftcontext .RV .RV C →
-      eval_simple_list
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m rargs tyargs vargs →
+      eval_simple_list ge e m rargs tyargs vargs →
       external_call
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           xi ef (Genv.to_senv ge.genv_genv) vargs m t vres m' →
       estep
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge (.ExprState f (C (.Ebuiltin ef tyargs rargs ty)) k e m) t
         (.ExprState f (C (.Eval vres ty)) k e m')
 
 section EstepSourceEndpoints
 
-variable
-  [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-  [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 def step_expr
     (xi : ExternalCalls) (ge : genv) (f : function) (r : expr) (k : cont)
     (e : env) (m : mem) (v : val) (ty : type)
-    (heval : eval_simple_rvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m r v)
+    (heval : eval_simple_rvalue ge e m r v)
     (hnotval : (fun r : expr => match r with | .Eval _ _ => False | _ => True) r)
     (htype : ty = typeof r) :
     estep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ge (.ExprState f r k e m) E0 (.ExprState f (.Eval v ty) k e m) :=
   estep.step_expr heval hnotval htype
 
@@ -664,14 +471,10 @@ def step_rvalof_volatile
     (l : expr) (ty : type) (k : cont) (e : env) (m : mem) (b : block)
     (ofs : ptrofs) (bf : bitfield) (t : trace) (v : val)
     (hcontext : leftcontext .RV .RV C)
-    (heval : eval_simple_lvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m l b ofs bf)
+    (heval : eval_simple_lvalue ge e m l b ofs bf)
     (hderef : Csem.deref_loc ge ty m b ofs bf t v)
     (htype : ty = typeof l) (hvolatile : type_is_volatile ty = true) :
     estep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ge (.ExprState f (C (.Evalof l ty)) k e m) t
       (.ExprState f (C (.Eval v ty)) k e m) :=
   estep.step_rvalof_volatile hcontext heval hderef htype hvolatile
@@ -680,13 +483,9 @@ def step_seqand_true
     (xi : ExternalCalls) (ge : genv) (f : function) (C : expr → expr)
     (r1 r2 : expr) (ty : type) (k : cont) (e : env) (m : mem) (v : val)
     (hcontext : leftcontext .RV .RV C)
-    (heval : eval_simple_rvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m r1 v)
+    (heval : eval_simple_rvalue ge e m r1 v)
     (hbool : bool_val v (typeof r1) m = some true) :
     estep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ge (.ExprState f (C (.Eseqand r1 r2 ty)) k e m) E0
       (.ExprState f (C (.Eparen r2 type_bool ty)) k e m) :=
   estep.step_seqand_true hcontext heval hbool
@@ -695,13 +494,9 @@ def step_seqand_false
     (xi : ExternalCalls) (ge : genv) (f : function) (C : expr → expr)
     (r1 r2 : expr) (ty : type) (k : cont) (e : env) (m : mem) (v : val)
     (hcontext : leftcontext .RV .RV C)
-    (heval : eval_simple_rvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m r1 v)
+    (heval : eval_simple_rvalue ge e m r1 v)
     (hbool : bool_val v (typeof r1) m = some false) :
     estep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ge (.ExprState f (C (.Eseqand r1 r2 ty)) k e m) E0
       (.ExprState f (C (.Eval (.Vint Int.zero) ty)) k e m) :=
   estep.step_seqand_false hcontext heval hbool
@@ -710,13 +505,9 @@ def step_seqor_true
     (xi : ExternalCalls) (ge : genv) (f : function) (C : expr → expr)
     (r1 r2 : expr) (ty : type) (k : cont) (e : env) (m : mem) (v : val)
     (hcontext : leftcontext .RV .RV C)
-    (heval : eval_simple_rvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m r1 v)
+    (heval : eval_simple_rvalue ge e m r1 v)
     (hbool : bool_val v (typeof r1) m = some true) :
     estep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ge (.ExprState f (C (.Eseqor r1 r2 ty)) k e m) E0
       (.ExprState f (C (.Eval (.Vint Int.one) ty)) k e m) :=
   estep.step_seqor_true hcontext heval hbool
@@ -725,13 +516,9 @@ def step_seqor_false
     (xi : ExternalCalls) (ge : genv) (f : function) (C : expr → expr)
     (r1 r2 : expr) (ty : type) (k : cont) (e : env) (m : mem) (v : val)
     (hcontext : leftcontext .RV .RV C)
-    (heval : eval_simple_rvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m r1 v)
+    (heval : eval_simple_rvalue ge e m r1 v)
     (hbool : bool_val v (typeof r1) m = some false) :
     estep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ge (.ExprState f (C (.Eseqor r1 r2 ty)) k e m) E0
       (.ExprState f (C (.Eparen r2 type_bool ty)) k e m) :=
   estep.step_seqor_false hcontext heval hbool
@@ -740,13 +527,9 @@ def step_condition
     (xi : ExternalCalls) (ge : genv) (f : function) (C : expr → expr)
     (r1 r2 r3 : expr) (ty : type) (k : cont) (e : env) (m : mem) (v : val)
     (b : Bool) (hcontext : leftcontext .RV .RV C)
-    (heval : eval_simple_rvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m r1 v)
+    (heval : eval_simple_rvalue ge e m r1 v)
     (hbool : bool_val v (typeof r1) m = some b) :
     estep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ge (.ExprState f (C (.Econdition r1 r2 r3 ty)) k e m) E0
       (.ExprState f (C (.Eparen (if b then r2 else r3) ty ty)) k e m) :=
   estep.step_condition hcontext heval hbool
@@ -756,21 +539,13 @@ def step_assign
     (l r : expr) (ty : type) (k : cont) (e : env) (m : mem) (b : block)
     (ofs : ptrofs) (bf : bitfield) (v v1 : val) (t : trace) (m' : mem)
     (v' : val) (hcontext : leftcontext .RV .RV C)
-    (hlvalue : eval_simple_lvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m l b ofs bf)
-    (hrvalue : eval_simple_rvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m r v)
+    (hlvalue : eval_simple_lvalue ge e m l b ofs bf)
+    (hrvalue : eval_simple_rvalue ge e m r v)
     (hcast : sem_cast
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       v (typeof r) (typeof l) m = some v1)
     (hassign : Csem.assign_loc ge (typeof l) m b ofs bf v1 t m' v')
     (htype : ty = typeof l) :
     estep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ge (.ExprState f (C (.Eassign l r ty)) k e m) t
       (.ExprState f (C (.Eval v' ty)) k e m') :=
   estep.step_assign hcontext hlvalue hrvalue hcast hassign htype
@@ -781,26 +556,16 @@ def step_assignop
     (e : env) (m : mem) (b : block) (ofs : ptrofs) (bf : bitfield)
     (v1 v2 v3 v4 : val) (t1 t2 : trace) (m' : mem) (v' : val) (t : trace)
     (hcontext : leftcontext .RV .RV C)
-    (hlvalue : eval_simple_lvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m l b ofs bf)
+    (hlvalue : eval_simple_lvalue ge e m l b ofs bf)
     (hderef : Csem.deref_loc ge (typeof l) m b ofs bf t1 v1)
-    (hrvalue : eval_simple_rvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m r v2)
+    (hrvalue : eval_simple_rvalue ge e m r v2)
     (hbinary : sem_binary_operation
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge.genv_cenv op v1 (typeof l) v2 (typeof r) m = some v3)
     (hcast : sem_cast
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       v3 tyres (typeof l) m = some v4)
     (hassign : Csem.assign_loc ge (typeof l) m b ofs bf v4 t2 m' v')
     (htype : ty = typeof l) (htrace : t = Eapp t1 t2) :
     estep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ge (.ExprState f (C (.Eassignop op l r tyres ty)) k e m) t
       (.ExprState f (C (.Eval v' ty)) k e m') :=
   estep.step_assignop hcontext hlvalue hderef hrvalue hbinary hcast hassign htype htrace
@@ -810,31 +575,21 @@ def step_assignop_stuck
     (op : binary_operation) (l r : expr) (tyres ty : type) (k : cont)
     (e : env) (m : mem) (b : block) (ofs : ptrofs) (bf : bitfield)
     (v1 v2 : val) (t : trace) (hcontext : leftcontext .RV .RV C)
-    (hlvalue : eval_simple_lvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m l b ofs bf)
+    (hlvalue : eval_simple_lvalue ge e m l b ofs bf)
     (hderef : Csem.deref_loc ge (typeof l) m b ofs bf t v1)
-    (hrvalue : eval_simple_rvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m r v2)
+    (hrvalue : eval_simple_rvalue ge e m r v2)
     (hstuck :
       match sem_binary_operation
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           ge.genv_cenv op v1 (typeof l) v2 (typeof r) m with
       | none => True
       | some v3 =>
           match sem_cast
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate)
               v3 tyres (typeof l) m with
           | none => True
           | some v4 => ∀ t2 m' v',
               ¬ Csem.assign_loc ge (typeof l) m b ofs bf v4 t2 m' v')
     (htype : ty = typeof l) :
     estep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ge (.ExprState f (C (.Eassignop op l r tyres ty)) k e m) t .Stuckstate :=
   estep.step_assignop_stuck hcontext hlvalue hderef hrvalue hstuck htype
 
@@ -844,23 +599,15 @@ def step_postincr
     (b : block) (ofs : ptrofs) (bf : bitfield) (v1 v2 v3 : val)
     (t1 t2 : trace) (m' : mem) (v' : val) (t : trace)
     (hcontext : leftcontext .RV .RV C)
-    (hlvalue : eval_simple_lvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m l b ofs bf)
+    (hlvalue : eval_simple_lvalue ge e m l b ofs bf)
     (hderef : Csem.deref_loc ge ty m b ofs bf t1 v1)
     (hincr : sem_incrdecr
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge.genv_cenv id v1 ty m = some v2)
     (hcast : sem_cast
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       v2 (incrdecr_type ty) ty m = some v3)
     (hassign : Csem.assign_loc ge ty m b ofs bf v3 t2 m' v')
     (htype : ty = typeof l) (htrace : t = Eapp t1 t2) :
     estep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ge (.ExprState f (C (.Epostincr id l ty)) k e m) t
       (.ExprState f (C (.Eval v1 ty)) k e m') :=
   estep.step_postincr hcontext hlvalue hderef hincr hcast hassign htype htrace
@@ -870,28 +617,20 @@ def step_postincr_stuck
     (id : incr_or_decr) (l : expr) (ty : type) (k : cont) (e : env) (m : mem)
     (b : block) (ofs : ptrofs) (bf : bitfield) (v1 : val) (t : trace)
     (hcontext : leftcontext .RV .RV C)
-    (hlvalue : eval_simple_lvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m l b ofs bf)
+    (hlvalue : eval_simple_lvalue ge e m l b ofs bf)
     (hderef : Csem.deref_loc ge ty m b ofs bf t v1)
     (hstuck :
       match sem_incrdecr
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           ge.genv_cenv id v1 ty m with
       | none => True
       | some v2 =>
           match sem_cast
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate)
               v2 (incrdecr_type ty) ty m with
           | none => True
           | some v3 => ∀ t2 m' v',
               ¬ Csem.assign_loc ge (typeof l) m b ofs bf v3 t2 m' v')
     (htype : ty = typeof l) :
     estep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ge (.ExprState f (C (.Epostincr id l ty)) k e m) t .Stuckstate :=
   estep.step_postincr_stuck hcontext hlvalue hderef hstuck htype
 
@@ -899,13 +638,9 @@ def step_comma
     (xi : ExternalCalls) (ge : genv) (f : function) (C : expr → expr)
     (r1 r2 : expr) (ty : type) (k : cont) (e : env) (m : mem) (v : val)
     (hcontext : leftcontext .RV .RV C)
-    (heval : eval_simple_rvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m r1 v)
+    (heval : eval_simple_rvalue ge e m r1 v)
     (htype : ty = typeof r2) :
     estep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ge (.ExprState f (C (.Ecomma r1 r2 ty)) k e m) E0
       (.ExprState f (C r2) k e m) :=
   estep.step_comma hcontext heval htype
@@ -914,16 +649,10 @@ def step_paren
     (xi : ExternalCalls) (ge : genv) (f : function) (C : expr → expr)
     (r : expr) (tycast ty : type) (k : cont) (e : env) (m : mem) (v1 v : val)
     (hcontext : leftcontext .RV .RV C)
-    (heval : eval_simple_rvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m r v1)
+    (heval : eval_simple_rvalue ge e m r v1)
     (hcast : sem_cast
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       v1 (typeof r) tycast m = some v) :
     estep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ge (.ExprState f (C (.Eparen r tycast ty)) k e m) E0
       (.ExprState f (C (.Eval v ty)) k e m) :=
   estep.step_paren hcontext heval hcast
@@ -934,17 +663,11 @@ def step_call
     (targs : List type) (tres : type) (cconv : calling_convention) (vf : val)
     (vargs : List val) (fd : fundef) (hcontext : leftcontext .RV .RV C)
     (hclassify : classify_fun (typeof rf) = .fun_case_f targs tres cconv)
-    (hfun : eval_simple_rvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m rf vf)
-    (hargs : eval_simple_list
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m rargs targs vargs)
+    (hfun : eval_simple_rvalue ge e m rf vf)
+    (hargs : eval_simple_list ge e m rargs targs vargs)
     (hfind : Genv.find_funct ge.genv_genv vf = some fd)
     (htype : type_of_fundef fd = .Tfunction targs tres cconv) :
     estep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ge (.ExprState f (C (.Ecall rf rargs ty)) k e m) E0
       (.Callstate fd vargs (.Kcall f e C ty k) m) :=
   estep.step_call hcontext hclassify hfun hargs hfind htype
@@ -954,16 +677,10 @@ def step_builtin
     (ef : external_function) (tyargs : List type) (rargs : exprlist) (ty : type)
     (k : cont) (e : env) (m : mem) (vargs : List val) (t : trace) (vres : val)
     (m' : mem) (hcontext : leftcontext .RV .RV C)
-    (hargs : eval_simple_list
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m rargs tyargs vargs)
+    (hargs : eval_simple_list ge e m rargs tyargs vargs)
     (hexternal : external_call
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ef (Genv.to_senv ge.genv_genv) vargs m t vres m') :
     estep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ge (.ExprState f (C (.Ebuiltin ef tyargs rargs ty)) k e m) t
       (.ExprState f (C (.Eval vres ty)) k e m') :=
   estep.step_builtin hcontext hargs hexternal
@@ -973,28 +690,16 @@ end EstepSourceEndpoints
 open CompCert4Lean.Cfrontend.Csem
 
 def step
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (S : state) (t : trace) (S' : state) : Prop :=
-  estep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge S t S' ∨
-    Csem.sstep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge S t S'
+  estep xi ge S t S' ∨
+    Csem.sstep xi ge S t S'
 
 def safe
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (s : state) : Prop :=
   ∀ s', star
-      (Csem.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi) ge s E0 s' →
+      (Csem.step xi) ge s E0 s' →
     (∃ r, Csem.final_state s' r) ∨
-    (∃ t s'', Csem.step
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge s' t s'')
+    (∃ t s'', Csem.step xi ge s' t s'')
 
 def expr_kind : expr → kind
   | .Eloc _ _ _ _ => .LV
@@ -1009,8 +714,6 @@ def exprlist_all_values : exprlist → Prop
   | .Econs _ _ => False
 
 def invert_expr_prop
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (e : env)
     (a : expr) (m : mem) : Prop :=
   match a with
@@ -1034,51 +737,36 @@ def invert_expr_prop
   | .Evalof (.Eloc b ofs bf ty') ty =>
       ty' = ty ∧ ∃ t v, deref_loc ge ty m b ofs bf t v
   | .Eunop op (.Eval v1 ty1) _ =>
-      ∃ v, sem_unary_operation
-        (binary64_certificate := binary64_certificate) op v1 ty1 m = some v
+      ∃ v, sem_unary_operation op v1 ty1 m = some v
   | .Ebinop op (.Eval v1 ty1) (.Eval v2 ty2) _ =>
       ∃ v, sem_binary_operation
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         ge.genv_cenv op v1 ty1 v2 ty2 m = some v
-  | .Ecast (.Eval v1 ty1) ty => ∃ v, sem_cast
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) v1 ty1 ty m = some v
+  | .Ecast (.Eval v1 ty1) ty => ∃ v, sem_cast v1 ty1 ty m = some v
   | .Eseqand (.Eval v1 ty1) _ _ => ∃ b, bool_val v1 ty1 m = some b
   | .Eseqor (.Eval v1 ty1) _ _ => ∃ b, bool_val v1 ty1 m = some b
   | .Econdition (.Eval v1 ty1) _ _ _ => ∃ b, bool_val v1 ty1 m = some b
   | .Eassign (.Eloc b ofs bf ty1) (.Eval v2 ty2) ty =>
       ∃ v m' v' t, ty = ty1 ∧
-        sem_cast
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) v2 ty2 ty1 m = some v ∧
+        sem_cast v2 ty2 ty1 m = some v ∧
         assign_loc ge ty1 m b ofs bf v t m' v'
   | .Eassignop _ (.Eloc b ofs bf ty1) (.Eval _ _) _ ty =>
       ∃ t v1, ty = ty1 ∧ deref_loc ge ty1 m b ofs bf t v1
   | .Epostincr _ (.Eloc b ofs bf ty1) ty =>
       ∃ t v1, ty = ty1 ∧ deref_loc ge ty m b ofs bf t v1
   | .Ecomma (.Eval _ _) r2 ty => typeof r2 = ty
-  | .Eparen (.Eval v1 ty1) ty2 _ => ∃ v, sem_cast
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) v1 ty1 ty2 m = some v
+  | .Eparen (.Eval v1 ty1) ty2 _ => ∃ v, sem_cast v1 ty1 ty2 m = some v
   | .Ecall (.Eval vf tyf) rargs _ =>
       exprlist_all_values rargs →
       ∃ tyargs tyres cconv fd vl,
         Cop.classify_fun tyf = .fun_case_f tyargs tyres cconv ∧
         Genv.find_funct ge.genv_genv vf = some fd ∧
-        Csem.cast_arguments
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) m rargs tyargs vl ∧
+        Csem.cast_arguments m rargs tyargs vl ∧
         type_of_fundef fd = .Tfunction tyargs tyres cconv
   | .Ebuiltin ef tyargs rargs _ =>
       exprlist_all_values rargs →
       ∃ vargs t vres m',
-        Csem.cast_arguments
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) m rargs tyargs vargs ∧
+        Csem.cast_arguments m rargs tyargs vargs ∧
         external_call
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           xi ef (Genv.to_senv ge.genv_genv) vargs m t vres m'
   | _ => True
 
@@ -1087,24 +775,14 @@ def rval_list : List val → exprlist → exprlist
   | _, _ => .Enil
 
   inductive eval_simple_list'
-      [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
       (ge : genv) (e : env) (m : mem) :
     exprlist → List val → Prop where
     | esrl'_nil :
-        eval_simple_list'
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m .Enil []
+        eval_simple_list' ge e m .Enil []
     | esrl'_cons {r rl v vl} :
-        eval_simple_rvalue
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m r v →
-        eval_simple_list'
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m rl vl →
-        eval_simple_list'
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m (.Econs r rl) (v :: vl)
+        eval_simple_rvalue ge e m r v →
+        eval_simple_list' ge e m rl vl →
+        eval_simple_list' ge e m (.Econs r rl) (v :: vl)
 
 export eval_simple_list' (esrl'_nil esrl'_cons)
 
@@ -1147,15 +825,11 @@ def simple_side_effect : expr → Prop
   | _ => False
 
 def semantics
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (p : program) :
     CompCert4Lean.Common.Smallstep.semantics :=
   { state := state
     genvtype := genv
-    step := step
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi
+    step := step xi
     initial_state := Csem.initial_state p
     final_state := Csem.final_state
     globalenv := Csem.globalenv p
@@ -1171,320 +845,176 @@ def context_composeStatement : Prop :=
     ∀ k1 C1, context k1 k2 C1 →
       context k1 k3 (fun x => C2 (C1 x))
 
-def safe_stepsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def safe_stepsStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) s s',
-    safe
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge s →
-    star (Csem.step
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi) ge s E0 s' →
-    safe
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge s'
+    safe xi ge s →
+    star (Csem.step xi) ge s E0 s' →
+    safe xi ge s'
 
-def safe_imm_safeStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def safe_imm_safeStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) f C a k e m K,
-    safe
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge (.ExprState f (C a) k e m) →
+    safe xi ge (.ExprState f (C a) k e m) →
     context K .RV C →
-    imm_safe
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge e K a m
+    imm_safe xi ge e K a m
 
 def lred_kindStatement : Prop :=
   ∀ (ge : genv) e a m a' m',
     lred ge e a m a' m' → expr_kind a = .LV
 
-def rred_kindStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def rred_kindStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) a m t a' m',
-    rred
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge a m t a' m' →
+    rred xi ge a m t a' m' →
     expr_kind a = .RV
 
-def callred_kindStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def callred_kindStatement : Prop :=
   ∀ (ge : genv) a m fd args ty,
-    callred
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge a m fd args ty →
+    callred ge a m fd args ty →
     expr_kind a = .RV
 
 def context_kindStatement : Prop :=
   ∀ a fromKind to C, context fromKind to C →
     expr_kind a = fromKind → expr_kind (C a) = to
 
-def imm_safe_kindStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def imm_safe_kindStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) e k a m,
-    imm_safe
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge e k a m →
+    imm_safe xi ge e k a m →
     expr_kind a = k
 
-def safe_expr_kindStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def safe_expr_kindStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) fromKind C f a k e m,
     context fromKind .RV C →
-    safe
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge (.ExprState f (C a) k e m) →
+    safe xi ge (.ExprState f (C a) k e m) →
     expr_kind a = fromKind
 
-def lred_invertStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def lred_invertStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (e : env) l m l' m',
     lred ge e l m l' m' →
-    invert_expr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge e l m
+    invert_expr_prop xi ge e l m
 
-def rred_invertStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def rred_invertStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (e : env) r m t r' m',
-    rred
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge r m t r' m' →
-    invert_expr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge e r m
+    rred xi ge r m t r' m' →
+    invert_expr_prop xi ge e r m
 
-def callred_invertStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def callred_invertStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (e : env) r fd args ty m,
-    callred
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge r m fd args ty →
-    invert_expr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge e r m
+    callred ge r m fd args ty →
+    invert_expr_prop xi ge e r m
 
-def invert_expr_contextStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def invert_expr_contextStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (e : env),
     (∀ fromKind to C, context fromKind to C →
       ∀ a m,
-        invert_expr_prop
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge e a m →
-        invert_expr_prop
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge e (C a) m) ∧
+        invert_expr_prop xi ge e a m →
+        invert_expr_prop xi ge e (C a) m) ∧
     (∀ fromKind C, contextlist fromKind C →
       ∀ a m,
-        invert_expr_prop
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge e a m →
+        invert_expr_prop xi ge e a m →
         ¬ exprlist_all_values (C a))
 
-def imm_safe_invStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def imm_safe_invStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (e : env) k a m,
-    imm_safe
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge e k a m →
+    imm_safe xi ge e k a m →
     match a with
     | .Eloc _ _ _ _ => True
     | .Eval _ _ => True
-    | _ => invert_expr_prop
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge e a m
+    | _ => invert_expr_prop xi ge e a m
 
-def safe_invStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def safe_invStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (e : env) k C f a K m,
-    safe
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge (.ExprState f (C a) K e m) →
+    safe xi ge (.ExprState f (C a) K e m) →
     context k .RV C →
     match a with
     | .Eloc _ _ _ _ => True
     | .Eval _ _ => True
-    | _ => invert_expr_prop
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge e a m
+    | _ => invert_expr_prop xi ge e a m
 
-def eval_simple_stepsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_simple_stepsStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (f : function) (k : cont) (e : env) (m : mem),
-    (∀ a v, eval_simple_rvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m a v →
+    (∀ a v, eval_simple_rvalue ge e m a v →
       ∀ C, context .RV .RV C →
-        star (Csem.step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi) ge (.ExprState f (C a) k e m) E0
+        star (Csem.step xi) ge (.ExprState f (C a) k e m) E0
           (.ExprState f (C (.Eval v (typeof a))) k e m)) ∧
-    (∀ a b ofs bf, eval_simple_lvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m a b ofs bf →
+    (∀ a b ofs bf, eval_simple_lvalue ge e m a b ofs bf →
       ∀ C, context .LV .RV C →
-        star (Csem.step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi) ge (.ExprState f (C a) k e m) E0
+        star (Csem.step xi) ge (.ExprState f (C a) k e m) E0
           (.ExprState f (C (.Eloc b ofs bf (typeof a))) k e m))
 
-def eval_simple_rvalue_stepsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_simple_rvalue_stepsStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (f : function) (k : cont) (e : env) (m : mem)
       a v,
-    eval_simple_rvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m a v →
+    eval_simple_rvalue ge e m a v →
     ∀ C, context .RV .RV C →
-      star (Csem.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi) ge (.ExprState f (C a) k e m) E0
+      star (Csem.step xi) ge (.ExprState f (C a) k e m) E0
         (.ExprState f (C (.Eval v (typeof a))) k e m)
 
-def eval_simple_lvalue_stepsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_simple_lvalue_stepsStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (f : function) (k : cont) (e : env) (m : mem)
       a b ofs bf,
-    eval_simple_lvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m a b ofs bf →
+    eval_simple_lvalue ge e m a b ofs bf →
     ∀ C, context .LV .RV C →
-      star (Csem.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi) ge (.ExprState f (C a) k e m) E0
+      star (Csem.step xi) ge (.ExprState f (C a) k e m) E0
         (.ExprState f (C (.Eloc b ofs bf (typeof a))) k e m)
 
-def eval_simple_rvalue_safeStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_simple_rvalue_safeStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (f : function) (k : cont) (e : env) (m : mem)
       C a v,
-    eval_simple_rvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m a v →
+    eval_simple_rvalue ge e m a v →
     context .RV .RV C →
+    safe xi ge (.ExprState f (C a) k e m) →
     safe
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge (.ExprState f (C a) k e m) →
-    safe
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ge (.ExprState f (C (.Eval v (typeof a))) k e m)
 
-def eval_simple_lvalue_safeStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_simple_lvalue_safeStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (f : function) (k : cont) (e : env) (m : mem)
       C a b ofs bf,
-    eval_simple_lvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m a b ofs bf →
+    eval_simple_lvalue ge e m a b ofs bf →
     context .LV .RV C →
+    safe xi ge (.ExprState f (C a) k e m) →
     safe
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge (.ExprState f (C a) k e m) →
-    safe
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ge (.ExprState f (C (.Eloc b ofs bf (typeof a))) k e m)
 
-def simple_can_evalStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def simple_can_evalStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (f : function) (k : cont) (e : env) (m : mem)
       a fromKind C,
     simple a = true →
     context fromKind .RV C →
-    safe
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge (.ExprState f (C a) k e m) →
+    safe xi ge (.ExprState f (C a) k e m) →
     match fromKind with
-    | .LV => ∃ b ofs bf, eval_simple_lvalue
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) ge e m a b ofs bf
-    | .RV => ∃ v, eval_simple_rvalue
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) ge e m a v
+    | .LV => ∃ b ofs bf, eval_simple_lvalue ge e m a b ofs bf
+    | .RV => ∃ v, eval_simple_rvalue ge e m a v
 
-def simple_can_eval_rvalStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def simple_can_eval_rvalStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (f : function) (k : cont) (e : env) (m : mem)
       r C,
     simple r = true →
     context .RV .RV C →
-    safe
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge (.ExprState f (C r) k e m) →
-    ∃ v, eval_simple_rvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m r v ∧
+    safe xi ge (.ExprState f (C r) k e m) →
+    ∃ v, eval_simple_rvalue ge e m r v ∧
       safe
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge (.ExprState f (C (.Eval v (typeof r))) k e m)
 
-def simple_can_eval_lvalStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def simple_can_eval_lvalStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (f : function) (k : cont) (e : env) (m : mem)
       l C,
     simple l = true →
     context .LV .RV C →
-    safe
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge (.ExprState f (C l) k e m) →
-    ∃ b ofs bf, eval_simple_lvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m l b ofs bf ∧
+    safe xi ge (.ExprState f (C l) k e m) →
+    ∃ b ofs bf, eval_simple_lvalue ge e m l b ofs bf ∧
       safe
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge (.ExprState f (C (.Eloc b ofs bf (typeof l))) k e m)
 
-def eval_simple_list_impliesStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_simple_list_impliesStatement : Prop :=
   ∀ (ge : genv) (e : env) (m : mem) rl tyl vl,
-    eval_simple_list
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m rl tyl vl →
-    ∃ vl', Csem.cast_arguments
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) m (rval_list vl' rl) tyl vl ∧
-      eval_simple_list'
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) ge e m rl vl'
+    eval_simple_list ge e m rl tyl vl →
+    ∃ vl', Csem.cast_arguments m (rval_list vl' rl) tyl vl ∧
+      eval_simple_list' ge e m rl vl'
 
-def can_eval_simple_listStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def can_eval_simple_listStatement : Prop :=
   ∀ (ge : genv) (e : env) (m : mem) rl vl,
-    eval_simple_list'
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m rl vl →
-    ∀ tyl vl', Csem.cast_arguments
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) m (rval_list vl rl) tyl vl' →
-      eval_simple_list
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) ge e m rl tyl vl'
+    eval_simple_list' ge e m rl vl →
+    ∀ tyl vl', Csem.cast_arguments m (rval_list vl rl) tyl vl' →
+      eval_simple_list ge e m rl tyl vl'
 
 def exprlist_app_assocStatement : Prop :=
   ∀ rl2 rl3 rl1,
@@ -1500,109 +1030,63 @@ def contextlist'_headStatement : Prop :=
 def contextlist'_tailStatement : Prop :=
   ∀ r1 C, contextlist' C → contextlist' (fun x => C (.Econs r1 x))
 
-def eval_simple_list_stepsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_simple_list_stepsStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (f : function) (k : cont) (e : env) (m : mem)
       rl vl,
-    eval_simple_list'
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m rl vl →
+    eval_simple_list' ge e m rl vl →
     ∀ C, contextlist' C →
-      star (Csem.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi) ge (.ExprState f (C rl) k e m) E0
+      star (Csem.step xi) ge (.ExprState f (C rl) k e m) E0
         (.ExprState f (C (rval_list vl rl)) k e m)
 
-def simple_list_can_evalStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def simple_list_can_evalStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (f : function) (k : cont) (e : env) (m : mem)
       rl C,
     simplelist rl = true →
     contextlist' C →
-    safe
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge (.ExprState f (C rl) k e m) →
-    ∃ vl, eval_simple_list'
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ge e m rl vl
+    safe xi ge (.ExprState f (C rl) k e m) →
+    ∃ vl, eval_simple_list' ge e m rl vl
 
 def rval_list_all_valuesStatement : Prop :=
   ∀ vl rl, exprlist_all_values (rval_list vl rl)
 
-def decompose_exprStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def decompose_exprStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (f : function) (k : cont) (e : env) (m : mem),
     (∀ a fromKind C, context fromKind .RV C →
-      safe
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge (.ExprState f (C a) k e m) →
+      safe xi ge (.ExprState f (C a) k e m) →
       simple a = true ∨
         ∃ C' a', a = C' a' ∧ simple_side_effect a' ∧ leftcontext .RV fromKind C') ∧
     (∀ rl C, contextlist' C →
-      safe
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge (.ExprState f (C rl) k e m) →
+      safe xi ge (.ExprState f (C rl) k e m) →
       simplelist rl = true ∨
         ∃ C' a', rl = C' a' ∧ simple_side_effect a' ∧ leftcontextlist .RV C')
 
-def decompose_topexprStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def decompose_topexprStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (f : function) (k : cont) (e : env) (m : mem) a,
-    safe
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge (.ExprState f a k e m) →
+    safe xi ge (.ExprState f a k e m) →
     simple a = true ∨
       ∃ C a', a = C a' ∧ simple_side_effect a' ∧ leftcontext .RV .RV C
 
-def estep_simulationStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def estep_simulationStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) S t S',
-    estep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge S t S' →
-    plus (Csem.step
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi) ge S t S'
+    estep xi ge S t S' →
+    plus (Csem.step xi) ge S t S'
 
-def can_estepStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def can_estepStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) f a k e m,
-    safe
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge (.ExprState f a k e m) →
+    safe xi ge (.ExprState f a k e m) →
     (match a with | .Eval _ _ => False | _ => True) →
-    ∃ t S, estep
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge (.ExprState f a k e m) t S
+    ∃ t S, estep xi ge (.ExprState f a k e m) t S
 
-def step_simulationStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def step_simulationStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) S1 t S2,
-    step
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge S1 t S2 →
-    plus (Csem.step
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi) ge S1 t S2
+    step xi ge S1 t S2 →
+    plus (Csem.step xi) ge S1 t S2
 
-def progressStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def progressStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) S,
-    safe
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge S →
+    safe xi ge S →
     (∃ r, Csem.final_state S r) ∨
-    (∃ t S', step
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge S t S')
+    (∃ t S', step xi ge S t S')
 
 def deref_loc_traceStatement : Prop :=
   ∀ (ge : genv) ty m b ofs bf t v,
@@ -1632,25 +1116,15 @@ def assign_loc_receptiveStatement : Prop :=
     match_traces (Genv.to_senv ge.genv_genv) [ev1] [ev2] →
     ev1 :: t1 = [ev2]
 
-def semantics_strongly_receptiveStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def semantics_strongly_receptiveStatement : Prop :=
   ∀ (xi : ExternalCalls) (p : program), strongly_receptive
-    (semantics
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi p)
+    (semantics xi p)
 
-def strategy_simulationStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def strategy_simulationStatement : Prop :=
   ∀ (xi : ExternalCalls) (p : program),
     backward_simulation
-      (Csem.semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi p)
-      (semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi p)
+      (Csem.semantics xi p)
+      (semantics xi p)
 
 end CompCert4Lean.Cfrontend.Cstrategy
 
@@ -1740,25 +1214,19 @@ namespace CompCert4Lean.Cfrontend.Cstrategy
 
 open CompCert4Lean.Common.Events
 
-theorem safe_imm_safe
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem safe_imm_safe :
     safe_imm_safeStatement := by
   unfold safe_imm_safeStatement
   intro xi ge f C a k e m K hs hcontext
   apply Classical.byContradiction
   intro hnot
   have hstuck :
-      CompCert4Lean.Cfrontend.Csem.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge
+      CompCert4Lean.Cfrontend.Csem.step xi ge
         (.ExprState f (C a) k e m) E0 .Stuckstate := by
     exact Or.inl (CompCert4Lean.Cfrontend.Csem.estep.step_stuck hcontext hnot)
   have hstar :
       CompCert4Lean.Common.Smallstep.star
-        (CompCert4Lean.Cfrontend.Csem.step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi)
+        (CompCert4Lean.Cfrontend.Csem.step xi)
         ge (CompCert4Lean.Cfrontend.Csem.ExprState f (C a) k e m) E0
           CompCert4Lean.Cfrontend.Csem.Stuckstate := by
     exact CompCert4Lean.Common.Smallstep.star_one _ _ _ ge
@@ -1768,32 +1236,24 @@ theorem safe_imm_safe
   · cases hfinal
   · rcases hstep with hstep | hstep <;> cases hstep
 
-theorem safe_steps
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem safe_steps :
     safe_stepsStatement := by
   unfold safe_stepsStatement safe
   intro xi ge s s' hs hstar s'' hstar'
   apply hs s''
   exact CompCert4Lean.Common.Smallstep.star_trans
     (genv := genv) (state := state)
-    (step := CompCert4Lean.Cfrontend.Csem.step
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi)
+    (step := CompCert4Lean.Cfrontend.Csem.step xi)
     (ge := ge) (s1 := s) (t1 := E0) (s2 := s') hstar
     (t2 := E0) (s3 := s'') (t := E0) hstar' rfl
 
-theorem rred_kind
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem rred_kind :
     rred_kindStatement := by
   unfold rred_kindStatement
   intro xi ge a m t a' m' h
   cases h <;> rfl
 
-theorem callred_kind
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem callred_kind :
     callred_kindStatement := by
   unfold callred_kindStatement
   intro ge a m fd args ty h
@@ -1803,9 +1263,7 @@ end CompCert4Lean.Cfrontend.Cstrategy
 
 namespace CompCert4Lean.Cfrontend.Cstrategy
 
-theorem lred_invert
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem lred_invert :
     lred_invertStatement := by
   unfold lred_invertStatement
   intro xi ge e l m l' m' h
@@ -1818,9 +1276,7 @@ theorem lred_invert
   | fieldUnion hcomposite hoffset =>
       exact ⟨_, _, rfl, _, _, _, hcomposite, hoffset⟩
 
-theorem rred_invert
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem rred_invert :
     rred_invertStatement := by
   unfold rred_invertStatement
   intro xi ge e r m t r' m' h
@@ -1846,9 +1302,7 @@ theorem rred_invert
       intro _
       exact ⟨_, _, _, _, hargs, hexternal⟩
 
-theorem imm_safe_kind
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem imm_safe_kind :
     imm_safe_kindStatement := by
   unfold imm_safe_kindStatement
   intro xi ge e k a m h
@@ -1862,9 +1316,7 @@ theorem imm_safe_kind
   | callRed hred hcontext =>
       exact context_kind _ .RV k _ hcontext (callred_kind ge _ _ _ _ _ hred)
 
-theorem safe_expr_kind
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem safe_expr_kind :
     safe_expr_kindStatement := by
   unfold safe_expr_kindStatement
   intro xi ge fromKind C f a k e m hcontext hs
@@ -1876,9 +1328,7 @@ end CompCert4Lean.Cfrontend.Cstrategy
 
 namespace CompCert4Lean.Cfrontend.Cstrategy
 
-theorem callred_invert
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem callred_invert :
     callred_invertStatement := by
   unfold callred_invertStatement
   intro xi ge e r fd args ty m h
@@ -1896,23 +1346,19 @@ open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Common.Events
 open CompCert4Lean.Cfrontend.Csyntax
 
-theorem eval_simple_rvalue_steps
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_simple_rvalue_steps :
     eval_simple_rvalue_stepsStatement := by
   unfold eval_simple_rvalue_stepsStatement
   intro xi ge f k e m a v h
   exact eval_simple_rvalue.rec
     (motive_1 := fun a b ofs bf _ =>
       ∀ C, context .LV .RV C →
-        star (Csem.step (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi) ge
+        star (Csem.step xi) ge
           (.ExprState f (C a) k e m) E0
           (.ExprState f (C (.Eloc b ofs bf (typeof a))) k e m))
     (motive_2 := fun a v _ =>
       ∀ C, context .RV .RV C →
-        star (Csem.step (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi) ge
+        star (Csem.step xi) ge
           (.ExprState f (C a) k e m) E0
           (.ExprState f (C (.Eval v (typeof a))) k e m))
     (fun C _ => star_refl _ ge _)
@@ -1924,8 +1370,7 @@ theorem eval_simple_rvalue_steps
         (Csem.lred.varGlobal hlocal hglobal) hC)))
     (fun hr ih => fun C hC =>
       star_trans (genv := genv) (state := state)
-        (step := Csem.step (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi)
+        (step := Csem.step xi)
         (ge := ge) (s1 := _) (t1 := E0) (s2 := _)
         (ih (fun x => C (.Ederef x _))
           (context_compose .LV .RV C hC .RV (fun x => .Ederef x _)
@@ -1939,8 +1384,7 @@ theorem eval_simple_rvalue_steps
           (.field (f := f) (ty := ty) (.ctx_top .RV)))
       rw [htype] at hih
       exact star_trans (genv := genv) (state := state)
-        (step := Csem.step (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi)
+        (step := Csem.step xi)
         (ge := ge) (s1 := _) (t1 := E0) (s2 := _)
         hih
         (t2 := E0) (s3 := _) (t := E0)
@@ -1952,8 +1396,7 @@ theorem eval_simple_rvalue_steps
           (.field (f := f) (ty := ty) (.ctx_top .RV)))
       rw [htype] at hih
       exact star_trans (genv := genv) (state := state)
-        (step := Csem.step (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi)
+        (step := Csem.step xi)
         (ge := ge) (s1 := _) (t1 := E0) (s2 := _)
         hih
         (t2 := E0) (s3 := _) (t := E0)
@@ -1964,8 +1407,7 @@ theorem eval_simple_rvalue_steps
       rw [htype] at hderef
       rw [htype]
       exact star_trans (genv := genv) (state := state)
-        (step := Csem.step (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi)
+        (step := Csem.step xi)
         (ge := ge) (s1 := _) (t1 := E0) (s2 := _)
         (ih (fun x => C (.Evalof x _))
           (context_compose .RV .RV C hC .LV (fun x => .Evalof x _)
@@ -1975,8 +1417,7 @@ theorem eval_simple_rvalue_steps
           (Csem.rred.rvalof hderef) hC))) rfl)
     (fun _ ih => fun C hC =>
       star_trans (genv := genv) (state := state)
-        (step := Csem.step (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi)
+        (step := Csem.step xi)
         (ge := ge) (s1 := _) (t1 := E0) (s2 := _)
         (ih (fun x => C (.Eaddrof x _))
           (context_compose .RV .RV C hC .LV (fun x => .Eaddrof x _)
@@ -1986,8 +1427,7 @@ theorem eval_simple_rvalue_steps
           Csem.rred.addrof hC))) rfl)
     (fun _ hop ih => fun C hC =>
       star_trans (genv := genv) (state := state)
-        (step := Csem.step (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi)
+        (step := Csem.step xi)
         (ge := ge) (s1 := _) (t1 := E0) (s2 := _)
         (ih (fun x => C (.Eunop _ x _))
           (context_compose .RV .RV C hC .RV (fun x => .Eunop _ x _)
@@ -1997,12 +1437,10 @@ theorem eval_simple_rvalue_steps
           (Csem.rred.unop hop) hC))) rfl)
     (fun _ _ hbin ih1 ih2 => fun C hC =>
       star_trans (genv := genv) (state := state)
-        (step := Csem.step (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi)
+        (step := Csem.step xi)
         (ge := ge) (s1 := _) (t1 := E0) (s2 := _)
         (star_trans (genv := genv) (state := state)
-          (step := Csem.step (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) xi)
+          (step := Csem.step xi)
           (ge := ge) (s1 := _) (t1 := E0) (s2 := _)
           (ih1 (fun x => C (.Ebinop _ x _ _))
             (context_compose .RV .RV C hC .RV (fun x => .Ebinop _ x _ _)
@@ -2017,8 +1455,7 @@ theorem eval_simple_rvalue_steps
           (Csem.rred.binop hbin) hC))) rfl)
     (fun _ hcast ih => fun C hC =>
       star_trans (genv := genv) (state := state)
-        (step := Csem.step (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi)
+        (step := Csem.step xi)
         (ge := ge) (s1 := _) (t1 := E0) (s2 := _)
         (ih (fun x => C (.Ecast x _))
           (context_compose .RV .RV C hC .RV (fun x => .Ecast x _)
@@ -2042,9 +1479,7 @@ open CompCert4Lean.Cfrontend.Csem
 open CompCert4Lean.Common.Events
 open CompCert4Lean.Cfrontend.Csyntax
 
-theorem eval_simple_rvalue_safe
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_simple_rvalue_safe :
     eval_simple_rvalue_safeStatement := by
   unfold eval_simple_rvalue_safeStatement
   intro xi ge f k e m C a v h hC hs
@@ -2062,16 +1497,13 @@ open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Common.Events
 open CompCert4Lean.Cfrontend.Csyntax
 
-theorem eval_simple_lvalue_steps
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_simple_lvalue_steps :
     eval_simple_lvalue_stepsStatement := by
   unfold eval_simple_lvalue_stepsStatement
   intro xi ge f k e m a b ofs bf h
   have hrsteps : ∀ {a v}, eval_simple_rvalue ge e m a v →
       ∀ C, context .RV .RV C →
-        star (Csem.step (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi) ge
+        star (Csem.step xi) ge
           (.ExprState f (C a) k e m) E0
           (.ExprState f (C (.Eval v (typeof a))) k e m) := by
     intro a v h
@@ -2079,14 +1511,12 @@ theorem eval_simple_lvalue_steps
   exact eval_simple_lvalue.rec
     (motive_1 := fun a b ofs bf _ =>
       ∀ C, context .LV .RV C →
-        star (Csem.step (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi) ge
+        star (Csem.step xi) ge
           (.ExprState f (C a) k e m) E0
           (.ExprState f (C (.Eloc b ofs bf (typeof a))) k e m))
     (motive_2 := fun a v _ =>
       ∀ C, context .RV .RV C →
-        star (Csem.step (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi) ge
+        star (Csem.step xi) ge
           (.ExprState f (C a) k e m) E0
           (.ExprState f (C (.Eval v (typeof a))) k e m))
     (fun C _ => star_refl _ ge _)
@@ -2098,8 +1528,7 @@ theorem eval_simple_lvalue_steps
         (Csem.lred.varGlobal hlocal hglobal) hC)))
     (fun hr ihr => fun C hC =>
       star_trans (genv := genv) (state := state)
-        (step := Csem.step (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi)
+        (step := Csem.step xi)
         (ge := ge) (s1 := _) (t1 := E0) (s2 := _)
         (ihr (fun x => C (.Ederef x _))
           (context_compose .LV .RV C hC .RV (fun x => .Ederef x _)
@@ -2113,8 +1542,7 @@ theorem eval_simple_lvalue_steps
           (.field (f := f) (ty := ty) (.ctx_top .RV)))
       rw [htype] at hih
       exact star_trans (genv := genv) (state := state)
-        (step := Csem.step (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi)
+        (step := Csem.step xi)
         (ge := ge) (s1 := _) (t1 := E0) (s2 := _)
         hih
         (t2 := E0) (s3 := _) (t := E0)
@@ -2126,8 +1554,7 @@ theorem eval_simple_lvalue_steps
           (.field (f := f) (ty := ty) (.ctx_top .RV)))
       rw [htype] at hih
       exact star_trans (genv := genv) (state := state)
-        (step := Csem.step (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi)
+        (step := Csem.step xi)
         (ge := ge) (s1 := _) (t1 := E0) (s2 := _)
         hih
         (t2 := E0) (s3 := _) (t := E0)
@@ -2157,9 +1584,7 @@ open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Common.Events
 open CompCert4Lean.Cfrontend.Csyntax
 
-theorem eval_simple_lvalue_safe
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_simple_lvalue_safe :
     eval_simple_lvalue_safeStatement := by
   unfold eval_simple_lvalue_safeStatement
   intro xi ge f k e m C a b ofs bf h hC hs
@@ -2245,9 +1670,7 @@ theorem exprlist_app_context : exprlist_app_contextStatement := by
       (CompCert4Lean.Cfrontend.Csem.ctx_list_tail (e1 := r) ih))
     rl1
 
-theorem eval_simple_list_implies
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_simple_list_implies :
     eval_simple_list_impliesStatement := by
   unfold eval_simple_list_impliesStatement
   intro ge e m rl tyl vl h
@@ -2258,9 +1681,7 @@ theorem eval_simple_list_implies
       rcases ih with ⟨vl', hargs, hsimple⟩
       exact ⟨v' :: vl', .cons hcast hargs, .esrl'_cons hr hsimple⟩
 
-theorem can_eval_simple_list
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem can_eval_simple_list :
     can_eval_simple_listStatement := by
   unfold can_eval_simple_listStatement
   intro ge e m rl vl h
@@ -2334,9 +1755,7 @@ open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Common.Events
 open CompCert4Lean.Cfrontend.Csyntax
 
-theorem eval_simple_list_steps
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_simple_list_steps :
     eval_simple_list_stepsStatement := by
   unfold eval_simple_list_stepsStatement
   intro xi ge f k e m rl vl h
@@ -2347,8 +1766,7 @@ theorem eval_simple_list_steps
   | @esrl'_cons r rl v vl hr htail ih =>
       intro C hC
       exact star_trans (genv := genv) (state := state)
-        (step := Csem.step (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi)
+        (step := Csem.step xi)
         (ge := ge) (s1 := _) (t1 := E0) (s2 := _)
         (eval_simple_rvalue_steps xi ge f k e m r v hr
           (fun x => C (.Econs x rl)) (contextlist'_head rl C hC))
@@ -2383,16 +1801,13 @@ open CompCert4Lean.Common.Events
 open CompCert4Lean.Cfrontend.Csyntax
 open CompCert4Lean.Cfrontend.Ctypes
 
-private theorem decompose_expr_aux
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+private theorem decompose_expr_aux :
     decompose_exprStatement := by
   unfold decompose_exprStatement
   intro xi ge f k e m
   have hexpr : ∀ a : expr,
       ∀ fromKind C, context fromKind .RV C →
-        safe (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge
+        safe xi ge
           (.ExprState f (C a) k e m) →
         simple a = true ∨
           ∃ C' a', a = C' a' ∧ simple_side_effect a' ∧
@@ -2401,8 +1816,7 @@ private theorem decompose_expr_aux
     induction a using expr.rec
       (motive_2 := fun rl =>
         ∀ C, contextlist' C →
-          safe (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) xi ge
+          safe xi ge
             (.ExprState f (C rl) k e m) →
           simplelist rl = true ∨
             ∃ C' a', rl = C' a' ∧ simple_side_effect a' ∧
@@ -2424,8 +1838,7 @@ private theorem decompose_expr_aux
         exact Or.inl rfl
     | Efield l fld ty ih =>
         intro fromKind C hcontext hs
-        have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge fromKind
+        have hkind := safe_expr_kind xi ge fromKind
           C f (.Efield l fld ty) k e m
           hcontext hs
         rw [← hkind] at hcontext ⊢
@@ -2437,8 +1850,7 @@ private theorem decompose_expr_aux
             .lctx_field hleft⟩
     | Ederef r ty ih =>
         intro fromKind C hcontext hs
-        have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge fromKind
+        have hkind := safe_expr_kind xi ge fromKind
           C f (.Ederef r ty) k e m
           hcontext hs
         rw [← hkind] at hcontext ⊢
@@ -2450,8 +1862,7 @@ private theorem decompose_expr_aux
             .lctx_deref hleft⟩
     | Evalof l ty ih =>
         intro fromKind C hcontext hs
-        have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge fromKind
+        have hkind := safe_expr_kind xi ge fromKind
           C f (.Evalof l ty) k e m
           hcontext hs
         rw [← hkind] at hcontext ⊢
@@ -2465,8 +1876,7 @@ private theorem decompose_expr_aux
             .lctx_rvalof hleft⟩
     | Eaddrof l ty ih =>
         intro fromKind C hcontext hs
-        have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge fromKind
+        have hkind := safe_expr_kind xi ge fromKind
           C f (.Eaddrof l ty) k e m
           hcontext hs
         rw [← hkind] at hcontext ⊢
@@ -2478,8 +1888,7 @@ private theorem decompose_expr_aux
             .lctx_addrof hleft⟩
     | Eunop op r ty ih =>
         intro fromKind C hcontext hs
-        have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge fromKind
+        have hkind := safe_expr_kind xi ge fromKind
           C f (.Eunop op r ty) k e m
           hcontext hs
         rw [← hkind] at hcontext ⊢
@@ -2491,8 +1900,7 @@ private theorem decompose_expr_aux
             .lctx_unop hleft⟩
     | Ebinop op r1 r2 ty ih1 ih2 =>
         intro fromKind C hcontext hs
-        have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge fromKind
+        have hkind := safe_expr_kind xi ge fromKind
           C f (.Ebinop op r1 r2 ty) k e m
           hcontext hs
         rw [← hkind] at hcontext ⊢
@@ -2510,8 +1918,7 @@ private theorem decompose_expr_aux
             .lctx_binop_left hleft⟩
     | Ecast r ty ih =>
         intro fromKind C hcontext hs
-        have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge fromKind
+        have hkind := safe_expr_kind xi ge fromKind
           C f (.Ecast r ty) k e m
           hcontext hs
         rw [← hkind] at hcontext ⊢
@@ -2523,8 +1930,7 @@ private theorem decompose_expr_aux
             .lctx_cast hleft⟩
     | Eseqand r1 r2 ty ih1 ih2 =>
         intro fromKind C hcontext hs
-        have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge fromKind
+        have hkind := safe_expr_kind xi ge fromKind
           C f (.Eseqand r1 r2 ty) k e m
           hcontext hs
         rw [← hkind] at hcontext ⊢
@@ -2537,8 +1943,7 @@ private theorem decompose_expr_aux
             .lctx_seqand hleft⟩
     | Eseqor r1 r2 ty ih1 ih2 =>
         intro fromKind C hcontext hs
-        have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge fromKind
+        have hkind := safe_expr_kind xi ge fromKind
           C f (.Eseqor r1 r2 ty) k e m
           hcontext hs
         rw [← hkind] at hcontext ⊢
@@ -2551,8 +1956,7 @@ private theorem decompose_expr_aux
             .lctx_seqor hleft⟩
     | Econdition r1 r2 r3 ty ih1 ih2 ih3 =>
         intro fromKind C hcontext hs
-        have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge fromKind
+        have hkind := safe_expr_kind xi ge fromKind
           C f (.Econdition r1 r2 r3 ty) k e m
           hcontext hs
         rw [← hkind] at hcontext ⊢
@@ -2565,8 +1969,7 @@ private theorem decompose_expr_aux
             .lctx_condition hleft⟩
     | Eassign l r ty ihl ihr =>
         intro fromKind C hcontext hs
-        have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge fromKind
+        have hkind := safe_expr_kind xi ge fromKind
           C f (.Eassign l r ty) k e m
           hcontext hs
         rw [← hkind] at hcontext ⊢
@@ -2585,8 +1988,7 @@ private theorem decompose_expr_aux
             .lctx_assign_left hleftl⟩
     | Eassignop op l r tyres ty ihl ihr =>
         intro fromKind C hcontext hs
-        have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge fromKind
+        have hkind := safe_expr_kind xi ge fromKind
           C f (.Eassignop op l r tyres ty) k e m
           hcontext hs
         rw [← hkind] at hcontext ⊢
@@ -2605,8 +2007,7 @@ private theorem decompose_expr_aux
             .lctx_assignop_left hleftl⟩
     | Epostincr id l ty ih =>
         intro fromKind C hcontext hs
-        have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge fromKind
+        have hkind := safe_expr_kind xi ge fromKind
           C f (.Epostincr id l ty) k e m
           hcontext hs
         rw [← hkind] at hcontext ⊢
@@ -2619,8 +2020,7 @@ private theorem decompose_expr_aux
             .lctx_postincr hleft⟩
     | Ecomma r1 r2 ty ih1 ih2 =>
         intro fromKind C hcontext hs
-        have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge fromKind
+        have hkind := safe_expr_kind xi ge fromKind
           C f (.Ecomma r1 r2 ty) k e m
           hcontext hs
         rw [← hkind] at hcontext ⊢
@@ -2633,8 +2033,7 @@ private theorem decompose_expr_aux
             .lctx_comma hleft⟩
     | Ecall r rargs ty ihr ihrargs =>
         intro fromKind C hcontext hs
-        have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge fromKind
+        have hkind := safe_expr_kind xi ge fromKind
           C f (.Ecall r rargs ty) k e m
           hcontext hs
         rw [← hkind] at hcontext ⊢
@@ -2652,8 +2051,7 @@ private theorem decompose_expr_aux
             .lctx_call_left hleft⟩
     | Ebuiltin ef tyargs rargs ty ihrargs =>
         intro fromKind C hcontext hs
-        have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge fromKind
+        have hkind := safe_expr_kind xi ge fromKind
           C f (.Ebuiltin ef tyargs rargs ty) k e m
           hcontext hs
         rw [← hkind] at hcontext ⊢
@@ -2666,8 +2064,7 @@ private theorem decompose_expr_aux
             .lctx_builtin hleft⟩
     | Eparen r tycast ty ih =>
         intro fromKind C hcontext hs
-        have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge fromKind
+        have hkind := safe_expr_kind xi ge fromKind
           C f (.Eparen r tycast ty) k e m
           hcontext hs
         rw [← hkind] at hcontext ⊢
@@ -2694,8 +2091,7 @@ private theorem decompose_expr_aux
             .lctx_list_head hleft⟩
   have hlist : ∀ rl : exprlist,
       ∀ C, contextlist' C →
-        safe (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge
+        safe xi ge
           (.ExprState f (C rl) k e m) →
         simplelist rl = true ∨
           ∃ C' a', rl = C' a' ∧ simple_side_effect a' ∧
@@ -2720,14 +2116,11 @@ private theorem decompose_expr_aux
             .lctx_list_head hleft⟩
   exact ⟨hexpr, hlist⟩
 
-theorem decompose_topexpr
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem decompose_topexpr :
     decompose_topexprStatement := by
   unfold decompose_topexprStatement
   intro xi ge f k e m a hs
-  have h := decompose_expr_aux (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) xi ge f k e m
+  have h := decompose_expr_aux xi ge f k e m
   exact h.1 a .RV (fun x => x) (.ctx_top .RV) hs
 
 end CompCert4Lean.Cfrontend.Cstrategy
@@ -2818,9 +2211,7 @@ open CompCert4Lean.Cfrontend.Csyntax
 open CompCert4Lean.Common.Events
 
 set_option maxHeartbeats 2000000 in
-theorem invert_expr_context
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem invert_expr_context :
     invert_expr_contextStatement := by
   unfold invert_expr_contextStatement
   intro xi ge e
@@ -3068,9 +2459,7 @@ end CompCert4Lean.Cfrontend.Cstrategy
 
 namespace CompCert4Lean.Cfrontend.Cstrategy
 
-theorem imm_safe_inv
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem imm_safe_inv :
     imm_safe_invStatement := by
   unfold imm_safe_invStatement
   intro xi ge e k a m h
@@ -3079,44 +2468,26 @@ theorem imm_safe_inv
   | location => trivial
   | @localRed to C a m a' m' hred hcontext =>
       have hi :
-          invert_expr_prop
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) xi ge e (C a) m := by
-        exact (invert_expr_context
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge e).1
+          invert_expr_prop xi ge e (C a) m := by
+        exact (invert_expr_context xi ge e).1
           _ _ _ hcontext _ _
-          (lred_invert
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) xi ge e a m _ _ hred)
+          (lred_invert xi ge e a m _ _ hred)
       cases hca : C a <;> simp only [hca] at hi ⊢ <;>
         try exact hi <;> trivial
   | @rvalRed to C a m t a' m' hred hcontext =>
       have hi :
-          invert_expr_prop
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) xi ge e (C a) m := by
-        exact (invert_expr_context
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge e).1
+          invert_expr_prop xi ge e (C a) m := by
+        exact (invert_expr_context xi ge e).1
           _ _ _ hcontext _ _
-          (rred_invert
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) xi ge e a m _ _ _ hred)
+          (rred_invert xi ge e a m _ _ _ hred)
       cases hca : C a <;> simp only [hca] at hi ⊢ <;>
         try exact hi <;> trivial
   | @callRed to C a m fd args ty hred hcontext =>
       have hi :
-          invert_expr_prop
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) xi ge e (C a) m := by
-        exact (invert_expr_context
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge e).1
+          invert_expr_prop xi ge e (C a) m := by
+        exact (invert_expr_context xi ge e).1
           _ _ _ hcontext _ _
-          (callred_invert
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) xi ge e a _ _ _ m hred)
+          (callred_invert xi ge e a _ _ _ m hred)
       cases hca : C a <;> simp only [hca] at hi ⊢ <;>
         try exact hi <;> trivial
 
@@ -3124,28 +2495,20 @@ end CompCert4Lean.Cfrontend.Cstrategy
 
 namespace CompCert4Lean.Cfrontend.Cstrategy
 
-theorem safe_inv
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem safe_inv :
     safe_invStatement := by
   unfold safe_invStatement
   intro xi ge e k C f a K m hs hcontext
   have himm := safe_imm_safe
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
     xi ge f C a K e m k hs hcontext
   exact imm_safe_inv
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
     xi ge e k a m himm
 
 end CompCert4Lean.Cfrontend.Cstrategy
 
 namespace CompCert4Lean.Cfrontend.Cstrategy
 
-theorem eval_simple_steps
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_simple_steps :
     eval_simple_stepsStatement := by
   unfold eval_simple_stepsStatement
   intro xi ge f k e m
@@ -3165,91 +2528,75 @@ open CompCert4Lean.Cfrontend.Ctypes
 open CompCert4Lean.Common.Events
 open CompCert4Lean.Lib.Integers
 
-theorem simple_can_eval
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem simple_can_eval :
     simple_can_evalStatement := by
   unfold simple_can_evalStatement
   intro xi ge f k e m a
   induction a using expr.rec (motive_2 := fun _ => True) with
   | Eval v ty =>
       intro fromKind C hs hcontext hsafe
-      have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge fromKind C f (.Eval v ty) k e m
+      have hkind := safe_expr_kind xi ge fromKind C f (.Eval v ty) k e m
         hcontext hsafe
       rw [← hkind] at hcontext ⊢
       simp [simple] at hs ⊢
       exact ⟨v, .esr_val⟩
   | Evar x ty =>
       intro fromKind C hs hcontext hsafe
-      have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge fromKind C f (.Evar x ty) k e m
+      have hkind := safe_expr_kind xi ge fromKind C f (.Evar x ty) k e m
         hcontext hsafe
       rw [← hkind] at hcontext ⊢
       simp [simple] at hs ⊢
-      have hinv := safe_inv (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge e .LV C f (.Evar x ty) k m hsafe hcontext
+      have hinv := safe_inv xi ge e .LV C f (.Evar x ty) k m hsafe hcontext
       rcases hinv with ⟨b, hlocal | ⟨hnone, hglobal⟩⟩
       · exact ⟨b, Ptrofs.zero, .Full, .esl_var_local hlocal⟩
       · exact ⟨b, Ptrofs.zero, .Full, .esl_var_global hnone hglobal⟩
   | Eloc b ofs bf ty =>
       intro fromKind C hs hcontext hsafe
-      have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge fromKind C f (.Eloc b ofs bf ty) k e m
+      have hkind := safe_expr_kind xi ge fromKind C f (.Eloc b ofs bf ty) k e m
         hcontext hsafe
       rw [← hkind] at hcontext ⊢
       simp [simple] at hs ⊢
       exact ⟨b, ofs, bf, .esl_loc⟩
   | Esizeof ty1 ty =>
       intro fromKind C hs hcontext hsafe
-      have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge fromKind C f (.Esizeof ty1 ty) k e m
+      have hkind := safe_expr_kind xi ge fromKind C f (.Esizeof ty1 ty) k e m
         hcontext hsafe
       rw [← hkind] at hcontext ⊢
       simp [simple] at hs ⊢
       exact ⟨_, .esr_sizeof⟩
   | Ealignof ty1 ty =>
       intro fromKind C hs hcontext hsafe
-      have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge fromKind C f (.Ealignof ty1 ty) k e m
+      have hkind := safe_expr_kind xi ge fromKind C f (.Ealignof ty1 ty) k e m
         hcontext hsafe
       rw [← hkind] at hcontext ⊢
       simp [simple] at hs ⊢
       exact ⟨_, .esr_alignof⟩
   | Ederef r ty ih =>
       intro fromKind C hs hcontext hsafe
-      have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge fromKind C f (.Ederef r ty) k e m
+      have hkind := safe_expr_kind xi ge fromKind C f (.Ederef r ty) k e m
         hcontext hsafe
       rw [← hkind] at hcontext ⊢
       have hctx : context .RV .RV (fun x => C (.Ederef x ty)) := by
         exact context_compose .LV .RV C hcontext .RV _ (.deref (.ctx_top .RV))
       rcases ih .RV (fun x => C (.Ederef x ty)) hs hctx hsafe with ⟨v, hv⟩
-      have hsafe' := eval_simple_rvalue_safe
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge f k e m
+      have hsafe' := eval_simple_rvalue_safe xi ge f k e m
         (fun x => C (.Ederef x ty)) r v hv hctx hsafe
-      have hinv := safe_inv (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge e .LV C f
+      have hinv := safe_inv xi ge e .LV C f
         (.Ederef (.Eval v (typeof r)) ty) k m hsafe' hcontext
       rcases hinv with ⟨b, ofs, hptr⟩
       subst v
       exact ⟨b, ofs, .Full, .esl_deref hv⟩
   | Efield r fld ty ih =>
       intro fromKind C hs hcontext hsafe
-      have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge fromKind C f (.Efield r fld ty) k e m
+      have hkind := safe_expr_kind xi ge fromKind C f (.Efield r fld ty) k e m
         hcontext hsafe
       rw [← hkind] at hcontext ⊢
       have hctx : context .RV .RV (fun x => C (.Efield x fld ty)) := by
         exact context_compose .LV .RV C hcontext .RV _ (.field (.ctx_top .RV))
       rcases ih .RV (fun x => C (.Efield x fld ty)) hs hctx hsafe with ⟨v, hv⟩
-      have hsafe' := eval_simple_rvalue_safe
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge f k e m
+      have hsafe' := eval_simple_rvalue_safe xi ge f k e m
         (fun x => C (.Efield x fld ty)) r v hv hctx hsafe
-      have hinv := safe_inv (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge e .LV C f
+      have hinv := safe_inv xi ge e .LV C f
         (.Efield (.Eval v (typeof r)) fld ty) k m hsafe' hcontext
       rcases hinv with ⟨b, ofs, hptr, hcase⟩
       subst v
@@ -3270,8 +2617,7 @@ theorem simple_can_eval
           exact hcase.elim
   | Evalof l ty ih =>
       intro fromKind C hs hcontext hsafe
-      have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge fromKind C f (.Evalof l ty) k e m
+      have hkind := safe_expr_kind xi ge fromKind C f (.Evalof l ty) k e m
         hcontext hsafe
       rw [← hkind] at hcontext ⊢
       have hctx : context .LV .RV (fun x => C (.Evalof x ty)) := by
@@ -3280,12 +2626,9 @@ theorem simple_can_eval
       simp [simple] at hs'
       have hsimple : simple l = true := hs'.1
       rcases ih .LV (fun x => C (.Evalof x ty)) hsimple hctx hsafe with ⟨b, ofs, bf, hl⟩
-      have hsafe' := eval_simple_lvalue_safe
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge f k e m
+      have hsafe' := eval_simple_lvalue_safe xi ge f k e m
         (fun x => C (.Evalof x ty)) l b ofs bf hl hctx hsafe
-      have hinv := safe_inv (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge e .RV C f
+      have hinv := safe_inv xi ge e .RV C f
         (.Evalof (.Eloc b ofs bf (typeof l)) ty) k m hsafe' hcontext
       rcases hinv with ⟨htype, t, v, hderef⟩
       have hvol : type_is_volatile ty = false := by
@@ -3301,45 +2644,36 @@ theorem simple_can_eval
       exact ⟨v, .esr_rvalof hl htype.symm hvol hderef⟩
   | Eaddrof l ty ih =>
       intro fromKind C hs hcontext hsafe
-      have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge fromKind C f (.Eaddrof l ty) k e m
+      have hkind := safe_expr_kind xi ge fromKind C f (.Eaddrof l ty) k e m
         hcontext hsafe
       rw [← hkind] at hcontext ⊢
       have hctx : context .LV .RV (fun x => C (.Eaddrof x ty)) := by
         exact context_compose .RV .RV C hcontext .LV _ (.addrof (.ctx_top .LV))
       rcases ih .LV (fun x => C (.Eaddrof x ty)) hs hctx hsafe with ⟨b, ofs, bf, hl⟩
-      have hsafe' := eval_simple_lvalue_safe
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge f k e m
+      have hsafe' := eval_simple_lvalue_safe xi ge f k e m
         (fun x => C (.Eaddrof x ty)) l b ofs bf hl hctx hsafe
-      have hinv := safe_inv (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge e .RV C f
+      have hinv := safe_inv xi ge e .RV C f
         (.Eaddrof (.Eloc b ofs bf (typeof l)) ty) k m hsafe' hcontext
       have hfull : bf = .Full := hinv
       subst bf
       exact ⟨.Vptr b ofs, .esr_addrof hl⟩
   | Eunop op r ty ih =>
       intro fromKind C hs hcontext hsafe
-      have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge fromKind C f (.Eunop op r ty) k e m
+      have hkind := safe_expr_kind xi ge fromKind C f (.Eunop op r ty) k e m
         hcontext hsafe
       rw [← hkind] at hcontext ⊢
       have hctx : context .RV .RV (fun x => C (.Eunop op x ty)) := by
         exact context_compose .RV .RV C hcontext .RV _ (.unop (.ctx_top .RV))
       rcases ih .RV (fun x => C (.Eunop op x ty)) hs hctx hsafe with ⟨v, hv⟩
-      have hsafe' := eval_simple_rvalue_safe
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge f k e m
+      have hsafe' := eval_simple_rvalue_safe xi ge f k e m
         (fun x => C (.Eunop op x ty)) r v hv hctx hsafe
-      have hinv := safe_inv (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge e .RV C f
+      have hinv := safe_inv xi ge e .RV C f
         (.Eunop op (.Eval v (typeof r)) ty) k m hsafe' hcontext
       rcases hinv with ⟨v', hop⟩
       exact ⟨v', .esr_unop hv hop⟩
   | Ebinop op r1 r2 ty ih1 ih2 =>
       intro fromKind C hs hcontext hsafe
-      have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge fromKind C f (.Ebinop op r1 r2 ty) k e m
+      have hkind := safe_expr_kind xi ge fromKind C f (.Ebinop op r1 r2 ty) k e m
         hcontext hsafe
       rw [← hkind] at hcontext ⊢
       have hctx1 : context .RV .RV (fun x => C (.Ebinop op x r2 ty)) := by
@@ -3349,38 +2683,29 @@ theorem simple_can_eval
       have hs1 : simple r1 = true := hs'.1
       have hs2 : simple r2 = true := hs'.2
       rcases ih1 .RV (fun x => C (.Ebinop op x r2 ty)) hs1 hctx1 hsafe with ⟨v1, hv1⟩
-      have hsafe1 := eval_simple_rvalue_safe
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge f k e m
+      have hsafe1 := eval_simple_rvalue_safe xi ge f k e m
         (fun x => C (.Ebinop op x r2 ty)) r1 v1 hv1 hctx1 hsafe
       have hctx2 : context .RV .RV (fun x => C (.Ebinop op (.Eval v1 (typeof r1)) x ty)) := by
         exact context_compose .RV .RV C hcontext .RV _
           (.binopRight (.ctx_top .RV))
       rcases ih2 .RV (fun x => C (.Ebinop op (.Eval v1 (typeof r1)) x ty)) hs2 hctx2 hsafe1 with ⟨v2, hv2⟩
-      have hsafe2 := eval_simple_rvalue_safe
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge f k e m
+      have hsafe2 := eval_simple_rvalue_safe xi ge f k e m
         (fun x => C (.Ebinop op (.Eval v1 (typeof r1)) x ty)) r2 v2 hv2 hctx2 hsafe1
-      have hinv := safe_inv (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge e .RV C f
+      have hinv := safe_inv xi ge e .RV C f
         (.Ebinop op (.Eval v1 (typeof r1)) (.Eval v2 (typeof r2)) ty) k m hsafe2 hcontext
       rcases hinv with ⟨v, hbin⟩
       exact ⟨v, .esr_binop hv1 hv2 hbin⟩
   | Ecast r ty ih =>
       intro fromKind C hs hcontext hsafe
-      have hkind := safe_expr_kind (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge fromKind C f (.Ecast r ty) k e m
+      have hkind := safe_expr_kind xi ge fromKind C f (.Ecast r ty) k e m
         hcontext hsafe
       rw [← hkind] at hcontext ⊢
       have hctx : context .RV .RV (fun x => C (.Ecast x ty)) := by
         exact context_compose .RV .RV C hcontext .RV _ (.cast (.ctx_top .RV))
       rcases ih .RV (fun x => C (.Ecast x ty)) hs hctx hsafe with ⟨v, hv⟩
-      have hsafe' := eval_simple_rvalue_safe
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge f k e m
+      have hsafe' := eval_simple_rvalue_safe xi ge f k e m
         (fun x => C (.Ecast x ty)) r v hv hctx hsafe
-      have hinv := safe_inv (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ge e .RV C f
+      have hinv := safe_inv xi ge e .RV C f
         (.Ecast (.Eval v (typeof r)) ty) k m hsafe' hcontext
       rcases hinv with ⟨v', hcast⟩
       exact ⟨v', .esr_cast hv hcast⟩
@@ -3423,40 +2748,28 @@ end CompCert4Lean.Cfrontend.Cstrategy
 
 namespace CompCert4Lean.Cfrontend.Cstrategy
 
-theorem simple_can_eval_rval
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem simple_can_eval_rval :
     simple_can_eval_rvalStatement := by
   unfold simple_can_eval_rvalStatement
   intro xi ge f k e m r C hs hcontext hsafe
   have hr := simple_can_eval
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
     xi ge f k e m r .RV C hs hcontext hsafe
   rcases hr with ⟨v, hv⟩
   exact ⟨v, hv, eval_simple_rvalue_safe
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
     xi ge f k e m C r v hv hcontext hsafe⟩
 
 end CompCert4Lean.Cfrontend.Cstrategy
 
 namespace CompCert4Lean.Cfrontend.Cstrategy
 
-theorem simple_can_eval_lval
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem simple_can_eval_lval :
     simple_can_eval_lvalStatement := by
   unfold simple_can_eval_lvalStatement
   intro xi ge f k e m l C hs hcontext hsafe
   have hl := simple_can_eval
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
     xi ge f k e m l .LV C hs hcontext hsafe
   rcases hl with ⟨b, ofs, bf, hv⟩
   exact ⟨b, ofs, bf, hv, eval_simple_lvalue_safe
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
     xi ge f k e m C l b ofs bf hv hcontext hsafe⟩
 
 end CompCert4Lean.Cfrontend.Cstrategy
@@ -3466,9 +2779,7 @@ namespace CompCert4Lean.Cfrontend.Cstrategy
 open CompCert4Lean.Cfrontend.Csem
 open CompCert4Lean.Cfrontend.Csyntax
 
-theorem simple_list_can_eval
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem simple_list_can_eval :
     simple_list_can_evalStatement := by
   unfold simple_list_can_evalStatement
   intro xi ge f k e m rl
@@ -3476,13 +2787,9 @@ theorem simple_list_can_eval
     (motive_1 := fun _ => True)
     (motive_2 := fun rl =>
       ∀ C, simplelist rl = true → contextlist' C →
-        safe
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ge
+        safe xi ge
           (.ExprState f (C rl) k e m) →
-        ∃ vl, eval_simple_list'
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge e m rl vl)
+        ∃ vl, eval_simple_list' ge e m rl vl)
     (by intros; trivial)
     (by intros; trivial)
     (by intros; trivial)
@@ -3515,13 +2822,9 @@ theorem simple_list_can_eval
       have hctx1 : context .RV .RV (fun x => C (.Econs x rl)) :=
         contextlist'_head rl C hcontext
       rcases simple_can_eval
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge f k e m r .RV (fun x => C (.Econs x rl)) hs'.1 hctx1 hsafe with
         ⟨v, hv⟩
       have hsafe' := eval_simple_rvalue_safe
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ge f k e m (fun x => C (.Econs x rl)) r v hv hctx1 hsafe
       have hctx2 : contextlist' (fun x => C (.Econs (.Eval v (typeof r)) x)) :=
         contextlist'_tail (.Eval v (typeof r)) C hcontext
@@ -3534,13 +2837,9 @@ end CompCert4Lean.Cfrontend.Cstrategy
 
 namespace CompCert4Lean.Cfrontend.Cstrategy
 
-theorem decompose_expr
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem decompose_expr :
     decompose_exprStatement := by
   exact decompose_expr_aux
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
 
 end CompCert4Lean.Cfrontend.Cstrategy
 
@@ -3565,9 +2864,7 @@ private theorem estep_simulation_last {G S : Type}
   plus_right G S step ge a E0 b t c t h h' rfl
 
 set_option maxHeartbeats 1200000 in
-theorem estep_simulation
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem estep_simulation :
     estep_simulationStatement := by
   unfold estep_simulationStatement
   intro xi ge S t S' h
@@ -3867,9 +3164,7 @@ open CompCert4Lean.Cfrontend.Cop
 open CompCert4Lean.Common.Events
 
 set_option maxHeartbeats 800000 in
- theorem can_estep
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+ theorem can_estep :
     can_estepStatement := by
   classical
   unfold can_estepStatement
@@ -4011,9 +3306,7 @@ end CompCert4Lean.Cfrontend.Cstrategy
 
 namespace CompCert4Lean.Cfrontend.Cstrategy
 
-theorem step_simulation
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem step_simulation :
     step_simulationStatement := by
   unfold step_simulationStatement
   intro xi ge S1 t S2 h
@@ -4030,9 +3323,7 @@ open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Common.Events
 
 set_option maxHeartbeats 800000 in
-theorem progress
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem progress :
     progressStatement := by
   unfold progressStatement
   intro xi ge S hsafe
@@ -4075,22 +3366,16 @@ namespace CompCert4Lean.Cfrontend.Cstrategy
 open CompCert4Lean.Cfrontend.Csem
 
 private theorem strategy_external_call_trace_length
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ef : CompCert4Lean.Common.AST.external_function) :
     forall ge vargs m t vres m',
-      CompCert4Lean.Common.Events.external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ef ge vargs m t vres m' ->
+      CompCert4Lean.Common.Events.external_call xi ef ge vargs m t vres m' ->
       t.length <= 1 := by
   intro ge vargs m t vres m' h
   cases ef with
   | EF_external name sg =>
       exact (xi.external.properties name sg).ec_trace_length ge vargs m t vres m' h
   | EF_builtin name sg =>
-      change CompCert4Lean.Common.Events.builtin_or_external_sem
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi name sg ge vargs m t vres m' at h
+      change CompCert4Lean.Common.Events.builtin_or_external_sem xi name sg ge vargs m t vres m' at h
       unfold CompCert4Lean.Common.Events.builtin_or_external_sem at h
       cases hlookup : CompCert4Lean.Common.Builtins.lookup_builtin_function name sg with
       | none =>
@@ -4101,9 +3386,7 @@ private theorem strategy_external_call_trace_length
           cases h
           simp [CompCert4Lean.Common.Events.E0]
   | EF_runtime name sg =>
-      change CompCert4Lean.Common.Events.builtin_or_external_sem
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi name sg ge vargs m t vres m' at h
+      change CompCert4Lean.Common.Events.builtin_or_external_sem xi name sg ge vargs m t vres m' at h
       unfold CompCert4Lean.Common.Events.builtin_or_external_sem at h
       cases hlookup : CompCert4Lean.Common.Builtins.lookup_builtin_function name sg with
       | none =>
@@ -4133,18 +3416,12 @@ private theorem strategy_external_call_trace_length
   | EF_debug kind text targs => cases h <;> simp [CompCert4Lean.Common.Events.trace, CompCert4Lean.Common.Events.E0]
 
 private theorem strategy_external_call_receptive
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ef : CompCert4Lean.Common.AST.external_function) :
     forall ge vargs m t1 vres1 m1 t2,
-      CompCert4Lean.Common.Events.external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ef ge vargs m t1 vres1 m1 ->
+      CompCert4Lean.Common.Events.external_call xi ef ge vargs m t1 vres1 m1 ->
       CompCert4Lean.Common.Events.match_traces ge t1 t2 ->
       exists vres2 m2,
-        CompCert4Lean.Common.Events.external_call
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ef ge vargs m t2 vres2 m2 := by
+        CompCert4Lean.Common.Events.external_call xi ef ge vargs m t2 vres2 m2 := by
   intro ge vargs m t1 vres1 m1 t2 h hm
   cases ef with
   | EF_external name sg =>
@@ -4152,9 +3429,7 @@ private theorem strategy_external_call_receptive
         CompCert4Lean.Common.Events.external_functions_sem] using
         ((xi.external.properties name sg).ec_receptive ge vargs m t1 vres1 m1 t2 h hm)
   | EF_builtin name sg =>
-      change CompCert4Lean.Common.Events.builtin_or_external_sem
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi name sg ge vargs m t1 vres1 m1 at h
+      change CompCert4Lean.Common.Events.builtin_or_external_sem xi name sg ge vargs m t1 vres1 m1 at h
       unfold CompCert4Lean.Common.Events.builtin_or_external_sem at h
       cases hlookup : CompCert4Lean.Common.Builtins.lookup_builtin_function name sg with
       | none =>
@@ -4171,9 +3446,7 @@ private theorem strategy_external_call_receptive
               CompCert4Lean.Common.Events.builtin_or_external_sem, hlookup]
             constructor <;> assumption⟩
   | EF_runtime name sg =>
-      change CompCert4Lean.Common.Events.builtin_or_external_sem
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi name sg ge vargs m t1 vres1 m1 at h
+      change CompCert4Lean.Common.Events.builtin_or_external_sem xi name sg ge vargs m t1 vres1 m1 at h
       unfold CompCert4Lean.Common.Events.builtin_or_external_sem at h
       cases hlookup : CompCert4Lean.Common.Builtins.lookup_builtin_function name sg with
       | none =>
@@ -4279,14 +3552,10 @@ private theorem strategy_deref_assign_tail_output
       | cons ev' tl' => simp at htr1
 
 private theorem strategy_external_tail_output
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ef : CompCert4Lean.Common.AST.external_function)
     (ge : CompCert4Lean.Common.Globalenvs.Senv.t) (vargs : List val)
     (m : mem) (t : trace) (vres : val) (m' : mem)
-    (h : CompCert4Lean.Common.Events.external_call
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ef ge vargs m t vres m') :
+    (h : CompCert4Lean.Common.Events.external_call xi ef ge vargs m t vres m') :
     match t with
     | [] => True
     | _ :: tl => CompCert4Lean.Common.Events.output_trace tl := by
@@ -4298,9 +3567,7 @@ private theorem strategy_external_tail_output
       | nil => simp [CompCert4Lean.Common.Events.output_trace]
       | cons ev' tl' => simp at hlen
 
-theorem semantics_strongly_receptive
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem semantics_strongly_receptive :
     semantics_strongly_receptiveStatement := by
   unfold semantics_strongly_receptiveStatement
   intro xi p
@@ -4711,19 +3978,13 @@ namespace CompCert4Lean.Cfrontend.Cstrategy
 open CompCert4Lean.Common.Smallstep
 
 set_option maxHeartbeats 1200000 in
-theorem strategy_simulation
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem strategy_simulation :
     strategy_simulationStatement := by
   unfold strategy_simulationStatement
   intro xi p
   apply backward_simulation_plus
-    (L1 := Csem.semantics
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi p)
-    (L2 := semantics
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi p)
+    (L1 := Csem.semantics xi p)
+    (L2 := semantics xi p)
     (match_states := fun s1 s2 => s1 = s2)
   · intro id
     rfl
@@ -4736,14 +3997,10 @@ theorem strategy_simulation
     exact hfinal
   · intro s1 s2 hmatch hsafe
     subst s2
-    exact progress
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi (Csem.globalenv p) s1 hsafe
+    exact progress xi (Csem.globalenv p) s1 hsafe
   · intro s2 t s2' hstep s1 hmatch hsafe
     subst s1
-    exact ⟨s2', step_simulation
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi (Csem.globalenv p) s2 t s2' hstep,
+    exact ⟨s2', step_simulation xi (Csem.globalenv p) s2 t s2' hstep,
       rfl⟩
 
 end CompCert4Lean.Cfrontend.Cstrategy

@@ -28,9 +28,6 @@ open CompCert4Lean.Backend.Cminor
 private abbrev Sumbool := CompCert4Lean.Foundation.Logic.Support.Sumbool
 private abbrev RocqString :=
   CompCert4Lean.Foundation.RocqString.Rocq.Coq.Strings.String.string
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
 private def rocqStringOfBytes : List UInt8 → RocqString
   | [] => .EmptyString
@@ -534,38 +531,26 @@ def type_constant_soundStatement : Prop :=
     eval_constant (Genv.globalenv p) sp cst = some v →
       Val.has_type v (type_constant cst)
 
-def type_unop_soundStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def type_unop_soundStatement : Prop :=
   ∀ (op : unary_operation) (v1 v : val),
     eval_unop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       op v1 = some v → Val.has_type v (type_unop op).2
 
 def type_binop_soundStatement : Prop :=
   ∀ (op : binary_operation) (v1 v2 : val) (m : mem) (v : val),
     eval_binop op v1 v2 m = some v → Val.has_type v (type_binop op).2
 
-def wt_eval_exprStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def wt_eval_exprStatement : Prop :=
   ∀ (p : program) (env : typenv) (sp : val) (e : Cminor.env) (m : mem)
     (a : expr) (v : val),
     eval_expr
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       (Genv.globalenv p) sp e m a v →
       ∀ t, wt_expr env a t → wt_env env e → Val.has_type v t
 
-def wt_eval_exprlistStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def wt_eval_exprlistStatement : Prop :=
   ∀ (p : program) (env : typenv) (sp : val) (e : Cminor.env) (m : mem)
     (al : List expr) (vl : List val),
     eval_exprlist
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       (Genv.globalenv p) sp e m al vl →
       ∀ tl,
         list_forall2 (wt_expr env) al tl →
@@ -577,15 +562,11 @@ def wt_find_functStatement : Prop :=
       ∀ (v : val) (fd : fundef),
         Genv.find_funct (Genv.globalenv p) v = some fd → wt_fundef fd
 
-def subject_reductionStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def subject_reductionStatement : Prop :=
   ∀ (xi : ExternalCalls) (p : program),
     wt_program p →
       ∀ (st1 : state) (t : trace) (st2 : state),
         step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           xi (Genv.globalenv p) st1 t st2 → wt_state st1 → wt_state st2
 
 def wt_initial_stateStatement : Prop :=
@@ -632,15 +613,11 @@ def known_id_sound_2Statement : Prop :=
   ∀ (f : function) (id : ident),
     is_known (known_id f) id = true → id ∈ f.fn_params ∨ id ∈ f.fn_vars
 
-def eval_safe_exprStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_safe_exprStatement : Prop :=
   ∀ (ge : genv) (f : function) (sp : val) (e : Cminor.env) (m : mem)
     (a : expr),
     def_env f e → safe_expr (known_id f) a = true →
       ∃ v, eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         ge sp e m a v
 
 end CompCert4Lean.Backend.Cminortyping
@@ -2261,9 +2238,7 @@ namespace CompCert4Lean.Backend.Cminortyping
 open CompCert4Lean.Common.Values
 open CompCert4Lean.Backend.Cminor
 
-theorem type_unop_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem type_unop_sound :
     type_unop_soundStatement := by
   intro op v1 v h
   cases op <;> cases v1 <;> cases v <;>
@@ -2371,9 +2346,7 @@ theorem known_id_sound_2 : known_id_sound_2Statement := by
       apply known_id_sound_1 f id x
       simpa [hg] using h
 
-theorem eval_safe_expr
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_safe_expr :
     eval_safe_exprStatement := by
   intro ge f sp e m a
   refine @CompCert4Lean.Backend.Cminor.expr.rec
@@ -2570,9 +2543,7 @@ open CompCert4Lean.Common.Values
 open CompCert4Lean.Common.Memory
 open CompCert4Lean.Backend.Cminor
 
-theorem wt_eval_expr
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem wt_eval_expr :
     wt_eval_exprStatement := by
   intro p env sp e m a v heval t hwt henv
   cases heval with
@@ -2609,9 +2580,7 @@ namespace CompCert4Lean.Backend.Cminortyping
 open CompCert4Lean.Common.Values
 open CompCert4Lean.Backend.Cminor
 
-theorem wt_eval_exprlist
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem wt_eval_exprlist :
     wt_eval_exprlistStatement := by
   intro p env sp e m al vl heval
   induction heval with
@@ -2667,8 +2636,6 @@ private theorem subject_lookup_builtin_sig (name : RocqString)
             platform_builtin_table hp
 
 private theorem subject_builtin_type
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (name : RocqString) (sg : signature)
     (ge : Senv.t) (vargs : List val) (m : mem) (t : trace) (vres : val) (m' : mem)
     (h : builtin_or_external_sem xi name sg ge vargs m t vres m') :
@@ -2693,9 +2660,7 @@ private theorem subject_builtin_type
           rw [hs] at ht
           exact Val.has_proj_xtype vres sg.sig_res ht
 
-private theorem subject_external_call_type
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+private theorem subject_external_call_type :
     external_call_well_typedStatement := by
   intro xi ef ge vargs m t vres m' h
   cases ef with
@@ -2754,9 +2719,7 @@ private theorem subject_call_cont_wt_cont :
   | Kcall optid f sp e k =>
       exact h
 
-theorem subject_reduction
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem subject_reduction :
     subject_reductionStatement := by
   intro xi p hp st1 t st2 hstep hwt
   cases hstep with

@@ -472,73 +472,35 @@ def extcall_debug_okStatement : Prop :=
       { sig_args := List.map inj_type targs, sig_res := Xvoid, sig_cc := cc_default }
 
 inductive known_builtin_sem
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (bf : builtin_function) (ge : Senv.t) :
     List val → mem → trace → val → mem → Prop where
   | known_builtin_sem_intro (vargs : List val) (vres : val) (m : mem)
       (evaluation :
-        builtin_function_sem
-        (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) bf vargs = some vres) :
-      known_builtin_sem
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) bf ge vargs m E0 vres m
+        builtin_function_sem bf vargs = some vres) :
+      known_builtin_sem bf ge vargs m E0 vres m
 
 export known_builtin_sem (known_builtin_sem_intro)
 
-def known_builtin_sem_injectStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def known_builtin_sem_injectStatement : Prop :=
   ∀ bf ge vargs m1 t vres m2 f ge' vargs' m',
-    known_builtin_sem
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) bf ge vargs m1 t vres m2 →
+    known_builtin_sem bf ge vargs m1 t vres m2 →
     Val.inject_list f vargs vargs' →
     ∃ vres',
-      known_builtin_sem
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) bf ge' vargs' m' t vres' m' ∧
+      known_builtin_sem bf ge' vargs' m' t vres' m' ∧
       Val.inject f vres vres'
 
-def known_builtin_sem_lessdefStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def known_builtin_sem_lessdefStatement : Prop :=
   ∀ bf ge vargs m1 t vres m2 ge' vargs' m',
-    known_builtin_sem
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) bf ge vargs m1 t vres m2 →
+    known_builtin_sem bf ge vargs m1 t vres m2 →
     Val.lessdef_list vargs vargs' →
     ∃ vres',
-      known_builtin_sem
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) bf ge' vargs' m' t vres' m' ∧
+      known_builtin_sem bf ge' vargs' m' t vres' m' ∧
       Val.lessdef vres vres'
 
-def known_builtin_okStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def known_builtin_okStatement : Prop :=
   ∀ bf,
     extcall_properties
-      (known_builtin_sem
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) bf)
+      (known_builtin_sem bf)
       (builtin_function_sig bf)
 
 /-! ## Explicit external-call environment adapters -/
@@ -560,47 +522,21 @@ def inline_assembly_properties (xi : ExternalCalls) (text : RocqString)
   xi.inlineAssembly.properties text sg
 
 def builtin_or_external_sem
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (name : RocqString) (sg : signature) : extcall_sem :=
   match lookup_builtin_function name sg with
-  | some bf => known_builtin_sem
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) bf
+  | some bf => known_builtin_sem bf
   | none => external_functions_sem xi name sg
 
-def builtin_or_external_sem_okStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def builtin_or_external_sem_okStatement : Prop :=
   ∀ xi name sg,
     extcall_properties
-      (builtin_or_external_sem
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi name sg) sg
+      (builtin_or_external_sem xi name sg) sg
 
 def external_call
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) : external_function → extcall_sem
   | EF_external name sg => external_functions_sem xi name sg
-  | EF_builtin name sg => builtin_or_external_sem
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi name sg
-  | EF_runtime name sg => builtin_or_external_sem
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi name sg
+  | EF_builtin name sg => builtin_or_external_sem xi name sg
+  | EF_runtime name sg => builtin_or_external_sem xi name sg
   | EF_vload chunk => volatile_load_sem chunk
   | EF_vstore chunk => volatile_store_sem chunk
   | EF_malloc => extcall_malloc_sem
@@ -611,212 +547,94 @@ def external_call
   | EF_inline_asm text sg _ => inline_assembly_sem xi text sg
   | EF_debug _ _ _ => extcall_debug_sem
 
-def external_call_specStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def external_call_specStatement : Prop :=
   ∀ xi ef,
     extcall_properties
-      (external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ef)
+      (external_call xi ef)
       (ef_sig ef)
 
 def external_call_well_typed_gen
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
   ∀ ge vargs m1 t vres m2,
-    external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ef ge vargs m1 t vres m2 →
+    external_call xi ef ge vargs m1 t vres m2 →
     Val.has_rettype vres (ef_sig ef).sig_res
 
 def external_call_well_typed_genStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
-  external_call_well_typed_gen
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) xi ef
+  external_call_well_typed_gen xi ef
 
 def external_call_symbols_preserved
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
   ∀ ge1 ge2 vargs m1 t vres m2,
     Senv.equiv ge1 ge2 →
-    external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ef ge1 vargs m1 t vres m2 →
-    external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ef ge2 vargs m1 t vres m2
+    external_call xi ef ge1 vargs m1 t vres m2 →
+    external_call xi ef ge2 vargs m1 t vres m2
 
 def external_call_symbols_preservedStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
-  external_call_symbols_preserved
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) xi ef
+  external_call_symbols_preserved xi ef
 
 def external_call_valid_block
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
   ∀ ge vargs m1 t vres m2 b,
-    external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ef ge vargs m1 t vres m2 →
+    external_call xi ef ge vargs m1 t vres m2 →
     Mem.valid_block m1 b →
     Mem.valid_block m2 b
 
 def external_call_valid_blockStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
-  external_call_valid_block
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) xi ef
+  external_call_valid_block xi ef
 
 def external_call_max_perm
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
   ∀ ge vargs m1 t vres m2 b ofs p,
-    external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ef ge vargs m1 t vres m2 →
+    external_call xi ef ge vargs m1 t vres m2 →
     Mem.valid_block m1 b →
     Mem.perm m2 b ofs Max p →
     Mem.perm m1 b ofs Max p
 
 def external_call_max_permStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
-  external_call_max_perm
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) xi ef
+  external_call_max_perm xi ef
 
 def external_call_readonly
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
   ∀ ge vargs m1 t vres m2 b ofs n bytes,
-    external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ef ge vargs m1 t vres m2 →
+    external_call xi ef ge vargs m1 t vres m2 →
     Mem.valid_block m1 b →
     Mem.loadbytes m2 b ofs n = some bytes →
     (∀ i, zLe ofs i ∧ zLt i (zAdd ofs n) → ¬ Mem.perm m1 b i Max Writable) →
     Mem.loadbytes m1 b ofs n = some bytes
 
 def external_call_readonlyStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
-  external_call_readonly
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) xi ef
+  external_call_readonly xi ef
 
 def external_call_mem_extends
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
   ∀ ge vargs m1 t vres m2 m1' vargs',
-    external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ef ge vargs m1 t vres m2 →
+    external_call xi ef ge vargs m1 t vres m2 →
     Mem.extends m1 m1' →
     Val.lessdef_list vargs vargs' →
     ∃ vres' m2',
-      external_call
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ef ge vargs' m1' t vres' m2' ∧
+      external_call xi ef ge vargs' m1' t vres' m2' ∧
       Val.lessdef vres vres' ∧
       Mem.extends m2 m2' ∧
       Mem.unchanged_on (loc_out_of_bounds m1) m1' m2'
 
 def external_call_mem_extendsStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
-  external_call_mem_extends
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) xi ef
+  external_call_mem_extends xi ef
 
 def external_call_mem_inject_gen
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
   ∀ ge1 ge2 vargs m1 t vres m2 f m1' vargs',
     symbols_inject f ge1 ge2 →
-    external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ef ge1 vargs m1 t vres m2 →
+    external_call xi ef ge1 vargs m1 t vres m2 →
     Mem.inject f m1 m1' →
     Val.inject_list f vargs vargs' →
     ∃ f' vres' m2',
-      external_call
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ef ge2 vargs' m1' t vres' m2' ∧
+      external_call xi ef ge2 vargs' m1' t vres' m2' ∧
       Val.inject f' vres vres' ∧
       Mem.inject f' m2 m2' ∧
       Mem.unchanged_on (loc_unmapped f) m1 m2 ∧
@@ -825,126 +643,50 @@ def external_call_mem_inject_gen
       inject_separated f f' m1 m1'
 
 def external_call_mem_inject_genStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
-  external_call_mem_inject_gen
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) xi ef
+  external_call_mem_inject_gen xi ef
 
 def external_call_trace_length
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
   ∀ ge vargs m t vres m',
-    external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ef ge vargs m t vres m' →
+    external_call xi ef ge vargs m t vres m' →
       t.length ≤ 1
 
 def external_call_trace_lengthStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
-  external_call_trace_length
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) xi ef
+  external_call_trace_length xi ef
 
 def external_call_receptive
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
   ∀ ge vargs m t1 vres1 m1 t2,
-    external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ef ge vargs m t1 vres1 m1 →
+    external_call xi ef ge vargs m t1 vres1 m1 →
     match_traces ge t1 t2 →
     ∃ vres2 m2,
-      external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ef ge vargs m t2 vres2 m2
+      external_call xi ef ge vargs m t2 vres2 m2
 
 def external_call_receptiveStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
-  external_call_receptive
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) xi ef
+  external_call_receptive xi ef
 
 def external_call_determ
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
   ∀ ge vargs m t1 vres1 m1 t2 vres2 m2,
-    external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ef ge vargs m t1 vres1 m1 →
-    external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ef ge vargs m t2 vres2 m2 →
+    external_call xi ef ge vargs m t1 vres1 m1 →
+    external_call xi ef ge vargs m t2 vres2 m2 →
     match_traces ge t1 t2 ∧ (t1 = t2 → vres1 = vres2 ∧ m1 = m2)
 
 def external_call_determStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : Prop :=
-  external_call_determ
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) xi ef
+  external_call_determ xi ef
 
-def external_call_well_typedStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def external_call_well_typedStatement : Prop :=
   ∀ xi ef ge vargs m1 t vres m2,
-    external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ef ge vargs m1 t vres m2 →
+    external_call xi ef ge vargs m1 t vres m2 →
     Val.has_type vres (proj_sig_res (ef_sig ef))
 
-def external_call_nextblockStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def external_call_nextblockStatement : Prop :=
   ∀ xi ef ge vargs m1 t vres m2,
-    external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ef ge vargs m1 t vres m2 →
+    external_call xi ef ge vargs m1 t vres m2 →
     CompCert4Lean.Lib.Coqlib.Ple m1.nextblock m2.nextblock
 
 def meminj_preserves_globals (F V : Type) (ge : Genv.t F V) (f : meminj) : Prop :=
@@ -955,25 +697,15 @@ def meminj_preserves_globals (F V : Type) (ge : Genv.t F V) (f : meminj) : Prop 
     f b1 = some (b2, delta) →
     b2 = b1)
 
-def external_call_mem_injectStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def external_call_mem_injectStatement : Prop :=
   ∀ xi ef F V (ge : Genv.t F V) vargs m1 t vres m2 f m1' vargs',
     meminj_preserves_globals F V ge f →
-    external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi ef (Genv.to_senv ge)
+    external_call xi ef (Genv.to_senv ge)
         vargs m1 t vres m2 →
     Mem.inject f m1 m1' →
     Val.inject_list f vargs vargs' →
     ∃ f' vres' m2',
-      external_call
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ef (Genv.to_senv ge)
+      external_call xi ef (Genv.to_senv ge)
           vargs' m1' t vres' m2' ∧
       Val.inject f' vres vres' ∧
       Mem.inject f' m2 m2' ∧
@@ -1316,23 +1048,13 @@ end CompCert4Lean.Common.Events
 
 namespace CompCert4Lean.Common.Events
 
-theorem known_builtin_sem_inject
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53)
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24)
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)] :
+theorem known_builtin_sem_inject :
     known_builtin_sem_injectStatement := by
   intro bf ge vargs m1 t vres m2 f ge' vargs' m' hsem hinj
   cases hsem with
   | known_builtin_sem_intro vargs vres evaluation =>
       obtain ⟨vres', evaluation', hinj'⟩ :=
         CompCert4Lean.Common.Builtins.builtin_function_sem_inject
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           bf vargs vres f vargs' evaluation hinj
       exact ⟨vres', known_builtin_sem_intro vargs' vres' m' evaluation', hinj'⟩
 
@@ -2095,13 +1817,7 @@ open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Common.Builtins
 open CompCert4Lean.Common.Values
 
-theorem known_builtin_sem_lessdef
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem known_builtin_sem_lessdef :
     known_builtin_sem_lessdefStatement := by
   intro bf ge vargs m1 t vres m2 ge' vargs' m' hsem hless
   cases hsem with
@@ -2542,13 +2258,7 @@ open CompCert4Lean.Common.Builtins
 open CompCert4Lean.Common.Builtins0
 open CompCert4Lean.Common.Values
 
-theorem known_builtin_ok
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem known_builtin_ok :
     known_builtin_okStatement := by
   intro bf
   refine {
@@ -3490,13 +3200,7 @@ open CompCert4Lean.Common.Builtins
 open CompCert4Lean.Common.Builtins0
 open CompCert4Lean.Common.Values
 
- theorem builtin_or_external_sem_ok
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+ theorem builtin_or_external_sem_ok :
     builtin_or_external_sem_okStatement := by
   intro xi name sg
   unfold builtin_or_external_sem
@@ -3586,12 +3290,6 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Common.ExternalCalls
 
 theorem external_call_trace_length_proof
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (providers : ExternalCalls) (function : external_function) :
     external_call_trace_length providers function := by
   intro environment arguments before trace result after call
@@ -3625,12 +3323,6 @@ open CompCert4Lean.Common.ExternalCalls
 open CompCert4Lean.Common.Values
 
 theorem external_call_well_typed_gen_proof
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (providers : ExternalCalls) (function : external_function) :
     external_call_well_typed_gen providers function := by
   intro environment arguments before trace result after call
@@ -3663,13 +3355,7 @@ namespace CompCert4Lean.Common.Events
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Common.Values
 
-theorem external_call_well_typed
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem external_call_well_typed :
     external_call_well_typedStatement := by
   intro providers function environment arguments before trace result after call
   exact Val.has_proj_xtype result _
@@ -4055,13 +3741,7 @@ namespace CompCert4Lean.Common.Events
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Common.AST
 
-theorem external_call_spec
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem external_call_spec :
     external_call_specStatement := by
   intro providers function
   cases function with
@@ -4088,12 +3768,6 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Common.ExternalCalls
 
 theorem external_call_symbols_preserved_proof
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (providers : ExternalCalls) (function : external_function) :
     external_call_symbols_preserved providers function :=
   (external_call_spec providers function).ec_symbols_preserved
@@ -4108,12 +3782,6 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Common.ExternalCalls
 
 theorem external_call_valid_block_proof
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (providers : ExternalCalls) (function : external_function) :
     external_call_valid_block providers function :=
   (external_call_spec providers function).ec_valid_block
@@ -4128,12 +3796,6 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Common.ExternalCalls
 
 theorem external_call_max_perm_proof
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (providers : ExternalCalls) (function : external_function) :
     external_call_max_perm providers function :=
   (external_call_spec providers function).ec_max_perm
@@ -4148,12 +3810,6 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Common.ExternalCalls
 
 theorem external_call_readonly_proof
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (providers : ExternalCalls) (function : external_function) :
     external_call_readonly providers function :=
   (external_call_spec providers function).ec_readonly
@@ -4168,12 +3824,6 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Common.ExternalCalls
 
 theorem external_call_mem_extends_proof
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (providers : ExternalCalls) (function : external_function) :
     external_call_mem_extends providers function :=
   (external_call_spec providers function).ec_mem_extends
@@ -4188,12 +3838,6 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Common.ExternalCalls
 
 theorem external_call_mem_inject_gen_proof
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (providers : ExternalCalls) (function : external_function) :
     external_call_mem_inject_gen providers function :=
   (external_call_spec providers function).ec_mem_inject
@@ -4208,12 +3852,6 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Common.ExternalCalls
 
 theorem external_call_receptive_proof
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (providers : ExternalCalls) (function : external_function) :
     external_call_receptive providers function :=
   (external_call_spec providers function).ec_receptive
@@ -4228,12 +3866,6 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Common.ExternalCalls
 
 theorem external_call_determ_proof
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (providers : ExternalCalls) (function : external_function) :
     external_call_determ providers function :=
   (external_call_spec providers function).ec_determ
@@ -4244,13 +3876,7 @@ namespace CompCert4Lean.Common.Events
 
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 
-theorem external_call_nextblock
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem external_call_nextblock :
     external_call_nextblockStatement := by
   intro providers function environment arguments before trace result after call
   have preserved := external_call_valid_block_proof providers function
@@ -4267,13 +3893,7 @@ namespace CompCert4Lean.Common.Events
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Common.Globalenvs
 
-theorem external_call_mem_inject
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem external_call_mem_inject :
     external_call_mem_injectStatement := by
   intro providers function functionType variableType environment arguments before trace result after
     injection targetBefore targetArguments globalsPreserved call injected argumentsInjected

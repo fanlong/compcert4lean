@@ -40,9 +40,6 @@ private abbrev block := CompCert4Lean.Common.Values.block
 private abbrev int := CompCert4Lean.Lib.Integers.int
 private abbrev int64 := CompCert4Lean.Lib.Integers.int64
 private abbrev ptrofs := CompCert4Lean.Lib.Integers.ptrofs
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-
 private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
 def eval_static_condition (cfg : CompilerConfig) (cond : condition)
@@ -111,8 +108,6 @@ def eval_static_addressing (addr : addressing) (vl : List aval) : aval :=
     eval_static_addressing_32 addr vl
 
 def eval_static_operation
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (op : operation)
     (vl : List aval) : aval :=
   match op, vl with
@@ -208,16 +203,16 @@ def eval_static_operation
   | .Ofloatofsingle, [v1] => floatofsingle v1
   | .Ointoffloat, [v1] => intoffloat cfg v1
   | .Ofloatofint, [v1] =>
-      floatofint (binary64_certificate := binary64_certificate) v1
+      floatofint v1
   | .Ointofsingle, [v1] => intofsingle cfg v1
   | .Osingleofint, [v1] =>
-      singleofint (binary32_certificate := binary32_certificate) v1
+      singleofint v1
   | .Olongoffloat, [v1] => longoffloat cfg v1
   | .Ofloatoflong, [v1] =>
-      floatoflong (binary64_certificate := binary64_certificate) v1
+      floatoflong v1
   | .Olongofsingle, [v1] => longofsingle cfg v1
   | .Osingleoflong, [v1] =>
-      singleoflong (binary32_certificate := binary32_certificate) v1
+      singleoflong v1
   | .Ocmp c, _ => of_optbool (eval_static_condition cfg c vl)
   | .Osel c ty, v1 :: v2 :: rest =>
       select cfg (eval_static_condition cfg c rest) v1 v2 ty
@@ -267,22 +262,16 @@ def eval_static_addressing_soundStatement : Prop :=
       list_forall2 (vmatch bc) vargs aargs →
       vmatch bc vres (eval_static_addressing addr aargs)
 
-def eval_static_operation_soundStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_static_operation_soundStatement : Prop :=
   ∀ (cfg : CompilerConfig) (bc : block_classification) (ge : genv),
     genv_match bc ge → ∀ (sp : block), bc sp = BCstack →
     ∀ (op : operation) (vargs : List val) (m : mem) (vres : val)
       (aargs : List aval),
       eval_operation
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         ge (Vptr sp Ptrofs.zero) op vargs m = some vres →
       list_forall2 (vmatch bc) vargs aargs →
       vmatch bc vres
-        (eval_static_operation
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg op aargs)
+        (eval_static_operation cfg op aargs)
 
 end CompCert4Lean.X86.ValueAOp
 
@@ -1957,7 +1946,6 @@ private theorem operation_longofwords (classification : block_classification)
   cases leftMatch <;> cases rightMatch <;> simp only [Val.longofwords, longofwords, ntop2] <;> constructor
 
 private theorem operation_floatofint
-    [certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
     (classification : block_classification) (value result : val) (abstract : aval)
     (matched : vmatch classification value abstract) (evaluated : Val.floatofint value = some result) :
     vmatch classification result (floatofint abstract) := by
@@ -1965,7 +1953,6 @@ private theorem operation_floatofint
   all_goals subst result; simp only [floatofint, ntop1]; constructor
 
 private theorem operation_floatoflong
-    [certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
     (classification : block_classification) (value result : val) (abstract : aval)
     (matched : vmatch classification value abstract) (evaluated : Val.floatoflong value = some result) :
     vmatch classification result (floatoflong abstract) := by
@@ -1973,7 +1960,6 @@ private theorem operation_floatoflong
   all_goals subst result; simp only [floatoflong, ntop1]; constructor
 
 private theorem operation_singleofint
-    [certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (classification : block_classification) (value result : val) (abstract : aval)
     (matched : vmatch classification value abstract) (evaluated : Val.singleofint value = some result) :
     vmatch classification result (singleofint abstract) := by
@@ -1981,7 +1967,6 @@ private theorem operation_singleofint
   all_goals subst result; simp only [singleofint, ntop1]; constructor
 
 private theorem operation_singleoflong
-    [certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (classification : block_classification) (value result : val) (abstract : aval)
     (matched : vmatch classification value abstract) (evaluated : Val.singleoflong value = some result) :
     vmatch classification result (singleoflong abstract) := by
@@ -4057,9 +4042,7 @@ open CompCert4Lean.Lib.Coqlib
 open CompCert4Lean.X86.Op
 
 set_option maxHeartbeats 4000000
-theorem eval_static_operation_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_static_operation_sound :
     eval_static_operation_soundStatement := by
   intro configuration classification environment environmentMatch stack stackMatch
     operator values memory result abstracts evaluated matched

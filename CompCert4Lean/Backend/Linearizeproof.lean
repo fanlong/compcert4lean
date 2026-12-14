@@ -334,13 +334,7 @@ def find_label_uniqueStatement : Prop :=
     is_tail (Linear.Llabel lbl :: c1) c2 -> unique_labels c2 ->
     Linear.find_label lbl c2 = some c3 -> c1 = c3
 
-def starts_with_correct_genvStatement
-  [binary64_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [binary32_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def starts_with_correct_genvStatement : Prop :=
   forall (cfg : CompilerConfig) (xi : ExternalCalls) (tge : Linear.genv)
     (lbl : Linear.label) (c1 c2 c3 : Linear.code) (s : List Linear.stackframe)
     (f : Linear.function) (sp : val) (ls : Linear.locset) (m : mem),
@@ -350,13 +344,7 @@ def starts_with_correct_genvStatement
       (Linear.State s f sp c1 ls m) E0
       (Linear.State s f sp c3 ls m)
 
-def starts_with_correctStatement
-  [binary64_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [binary32_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def starts_with_correctStatement : Prop :=
   forall (cfg : CompilerConfig) (xi : ExternalCalls) (tprog : Linear.program)
     (lbl : Linear.label) (c1 c2 : List Linear.instruction) (c3 : Linear.code)
     (s : List Linear.stackframe) (f : Linear.function) (sp : val)
@@ -441,13 +429,7 @@ def is_tail_lin_blockStatement : Prop :=
   forall (b : LTL.bblock) (c1 c2 : Linear.code),
     is_tail (linearize_block b c1) c2 -> is_tail c1 c2
 
-def add_branch_correct_genvStatement
-  [binary64_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [binary32_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def add_branch_correct_genvStatement : Prop :=
   forall (cfg : CompilerConfig) (xi : ExternalCalls) (tge : Linear.genv)
     (service : EnumerationService)
     (lbl : Linear.label) (c k : Linear.code) (s : List Linear.stackframe)
@@ -459,13 +441,7 @@ def add_branch_correct_genvStatement
       (Linear.State s tf sp (add_branch lbl k) ls m) E0
       (Linear.State s tf sp c ls m)
 
-def add_branch_correctStatement
-  [binary64_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [binary32_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def add_branch_correctStatement : Prop :=
   forall (cfg : CompilerConfig) (xi : ExternalCalls)
     (service : EnumerationService) (tprog : Linear.program)
     (lbl : Linear.label) (c : Linear.code) (k : List Linear.instruction)
@@ -483,20 +459,13 @@ def match_parent_locsetStatement : Prop :=
     list_forall2 (match_stackframes service) s ts ->
     Linear.parent_locset ts = LTL.parent_locset s
 
-def transf_step_correctStatement
-  [binary64_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [binary32_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def transf_step_correctStatement : Prop :=
   forall (cfg : CompilerConfig) (xi : ExternalCalls)
     (service : EnumerationService)
     (prog : LTL.program) (tprog : Linear.program),
     match_prog service prog tprog ->
     forall (s1 : LTL.state) (t : trace) (s2 : LTL.state),
-      LTL.step (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      LTL.step
         cfg xi (Genv.globalenv prog) s1 t s2 ->
       forall s1', match_states service s1 s1' ->
         (exists s2',
@@ -518,20 +487,13 @@ def transf_final_statesStatement : Prop :=
     match_states service st1 st2 ->
       LTL.final_state st1 r -> Linear.final_state st2 r
 
-def transf_program_correctStatement
-  [binary64_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [binary32_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def transf_program_correctStatement : Prop :=
   forall (cfg : CompilerConfig) (xi : ExternalCalls)
     (service : EnumerationService)
     (prog : LTL.program) (tprog : Linear.program),
     match_prog service prog tprog ->
     forward_simulation
-      (LTL.semantics (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg xi prog)
+      (LTL.semantics cfg xi prog)
       (Linear.semantics cfg xi tprog)
 
 end CompCert4Lean.Backend.Linearizeproof
@@ -1394,15 +1356,7 @@ private theorem starts_with_is_tail_cons_left {A : Type} (x : A) (c1 c2 : List A
       | refl _ => exact is_tail.cons x (is_tail.refl c1)
       | cons _ htail => exact is_tail.cons _ (ih htail)
 
-theorem starts_with_correct
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53)
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24)
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)] :
+theorem starts_with_correct :
     starts_with_correctStatement := by
   intro cfg xi tprog lbl c1
   induction c1 with
@@ -1844,15 +1798,7 @@ open CompCert4Lean.Backend.Linearize
 open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Common.Smallstep
 
-theorem add_branch_correct
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53)
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24)
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)] :
+theorem add_branch_correct :
     add_branch_correctStatement := by
   intro cfg xi service tprog lbl c k s f tf sp ls m htrans htail hfind
   unfold add_branch
@@ -2157,13 +2103,6 @@ private theorem linearize_step_neg_destroyed (cond : condition) :
 
 section
 
-variable
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
 theorem transf_step_correct : transf_step_correctStatement := by
   intro cfg xi service prog tprog hm s1 t s2 hstep s1' hmatch
@@ -2410,13 +2349,7 @@ namespace CompCert4Lean.Backend.Linearizeproof
 
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 
-theorem transf_program_correct
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem transf_program_correct :
     transf_program_correctStatement := by
   intro cfg xi service prog tprog hprog
   exact CompCert4Lean.Common.Smallstep.forward_simulation_star _ _

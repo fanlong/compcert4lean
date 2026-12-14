@@ -71,8 +71,6 @@ private abbrev stackframe := CompCert4Lean.Backend.RTL.stackframe
 private abbrev Res := CompCert4Lean.Common.Errors.res
 private abbrev memval := CompCert4Lean.Common.Memdata.memval
 private abbrev CompilerConfig := CompCert4Lean.Config.CompilerConfig
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
 private abbrev z0 : Z := .Z0
 private abbrev zAdd := ZArith.BinInt.Z.add
 private abbrev zSub := ZArith.BinInt.Z.sub
@@ -81,17 +79,12 @@ private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 private abbrev zToNat := ZArith.BinInt.Z.to_nat
 private abbrev zDivide := ZArith.BinInt.Z.divide
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 def match_prog (cfg : CompilerConfig) (prog tprog : program) : Prop :=
   @match_program fundef Unit fundef Unit
     (Linker_fundef function) Linker_unit
     (fun p f tf =>
       CSE.transf_fundef
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg (prog_defmap p) (romem_for cfg p) f = OK tf)
     (fun x y : Unit => x = y) prog tprog
 
@@ -111,49 +104,31 @@ def regs_lessdef (rs1 rs2 : regset) : Prop :=
 
 def analyze (cfg : CompilerConfig) (cu : program) (f : function) :=
   CSE.analyze
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
     cfg f (prog_defmap cu)
     (vanalyze
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       cfg (romem_for cfg cu) f)
 
 inductive match_stackframes
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (prog : program) :
     List stackframe → List stackframe → Prop where
-  | nil : match_stackframes
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog [] []
+  | nil : match_stackframes cfg prog [] []
   | match_stackframes_cons (res : reg) (sp : val) (pc : node) (rs : regset)
       (f : function) (s : List stackframe) (rs' : regset) (s' : List stackframe)
       (cu : program) (approx : PMap.t numbering)
       (link : linkorder cu prog)
       (analyze : CSEproof.analyze
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg cu f = some approx)
       (sat : ∀ v m, ∃ valu,
         numbering_holds
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           valu (Genv.globalenv prog) sp
           (Regmap.set res v rs) m (PMap.get pc approx))
       (rld : regs_lessdef rs rs')
-      (stacks : match_stackframes
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg prog s s') :
-      match_stackframes
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg prog
+      (stacks : match_stackframes cfg prog s s') :
+      match_stackframes cfg prog
         (Stackframe res f sp pc rs :: s)
         (Stackframe res (transf_function' f cu approx) sp pc rs' :: s')
 
 inductive match_states
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (prog : program) :
     state → state → Prop where
   | intro (s : List stackframe) (sp : val) (pc : node) (rs : regset) (m : mem)
@@ -161,59 +136,39 @@ inductive match_states
       (cu : program) (approx : PMap.t numbering)
       (link : linkorder cu prog)
       (analyze : CSEproof.analyze
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg cu f = some approx)
       (sat : ∃ valu,
         numbering_holds
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           valu (Genv.globalenv prog) sp rs m
           (PMap.get pc approx))
       (rld : regs_lessdef rs rs')
       (mext : Mem.extends m m')
-      (stacks : match_stackframes
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg prog s s') :
+      (stacks : match_stackframes cfg prog s s') :
       match_states
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg prog (State s f sp pc rs m)
         (State s' (transf_function' f cu approx) sp pc rs' m')
   | call (s : List stackframe) (f tf : fundef) (args : List val) (m : mem)
       (s' : List stackframe) (args' : List val) (m' : mem) (cu : program)
       (link : linkorder cu prog)
-      (stacks : match_stackframes
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg prog s s')
+      (stacks : match_stackframes cfg prog s s')
       (tfd : CSE.transf_fundef
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg (prog_defmap cu) (romem_for cfg cu) f = OK tf)
       (args_lessdef : Val.lessdef_list args args')
       (mext : Mem.extends m m') :
       match_states
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg prog (Callstate s f args m) (Callstate s' tf args' m')
   | return (s s' : List stackframe) (v v' : val) (m m' : mem)
-      (stacks : match_stackframes
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg prog s s')
+      (stacks : match_stackframes cfg prog s s')
       (res : Val.lessdef v v')
       (mext : Mem.extends m m') :
       match_states
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg prog (Returnstate s v m) (Returnstate s' v' m')
 
 def eventually (prog : program)
     (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls) (n : Nat) (s : state)
     (P : state → Prop) : Prop :=
   CompCert4Lean.Common.Smallstep.eventually
-    (fun ge => RTL.step
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge)
+    (fun ge => RTL.step xi ge)
     RTL.final_state (Genv.globalenv prog) n s P
 
 export match_stackframes (match_stackframes_cons)
@@ -224,12 +179,8 @@ variable (cfg : CompilerConfig)
 
 def transf_program_matchStatement : Prop :=
   ∀ (prog tprog : program),
-    CSE.transf_program
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog = OK tprog →
-    match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog
+    CSE.transf_program cfg prog = OK tprog →
+    match_prog cfg prog tprog
 
 def wf_equation_incrStatement : Prop :=
   ∀ (next1 next2 : valnum) (e : equation),
@@ -264,13 +215,9 @@ def rhs_eval_to_extenStatement : Prop :=
   ∀ (valu1 : valuation) (upto : valnum) (valu2 : valuation)
     (hagree : valu_agree valu1 valu2 upto) (ge : genv) (sp : val) (m : mem)
     (r : rhs) (v : val),
-    rhs_eval_to
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu1 ge sp m r v →
+    rhs_eval_to valu1 ge sp m r v →
     (∀ vn, vn ∈ valnums_rhs r → Plt vn upto) →
-    rhs_eval_to
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu2 ge sp m r v
+    rhs_eval_to valu2 ge sp m r v
 
 def rhs_valid_extenStatement : Prop :=
   ∀ (valu1 : valuation) (upto : valnum) (valu2 : valuation)
@@ -283,25 +230,17 @@ def equation_holds_extenStatement : Prop :=
   ∀ (valu1 : valuation) (upto : valnum) (valu2 : valuation)
     (hagree : valu_agree valu1 valu2 upto) (ge : genv) (sp : val) (m : mem)
     (e : equation),
-    equation_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu1 ge sp m e →
+    equation_holds valu1 ge sp m e →
     wf_equation upto e →
-    equation_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu2 ge sp m e
+    equation_holds valu2 ge sp m e
 
 def valnum_reg_holdsStatement : Prop :=
   ∀ (valu1 : valuation) (ge : genv) (sp : val) (rs : regset) (m : mem)
     (n : numbering) (r : reg) (n' : numbering) (v : valnum),
-    numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu1 ge sp rs m n →
+    numbering_holds valu1 ge sp rs m n →
     valnum_reg n r = (n', v) →
     ∃ valu2,
-      numbering_holds
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) valu2 ge sp rs m n' ∧
+      numbering_holds valu2 ge sp rs m n' ∧
       Regmap.get r rs = valu2 v ∧
       valu_agree valu1 valu2 n.num_next ∧
       Plt v n'.num_next ∧
@@ -310,14 +249,10 @@ def valnum_reg_holdsStatement : Prop :=
 def valnum_regs_holdsStatement : Prop :=
   ∀ (rl : List reg) (valu1 : valuation) (ge : genv) (sp : val) (rs : regset)
     (m : mem) (n n' : numbering) (vl : List valnum),
-    numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu1 ge sp rs m n →
+    numbering_holds valu1 ge sp rs m n →
     valnum_regs n rl = (n', vl) →
     ∃ valu2,
-      numbering_holds
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) valu2 ge sp rs m n' ∧
+      numbering_holds valu2 ge sp rs m n' ∧
       List.map (fun r => Regmap.get r rs) rl = List.map valu2 vl ∧
       valu_agree valu1 valu2 n.num_next ∧
       (∀ v, v ∈ vl → Plt v n'.num_next) ∧
@@ -328,14 +263,10 @@ def valnum_builtin_arg_holdsStatement : Prop :=
     (a : builtin_arg reg) (v : val),
     eval_builtin_arg (Genv.to_senv ge) (fun r => Regmap.get r rs) sp m a v →
     ∀ (valu1 : valuation) (n n' : numbering) (a' : builtin_arg valnum),
-      numbering_holds
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) valu1 ge sp rs m n →
+      numbering_holds valu1 ge sp rs m n →
       valnum_builtin_arg n a = (n', a') →
       ∃ valu2,
-        numbering_holds
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) valu2 ge sp rs m n' ∧
+        numbering_holds valu2 ge sp rs m n' ∧
         eval_builtin_arg (Genv.to_senv ge) valu2 sp m a' v ∧
         valu_agree valu1 valu2 n.num_next ∧
         (∀ vn, vn ∈ params_of_builtin_arg a' → Plt vn n'.num_next) ∧
@@ -346,14 +277,10 @@ def valnum_builtin_args_holdsStatement : Prop :=
     (al : List (builtin_arg reg)) (vl : List val),
     eval_builtin_args (Genv.to_senv ge) (fun r => Regmap.get r rs) sp m al vl →
     ∀ (valu1 : valuation) (n n' : numbering) (al' : List (builtin_arg valnum)),
-      numbering_holds
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) valu1 ge sp rs m n →
+      numbering_holds valu1 ge sp rs m n →
       valnum_builtin_args n al = (n', al') →
       ∃ valu2,
-        numbering_holds
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) valu2 ge sp rs m n' ∧
+        numbering_holds valu2 ge sp rs m n' ∧
         eval_builtin_args (Genv.to_senv ge) valu2 sp m al' vl ∧
         valu_agree valu1 valu2 n.num_next ∧
         (∀ vn, vn ∈ params_of_builtin_args al' → Plt vn n'.num_next) ∧
@@ -382,17 +309,13 @@ def reg_valnum_soundStatement : Prop :=
   ∀ (n : numbering) (v : valnum) (r : reg) (valu : valuation) (ge : genv)
     (sp : val) (rs : regset) (m : mem),
     reg_valnum n v = some r →
-    numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu ge sp rs m n →
+    numbering_holds valu ge sp rs m n →
     Regmap.get r rs = valu v
 
 def regs_valnums_soundStatement : Prop :=
   ∀ (n : numbering) (valu : valuation) (ge : genv) (sp : val) (rs : regset)
     (m : mem) (vl : List valnum) (rl : List reg),
-    numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu ge sp rs m n →
+    numbering_holds valu ge sp rs m n →
     regs_valnums n vl = some rl →
     List.map (fun r => Regmap.get r rs) rl = List.map valu vl
 
@@ -400,12 +323,8 @@ def find_rhs_soundStatement : Prop :=
   ∀ (n : numbering) (rh : rhs) (r : reg) (valu : valuation) (ge : genv)
     (sp : val) (rs : regset) (m : mem),
     find_rhs n rh = some r →
-    numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu ge sp rs m n →
-    ∃ v, rhs_eval_to
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu ge sp m rh v ∧
+    numbering_holds valu ge sp rs m n →
+    ∃ v, rhs_eval_to valu ge sp m rh v ∧
       Val.lessdef v (Regmap.get r rs)
 
 def forget_reg_charactStatement : Prop :=
@@ -423,46 +342,30 @@ def update_reg_charactStatement : Prop :=
 def rhs_eval_to_injStatement : Prop :=
   ∀ (valu : valuation) (ge : genv) (sp : val) (m : mem) (rh : rhs)
     (v1 v2 : val),
-    rhs_eval_to
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu ge sp m rh v1 →
-    rhs_eval_to
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu ge sp m rh v2 →
+    rhs_eval_to valu ge sp m rh v1 →
+    rhs_eval_to valu ge sp m rh v2 →
     v1 = v2
 
 def add_rhs_holdsStatement : Prop :=
   ∀ (valu1 : valuation) (ge : genv) (sp : val) (rs : regset) (m : mem)
     (n : numbering) (rd : reg) (rh : rhs) (rs' : regset),
-    numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu1 ge sp rs m n →
+    numbering_holds valu1 ge sp rs m n →
     rhs_valid valu1 ge sp rh →
     rhs_eval_to
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu1 ge sp m rh (Regmap.get rd rs') →
     wf_rhs n.num_next rh →
     (∀ r, r ≠ rd → Regmap.get r rs' = Regmap.get r rs) →
     ∃ valu2, numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu2 ge sp rs' m (add_rhs n rd rh)
 
 def add_op_holdsStatement : Prop :=
   ∀ (valu1 : valuation) (ge : genv) (sp : val) (rs : regset) (m : mem)
     (n : numbering) (op : operation) (args : List reg) (v : val) (dst : reg),
-    numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu1 ge sp rs m n →
+    numbering_holds valu1 ge sp rs m n →
     eval_operation
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge sp op (args.map (fun r => Regmap.get r rs)) m = some v →
     ∃ valu2,
       numbering_holds
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         valu2 ge sp (Regmap.set dst v rs) m
         (add_op n dst op args)
 
@@ -472,8 +375,6 @@ def add_load_holdsStatement : Prop :=
     (b : block) (ofs : ptrofs) (chunk : memory_chunk) (v : val) (dst : reg)
     (bc : block_classification),
     numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu1 ge (Vptr sp Ptrofs.zero) rs m n →
     eval_addressing ge (Vptr sp Ptrofs.zero) addr
       (args.map (fun r => Regmap.get r rs)) = some (Vptr b ofs) →
@@ -481,8 +382,6 @@ def add_load_holdsStatement : Prop :=
     pmatch bc b ofs ap → genv_match bc ge → bc sp = BCstack →
     ∃ valu2,
       numbering_holds
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         valu2 ge (Vptr sp Ptrofs.zero) (Regmap.set dst v rs) m
         (add_load n dst chunk addr args ap)
 
@@ -490,40 +389,26 @@ def add_builtin_holdsStatement : Prop :=
   ∀ (valu1 : valuation) (ge : genv) (sp : val) (rs : regset) (m : mem)
     (n : numbering) (bf : builtin_function) (args : List (builtin_arg reg))
     (res : builtin_res reg) (vargs : List val) (vres : val),
-    numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu1 ge sp rs m n →
+    numbering_holds valu1 ge sp rs m n →
     eval_builtin_args (Genv.to_senv ge) (fun r => Regmap.get r rs) sp m args vargs →
-    builtin_function_sem
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) bf vargs = some vres →
+    builtin_function_sem bf vargs = some vres →
     ∃ valu2,
       numbering_holds
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         valu2 ge sp (regmap_setres res vres rs) m
         (add_builtin n res bf args)
 
 def set_unknown_holdsStatement : Prop :=
   ∀ (valu : valuation) (ge : genv) (sp : val) (rs : regset) (m : mem)
     (n : numbering) (r : reg) (v : val),
+    numbering_holds valu ge sp rs m n →
     numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu ge sp rs m n →
-    numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu ge sp (Regmap.set r v rs) m (set_unknown n r)
 
 def set_res_unknown_holdsStatement : Prop :=
   ∀ (valu : valuation) (ge : genv) (sp : val) (rs : regset) (m : mem)
     (n : numbering) (r : builtin_res reg) (v : val),
+    numbering_holds valu ge sp rs m n →
     numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu ge sp rs m n →
-    numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu ge sp (regmap_setres r v rs) m (set_res_unknown n r)
 
 def kill_eqs_charactStatement : Prop :=
@@ -535,30 +420,18 @@ def kill_eqs_charactStatement : Prop :=
 def kill_equations_holdStatement : Prop :=
   ∀ (valu : valuation) (ge : genv) (sp : val) (rs : regset) (m : mem)
     (n : numbering) (pred : rhs → Bool) (m' : mem),
-    numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu ge sp rs m n →
+    numbering_holds valu ge sp rs m n →
     (∀ r v, pred r = false → rhs_valid valu ge sp r →
-      rhs_eval_to
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) valu ge sp m r v →
-      rhs_eval_to
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) valu ge sp m' r v) →
+      rhs_eval_to valu ge sp m r v →
+      rhs_eval_to valu ge sp m' r v) →
     numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu ge sp rs m' (kill_equations pred n)
 
 def kill_all_loads_holdStatement : Prop :=
   ∀ (valu : valuation) (ge : genv) (sp : val) (rs : regset) (m : mem)
     (n : numbering) (m' : mem),
+    numbering_holds valu ge sp rs m n →
     numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu ge sp rs m n →
-    numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu ge sp rs m' (kill_all_loads n)
 
 def kill_loads_after_store_holdsStatement : Prop :=
@@ -567,8 +440,6 @@ def kill_loads_after_store_holdsStatement : Prop :=
     (chunk : memory_chunk) (v : val) (m' : mem) (bc : block_classification)
     (approx : VA.t) (ae : aenv) (am : amem),
     numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu ge (Vptr sp Ptrofs.zero) rs m n →
     eval_addressing ge (Vptr sp Ptrofs.zero) addr
       (args.map (fun r => Regmap.get r rs)) = some a →
@@ -576,20 +447,14 @@ def kill_loads_after_store_holdsStatement : Prop :=
     genv_match bc ge → bc sp = BCstack → ematch bc rs ae →
     approx = VA.State ae am →
     numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu ge (Vptr sp Ptrofs.zero) rs m'
       (kill_loads_after_store cfg approx n chunk addr args)
 
 def kill_cheap_computations_holdStatement : Prop :=
   ∀ (valu : valuation) (ge : genv) (sp : val) (rs : regset) (m : mem)
     (n : numbering),
+    numbering_holds valu ge sp rs m n →
     numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu ge sp rs m n →
-    numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu ge sp rs m (kill_cheap_computations n)
 
 def store_normalized_range_soundStatement : Prop :=
@@ -603,8 +468,6 @@ def add_store_result_holdStatement : Prop :=
     (chunk : memory_chunk) (m : mem) (src : reg) (bc : block_classification)
     (ae : aenv) (approx : VA.t) (am : amem),
     numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu1 ge (Vptr sp Ptrofs.zero) rs m' n →
     eval_addressing ge (Vptr sp Ptrofs.zero) addr
       (args.map (fun r => Regmap.get r rs)) = some a →
@@ -613,8 +476,6 @@ def add_store_result_holdStatement : Prop :=
     approx = VA.State ae am →
     ∃ valu2,
       numbering_holds
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         valu2 ge (Vptr sp Ptrofs.zero) rs m'
         (add_store_result cfg approx n chunk addr args src)
 
@@ -623,16 +484,12 @@ def kill_loads_after_storebytes_holdsStatement : Prop :=
     (n : numbering) (dst : aptr) (b : block) (ofs : ptrofs)
     (bytes : List memval) (m' : mem) (bc : block_classification) (sz : Z),
     numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu ge (Vptr sp Ptrofs.zero) rs m n →
     pmatch bc b ofs dst →
     Mem.storebytes m b (Ptrofs.unsigned ofs) bytes = some m' →
     genv_match bc ge → bc sp = BCstack →
     bytes.length = zToNat sz → zLe z0 sz →
     numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu ge (Vptr sp Ptrofs.zero) rs m'
       (kill_loads_after_storebytes n dst sz)
 
@@ -658,12 +515,8 @@ def shift_memcpy_eq_holdsStatement : Prop :=
     Mem.loadbytes m sp src sz = some bytes →
     Mem.storebytes m sp dst bytes = some m' →
     equation_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu ge (Vptr sp Ptrofs.zero) m e →
     equation_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu ge (Vptr sp Ptrofs.zero) m' e'
 
 def add_memcpy_eqs_charactStatement : Prop :=
@@ -679,18 +532,12 @@ def add_memcpy_holdsStatement : Prop :=
     Mem.loadbytes m bsrc (Ptrofs.unsigned osrc) sz = some bytes →
     Mem.storebytes m bdst (Ptrofs.unsigned odst) bytes = some m' →
     numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu ge (Vptr sp Ptrofs.zero) rs m n1 →
     numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu ge (Vptr sp Ptrofs.zero) rs m' n2 →
     pmatch bc bsrc osrc asrc → pmatch bc bdst odst adst → bc sp = BCstack →
     Ple n1.num_next n2.num_next →
     numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu ge (Vptr sp Ptrofs.zero) rs m'
       (add_memcpy n1 n2 asrc adst sz)
 
@@ -706,20 +553,14 @@ def transfer_builtin_holdsStatement : Prop :=
     eval_builtin_args (Genv.to_senv ge) (fun r => Regmap.get r rs)
       (Vptr sp Ptrofs.zero) m args vargs →
     external_call
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ef (Genv.to_senv ge) vargs m t vres m' →
     numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu ge (Vptr sp Ptrofs.zero) rs m n →
     PMap.get pc vapprox = VA.State ae am →
     ematch bc rs ae → romatch bc m rm → mmatch bc m am →
     genv_match bc ge → bc sp = BCstack →
     ∃ valu',
       numbering_holds
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         valu' ge (Vptr sp Ptrofs.zero)
         (regmap_setres res vres rs) m'
         (transfer cfg f dm vapprox pc n)
@@ -732,15 +573,11 @@ def reduce_rec_soundStatement : Prop :=
     (f_sound : ∀ eqs valu op args op' args',
       (∀ v rhs, eqs v = some rhs →
         rhs_eval_to
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           valu ge sp m rhs (valu v)) →
       f eqs op args = some (op', args') →
       sem op' (List.map valu args') = sem op (List.map valu args))
     (n : numbering) (valu : valuation),
-    numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu ge sp rs m n →
+    numbering_holds valu ge sp rs m n →
     ∀ (niter : Nat) (op : A) (args : List valnum) (op' : A)
       (rl' : List reg) (res : V),
       reduce_rec f n niter op args = some (op', rl') →
@@ -755,15 +592,11 @@ def reduce_soundStatement : Prop :=
     (f_sound : ∀ eqs valu op args op' args',
       (∀ v rhs, eqs v = some rhs →
         rhs_eval_to
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           valu ge sp m rhs (valu v)) →
       f eqs op args = some (op', args') →
       sem op' (List.map valu args') = sem op (List.map valu args))
     (n : numbering) (valu : valuation),
-    numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu ge sp rs m n →
+    numbering_holds valu ge sp rs m n →
     ∀ (op : A) (rl : List reg) (vl : List valnum) (op' : A) (rl' : List reg)
       (res : V),
       reduce f n op rl vl = (op', rl') →
@@ -779,16 +612,12 @@ def reduce_rec_lessdef_soundStatement : Prop :=
     (f_sound : ∀ eqs valu op args op' args' r,
       (∀ v rhs, eqs v = some rhs →
         rhs_eval_to
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           valu ge sp m rhs (valu v)) →
       f eqs op args = some (op', args') →
       sem op (List.map valu args) = some r →
       ∃ r', sem op' (List.map valu args') = some r' ∧ Val.lessdef r r')
     (n : numbering) (valu : valuation),
-    numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu ge sp rs m n →
+    numbering_holds valu ge sp rs m n →
     ∀ (niter : Nat) (op : A) (args : List valnum) (op' : A)
       (rl' : List reg) (r : val),
       reduce_rec f n niter op args = some (op', rl') →
@@ -805,16 +634,12 @@ def reduce_lessdef_soundStatement : Prop :=
     (f_sound : ∀ eqs valu op args op' args' r,
       (∀ v rhs, eqs v = some rhs →
         rhs_eval_to
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           valu ge sp m rhs (valu v)) →
       f eqs op args = some (op', args') →
       sem op (List.map valu args) = some r →
       ∃ r', sem op' (List.map valu args') = some r' ∧ Val.lessdef r r')
     (n : numbering) (valu : valuation),
-    numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu ge sp rs m n →
+    numbering_holds valu ge sp rs m n →
     ∀ (op : A) (rl : List reg) (vl : List valnum) (op' : A)
       (rl' : List reg) (r : val),
       reduce f n op rl vl = (op', rl') →
@@ -829,80 +654,56 @@ def analysis_correct_1Statement : Prop :=
     (dm : defmap) (vapprox : PMap.t VA.t) (approx : PMap.t numbering)
     (pc pc' : node) (i : instruction),
     CSE.analyze
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       cfg f dm vapprox = some approx →
     PTree.get pc f.fn_code = some i →
     pc' ∈ successors_instr i →
-    (∃ valu, numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu ge sp rs m
+    (∃ valu, numbering_holds valu ge sp rs m
       (transfer cfg f dm vapprox pc (PMap.get pc approx))) →
     ∃ valu, numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu ge sp rs m (PMap.get pc' approx)
 
 def analysis_correct_entryStatement : Prop :=
   ∀ (ge : genv) (sp : val) (rs : regset) (m : mem) (f : function)
     (dm : defmap) (vapprox : PMap.t VA.t) (approx : PMap.t numbering),
     CSE.analyze
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       cfg f dm vapprox = some approx →
-    ∃ valu, numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) valu ge sp rs m
+    ∃ valu, numbering_holds valu ge sp rs m
       (PMap.get f.fn_entrypoint approx)
 
 def symbols_preservedStatement : Prop :=
-  ∀ (prog tprog : program), match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog →
+  ∀ (prog tprog : program), match_prog cfg prog tprog →
     ∀ id : ident,
       Genv.find_symbol (Genv.globalenv tprog) id =
         Genv.find_symbol (Genv.globalenv prog) id
 
 def senv_preservedStatement : Prop :=
-  ∀ (prog tprog : program), match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog →
+  ∀ (prog tprog : program), match_prog cfg prog tprog →
     Senv.equiv (Genv.to_senv (Genv.globalenv prog))
       (Genv.to_senv (Genv.globalenv tprog))
 
 def functions_translatedStatement : Prop :=
-  ∀ (prog tprog : program), match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog →
+  ∀ (prog tprog : program), match_prog cfg prog tprog →
     ∀ (v : val) (f : fundef),
       Genv.find_funct (Genv.globalenv prog) v = some f →
       ∃ cu tf,
         Genv.find_funct (Genv.globalenv tprog) v = some tf ∧
         CSE.transf_fundef
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           cfg (prog_defmap cu) (romem_for cfg cu) f = OK tf ∧
         linkorder cu prog
 
 def funct_ptr_translatedStatement : Prop :=
-  ∀ (prog tprog : program), match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog →
+  ∀ (prog tprog : program), match_prog cfg prog tprog →
     ∀ (b : block) (f : fundef),
       Genv.find_funct_ptr (Genv.globalenv prog) b = some f →
       ∃ cu tf,
         Genv.find_funct_ptr (Genv.globalenv tprog) b = some tf ∧
         CSE.transf_fundef
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           cfg (prog_defmap cu) (romem_for cfg cu) f = OK tf ∧
         linkorder cu prog
 
 def sig_preservedStatement : Prop :=
   ∀ (dm : defmap) (rm : romem) (f tf : fundef),
-    CSE.transf_fundef
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg dm rm f = OK tf →
+    CSE.transf_fundef cfg dm rm f = OK tf →
     funsig tf = funsig f
 
 def regs_lessdef_regsStatement : Prop :=
@@ -923,84 +724,50 @@ def init_regs_lessdefStatement : Prop :=
     regs_lessdef (init_regs vl1 rl) (init_regs vl2 rl)
 
 def find_function_translatedStatement : Prop :=
-  ∀ (prog tprog : program), match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog →
+  ∀ (prog tprog : program), match_prog cfg prog tprog →
     ∀ (ros : Sum reg ident) (rs : regset) (fd : fundef) (rs' : regset),
       find_function (Genv.globalenv prog) ros rs = some fd →
       regs_lessdef rs rs' →
       ∃ cu tfd,
         find_function (Genv.globalenv tprog) ros rs' = some tfd ∧
         CSE.transf_fundef
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           cfg (prog_defmap cu) (romem_for cfg cu) fd = OK tfd ∧
         linkorder cu prog
 
 def transf_step_correctStatement : Prop :=
   ∀ (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
-    (prog tprog : program), match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog →
+    (prog tprog : program), match_prog cfg prog tprog →
     ∀ (s1 : state) (t : trace) (s2 : state),
       RTL.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi (Genv.globalenv prog) s1 t s2 →
-      ∀ s1', match_states
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg prog s1 s1' →
-        sound_state
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg prog s1 →
+      ∀ s1', match_states cfg prog s1 s1' →
+        sound_state cfg prog s1 →
         (∃ s2',
           RTL.step
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             xi (Genv.globalenv tprog) s1' t s2' ∧
-          match_states
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) cfg prog s2 s2') ∨
+          match_states cfg prog s2 s2') ∨
         (∃ s2' n,
-          plus (RTL.step
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) xi)
+          plus (RTL.step xi)
             (Genv.globalenv tprog) s1' t s2' ∧
           eventually
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
-            prog xi n s2 (fun s3 => match_states
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate) cfg prog s3 s2'))
+            prog xi n s2 (fun s3 => match_states cfg prog s3 s2'))
 
 def transf_initial_statesStatement : Prop :=
-  ∀ (prog tprog : program), match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog →
+  ∀ (prog tprog : program), match_prog cfg prog tprog →
     ∀ st1, RTL.initial_state prog st1 →
-      ∃ st2, RTL.initial_state tprog st2 ∧ match_states
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg prog st1 st2
+      ∃ st2, RTL.initial_state tprog st2 ∧ match_states cfg prog st1 st2
 
 def transf_final_statesStatement : Prop :=
   ∀ (prog : program) (st1 st2 : state) (r : int),
-    match_states
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog st1 st2 →
+    match_states cfg prog st1 st2 →
     RTL.final_state st1 r → RTL.final_state st2 r
 
 def transf_program_correctStatement : Prop :=
   ∀ (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
-    (prog tprog : program), match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog →
+    (prog tprog : program), match_prog cfg prog tprog →
     forward_simulation
-      (RTL.semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi prog)
-      (RTL.semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi tprog)
+      (RTL.semantics xi prog)
+      (RTL.semantics xi tprog)
 
 end CompCert4Lean.Backend.CSEproof
 
@@ -1014,9 +781,6 @@ open CompCert4Lean.Common.Linking
 open CompCert4Lean.Common.Errors
 open CompCert4Lean.Lib.Coqlib
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem transf_program_match : ∀ cfg, transf_program_matchStatement cfg := by
   intro cfg p tp h
@@ -1185,13 +949,7 @@ theorem builtin_args_val_exten : builtin_args_val_extenStatement := by
         change vn ∈ params_of_builtin_arg a1 ++ params_of_builtin_args al1
         exact List.mem_append.mpr (Or.inr hvn)
 
-theorem rhs_eval_to_exten
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem rhs_eval_to_exten :
     rhs_eval_to_extenStatement := by
   intro valu1 upto valu2 hagree ge sp m r v hev hlt
   induction hev with
@@ -1229,9 +987,7 @@ namespace CompCert4Lean.Backend.CSEproof
 
 open CompCert4Lean.Backend.CSEdomain
 
-theorem equation_holds_exten
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem equation_holds_exten :
     equation_holds_extenStatement := by
   intro valu1 upto valu2 hagree ge sp m e heq hwf
   cases e with
@@ -1265,9 +1021,7 @@ open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Backend.Registers
 open CompCert4Lean.Lib.Coqlib
 
-theorem valnum_reg_holds
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem valnum_reg_holds :
     valnum_reg_holdsStatement := by
   intro valu1 ge sp rs m n r n' v hnum hval
   unfold CompCert4Lean.Backend.CSEdomain.valnum at *
@@ -1422,9 +1176,7 @@ open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Backend.Registers
 open CompCert4Lean.Lib.Coqlib
 
-theorem valnum_regs_holds
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem valnum_regs_holds :
     valnum_regs_holdsStatement := by
   intro rl valu1 ge sp rs m n n' vl hnum hval
   have pltPle : ∀ (a b c : positive), Plt a b → Ple b c → Plt a c := by
@@ -1484,9 +1236,7 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Common.Builtins
 open CompCert4Lean.Common.Events
 
-theorem valnum_builtin_arg_holds
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem valnum_builtin_arg_holds :
     valnum_builtin_arg_holdsStatement := by
   intro ge sp rs m a v heval valu1 n n' a' hnum hval
   have pltPle : ∀ (x y z : positive), Plt x y → Ple y z → Plt x z := by
@@ -1664,9 +1414,7 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Common.Builtins
 open CompCert4Lean.Common.Events
 
-theorem valnum_builtin_args_holds
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem valnum_builtin_args_holds :
     valnum_builtin_args_holdsStatement := by
   intro ge sp rs m al vl hargs
   unfold eval_builtin_args at hargs ⊢
@@ -1795,9 +1543,7 @@ namespace CompCert4Lean.Backend.CSEproof
 open CompCert4Lean.Backend.CSEdomain
 open CompCert4Lean.Lib.Maps
 
-theorem reg_valnum_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem reg_valnum_sound :
     reg_valnum_soundStatement := by
   intro n v r valu ge sp rs m hreg hnum
   unfold CSE.reg_valnum at hreg
@@ -1820,9 +1566,7 @@ namespace CompCert4Lean.Backend.CSEproof
 
 open CompCert4Lean.Backend.CSE
 
-theorem regs_valnums_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem regs_valnums_sound :
     regs_valnums_soundStatement := by
   intro n valu ge sp rs m vl
   induction vl with
@@ -1948,9 +1692,7 @@ private theorem cse_eval_builtin_args_determ
           cases ht_eq
           rfl
 
-theorem rhs_eval_to_inj
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem rhs_eval_to_inj :
     rhs_eval_to_injStatement := by
   intro valu ge sp m rh v1 v2 h1 h2
   induction h1 with
@@ -2119,8 +1861,6 @@ private theorem cse_find_valnum_rhs_charact :
                 exact ⟨r'', List.mem_cons_of_mem _ hm, hs⟩
 
 private theorem cse_add_rhs_holds_some
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (valu1 : valuation) (ge : genv) (sp : val) (rs : regset) (m : mem)
     (n : numbering) (rd : reg) (rh : rhs) (rs' : regset)
     (hnum : numbering_holds valu1 ge sp rs m n)
@@ -2179,9 +1919,7 @@ private theorem cse_add_rhs_holds_some
           Regmap.get r rs' = Regmap.get r rs := hsame r hne
           _ = valu1 v := hnum.num_holds_reg r v hget
 
-theorem add_rhs_holds
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem add_rhs_holds :
     add_rhs_holdsStatement := by
   intro valu1 ge sp rs m n rd rh rs' hnum hvalid hev hwf hsame
   cases hfind : CSE.find_valnum_rhs rh n.num_eqs with
@@ -2333,9 +2071,7 @@ private theorem cse_forget_reg_charact_suffix
             exact (hvv rfl).elim
           · exact hmem
 
-theorem set_unknown_holds
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem set_unknown_holds :
     set_unknown_holdsStatement := by
   intro valu ge sp rs m n r v hnum
   change Regmap.t val at rs
@@ -2379,14 +2115,10 @@ theorem set_unknown_holds
       exact hnum.num_holds_reg r0 v0 hget
 
 private theorem cse_add_op_move_holds
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (valu1 : valuation) (ge : genv) (sp : val) (rs : regset) (m : mem)
     (n : numbering) (src dst : reg) (v : val)
     (hnum : numbering_holds valu1 ge sp rs m n)
     (heval : eval_operation
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge sp Omove [Regmap.get src rs] m = some v) :
     ∃ valu2, numbering_holds valu2 ge sp (Regmap.set dst v rs) m
       (CSE.add_op n dst Omove [src]) := by
@@ -2436,9 +2168,7 @@ private theorem cse_add_op_move_holds
             rw [Regmap.gso_proof _ _ _ _ _ hne]
             exact hnum2.num_holds_reg r0 v0 hget
 
-theorem add_load_holds
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem add_load_holds :
     add_load_holdsStatement := by
   intro valu1 ge sp rs m n addr args ap b ofs chunk v dst bc hnum haddr hload hpmatch hgenv hstack
   change Regmap.t val at rs
@@ -2471,9 +2201,7 @@ theorem add_load_holds
       rw [hVN]
       exact hres
 
-theorem add_builtin_holds
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem add_builtin_holds :
     add_builtin_holdsStatement := by
   intro valu1 ge sp rs m n bf args res vargs vres hnum hargs hsem
   change Regmap.t val at rs
@@ -2510,9 +2238,7 @@ theorem add_builtin_holds
       refine ⟨valu1, ?_⟩
       simpa [CSE.add_builtin, regmap_setres] using hnum
 
-theorem add_op_holds
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem add_op_holds :
     add_op_holdsStatement := by
   intro valu1 ge sp rs m n op args v dst hnum heval
   change Regmap.t val at rs
@@ -2554,9 +2280,7 @@ end CompCert4Lean.Backend.CSEproof
 
 namespace CompCert4Lean.Backend.CSEproof
 
-theorem set_res_unknown_holds
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem set_res_unknown_holds :
     set_res_unknown_holdsStatement := by
   intro valu ge sp rs m n r v hnum
   cases r with
@@ -2607,9 +2331,7 @@ namespace CompCert4Lean.Backend.CSEproof
 
 open CompCert4Lean.Backend.CSEdomain
 
-theorem kill_equations_hold
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem kill_equations_hold :
     kill_equations_holdStatement := by
   intro valu ge sp rs m n pred m' hnum htrans
   unfold CSE.kill_equations
@@ -2689,20 +2411,14 @@ private theorem cse_condition_memory_independent
 
 set_option maxHeartbeats 1000000 in
 private theorem cse_operation_memory_independent
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (F V : Type)
     (ge : CompCert4Lean.Common.Globalenvs.Genv.t F V)
     (sp : CompCert4Lean.Common.Values.val) (op : operation)
     (args : List CompCert4Lean.Common.Values.val)
     (m m' : CompCert4Lean.Common.Memory.mem) :
     op_depends_on_memory op = false →
-      eval_operation
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) ge sp op args m =
-      eval_operation
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) ge sp op args m' := by
+      eval_operation ge sp op args m =
+      eval_operation ge sp op args m' := by
   intro hdep
   cases op with
   | Ocmp c =>
@@ -2830,9 +2546,7 @@ open CompCert4Lean.Backend.CSEdomain
 open CompCert4Lean.Common.Events
 open CompCert4Lean.X86.Op
 
-theorem kill_all_loads_hold
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem kill_all_loads_hold :
     kill_all_loads_holdStatement := by
   intro valu ge sp rs m n m' hnum
   apply kill_equations_hold valu ge sp rs m n CSE.filter_loads m' hnum
@@ -2862,9 +2576,7 @@ namespace CompCert4Lean.Backend.CSEproof
 
 open CompCert4Lean.Backend.CSEdomain
 
-theorem kill_cheap_computations_hold
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem kill_cheap_computations_hold :
     kill_cheap_computations_holdStatement := by
   intro valu ge sp rs m n hnum
   apply kill_equations_hold valu ge sp rs m n CSE.filter_cheap m hnum
@@ -2936,9 +2648,7 @@ namespace CompCert4Lean.Backend.CSEproof
 
 open CompCert4Lean.Backend.CSEdomain
 
-private theorem reduce_rec_sound_aux_for_reduce_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+private theorem reduce_rec_sound_aux_for_reduce_sound :
     reduce_rec_soundStatement := by
   intro A f V ge sp rs m sem f_sound n valu hnum
   intro niter
@@ -2978,9 +2688,7 @@ private theorem reduce_rec_sound_aux_for_reduce_sound
               obtain ⟨rfl, rfl⟩ := hred
               exact ih op1 args1 op2 rl2 res hrec hsem1
 
-theorem reduce_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem reduce_sound :
     reduce_soundStatement := by
   intro A f V ge sp rs m sem f_sound n valu hnum
   intro op rl vl op' rl' res hreduce hmap hsem
@@ -3005,9 +2713,7 @@ namespace CompCert4Lean.Backend.CSEproof
 open CompCert4Lean.Backend.CSEdomain
 open CompCert4Lean.Common.Values
 
-theorem reduce_rec_lessdef_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem reduce_rec_lessdef_sound :
     reduce_rec_lessdef_soundStatement := by
   intro A f ge sp rs m sem f_sound n valu hnum
   intro niter
@@ -3063,9 +2769,7 @@ namespace CompCert4Lean.Backend.CSEproof
 open CompCert4Lean.Backend.CSEdomain
 open CompCert4Lean.Common.Values
 
-theorem reduce_lessdef_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem reduce_lessdef_sound :
     reduce_lessdef_soundStatement := by
   intro A f ge sp rs m sem f_sound n valu hnum
   intro op rl vl op' rl' r hreduce hmap hsem
@@ -3088,17 +2792,11 @@ end CompCert4Lean.Backend.CSEproof
 namespace CompCert4Lean.Backend.CSEproof
 
 theorem analysis_correct_1
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) :
     analysis_correct_1Statement cfg := by
   intro ge sp rs m f dm vapprox approx pc pc' i hanalyze hcode hsucc hsat
   have hsol := CSE.Solver.fixpoint_solution_proof
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
-    (CSE.Solver.law_obligation_proof
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate))
+    (CSE.Solver.law_obligation_proof)
   have hge := hsol RTL.instruction f.fn_code RTL.successors_instr
       (CSE.transfer cfg f dm vapprox)
       f.fn_entrypoint approx pc i pc' hanalyze hcode hsucc
@@ -3114,17 +2812,11 @@ open CompCert4Lean.Backend.CSEdomain
 open CompCert4Lean.Common.Values
 
 theorem analysis_correct_entry
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) :
     analysis_correct_entryStatement cfg := by
   intro ge sp rs m f dm vapprox approx hanalyze
   have hsol := CSE.Solver.fixpoint_entry_proof
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
-    (CSE.Solver.law_obligation_proof
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate))
+    (CSE.Solver.law_obligation_proof)
   have hentry := hsol RTL.instruction f.fn_code RTL.successors_instr
       (CSE.transfer cfg f dm vapprox)
       f.fn_entrypoint approx hanalyze
@@ -3231,9 +2923,7 @@ private theorem cse_globalenv_match
     · intro b
       exact option_rel.none _
 
-theorem symbols_preserved
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem symbols_preserved :
     ∀ (cfg : CompilerConfig), symbols_preservedStatement cfg := by
   intro cfg prog tprog hm id
   letI : Linker CompCert4Lean.Backend.RTL.fundef :=
@@ -3246,8 +2936,6 @@ theorem symbols_preserved
   have hg := cse_globalenv_match
     (fun (cu : CompCert4Lean.Backend.RTL.program) f tf =>
       CSE.transf_fundef
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg (prog_defmap cu)
           (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu) f = .OK tf)
     (fun x y : Unit => x = y) prog prog tprog hm
@@ -3267,15 +2955,7 @@ open CompCert4Lean.Lib.Coqlib
 open CompCert4Lean.Lib.Maps
 
 private abbrev CSEproofCompilerConfig := CompCert4Lean.Config.CompilerConfig
-private abbrev CSEproofBinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev CSEproofZOfNat := ZArith.BinInt.Z.of_nat
 
-variable
-    [binary64_certificate : CSEproofBinaryNormalizeCertificate
-      (CSEproofZOfNat 53) (CSEproofZOfNat 1024)]
-    [binary32_certificate : CSEproofBinaryNormalizeCertificate
-      (CSEproofZOfNat 24) (CSEproofZOfNat 128)]
 
 private theorem cse_add_globals_public {F V : Type}
     (ge : Genv.t F V) (gl : List (ident × globdef F V)) :
@@ -3297,8 +2977,6 @@ theorem senv_preserved : ∀ (cfg : CSEproofCompilerConfig),
   have hg := cse_globalenv_match
     (fun (cu : CompCert4Lean.Backend.RTL.program) f tf =>
       CSE.transf_fundef
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg (prog_defmap cu)
         (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu) f = .OK tf)
     (fun x y : Unit => x = y) prog prog tprog hm
@@ -3449,9 +3127,7 @@ private theorem cse_globalenv_match_local
     · intro b
       exact option_rel.none _
 
-theorem functions_translated
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem functions_translated :
     ∀ cfg, functions_translatedStatement cfg := by
   intro cfg prog tprog hm v f hfind
   letI : Linker CompCert4Lean.Backend.RTL.fundef :=
@@ -3464,8 +3140,6 @@ theorem functions_translated
   have hg := cse_globalenv_match_local
     (fun (cu : CompCert4Lean.Backend.RTL.program) f tf =>
       CSE.transf_fundef
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg (prog_defmap cu)
         (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu) f = .OK tf)
     (fun x y : Unit => x = y) prog prog tprog hm
@@ -3528,9 +3202,7 @@ end CompCert4Lean.Backend.CSEproof
 
 namespace CompCert4Lean.Backend.CSEproof
 
-theorem funct_ptr_translated
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem funct_ptr_translated :
     ∀ cfg, funct_ptr_translatedStatement cfg := by
   intro cfg prog tprog hm b f hfind
   have hfind' :
@@ -3546,9 +3218,7 @@ theorem funct_ptr_translated
   rw [← CompCert4Lean.Common.Globalenvs.Genv.find_funct_find_funct_ptr]
   exact htfind
 
-theorem sig_preserved
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem sig_preserved :
     ∀ cfg, sig_preservedStatement cfg := by
   intro cfg dm rm f tf htrans
   cases f with
@@ -3560,21 +3230,15 @@ theorem sig_preserved
   | Internal fn =>
       simp only [CompCert4Lean.Backend.CSE.transf_fundef,
         CompCert4Lean.Common.AST.transf_partial_fundef] at htrans
-      cases htf : CompCert4Lean.Backend.CSE.transf_function
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg dm rm fn with
+      cases htf : CompCert4Lean.Backend.CSE.transf_function cfg dm rm fn with
       | Error msg => simp [htf] at htrans
       | OK tf' =>
           simp [htf] at htrans
           cases htrans
           unfold CompCert4Lean.Backend.CSE.transf_function at htf
           dsimp only at htf
-          cases hanalyze : CompCert4Lean.Backend.CSE.analyze
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate) cfg fn dm
-              (CompCert4Lean.Backend.CSE.vanalyze
-                (binary64_certificate := binary64_certificate)
-                (binary32_certificate := binary32_certificate) cfg rm fn) with
+          cases hanalyze : CompCert4Lean.Backend.CSE.analyze cfg fn dm
+              (CompCert4Lean.Backend.CSE.vanalyze cfg rm fn) with
           | none => simp [hanalyze] at htf
           | some approxs =>
               simp [hanalyze] at htf
@@ -3638,9 +3302,7 @@ theorem init_regs_lessdef : init_regs_lessdefStatement := by
                     (init_regs vs params) (init_regs vs' params)
                     hv (ih vs vs' htail)
 
-theorem find_function_translated
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem find_function_translated :
     ∀ cfg, find_function_translatedStatement cfg := by
   intro cfg prog tprog hm ros rs fd rs' hfind hrs
   cases ros with
@@ -3683,9 +3345,6 @@ open CompCert4Lean.Lib.Integers
 open CompCert4Lean.Lib.Maps
 open Lean Elab Tactic Meta
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 private def cseproofPrivateName (suffix : String) : Name :=
   let p := Name.str (Name.str (Name.str (Name.str Name.anonymous "_private")
@@ -3831,8 +3490,6 @@ private theorem cseproof_initial_alloc_global
     {id : ident} {gd tg : globdef fundef Unit}
     (hgd : match_globdef
       (fun (cu : program) f tf => CSE.transf_fundef
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg (prog_defmap cu) (romem_for cfg cu) f = .OK tf)
       (fun x y : Unit => x = y) prog gd tg)
     (m : mem) :
@@ -3859,8 +3516,6 @@ private theorem cseproof_initial_alloc_globals
     (hlist : list_forall2
       (match_ident_globdef
         (fun (cu : program) f tf => CSE.transf_fundef
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           cfg (prog_defmap cu) (romem_for cfg cu) f = .OK tf)
         (fun x y : Unit => x = y) prog) gl tgl) :
     ∀ (m m' : mem),
@@ -3921,9 +3576,6 @@ end CompCert4Lean.Backend.CSEproof
 
 namespace CompCert4Lean.Backend.CSEproof
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem transf_final_states : ∀ cfg, transf_final_statesStatement cfg := by
   intro cfg prog st1 st2 r hmatch hfinal
@@ -3950,9 +3602,7 @@ namespace CompCert4Lean.Backend.CSEproof
 open CompCert4Lean.Backend.CSEdomain
 open CompCert4Lean.Common.Values
 
-theorem find_rhs_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem find_rhs_sound :
     find_rhs_soundStatement := by
   intro n rh r valu ge sp rs m hfind hnum
   unfold CSE.find_rhs at hfind
@@ -4063,9 +3713,7 @@ private theorem cse_store_disjoint
   · exact Or.inl hb
 
 
-theorem kill_loads_after_store_holds
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem kill_loads_after_store_holds :
     ∀ cfg, kill_loads_after_store_holdsStatement cfg := by
   intro cfg valu ge sp rs m n addr args a chunk v m' bc approx ae am
     hnum haddr hstore hge hsp hem happ
@@ -4174,9 +3822,7 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Lib.Integers
 open CompCert4Lean.X86.Op
 
-theorem kill_loads_after_storebytes_holds
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem kill_loads_after_storebytes_holds :
     kill_loads_after_storebytes_holdsStatement := by
   intro valu ge sp rs m n dst b ofs bytes m' bc sz
     hnum hp hstore hge hsp hlen hsz
@@ -4411,8 +4057,6 @@ private theorem shift_memcpy_test_true_aux {P Q : Prop}
   | right hq => cases h
 
 private theorem shift_memcpy_add_zero_left_aux
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (x : Ptrofs.int) :
     Ptrofs.add Ptrofs.zero x = x := by
   change WordCore.add (WordCore.zero Ptrofs.wordsize) x = x
@@ -4440,9 +4084,7 @@ private theorem shift_memcpy_unsigned_repr_aux (z : Z)
   change intOfZ z < 18446744073709551616
   omega
 
-theorem shift_memcpy_eq_holds
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem shift_memcpy_eq_holds :
     shift_memcpy_eq_holdsStatement := by
   intro src dst sz e e' m sp bytes m' valu ge hshift hbytes hstore heq
   cases e with
@@ -4528,9 +4170,7 @@ open CompCert4Lean.Backend.CSEdomain
 open CompCert4Lean.Backend.ValueDomain
 open CompCert4Lean.Lib.Integers
 
-theorem add_memcpy_holds
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem add_memcpy_holds :
     add_memcpy_holdsStatement := by
   intro m bsrc osrc sz bytes bdst odst m' valu ge sp rs n1 n2 bc asrc adst
     hload hstore hnum1 hnum2 hsrc hdst hsp hnext
@@ -4562,9 +4202,7 @@ end CompCert4Lean.Backend.CSEproof
 
 namespace CompCert4Lean.Backend.CSEproof
 
-theorem reduce_rec_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem reduce_rec_sound :
     reduce_rec_soundStatement := by
   exact reduce_rec_sound_aux_for_reduce_sound
 
@@ -4583,9 +4221,7 @@ open CompCert4Lean.Lib.Coqlib
 open CompCert4Lean.Lib.Integers
 open CompCert4Lean.X86.Op
 
-theorem add_store_result_hold
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem add_store_result_hold :
     ∀ cfg, add_store_result_holdStatement cfg := by
   intro cfg valu ge sp regs after numbering addr args address_value chunk before
     source classification environment approximation memory_approximation
@@ -4663,9 +4299,7 @@ open CompCert4Lean.Lib.Coqlib
 open CompCert4Lean.Lib.Integers
 open CompCert4Lean.Lib.Maps
 
-theorem transfer_builtin_holds
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transfer_builtin_holds :
     ∀ cfg, transfer_builtin_holdsStatement cfg := by
   intro cfg providers globals body current external arguments destination successor
     registers stack before values trace result after valu numbering definitions
@@ -4786,7 +4420,6 @@ open CompCert4Lean.Lib.Maps
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.CombineOp
 open CompCert4Lean.X86.CombineOpproof
-open CompCert4Lean.Flocq.IEEE754.Binary
 
 private theorem cse_transformed_code (body : RTL.function) (unit : RTL.program)
     (approximations : PMap.t numbering) (current : node) (instruction : instruction)
@@ -4802,11 +4435,6 @@ private theorem cse_transformed_code (body : RTL.function) (unit : RTL.program)
   rw [code] at mapped
   exact mapped
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
 private theorem cse_runtime_eventually
     (providers : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
@@ -5422,9 +5050,7 @@ namespace CompCert4Lean.Backend.CSEproof
 open CompCert4Lean.Backend.ValueAnalysis
 open CompCert4Lean.Common.Globalenvs
 
-theorem transf_program_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transf_program_correct :
     ∀ cfg, transf_program_correctStatement cfg := by
   intro cfg providers program target_program programs
   apply CompCert4Lean.Common.Smallstep.forward_simulation_eventually_plus

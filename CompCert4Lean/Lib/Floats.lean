@@ -1,5 +1,4 @@
-import CompCert4Lean.Flocq.IEEE754.Binary
-import CompCert4Lean.Lib.IEEE754_extra
+import Lean.Elab.Tactic
 import CompCert4Lean.Lib.Integers
 import CompCert4Lean.X86_64.Archi
 import X86Float
@@ -225,31 +224,11 @@ deriving DecidableEq
 
 
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
-open CompCert4Lean.Flocq.IEEE754
 open CompCert4Lean.Lib
 
 private abbrev RCmp := CompCert4Lean.Foundation.Numbers.Rocq.Coq.comparison
 private abbrev Z := CompCert4Lean.Foundation.Numbers.Rocq.Coq.Z
 private abbrev Sumbool := CompCert4Lean.Foundation.Logic.Support.Sumbool
-
-private abbrev z24 : Z := ZArith.BinInt.Z.of_nat 24
-private abbrev z53 : Z := ZArith.BinInt.Z.of_nat 53
-private abbrev z128 : Z := ZArith.BinInt.Z.of_nat 128
-private abbrev z1024 : Z := ZArith.BinInt.Z.of_nat 1024
-
-private instance : CompCert4Lean.Flocq.Core.FLX.Prec_gt_0 z24 := by
-  change (0 : _root_.Int) < 24
-  decide
-
-private instance : CompCert4Lean.Flocq.Core.FLX.Prec_gt_0 z53 := by
-  change (0 : _root_.Int) < 53
-  decide
-
-private instance : CompCert4Lean.Flocq.IEEE754.BinarySingleNaN.Prec_lt_emax z24 z128 :=
-  ⟨by change (24 : _root_.Int) < 128; decide⟩
-
-private instance : CompCert4Lean.Flocq.IEEE754.BinarySingleNaN.Prec_lt_emax z53 z1024 :=
-  ⟨by change (53 : _root_.Int) < 1024; decide⟩
 
 private def isNaN64 (x : float) : Bool :=
   x.bits.toNat / (2 ^ 52) % (2 ^ 11) == (2 ^ 11 - 1) && x.bits.toNat % (2 ^ 52) != 0
@@ -330,20 +309,16 @@ def to_long (f : float) : Option Integers.Int64.int :=
 def to_longu (f : float) : Option Integers.Int64.int :=
   (X86Float.F64.toUInt64? f.bits).map fun i => Integers.Int64.repr (zOfInt i.toNat)
 
-def of_int (n : Integers.Int.int)
-    [certificate : Binary.BinaryNormalizeCertificate z53 z1024] : float :=
+def of_int (n : Integers.Int.int) : float :=
   ⟨X86Float.F64.ofInt32 (BitVec.ofFin (Integers.Int.toFin n))⟩
 
-def of_intu (n : Integers.Int.int)
-    [certificate : Binary.BinaryNormalizeCertificate z53 z1024] : float :=
+def of_intu (n : Integers.Int.int) : float :=
   ⟨X86Float.F64.ofUInt32 (BitVec.ofFin (Integers.Int.toFin n))⟩
 
-def of_long (n : Integers.Int64.int)
-    [certificate : Binary.BinaryNormalizeCertificate z53 z1024] : float :=
+def of_long (n : Integers.Int64.int) : float :=
   ⟨X86Float.F64.ofInt64 (BitVec.ofFin (Integers.Int64.toFin n))⟩
 
-def of_longu (n : Integers.Int64.int)
-    [certificate : Binary.BinaryNormalizeCertificate z53 z1024] : float :=
+def of_longu (n : Integers.Int64.int) : float :=
   ⟨X86Float.F64.ofUInt64 (BitVec.ofFin (Integers.Int64.toFin n))⟩
 
 def to_bits (f : float) : Integers.Int64.int :=
@@ -354,20 +329,17 @@ def of_bits (b : Integers.Int64.int) : float :=
 
 /-- `some (1/f)` when `f` is a normal power of two whose reciprocal is normal
 (then `x / f = x * (1/f)` exactly). -/
-def exact_inverse (f : float)
-    [certificate : IEEE754_extra.Bexact_inverse_certificate z53 z1024] : Option float :=
+def exact_inverse (f : float) : Option float :=
   (HW.recipPow2? (f := X86Float.F64.fmt) f.bits).map float.mk
 
 def mul_commutStatement : Prop :=
   ∀ x y : float, isNaN64 x = false ∨ isNaN64 y = false → mul x y = mul y x
 
-def mul2_addStatement
-    [certificate : Binary.BinaryNormalizeCertificate z53 z1024] : Prop :=
+def mul2_addStatement : Prop :=
   ∀ f : float,
     add f f = mul f (of_int (Integers.Int.repr (ZArith.BinInt.Z.of_nat 2)))
 
-def div_mul_inverseStatement
-    [certificate : IEEE754_extra.Bexact_inverse_certificate z53 z1024] : Prop :=
+def div_mul_inverseStatement : Prop :=
   ∀ x y z : float, exact_inverse y = some z → div x y = mul x z
 
 def cmp_swapStatement : Prop :=
@@ -383,13 +355,11 @@ def of_to_bitsStatement : Prop :=
 def ox8000_0000 : Integers.Int.int :=
   Integers.Int.repr Integers.Int.half_modulus
 
-def of_intu_of_int_1Statement
-    [certificate : Binary.BinaryNormalizeCertificate z53 z1024] : Prop :=
+def of_intu_of_int_1Statement : Prop :=
   ∀ x : Integers.Int.int,
     Integers.Int.ltu x ox8000_0000 = true → of_intu x = of_int x
 
-def to_intu_to_int_1Statement
-    [certificate : Binary.BinaryNormalizeCertificate z53 z1024] : Prop :=
+def to_intu_to_int_1Statement : Prop :=
   ∀ (x : float) (n : Integers.Int.int),
     cmp .Clt x (of_intu ox8000_0000) = true →
     to_intu x = some n → to_int x = some n
@@ -399,8 +369,7 @@ def to_intu_to_longStatement : Prop :=
     to_intu f = some n →
     to_long f = some (Integers.Int64.repr (Integers.Int.unsigned n))
 
-def of_intu_of_longStatement
-    [certificate : Binary.BinaryNormalizeCertificate z53 z1024] : Prop :=
+def of_intu_of_longStatement : Prop :=
   ∀ n : Integers.Int.int,
     of_intu n = of_long (Integers.Int64.repr (Integers.Int.unsigned n))
 
@@ -450,20 +419,16 @@ def to_long (f : float32) : Option Integers.Int64.int :=
 def to_longu (f : float32) : Option Integers.Int64.int :=
   (X86Float.F32.toUInt64? f.bits).map fun i => Integers.Int64.repr (zOfInt i.toNat)
 
-def of_int (n : Integers.Int.int)
-    [certificate : Binary.BinaryNormalizeCertificate z24 z128] : float32 :=
+def of_int (n : Integers.Int.int) : float32 :=
   ⟨X86Float.F32.ofInt32 (BitVec.ofFin (Integers.Int.toFin n))⟩
 
-def of_intu (n : Integers.Int.int)
-    [certificate : Binary.BinaryNormalizeCertificate z24 z128] : float32 :=
+def of_intu (n : Integers.Int.int) : float32 :=
   ⟨X86Float.F32.ofUInt32 (BitVec.ofFin (Integers.Int.toFin n))⟩
 
-def of_long (n : Integers.Int64.int)
-    [certificate : Binary.BinaryNormalizeCertificate z24 z128] : float32 :=
+def of_long (n : Integers.Int64.int) : float32 :=
   ⟨X86Float.F32.ofInt64 (BitVec.ofFin (Integers.Int64.toFin n))⟩
 
-def of_longu (n : Integers.Int64.int)
-    [certificate : Binary.BinaryNormalizeCertificate z24 z128] : float32 :=
+def of_longu (n : Integers.Int64.int) : float32 :=
   ⟨X86Float.F32.ofUInt64 (BitVec.ofFin (Integers.Int64.toFin n))⟩
 
 def to_bits (f : float32) : Integers.Int.int :=
@@ -472,20 +437,17 @@ def to_bits (f : float32) : Integers.Int.int :=
 def of_bits (b : Integers.Int.int) : float32 :=
   ⟨BitVec.ofFin (Integers.Int.toFin b)⟩
 
-def exact_inverse (f : float32)
-    [certificate : IEEE754_extra.Bexact_inverse_certificate z24 z128] : Option float32 :=
+def exact_inverse (f : float32) : Option float32 :=
   (HW.recipPow2? (f := X86Float.F32.fmt) f.bits).map float32.mk
 
 def mul_commutStatement : Prop :=
   ∀ x y : float32, isNaN32 x = false ∨ isNaN32 y = false → mul x y = mul y x
 
-def mul2_addStatement
-    [certificate : Binary.BinaryNormalizeCertificate z24 z128] : Prop :=
+def mul2_addStatement : Prop :=
   ∀ f : float32,
     add f f = mul f (of_int (Integers.Int.repr (ZArith.BinInt.Z.of_nat 2)))
 
-def div_mul_inverseStatement
-    [certificate : IEEE754_extra.Bexact_inverse_certificate z24 z128] : Prop :=
+def div_mul_inverseStatement : Prop :=
   ∀ x y z : float32, exact_inverse y = some z → div x y = mul x z
 
 def cmp_swapStatement : Prop :=
@@ -498,9 +460,7 @@ def cmp_ne_eqStatement : Prop :=
 def of_to_bitsStatement : Prop :=
   ∀ f : float32, of_bits (to_bits f) = f
 
-def of_intu_doubleStatement
-    [binary32_certificate : Binary.BinaryNormalizeCertificate z24 z128]
-    [binary64_certificate : Binary.BinaryNormalizeCertificate z53 z1024] : Prop :=
+def of_intu_doubleStatement : Prop :=
   ∀ n : Integers.Int.int, of_intu n = of_double (Float.of_intu n)
 
 def to_intu_doubleStatement : Prop :=
@@ -538,7 +498,6 @@ end CompCert4Lean.Lib.Floats
 namespace CompCert4Lean.Lib.Floats
 
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
-open CompCert4Lean.Flocq.IEEE754
 open CompCert4Lean.Lib
 
 /-! ### `Integers` round trips -/
@@ -705,7 +664,7 @@ theorem mul_commut : mul_commutStatement := by
   rw [isNaN64_eq, isNaN64_eq] at h
   exact congrArg float.mk (HW.mul_comm_of_not_both h)
 
-theorem mul2_add [certificate : Binary.BinaryNormalizeCertificate z53 z1024] :
+theorem mul2_add :
     mul2_addStatement := by
   intro f
   have h2 : (of_int (Integers.Int.repr (ZArith.BinInt.Z.of_nat 2))).bits = 0x4000000000000000#64 := by
@@ -719,7 +678,7 @@ theorem mul2_add [certificate : Binary.BinaryNormalizeCertificate z53 z1024] :
   rw [h2]
   exact HW.add_self_eq_mul_two (f := X86Float.F64.fmt) hp f.bits
 
-theorem div_mul_inverse [certificate : IEEE754_extra.Bexact_inverse_certificate z53 z1024] :
+theorem div_mul_inverse :
     div_mul_inverseStatement := by
   intro x y z h
   unfold exact_inverse at h
@@ -784,7 +743,7 @@ theorem to_intu_to_long : to_intu_to_longStatement := by
     simp only [Option.map_some]
     rw [Integers.Int.unsigned_repr_proof_api _ (zrange32 t hlo hhi)]
 
-theorem of_intu_of_long [certificate : Binary.BinaryNormalizeCertificate z53 z1024] :
+theorem of_intu_of_long :
     of_intu_of_longStatement := by
   intro n
   apply float.ext
@@ -804,7 +763,7 @@ theorem of_intu_of_long [certificate : Binary.BinaryNormalizeCertificate z53 z10
   rw [hv] at hbt
   exact congrArg (fun z => (X86Float.Spec.ofInt X86Float.F64.fmt .nearestEven z).1) hbt.symm
 
-theorem of_intu_of_int_1 [certificate : Binary.BinaryNormalizeCertificate z53 z1024] :
+theorem of_intu_of_int_1 :
     of_intu_of_int_1Statement := by
   intro x hx
   have hc : Integers.Int.unsigned ox8000_0000 = Integers.Int.half_modulus := by decide
@@ -821,7 +780,7 @@ theorem of_intu_of_int_1 [certificate : Binary.BinaryNormalizeCertificate z53 z1
   have hbt := bv_toInt_of_lt (BitVec.ofFin (Integers.Int.toFin x)) (by change 2 * x.val < 2 ^ 32; omega)
   exact congrArg (fun z => (X86Float.Spec.ofInt X86Float.F64.fmt .nearestEven z).1) hbt.symm
 
-theorem to_intu_to_int_1 [certificate : Binary.BinaryNormalizeCertificate z53 z1024] :
+theorem to_intu_to_int_1 :
     to_intu_to_int_1Statement := by
   intro x n hc h
   rw [to_intu_spec] at h
@@ -887,7 +846,7 @@ theorem mul_commut : mul_commutStatement := by
   rw [isNaN32_eq, isNaN32_eq] at h
   exact congrArg float32.mk (HW.mul_comm_of_not_both h)
 
-theorem mul2_add [certificate : Binary.BinaryNormalizeCertificate z24 z128] :
+theorem mul2_add :
     mul2_addStatement := by
   intro f
   have h2 : (of_int (Integers.Int.repr (ZArith.BinInt.Z.of_nat 2))).bits = 0x40000000#32 := by
@@ -901,7 +860,7 @@ theorem mul2_add [certificate : Binary.BinaryNormalizeCertificate z24 z128] :
   rw [h2]
   exact HW.add_self_eq_mul_two (f := X86Float.F32.fmt) hp f.bits
 
-theorem div_mul_inverse [certificate : IEEE754_extra.Bexact_inverse_certificate z24 z128] :
+theorem div_mul_inverse :
     div_mul_inverseStatement := by
   intro x y z h
   unfold exact_inverse at h
@@ -935,9 +894,7 @@ theorem of_to_bits : of_to_bitsStatement := by
   rw [wordValReprOfNat]
   exact Nat.mod_eq_of_lt f.bits.isLt
 
-theorem of_intu_double
-    [_binary32_certificate : Binary.BinaryNormalizeCertificate z24 z128]
-    [binary64_certificate : Binary.BinaryNormalizeCertificate z53 z1024] :
+theorem of_intu_double :
     of_intu_doubleStatement := by
   intro n
   exact congrArg float32.mk (HW.f32_ofUInt32_via_f64 _)
