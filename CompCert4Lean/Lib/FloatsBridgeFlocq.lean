@@ -17,7 +17,7 @@ as an infinity and core leaves to `pack`.
 `bits_eq` shows that Flocq's `bits_of_binary_float` of a valid non-NaN float
 is core's `pack`; `bits_normalize` combines the two.
 
-Not imported by the compiler library.
+Used by `FloatsBridgeConv.lean`.
 -/
 import CompCert4Lean.Flocq.IEEE754.Binary
 import CompCert4Lean.Flocq.IEEE754.Bits

@@ -13,13 +13,13 @@ identifies with the library's rounding `Spec.finite`.  NaNs are compared
 field by field; the four signed zero and infinity words of each format are
 checked by evaluation.
 
-Not imported by the compiler library; `tests/floats/Main.lean` imports it.
+`Lib/Floats.lean` imports it (see `FloatsBridge.lean`).
 -/
 import CompCert4Lean.Lib.FloatsBridge
 import CompCert4Lean.Lib.FloatsBridgeArith
 import CompCert4Lean.Lib.FloatsBridgeFlocq
 
-namespace CompCert4Lean.Lib.Floats.Bridge
+namespace CompCert4Lean.Lib.Floats.Legacy.Bridge
 open CompCert4Lean.Lib.Floats
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Flocq.IEEE754
@@ -445,4 +445,4 @@ theorem F64.to_single_bits (f : float) : (Float.to_single f).bits = X86Float.F64
       unfold decode
       rw [bexp64, frac64, sign64, maxBExp64, ite_eq_right (by omega)]
 
-end CompCert4Lean.Lib.Floats.Bridge
+end CompCert4Lean.Lib.Floats.Legacy.Bridge

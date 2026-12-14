@@ -2,8 +2,8 @@ name = "compcert4lean"
 version = "0.1.0"
 defaultTargets = ["CompCert4Lean", "leanCompiler"]
 
-# lean-hardware-float (Apache-2.0).  Only the floatDiff test imports it; the
-# CompCert4Lean library does not.
+# lean-hardware-float (Apache-2.0).  Lib/Floats.lean runs every float
+# operation on its X86Float library.
 [[require]]
 name = "hardwarefloat"
 git = "https://github.com/kim-em/lean-hardware-float"

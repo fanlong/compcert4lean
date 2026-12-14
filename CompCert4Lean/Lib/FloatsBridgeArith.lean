@@ -12,11 +12,11 @@ non-NaN results.  The remaining cases are NaN handling: CompCert's x86
 `binop_nan` (first NaN operand, quieted) against the library's x86 policy,
 and the default NaN for invalid operations.
 
-Not imported by the compiler library; see `FloatsBridge.lean`.
+See `FloatsBridge.lean`.
 -/
-import CompCert4Lean.Lib.Floats
+import CompCert4Lean.Lib.FloatsLegacy
 import X86Float
-namespace CompCert4Lean.Lib.Floats.Bridge
+namespace CompCert4Lean.Lib.Floats.Legacy.Bridge
 open CompCert4Lean.Lib.Floats
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open IEEEFloat
@@ -579,4 +579,4 @@ theorem sqrt_bits (x : float32) : (Float32.sqrt x).bits = X86Float.F32.sqrt x.bi
 
 end F32
 
-end CompCert4Lean.Lib.Floats.Bridge
+end CompCert4Lean.Lib.Floats.Legacy.Bridge

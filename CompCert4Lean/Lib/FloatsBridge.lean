@@ -1,14 +1,14 @@
 /-
 SPDX-License-Identifier: MIT
 
-Bridge theorems: CompCert4Lean's `Lib/Floats` operations agree with
+Bridge theorems: the translated model's operations (`Lib/FloatsLegacy.lean`) agree with
 lean-hardware-float's `X86Float.F64` / `X86Float.F32` on raw bits.  This file
-covers the operations that need no rounding: `neg`, `abs`, the comparisons,
-`__builtin_fmin` / `__builtin_fmax`, and float to integer truncation.  The
+covers the operations that need no rounding: `neg`, `abs`, the comparisons
+and float to integer truncation.  The
 rounding arithmetic (`add sub mul div sqrt`) is in `FloatsBridgeArith`.
 
-Neither file is imported by the compiler library; `tests/floats/Main.lean`
-imports both, so `lake build floatDiff` checks them.
+`Lib/Floats.lean` defines its operations as the library's and uses these
+theorems to transfer the translated model's theorems to them.
 
 Some lemmas here and in `FloatsBridgeArith` are general facts about the
 library's specification, filed upstream as kim-em/lean-hardware-float#42.
@@ -21,11 +21,10 @@ sign, biased exponent and fraction, Flocq's decoding of the word and its
 `Bcompare` are evaluated in integer terms, and so is the library's `cmp`
 (whose finite values are integers times `2^-1074`, resp. `2^-149`).
 -/
-import CompCert4Lean.Lib.Floats
-import CompCert4Lean.X86.Builtins1
+import CompCert4Lean.Lib.FloatsLegacy
 import X86Float
 
-namespace CompCert4Lean.Lib.Floats.Bridge
+namespace CompCert4Lean.Lib.Floats.Legacy.Bridge
 open CompCert4Lean.Lib.Floats
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Flocq.IEEE754
@@ -526,30 +525,6 @@ theorem F64.cmp_cge (x y : float) : Float.cmp .Cge x y = X86Float.F64.le y.bits 
 theorem F64.ordered_eq (x y : float) : Float.ordered x y = !X86Float.F64.unordered x.bits y.bits := by
   unfold Float.ordered ordered_of_comparison; rw [F64.compare_eq]
   show _ = !((X86Float.F64.cmp x.bits y.bits) == .unordered)
-  cases X86Float.F64.cmp x.bits y.bits <;> rfl
-
-open CompCert4Lean.X86.Builtins1 CompCert4Lean.Common.Values in
-/-- `__builtin_fmin` is `minsd` (the second operand on equal or unordered operands). -/
-theorem F64.builtin_fmin (x y : float) :
-    (platform_builtin_sem .BI_fmin).bs_sem [val.Vfloat x, val.Vfloat y] =
-      some (val.Vfloat ⟨X86Float.F64.min x.bits y.bits⟩) := by
-  show some (val.Vfloat (match Float.compare x y with
-    | some .Lt => x
-    | some .Eq | some .Gt | none => y)) = _
-  rw [F64.compare_eq]
-  show _ = some (val.Vfloat ⟨if X86Float.F64.cmp x.bits y.bits == .lt then x.bits else y.bits⟩)
-  cases X86Float.F64.cmp x.bits y.bits <;> rfl
-
-open CompCert4Lean.X86.Builtins1 CompCert4Lean.Common.Values in
-/-- `__builtin_fmax` is `maxsd` (the second operand on equal or unordered operands). -/
-theorem F64.builtin_fmax (x y : float) :
-    (platform_builtin_sem .BI_fmax).bs_sem [val.Vfloat x, val.Vfloat y] =
-      some (val.Vfloat ⟨X86Float.F64.max x.bits y.bits⟩) := by
-  show some (val.Vfloat (match Float.compare x y with
-    | some .Gt => x
-    | some .Eq | some .Lt | none => y)) = _
-  rw [F64.compare_eq]
-  show _ = some (val.Vfloat ⟨if X86Float.F64.cmp x.bits y.bits == .gt then x.bits else y.bits⟩)
   cases X86Float.F64.cmp x.bits y.bits <;> rfl
 
 /-! ## binary32 -/
@@ -1180,4 +1155,4 @@ theorem F32.to_longu_eq (x : float32) :
   rw [F32.toInt?_eq, Option.map_map, iz_long_maxu]
   rfl
 
-end CompCert4Lean.Lib.Floats.Bridge
+end CompCert4Lean.Lib.Floats.Legacy.Bridge

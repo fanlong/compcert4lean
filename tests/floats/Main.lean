@@ -4,6 +4,11 @@ SPDX-License-Identifier: MIT
 Differential test: CompCert4Lean's `Lib/Floats` against lean-hardware-float's
 `X86Float.F64` / `X86Float.F32`, compared on raw bits.
 
+`Lib/Floats` now defines its operations as the library's, so this checks the
+wiring: operand order, the comparison and integer-conversion mappings, and the
+`Integers` round trips.  The proved counterparts are the bridge theorems of
+`Lib/FloatsBridge*.lean`, about the translated model `Lib/FloatsLegacy.lean`.
+
 Run with `lake exe floatDiff [permille]`.  `permille` (default 1000) scales
 every random sample size, in thousandths of the full run (1M cases per binary
 op); `0` runs the edge values and their pairs only.  CI runs 100.
@@ -15,6 +20,7 @@ import CompCert4Lean.X86.Builtins1
 import CompCert4Lean.Lib.FloatsBridge
 import CompCert4Lean.Lib.FloatsBridgeArith
 import CompCert4Lean.Lib.FloatsBridgeConv
+import CompCert4Lean.Lib.FloatsBridgeBuiltins
 import X86Float
 
 namespace FloatDiff
