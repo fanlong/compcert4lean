@@ -515,6 +515,14 @@ def instruction (definedHere : ident → Bool) (i : instruction) : M Unit := do
   | .Pfnmsub132 rd r1 r2 => instr (avx (.vfnmsub132sd (xr rd) (xr r1) (.avx (xr r2))))
   | .Pfnmsub213 rd r1 r2 => instr (avx (.vfnmsub213sd (xr rd) (xr r1) (.avx (xr r2))))
   | .Pfnmsub231 rd r1 r2 => instr (avx (.vfnmsub231sd (xr rd) (xr r1) (.avx (xr r2))))
+  -- CompCert's `__builtin_fmax`/`fmin` are raw `maxsd`/`minsd` (the second operand on a NaN or
+  -- equal operands, `x86/Builtins1.v`), not C11 `fmax`/`fmin`, so the library's `Builtin.minmax`
+  -- blocks, which are C11's, would change the semantics, not only the bytes. Likewise the unsigned
+  -- conversions stay CompCert's, made by instruction selection: the 32-bit ones are
+  -- `movl; cvtsi2sdq` and `cvttsd2si` into a 64-bit register, the same instructions as the
+  -- library's `u32ToFloat` and `floatToU32`, and the 64-bit ones are calls to
+  -- `__compcert_i64_utod` and its family, which the library's `u64ToFloat`/`floatToU64` blocks
+  -- could only replace by a change to selection (and to the objects).
   | .Pmaxsd rd r2 => instr (avx (.maxsd (xr rd) (.avx (xr r2))))
   | .Pminsd rd r2 => instr (avx (.minsd (xr rd) (.avx (xr r2))))
   | .Pmovb_rm rd a => instr (ins .W8 (.mov (.reg (r8 rd)) (omem (← addressing a))))
