@@ -44,6 +44,10 @@ instance : Flocq.IEEE754.Binary.BinaryNormalizeCertificate (zN 53) (zN 1024) :=
   Flocq.IEEE754.Binary.binary64_normalize_certificate_proof
 instance : Flocq.IEEE754.Binary.BinaryNormalizeCertificate (zN 24) (zN 128) :=
   Flocq.IEEE754.Binary.binary32_normalize_certificate_proof
+instance : Lib.IEEE754_extra.Bexact_inverse_certificate (zN 53) (zN 1024) :=
+  Lib.IEEE754_extra.binary64_exact_inverse_certificate_proof
+instance : Lib.IEEE754_extra.Bexact_inverse_certificate (zN 24) (zN 128) :=
+  Lib.IEEE754_extra.binary32_exact_inverse_certificate_proof
 
 /-! ## Semantic mapping
 
@@ -93,6 +97,9 @@ Every pair below is compared on raw bits (or on `Option` of raw integer bits).
 * No counterpart: CompCert's `Floats` has no `fma`, `min` or `max`
   (`Archi.fma_order` exists, but there is no `Float.fma`); `exact_inverse`
   and `to_bits`/`of_bits` have no library operation.
+* `exact_inverse` is checked against the translated model's
+  (`Legacy.Float.exact_inverse`, Flocq's `Bexact_inverse`) on every power of
+  two of both signs (all the values with a zero fraction) and random values.
 -/
 
 /-! ## Random numbers (splitmix64) -/
@@ -465,6 +472,15 @@ def i64 (b : BitVec 64) : CompCert4Lean.Lib.Integers.Int64.int := CompCert4Lean.
 def ccOpt32 (o : Option CompCert4Lean.Lib.Integers.Int.int) : Option Nat := o.map fun n => (CompCert4Lean.Lib.Integers.Int.toFin n).val
 def ccOpt64 (o : Option CompCert4Lean.Lib.Integers.Int64.int) : Option Nat := o.map fun n => (CompCert4Lean.Lib.Integers.Int64.toFin n).val
 
+/-- Every value with a zero fraction field: all exponents, both signs. -/
+def pow2s64 : Array (BitVec 64) := withSigns64 ((List.range 2048).map (· * 2 ^ 52))
+def pow2s32 : Array (BitVec 32) := withSigns32 ((List.range 256).map (· * 2 ^ 23))
+
+def invCheck {w : Nat} (cls : BitVec w → String) (hex : BitVec w → String)
+    (r l : Option (BitVec w)) (x : BitVec w) : Check :=
+  (r == l, fun _ => s!"{cls x}: {r.isSome}/{l.isSome}",
+    fun _ => s!"x={hex x}: CompCert {r.map hex}, legacy {l.map hex}")
+
 /-- The operations, each with its parts.  Random sample sizes are a million
 per operation, except binary64 → integer: CompCert's `to_int` family goes
 through Flocq's `ZofB_range` on `positive`/`Z` and costs about 200 µs a case
@@ -578,7 +594,14 @@ def suite (scale : Nat) : List (List (IO OpStats)) :=
         ((X86Float.F32.toInt64? x).map (·.toBitVec.toNat)) x,
     runUn "f32.to_longu" edges32 rand32 nConv 38 fun x =>
       fToInt cls32 hex32 16 (ccOpt64 (CompCert4Lean.Lib.Floats.Float32.to_longu ⟨x⟩))
-        ((X86Float.F32.toUInt64? x).map (·.toNat)) x ]
+        ((X86Float.F32.toUInt64? x).map (·.toNat)) x,
+    -- exact_inverse against the translated model
+    runUn "f64.exact_inverse" (edges64 ++ pow2s64) rand64 nUn 41 fun x =>
+      invCheck cls64 hex64 ((CompCert4Lean.Lib.Floats.Float.exact_inverse ⟨x⟩).map (·.bits))
+        ((CompCert4Lean.Lib.Floats.Legacy.Float.exact_inverse ⟨x⟩).map (·.bits)) x,
+    runUn "f32.exact_inverse" (edges32 ++ pow2s32) rand32 nUn 42 fun x =>
+      invCheck cls32 hex32 ((CompCert4Lean.Lib.Floats.Float32.exact_inverse ⟨x⟩).map (·.bits))
+        ((CompCert4Lean.Lib.Floats.Legacy.Float32.exact_inverse ⟨x⟩).map (·.bits)) x ]
 
 def padR (s : String) (n : Nat) : String := s ++ String.ofList (List.replicate (n - s.length) ' ')
 def padL (s : String) (n : Nat) : String := String.ofList (List.replicate (n - s.length) ' ') ++ s
