@@ -10,6 +10,12 @@ rounding arithmetic (`add sub mul div sqrt`) is in `FloatsBridgeArith`.
 Neither file is imported by the compiler library; `tests/floats/Main.lean`
 imports both, so `lake build floatDiff` checks them.
 
+Some lemmas here and in `FloatsBridgeArith` are general facts about the
+library's specification, filed upstream as kim-em/lean-hardware-float#42.
+Each local copy sits between a `### Local copy of kim-em/lean-hardware-float#42`
+header and an `### end of local copy` marker, so it can be deleted (and its
+uses pointed at the upstream name) once upstream has it.
+
 The comparison proofs work field by field: a binary64 word is split into
 sign, biased exponent and fraction, Flocq's decoding of the word and its
 `Bcompare` are evaluated in integer terms, and so is the library's `cmp`
@@ -218,6 +224,11 @@ theorem frac64 (a : BitVec 64) : IEEEFloat.Bits.frac (f := X86Float.F64.fmt) a =
 theorem sign64 (a : BitVec 64) : IEEEFloat.Bits.sign (f := X86Float.F64.fmt) a = (a.toNat / 2 ^ 63 % 2 == 1) := rfl
 theorem maxBExp64 : X86Float.F64.fmt.maxBExp = 2 ^ 11 - 1 := rfl
 
+/-! ### Local copy of kim-em/lean-hardware-float#42, item 3 (binary64)
+
+`cmp` on finite encodings is the integer order of the signed magnitude.
+Delete once upstream. -/
+
 /-- The body of `IEEEFloat.Spec.cmp`, on decoded values. -/
 def cmpVal {f : Format} (x y : Value f) : IEEEFloat.Spec.Cmp :=
   if x.isNaN || y.isNaN then .unordered else
@@ -251,6 +262,8 @@ theorem cmp_mkV64 (sa : Bool) (be1 m1 : Nat) (sb : Bool) (be2 m2 : Nat) :
 theorem lib_cmp64 (a b : BitVec 64) :
     X86Float.F64.cmp a b = cmpAV (av64 a.toNat) (av64 b.toNat) :=
   cmp_mkV64 _ _ _ _ _ _
+
+/-! ### end of local copy (kim-em/lean-hardware-float#42) -/
 
 /-- `Flocq`'s view of a binary64 word, by fields (`view64` of the word). -/
 def mkF64 (s : Bool) (be m : Nat) : B64 :=
@@ -654,6 +667,8 @@ theorem frac32 (a : BitVec 32) : IEEEFloat.Bits.frac (f := X86Float.F32.fmt) a =
 theorem sign32 (a : BitVec 32) : IEEEFloat.Bits.sign (f := X86Float.F32.fmt) a = (a.toNat / 2 ^ 31 % 2 == 1) := rfl
 theorem maxBExp32 : X86Float.F32.fmt.maxBExp = 2 ^ 8 - 1 := rfl
 
+/-! ### Local copy of kim-em/lean-hardware-float#42, item 3 (binary32). Delete once upstream. -/
+
 def mkV32 (s : Bool) (be m : Nat) : Value Format.binary32 :=
   if be = 2 ^ 8 - 1 then (if m = 0 then .inf s else .nan s m) else .finite s be m
 
@@ -675,6 +690,8 @@ theorem cmp_mkV32 (sa : Bool) (be1 m1 : Nat) (sb : Bool) (be2 m2 : Nat) :
 theorem lib_cmp32 (a b : BitVec 32) :
     X86Float.F32.cmp a b = cmpAV (av32 a.toNat) (av32 b.toNat) :=
   cmp_mkV32 _ _ _ _ _ _
+
+/-! ### end of local copy (kim-em/lean-hardware-float#42) -/
 
 /-- `Flocq`'s view of a binary32 word, by fields (`view32` of the word). -/
 def mkF32 (s : Bool) (be m : Nat) : B32 :=
@@ -869,6 +886,10 @@ theorem F32.ordered_eq (x y : float32) : Float32.ordered x y = !X86Float.F32.uno
 
 /-! ## Float to integer -/
 
+/-! ### Local copy of kim-em/lean-hardware-float#42, item 5
+
+The rational floor of a dyadic.  Delete once upstream. -/
+
 theorem rat_two_pow_nat (k : Nat) : (2 : Rat) ^ (k : Int) = (((2 ^ k : Nat) : Int) : Rat) := by
   rw [Rat.zpow_natCast, Rat.intCast_natCast]; simp
 
@@ -896,6 +917,8 @@ theorem floor_nat_mul_zpow (n k : Nat) :
     rw [rat_mul_zpow_lt, ← Rat.intCast_mul, Rat.intCast_lt_intCast, ← Int.natCast_mul]
     have := Nat.div_mul_le_self n (2 ^ k)
     omega
+
+/-! ### end of local copy (kim-em/lean-hardware-float#42) -/
 
 def sgn (s : Bool) (n : Nat) : Int := if s then -(n : Int) else (n : Int)
 
@@ -968,6 +991,10 @@ theorem nat_shift (g a k : Nat) :
 def tr64 (s : Bool) (be m : Nat) : Option Int :=
   if be = 2 ^ 11 - 1 then none else some (sgn s (nv64 be m / 2 ^ 1074))
 
+/-! ### Local copy of kim-em/lean-hardware-float#42, item 4 (binary64)
+
+`Spec.truncate` of a finite encoding as a `Nat` quotient.  Delete once upstream. -/
+
 theorem truncate_finite64 (s : Bool) (be m : Nat) :
     IEEEFloat.Spec.truncate X86Float.F64.fmt (Value.finite s be m) = sgn s (nv64 be m / 2 ^ 1074) := by
   unfold IEEEFloat.Spec.truncate
@@ -977,6 +1004,8 @@ theorem truncate_finite64 (s : Bool) (be m : Nat) :
     rw [floor_nat_mul_zpow]; rfl
   · show -Rat.floor (-(((-(nv64 be m : Int) : Int) : Rat) * (2 : Rat) ^ (-((1074 : Nat) : Int)))) = _
     rw [Rat.intCast_neg, Rat.neg_mul, Rat.neg_neg, floor_nat_mul_zpow]; rfl
+
+/-! ### end of local copy (kim-em/lean-hardware-float#42) -/
 
 theorem zofB_mkF64 (s : Bool) (be m : Nat) (hm : m < 2 ^ 52) :
     (IEEE754_extra.ZofB (mkF64 s be m)).map intOfZ = tr64 s be m := by
@@ -1065,6 +1094,10 @@ local instance : BinarySingleNaN.Prec_lt_emax (Bits.prec z23) (Bits.emax z8) :=
 def tr32 (s : Bool) (be m : Nat) : Option Int :=
   if be = 2 ^ 8 - 1 then none else some (sgn s (nv32 be m / 2 ^ 149))
 
+/-! ### Local copy of kim-em/lean-hardware-float#42, item 4 (binary32)
+
+`Spec.truncate` of a finite encoding as a `Nat` quotient.  Delete once upstream. -/
+
 theorem truncate_finite32 (s : Bool) (be m : Nat) :
     IEEEFloat.Spec.truncate X86Float.F32.fmt (Value.finite s be m) = sgn s (nv32 be m / 2 ^ 149) := by
   unfold IEEEFloat.Spec.truncate
@@ -1074,6 +1107,8 @@ theorem truncate_finite32 (s : Bool) (be m : Nat) :
     rw [floor_nat_mul_zpow]; rfl
   · show -Rat.floor (-(((-(nv32 be m : Int) : Int) : Rat) * (2 : Rat) ^ (-((149 : Nat) : Int)))) = _
     rw [Rat.intCast_neg, Rat.neg_mul, Rat.neg_neg, floor_nat_mul_zpow]; rfl
+
+/-! ### end of local copy (kim-em/lean-hardware-float#42) -/
 
 theorem zofB_mkF32 (s : Bool) (be m : Nat) (hm : m < 2 ^ 23) :
     (IEEE754_extra.ZofB (mkF32 s be m)).map intOfZ = tr32 s be m := by

@@ -28,6 +28,11 @@ theorem or_low {n k m w q : Nat} (h : n = 2 ^ w * k + m) (hm : m < 2 ^ w) (hq : 
   rw [h, Nat.two_pow_add_eq_or_of_lt hm, Nat.or_assoc,
     ← Nat.two_pow_add_eq_or_of_lt (Nat.or_lt_two_pow hm hq)]
 
+/-! ### Local copy of kim-em/lean-hardware-float#42, items 1 and 2
+
+Rounding never gives a NaN; an invalid `add sub mul div sqrt` (no NaN operand)
+gives the default NaN.  Delete once upstream. -/
+
 theorem roundBits_not_nan {f : Format} (hf : f.WF) (rm : RoundingMode) (q : Rat) :
     (roundBits f rm q).1.isNaN = false := by
   show (decode (encode (round f rm q).1)).isNaN = false
@@ -125,6 +130,10 @@ theorem sqrt_nan_default {f : Format} (hf : f.WF) (rm : RoundingMode) {a : Bits 
   split
   · intro _; rfl
   · intro h; simp [Spec.sqrtPos, roundBits_not_nan hf] at h
+
+/-! ### end of local copy (kim-em/lean-hardware-float#42) -/
+
+/-! ## Core-model NaN helpers -/
 
 def rawIsNaN' (spec : _root_.Float.Model.Format) (x : BitVec spec.numBits) : Bool :=
   _root_.Float.Model.UnpackedFloat.unpackExponent x == (-1#_) &&

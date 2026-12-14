@@ -1,6 +1,7 @@
 import CompCert4Lean.Prototype.Main
 import CompCert4Lean.Lib.FloatsBridge
 import CompCert4Lean.Lib.FloatsBridgeArith
+import CompCert4Lean.Lib.FloatsBridgeConv
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -61,3 +62,14 @@ import CompCert4Lean.Lib.FloatsBridgeArith
 #print axioms CompCert4Lean.Lib.Floats.Bridge.F32.mul_bits
 #print axioms CompCert4Lean.Lib.Floats.Bridge.F32.div_bits
 #print axioms CompCert4Lean.Lib.Floats.Bridge.F32.sqrt_bits
+#print axioms CompCert4Lean.Lib.Floats.Bridge.F64.of_int_bits
+#print axioms CompCert4Lean.Lib.Floats.Bridge.F64.of_intu_bits
+#print axioms CompCert4Lean.Lib.Floats.Bridge.F64.of_long_bits
+#print axioms CompCert4Lean.Lib.Floats.Bridge.F64.of_longu_bits
+#print axioms CompCert4Lean.Lib.Floats.Bridge.F32.of_int_bits
+#print axioms CompCert4Lean.Lib.Floats.Bridge.F32.of_intu_bits
+#print axioms CompCert4Lean.Lib.Floats.Bridge.F32.of_long_bits
+#print axioms CompCert4Lean.Lib.Floats.Bridge.F32.of_longu_bits
+#print axioms CompCert4Lean.Lib.Floats.Bridge.F64.of_single_bits
+#print axioms CompCert4Lean.Lib.Floats.Bridge.F64.to_single_bits
+#print axioms CompCert4Lean.Flocq.IEEE754.CoreModel.bits_normalize

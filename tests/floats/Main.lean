@@ -14,6 +14,7 @@ import CompCert4Lean.X86.Builtins1
 -- counterparts of the mapping below.
 import CompCert4Lean.Lib.FloatsBridge
 import CompCert4Lean.Lib.FloatsBridgeArith
+import CompCert4Lean.Lib.FloatsBridgeConv
 import X86Float
 
 namespace FloatDiff
