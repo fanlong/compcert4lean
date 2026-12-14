@@ -16,8 +16,12 @@ elaborated operand has the same `loc`), and how many casts are stacked on
 it. `Expr.lean` matches the conversion nodes at that offset against the
 count.
 
-A frontend that marked cast conversions in the AST would make this module
-unnecessary (a candidate upstream request).
+WORKAROUND for kim-em/lean-c-frontend#44 (keep identity explicit casts).
+The cast table (`castsExpr`, `castBase`, `operandOffsets`, the `casts` field
+of `Facts`) and its consumers in `Expr.lean` (`castOperands`,
+`convCastChain`, `underImplicit`; search for `#44`) recover the casts of the
+source. Once the AST marks cast conversions, delete them and read the casts
+from the AST.
 -/
 
 namespace CompCert4Lean.Import

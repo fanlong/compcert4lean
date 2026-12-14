@@ -331,7 +331,8 @@ def localType (name : String) : M QualType := do
     | none => fail s!"internal error: local {name}"
 
 /-- The expression C's AST has after conversions that the source does not
-write: under the implicit conversions. -/
+write: under the implicit conversions.
+WORKAROUND for kim-em/lean-c-frontend#44 (see `Casts.lean`). -/
 partial def underImplicit (casts : CastTable) (e : AExpr) : AExpr :=
   match e.node with
   | .conv k x => if isLvalueKind k || casts.contains (offsetOf e) then e else underImplicit casts x
@@ -376,8 +377,9 @@ mutual
 
 /-- An rvalue (`C2C.convertExpr`). -/
 partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
-  -- The operand of explicit casts, which may have no conversion node of
-  -- its own (a pointer cast to the operand's type).
+  -- WORKAROUND for kim-em/lean-c-frontend#44 (see `Casts.lean`): the
+  -- operand of explicit casts, which may have no conversion node of its
+  -- own (a pointer cast to the operand's type).
   if let some shapes := (← get).castOperands.get? (offsetOf e) then
     modify fun s => { s with castOperands := s.castOperands.erase (offsetOf e) }
     return ← convCastChain e shapes
@@ -467,7 +469,8 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
       unsupported "atomic operations"
 
 /-- A chain of conversions at the offset of a cast's operand: the casts
-become `Ecast`s, the other conversions disappear. -/
+become `Ecast`s, the other conversions disappear.
+WORKAROUND for kim-em/lean-c-frontend#44 (see `Casts.lean`). -/
 partial def convCastChain (top : AExpr) (shapes : Array CastShape) : M expr := do
   let o := offsetOf top
   -- The conversions at `o`, top down, and the expression under them.
