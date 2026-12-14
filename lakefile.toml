@@ -7,7 +7,7 @@ defaultTargets = ["CompCert4Lean", "leanCompiler"]
 [[require]]
 name = "hardwarefloat"
 git = "https://github.com/kim-em/lean-hardware-float"
-rev = "635d83a9b4ca6dfb6b10fe8037063abd1caf0fec"
+rev = "c4fd9b38ce90205e0c155661a3ebf4f35169ee9c"
 
 [[lean_lib]]
 name = "CompCert4Lean"
