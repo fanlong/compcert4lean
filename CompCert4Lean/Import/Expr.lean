@@ -213,12 +213,14 @@ mutual
 
 /-- An rvalue (`C2C.convertExpr`). -/
 partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
+  -- The operand of explicit casts, which may have no conversion node of
+  -- its own (a pointer cast to the operand's type).
+  if let some shapes := (← get).castOperands.get? (offsetOf e) then
+    modify fun s => { s with castOperands := s.castOperands.erase (offsetOf e) }
+    return ← convCastChain e shapes
   match e.node with
   | .conv k x =>
-      if let some shapes := (← get).castOperands.get? (offsetOf e) then
-        modify fun s => { s with castOperands := s.castOperands.erase (offsetOf e) }
-        convCastChain e shapes
-      else if isLvalueKind k then
+      if isLvalueKind k then
         evalof (← convLV x)
       else
         convRV ctx x

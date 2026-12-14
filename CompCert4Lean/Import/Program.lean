@@ -112,7 +112,7 @@ partial def typeComposites (acc : Array Nat) (q : QualType) : Array Nat :=
   | .pointer p => typeComposites acc p
   | .array e _ => typeComposites acc e
   | .function f => f.params.foldl typeComposites (typeComposites acc f.ret)
-  | .composite id => acc.push id
+  | .composite id => if id == 0 then acc else acc.push id  -- `__va_list_tag`
   | .atomic b _ _ => typeComposites acc (.ofType b)
   | _ => acc
 
@@ -206,7 +206,8 @@ def initKindOf (data : List Common.AST.init_data) : String :=
 /-- Translate a program. -/
 def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Output := do
   modify fun s => { s with program := p, flags, castOperands := facts.casts, calleeNames := facts.callees,
-                           forInits := facts.forInits, funcUses := facts.funcUses }
+                           forInits := facts.forInits, funcUses := facts.funcUses,
+                           compositeDefs := facts.compositeDefs }
   -- Cleanup: what the externally visible definitions refer to.
   let globalsBy : Std.HashMap String GlobalVar := p.globals.foldl (fun m g => m.insert g.symbol g) {}
   let functionsBy : Std.HashMap String FunctionDecl := p.functions.foldl (fun m f => m.insert f.symbol f) {}

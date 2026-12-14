@@ -74,6 +74,8 @@ structure Facts where
   topDecls : Array TopDecl := #[]
   /-- The functions whose body uses `__func__`. -/
   funcUsers : Std.HashSet String := {}
+  /-- The struct and union definitions (`compositeDefinitions`). -/
+  compositeDefs : Array (Option String × Nat) := #[]
   deriving Inhabited
 
 def shapeOf : TypeName → CastShape
@@ -92,12 +94,18 @@ def shapeOf : TypeName → CastShape
       | .abstract => { depth := ptrs.size, base }
       | _ => { depth := ptrs.size, base := .unknown }
 
+partial def stripPlus : Expr → Expr
+  | .unary _ .plus y | .extension _ y => stripPlus y
+  | y => y
+
 mutual
 partial def castsExpr (t : Facts) : Expr → Facts
   | .cast _ tn x =>
       let (inner, shapes) := castBase x #[shapeOf tn]
       let t := castsExpr t inner
-      let ofs := exprOffset inner
+      -- Unary plus is only a promotion, at its operand's position (as C2C
+      -- drops `Oplus`).
+      let ofs := exprOffset (stripPlus inner)
       { t with casts := t.casts.insert ofs (shapes.reverse ++ t.casts.getD ofs #[]) }
   | .ident l "__func__" => { t with funcUses := t.funcUses.insert l.pos.offset }
   | .ident .. | .int .. | .float .. | .char .. | .string .. | .bool .. | .nullptr .. => t
@@ -218,5 +226,55 @@ def castTable (tu : TranslationUnit) : Facts :=
               | none => t) t
         | _ => t
     | _ => t) {}
+
+/-- The struct and union definitions of a token sequence, in the order of
+their opening braces: each tag (`none` if anonymous) with the rank of its
+closing brace among the definitions. CompCert's Elab emits a definition
+when it completes, so nested definitions come before the enclosing one. -/
+def compositeDefinitions (toks : Array Token) : Array (Option String × Nat) := Id.run do
+  let mut defs : Array (Option String × Nat) := #[]
+  -- Open braces: the index in `defs` of a definition's brace, or none.
+  let mut braces : Array (Option Nat) := #[]
+  let mut closed := 0
+  let mut i := 0
+  while i < toks.size do
+    match toks[i]!.kind with
+    | .kw .struct | .kw .union =>
+        -- Skip the attributes after the keyword.
+        let mut j := i + 1
+        let mut more := true
+        while more && j < toks.size do
+          match toks[j]!.kind with
+          | .kw .attribute | .punct .lbracket =>
+              let opening := toks[j]!.kind
+              let (o, c) : Punct × Punct := if opening == .kw .attribute then (.lparen, .rparen)
+                else (.lbracket, .rbracket)
+              if opening == .kw .attribute then j := j + 1
+              let mut depth := 0
+              let mut first := true
+              while j < toks.size && (first || depth > 0) do
+                if toks[j]!.kind == .punct o then depth := depth + 1
+                else if toks[j]!.kind == .punct c then depth := depth - 1
+                first := false
+                j := j + 1
+          | _ => more := false
+        let tag := match toks[j]? with
+          | some { kind := .ident n, .. } => some n
+          | _ => none
+        let k := if tag.isSome then j + 1 else j
+        if (toks[k]?.map (·.kind)) == some (.punct .lbrace) then
+          braces := braces.push (some defs.size)
+          defs := defs.push (tag, 0)
+          i := k + 1
+        else i := k
+    | .punct .lbrace => braces := braces.push none; i := i + 1
+    | .punct .rbrace =>
+        if let some (some d) := braces.back? then
+          defs := defs.set! d (defs[d]!.1, closed)
+          closed := closed + 1
+        braces := braces.pop
+        i := i + 1
+    | _ => i := i + 1
+  return defs
 
 end CompCert4Lean.Import

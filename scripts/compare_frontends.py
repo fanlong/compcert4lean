@@ -8,14 +8,28 @@ Csyntax interchange files, and compare them.
 
 Normalisation removes what differs by construction and nothing else:
 
-* identifiers are replaced by their names, so that atom numbering is
-  irrelevant;
-* string literals, which C2C numbers in hash-table order, are named by their
-  contents and compared as a set;
-* `sizeof` and `_Alignof`, which C2C keeps as `Esizeof`/`Ealignof` and the
-  Lean C frontend folds, match an integer constant of the same type (the
-  value is checked when the type is scalar, a pointer or an array of those);
-* the `fresh` identifier and the identifier table are not compared.
+1. Identifiers are replaced by their names, so that atom numbering is
+   irrelevant. The `fresh` identifier and the identifier table, which only
+   record the numbering, are not compared. Anonymous structs and unions,
+   which both frontends name `_N` after a counter (CompCert's Elab counts
+   every identifier it has seen, including those of the headers), are named
+   by their position among the anonymous composites of `composites`.
+2. String literals, which C2C numbers and orders by hash-table iteration,
+   are named by their contents (type and initialiser) and compared as a set
+   apart from the other definitions, whose order is compared.
+3. Tables keyed by identifier (`configuration.functions`,
+   `configuration.symbols`, `declarations`), which the bridge sorts by
+   number, are compared as maps from names.
+
+A source whose Csyntax is equal after this is `equal`. One known difference
+is not normalised away but classified: C2C keeps `sizeof`/`_Alignof` in
+expressions as `Esizeof`/`Ealignof`, whereas the Lean C frontend has folded
+them to an integer constant of the same type. A source that differs only by
+that is `equal except sizeof`, and for it the harness compiles both Csyntax
+files with `leanCompiler` at O0 and at O2 and compares the Asm programs
+(normalised as in 1 and 2): the verdict is `equal except sizeof (Asm equal)`
+only if they are equal, so the folded constants have the right values and
+no later pass tells the forms apart.
 
 The census (`census.json`, `census.md` in the output folder) records each
 source's verdict and, for a mismatch, the first differing path.
@@ -26,7 +40,9 @@ import collections
 import concurrent.futures
 import hashlib
 import json
+import re
 import subprocess
+import threading
 import sys
 import tempfile
 import time
@@ -54,8 +70,9 @@ def run_ocaml(root, source, flags, std, output, folder):
         bridge.close()
 
 
-def run_lean(source, flags, std, output):
-    command = [str(LEAN_FRONTEND), str(source), str(output), *flags, "-std=" + std, "-O0"]
+def run_lean(root, source, flags, std, output):
+    command = [str(LEAN_FRONTEND), str(source), str(output), "-stdlib", str(root / "runtime"),
+               *flags, "-std=" + std, "-O0"]
     result = subprocess.run(command, capture_output=True, text=True, timeout=300)
     if result.returncode != 0:
         raise RuntimeError((result.stderr or result.stdout).strip())
@@ -77,10 +94,15 @@ class Normaliser:
             if name.startswith("__stringlit_") and g[0] == "Gvar":
                 key = json.dumps(g[1], sort_keys=True)
                 self.strings[int(ident)] = "@str:" + hashlib.sha1(key.encode()).hexdigest()[:12]
+        self.anonymous = {}
+        for c in data["composites"]:
+            ident = int(c[1])
+            if re.fullmatch(r"_\d+", self.names.get(ident, "")):
+                self.anonymous[ident] = f"@<anonymous {len(self.anonymous)}>"
 
     def name(self, ident):
         ident = int(ident)
-        return self.strings.get(ident) or "@" + self.names.get(ident, f"?{ident}")
+        return self.strings.get(ident) or self.anonymous.get(ident) or "@" + self.names.get(ident, f"?{ident}")
 
     def walk(self, x):
         if isinstance(x, list):
@@ -118,48 +140,24 @@ def normalise(data):
         "strings": strings,
         "public": [n.name(i) for i in data["public"]],
         "main": n.name(data["main"]),
-        "composites": {c[1]: c for c in n.walk(data["composites"])},
+        "composites": n.walk(data["composites"]),
         "declarations": keyed(data["declarations"]),
     }
 
 
-SCALAR_SIZE = {"I8": 1, "I16": 2, "I32": 4, "IBool": 1, "F32": 4, "F64": 8}
-
-
-def static_size(t):
-    kind = t[0]
-    if kind == "Tint":
-        return SCALAR_SIZE[t[1][0]]
-    if kind == "Tfloat":
-        return SCALAR_SIZE[t[1][0]]
-    if kind in {"Tlong", "Tpointer"}:
-        return 8
-    if kind == "Tarray":
-        inner = static_size(t[1])
-        return None if inner is None else inner * max(0, int(t[2]))
-    return None
-
-
-def static_align(t):
-    kind = t[0]
-    if kind == "Tarray":
-        return static_align(t[1])
-    if t[-1][2] is not None:
-        return None
-    return static_size(t)
-
-
 class Compare:
-    def __init__(self):
+    def __init__(self, sizeof=False):
+        self.sizeof = sizeof
         self.folded = 0
 
     def equal(self, a, b):
+        if not self.sizeof:
+            return a == b
         if isinstance(a, list) and a and isinstance(a[0], str) and a[0] in {"Esizeof", "Ealignof"} and isinstance(b, list) and b and b[0] == "Eval":
             if b[2] != a[2] or b[1][0] not in {"Vint", "Vlong"}:
                 return False
-            expected = (static_size if a[0] == "Esizeof" else static_align)(a[1])
             self.folded += 1
-            return expected is None or int(b[1][1]) == expected
+            return True
         if type(a) is not type(b):
             return False
         if isinstance(a, list):
@@ -191,16 +189,80 @@ def short(x, width=400):
     return text if len(text) <= width else text[:width] + "..."
 
 
+def differences(a, b, comparison):
+    found = []
+    for section in a:
+        first = comparison.first_difference(a[section], b[section], (section,))
+        if first:
+            path, x, y = first
+            found.append({"path": "/".join(map(str, path)), "ocaml": short(x), "lean": short(y)})
+    return found
+
+
 def compare_files(ocaml, lean):
     a, b = normalise(json.loads(Path(ocaml).read_text())), normalise(json.loads(Path(lean).read_text()))
-    comparison = Compare()
-    differences = []
-    for section in a:
-        found = comparison.first_difference(a[section], b[section], (section,))
-        if found:
-            path, x, y = found
-            differences.append({"path": "/".join(map(str, path)), "ocaml": short(x), "lean": short(y)})
-    return differences, comparison.folded
+    strict = differences(a, b, Compare())
+    if not strict:
+        return "equal", []
+    tolerant = Compare(sizeof=True)
+    if not differences(a, b, tolerant):
+        return "equal except sizeof", strict
+    return "different", differences(a, b, Compare(sizeof=True)) or strict
+
+
+# -- Asm -------------------------------------------------------------------------
+
+ASM_IDENT_FIELDS = {"Pcall_s": [1], "Pjmp_s": [1], "Pmov_rs": [2], "BA_loadglobal": [2],
+                    "BA_addrglobal": [1], "Init_addrof": [1]}
+
+
+def normalise_asm(asm, csyntax):
+    n = Normaliser(csyntax)
+
+    def walk(x):
+        if isinstance(x, list) and x and isinstance(x[0], str):
+            if x[0] in ASM_IDENT_FIELDS:
+                fields = ASM_IDENT_FIELDS[x[0]]
+                return [x[0]] + [n.name(v) if i in fields else walk(v) for i, v in enumerate(x[1:], 1)]
+            if x[0] == "Addrmode" and isinstance(x[3], list) and x[3][0] == "inr":
+                return [x[0], walk(x[1]), walk(x[2]), ["inr", [n.name(x[3][1][0]), x[3][1][1]]]]
+        if isinstance(x, list):
+            return [walk(v) for v in x]
+        return x
+
+    _, defs, public, main = asm["program"]
+    order, table, strings = [], {}, {}
+    for ident, g in defs:
+        name = n.name(ident)
+        (strings if name.startswith("@str:") else table)[name] = walk(g)
+        if not name.startswith("@str:"):
+            order.append(name)
+    return {"order": order, "definitions": table, "strings": strings,
+            "public": [n.name(i) for i in public], "main": n.name(main)}
+
+
+def compile_asm(csyntax, optimization, folder, tag):
+    data = json.loads(Path(csyntax).read_text())
+    data["target"] = "x86_64-linux-sysv-" + optimization
+    data["configuration"]["optimization"] = optimization
+    source = folder / f"{tag}-{optimization}.csyntax.json"
+    source.write_text(json.dumps(data))
+    output = folder / f"{tag}-{optimization}.asm.json"
+    result = subprocess.run([str(prototype.LEAN), str(source), str(output)], capture_output=True, text=True,
+                            timeout=600, cwd=REPO)
+    if result.returncode != 0:
+        raise RuntimeError(f"leanCompiler ({tag}, {optimization}): " + (result.stderr or result.stdout)[-2000:])
+    return normalise_asm(json.loads(output.read_text()), data)
+
+
+def compare_asm(folder):
+    found = []
+    for optimization in ["O0", "O2"]:
+        a = compile_asm(folder / "ocaml.json", optimization, folder, "ocaml")
+        b = compile_asm(folder / "lean.json", optimization, folder, "lean")
+        for d in differences(a, b, Compare()):
+            found.append({**d, "path": f"asm {optimization}/" + d["path"]})
+    return found
 
 
 # -- Corpus --------------------------------------------------------------------
@@ -229,7 +291,7 @@ def compare_unit(root, folder, index, case, source, flags, std):
     except Exception as error:  # noqa: BLE001
         ocaml_error = str(error)[-2000:]
     try:
-        run_lean(source, flags, std, work / "lean.json")
+        run_lean(root, source, flags, std, work / "lean.json")
     except Exception as error:  # noqa: BLE001
         lean_error = str(error)[-2000:]
     if ocaml_error or lean_error:
@@ -237,12 +299,23 @@ def compare_unit(root, folder, index, case, source, flags, std):
                       "ocaml rejected" if ocaml_error else "lean rejected",
                       ocaml_error=ocaml_error, lean_error=lean_error)
         return record
-    differences, folded = compare_files(work / "ocaml.json", work / "lean.json")
-    record.update(verdict="equal" if not differences else "different", differences=differences, folded=folded)
+    verdict, found = compare_files(work / "ocaml.json", work / "lean.json")
+    record.update(verdict=verdict, differences=found)
+    if verdict == "equal except sizeof":
+        try:
+            asm = compare_asm(work)
+        except Exception as error:  # noqa: BLE001
+            record.update(verdict="equal except sizeof (Asm not compared)", asm_error=str(error)[-2000:])
+            return record
+        record["verdict"] = "equal except sizeof (Asm equal)" if not asm else "equal except sizeof (Asm different)"
+        record["asm_differences"] = asm
     return record
 
 
 def main():
+    # Statement sequences nest deeply.
+    sys.setrecursionlimit(200000)
+    threading.stack_size(1 << 29)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("files", nargs="*", type=Path, help="C files to compare instead of the corpus")
     parser.add_argument("--case", action="append", default=[], help="corpus case id prefix")
@@ -272,19 +345,22 @@ def main():
     (folder / "census.json").write_text(json.dumps({"census": census, "units": records}, indent=2) + "\n")
     lines = ["# Csyntax equality census", "", *(f"- {k}: {v}" for k, v in sorted(census.items())), ""]
     for r in records:
-        if r["verdict"] in {"equal", "skipped"}:
+        if r["verdict"] in {"equal", "skipped", "equal except sizeof (Asm equal)"}:
             continue
         lines.append(f"## {r['case']} {r.get('source', '')}: {r['verdict']}")
         for name in ["ocaml_error", "lean_error"]:
             if r.get(name):
                 lines.append(f"- {name}: {r[name].splitlines()[-1] if r[name].splitlines() else ''}")
-        for d in r.get("differences", []):
+        if r.get("asm_error"):
+            lines.append(f"- asm_error: {r['asm_error'].splitlines()[-1]}")
+        for d in r.get("differences", []) + r.get("asm_differences", []):
             lines.extend([f"- `{d['path']}`", f"  - ocaml: `{d['ocaml']}`", f"  - lean: `{d['lean']}`"])
         lines.append("")
     (folder / "census.md").write_text("\n".join(lines) + "\n")
     print("\n".join(f"{k}: {v}" for k, v in sorted(census.items())))
     print(f"census: {folder / 'census.md'}")
-    return 0 if census.get("different", 0) == 0 and census.get("lean rejected", 0) == 0 else 1
+    accepted = {"equal", "skipped", "equal except sizeof (Asm equal)", "both rejected"}
+    return 0 if all(r["verdict"] in accepted for r in records) else 1
 
 
 if __name__ == "__main__":

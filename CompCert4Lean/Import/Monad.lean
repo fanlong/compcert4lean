@@ -37,8 +37,8 @@ structure LocalInfo where
 /-- CompCert's language options (`-fstruct-passing`, ...). -/
 structure Flags where
   structPassing : Bool := false
-  varargCalls : Bool := false
-  unprototyped : Bool := false
+  varargCalls : Bool := true
+  unprototyped : Bool := true
   packedStructs : Bool := false
   inlineAsm : Bool := false
   longDouble : Bool := false
@@ -90,6 +90,10 @@ structure St where
   currentBody : Option CFrontend.Ast.FunctionBody := none
   /-- The frontend program. -/
   program : CFrontend.Ast.Program := default
+  /-- The struct and union definitions of the source (`Facts.compositeDefs`). -/
+  compositeDefs : Array (Option String × Nat) := #[]
+  /-- The labels SwitchNorm has generated (`SwitchNorm.new_label`). -/
+  switchLabels : Nat := 0
 
 abbrev M := StateT St (Except String)
 

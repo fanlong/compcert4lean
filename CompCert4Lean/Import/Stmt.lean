@@ -53,7 +53,7 @@ inductive IExpr where
 inductive ILabel where
   | case (v : Int)
   | default
-  deriving Inhabited
+  deriving Inhabited, BEq
 
 inductive IStmt where
   | skip
@@ -192,22 +192,50 @@ def groupSwitch : List SwItem → IStmt × List (ILabel × IStmt)
       let (fst, cases) := groupSwitch rem
       (sseq s fst, cases)
 
-/-- The number of `case` and `default` labels of a switch body, outside
-nested switches. -/
-partial def countCases : IStmt → Nat
-  | .seq a b | .ite _ a b => countCases a + countCases b
-  | .while_ _ s | .doWhile s _ | .label _ s => countCases s
-  | .for_ i _ st b => countCases i + countCases st + countCases b
-  | .labeled _ s => 1 + countCases s
-  | _ => 0
+/-- `SwitchNorm.all_cases`: the labels of a switch body outside nested
+switches, in source order. -/
+partial def allCases : IStmt → List ILabel
+  | .seq a b | .ite _ a b => allCases a ++ allCases b
+  | .while_ _ s | .doWhile s _ | .label _ s => allCases s
+  | .for_ i _ st b => allCases i ++ allCases st ++ allCases b
+  | .labeled l s => l :: allCases s
+  | _ => []
 
-/-- `SwitchNorm.normalize_switch` for a structured switch; CompCert's
-emulation of unstructured ones (`-funstructured-switch`) is not done. -/
+/-- `SwitchNorm.substitute_cases`. -/
+partial def substituteCases (table : List (ILabel × String)) (endLabel : String)
+    (inloop : Bool) : IStmt → IStmt
+  | .seq a b => .seq (substituteCases table endLabel inloop a) (substituteCases table endLabel inloop b)
+  | .ite c a b => .ite c (substituteCases table endLabel inloop a) (substituteCases table endLabel inloop b)
+  | .while_ c s => .while_ c (substituteCases table endLabel true s)
+  | .doWhile s c => .doWhile (substituteCases table endLabel true s) c
+  | .for_ i c st b => .for_ (substituteCases table endLabel inloop i) c
+      (substituteCases table endLabel inloop st) (substituteCases table endLabel true b)
+  | .brk => if inloop then .brk else .goto endLabel
+  | .labeled l s => .label ((table.lookup l).getD "") (substituteCases table endLabel inloop s)
+  | .label n s => .label n (substituteCases table endLabel inloop s)
+  | s => s
+
+/-- `SwitchNorm.normalize_switch`, with the emulation of unstructured
+switches under `-funstructured-switch`. -/
 def normalizeSwitch (e : AExpr) (body : IStmt) : M IStmt := do
   let (init, cases) := groupSwitch (flattenSwitch [body])
-  unless (init matches .skip) && cases.length == countCases body do
-    unsupported "non-structured 'switch' statement"
-  return .switch e cases
+  let all := allCases body
+  if (init matches .skip) && cases.length == all.length then
+    return .switch e cases
+  -- The Lean C frontend accepts an unstructured switch only under
+  -- `-funstructured-switch` (its profile rejects them otherwise).
+  let mut table : List (ILabel × String) := []
+  for l in all do
+    let n := (← get).switchLabels + 1
+    modify fun s => { s with switchLabels := n }
+    table := table ++ [(l, s!"@{n}")]
+  let n := (← get).switchLabels + 1
+  modify fun s => { s with switchLabels := n }
+  let endLabel := s!"@{n}"
+  let newBody := substituteCases table endLabel false body
+  let table' := if table.any (·.1 == .default) then table else (.default, endLabel) :: table
+  return .seq (.switch e (table'.map fun (l, g) => (l, .goto g)))
+    (sseq newBody (.label endLabel .skip))
 
 /-- The declared type of a local. -/
 def localType (name : String) : M QualType := do
@@ -264,6 +292,13 @@ partial def unblockBlock : List AStmt → M IStmt
         return sseq loop (← unblockBlock rest)
       else
         return sseq (.do_ (.src e)) (← unblockBlock (.for c st b :: rest))
+  | .init name steps :: rest => do
+      -- `Unblock.process_decl`: the initialisation precedes the rest of
+      -- the block in one sequence.
+      let t ← localType name
+      let es ← initAssigns name t steps
+      let k ← unblockBlock rest
+      return es.foldr (fun e k => sseq (.do_ e) k) k
   | s :: rest => do return sseq (← unblockStmt s) (← unblockBlock rest)
 end
 

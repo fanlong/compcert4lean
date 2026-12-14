@@ -57,6 +57,10 @@ def isUnionComposite (id : Nat) : M Bool := do
   let some c := (← get).program.composites[id]? | fail s!"internal error: composite {id}"
   return c.isUnion
 
+/-- The frontend's `__va_list_tag`, entry 0 of its composite table. -/
+def isVaListTag (id : Nat) : M Bool := do
+  return id == 0 && ((← get).program.composites[0]?.bind (·.tag)) == some "__va_list_tag"
+
 mutual
 /-- The CompCert type of a frontend type. -/
 partial def convType (q : QualType) : M type := do
@@ -72,7 +76,13 @@ partial def convCType (t : CType) (a : attr) : M type := do
   | .float .double | .float .longDouble => return .Tfloat .F64 a
   | .complex _ => fail "unsupported feature: complex types"
   | .pointer p => return .Tpointer (← convType p) a
+  -- `va_list` is `unsigned long[3]` for CompCert (`Machine.x86_64`), and
+  -- an array of one `__va_list_tag` for the frontend (as for GCC); both
+  -- have size 24 and alignment 8. A decayed `va_list` points to the tag.
   | .array elem len =>
+      if let .composite id := elem.ty then
+        if len matches .fixed 1 then
+          if ← isVaListTag id then return .Tarray (.Tlong .Unsigned noattr) (zInt 3) a
       let n ← match len with
         | .fixed n => pure (Int.ofNat n)
         | .incomplete => pure 0
@@ -80,6 +90,7 @@ partial def convCType (t : CType) (a : attr) : M type := do
       return .Tarray (← convType elem) (zInt n) a
   | .function f => convFunType f
   | .composite id =>
+      if ← isVaListTag id then return .Tlong .Unsigned a
       let x ← compositeIdent id
       return if ← isUnionComposite id then .Tunion x a else .Tstruct x a
   | .nullptr => fail "unsupported feature: 'nullptr_t'"
@@ -182,6 +193,27 @@ def convMembers (j : Nat) (c : CFrontend.Ast.Composite) : M (List member) := do
   modify fun s => { s with memberNames := s.memberNames.insert j names }
   return out.toList
 
+/-- The composites in the order in which CompCert's Elab completes their
+definitions: the frontend's composites of each tag (and the anonymous ones)
+are matched in order with the source's definitions of that tag, whose
+closing braces give the order. Composites without a match follow. -/
+def compositeOrder (p : CFrontend.Ast.Program) (defs : Array (Option String × Nat)) : Array Nat := Id.run do
+  let mut byTag : Std.HashMap (Option String) (Array Nat) := {}
+  for (tag, rank) in defs do
+    byTag := byTag.insert tag ((byTag.getD tag #[]).push rank)
+  let mut seen : Std.HashMap (Option String) Nat := {}
+  let mut ranked : Array (Nat × Nat) := #[]
+  let mut rest : Array Nat := #[]
+  for h : j in [0:p.composites.size] do
+    let c := p.composites[j]
+    if !c.complete then continue
+    let k := seen.getD c.tag 0
+    seen := seen.insert c.tag (k + 1)
+    match (byTag.getD c.tag #[])[k]? with
+    | some rank => ranked := ranked.push (rank, j)
+    | none => rest := rest.push j
+  return (ranked.qsort (fun a b => a.1 < b.1)).map (·.2) ++ rest
+
 /-- The CompCert composite definitions of the frontend's table, each after
 the composites it contains, and the composite environment. Entry 0 (the
 `va_list` structure) is translated only if it is used, like any other. -/
@@ -189,8 +221,10 @@ partial def convComposites : M (List composite_definition) := do
   let p := (← get).program
   let mut done : Std.HashSet Nat := {}
   let mut out : Array composite_definition := #[]
-  -- An explicit stack gives a dependency order: contained composites first.
-  for i in [0:p.composites.size] do
+  -- C2C's order is that of the definitions' completion in the source
+  -- (`compositeOrder`); an explicit stack puts contained composites first
+  -- if that does not.
+  for i in compositeOrder p (← get).compositeDefs do
     let mut stack := #[(i, false)]
     while h : stack.size > 0 do
       let (j, expanded) := stack[stack.size - 1]
@@ -202,8 +236,7 @@ partial def convComposites : M (List composite_definition) := do
         done := done.insert j
         let ms ← convMembers j c
         let x ← compositeIdent j
-        let natural := c.members.foldl (fun acc m =>
-          if m.bitField.isSome then acc else max acc m.align) 1
+        let natural := natOfZ (alignof_composite (← get).compEnv ms)
         let a := if c.align > natural && !c.packed then attrOf false (some (log2 c.align))
           else if c.packed && c.align > 1 then attrOf false (some (log2 c.align))
           else noattr

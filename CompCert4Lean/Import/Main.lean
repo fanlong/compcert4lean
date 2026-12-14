@@ -14,6 +14,9 @@ namespace CompCert4Lean.Import
 
 structure Options where
   source : String := ""
+  /-- CompCert's `-stdlib`: its `include` directory comes before the `-I`
+  directories, as in `Frontend.preprocess`. -/
+  stdlib : Option String := none
   output : String := ""
   request : FrontendRequest := { file := "" }
   flags : Flags := {}
@@ -36,6 +39,7 @@ def allFlags (on : Bool) : Flags :=
 
 partial def parseArgs (o : Options) : List String → Except String Options
   | [] => .ok o
+  | "-stdlib" :: d :: rest => parseArgs { o with stdlib := some d } rest
   | "-I" :: d :: rest => parseArgs { o with request.includeDirs := o.request.includeDirs.push d } rest
   | "-D" :: d :: rest => parseArgs { o with request.macros := o.request.macros.push ("D", d) } rest
   | "-U" :: d :: rest => parseArgs { o with request.macros := o.request.macros.push ("U", d) } rest
@@ -44,8 +48,8 @@ partial def parseArgs (o : Options) : List String → Except String Options
       else if a.startsWith "-D" then parseArgs { o with request.macros := o.request.macros.push ("D", (a.drop 2).toString) } rest
       else if a.startsWith "-U" then parseArgs { o with request.macros := o.request.macros.push ("U", (a.drop 2).toString) } rest
       else if a.startsWith "-std=" then parseArgs { o with request.standard := (a.drop 5).toString } rest
-      else if a == "-fall" then parseArgs { o with flags := allFlags true } rest
-      else if a == "-fnone" then parseArgs { o with flags := allFlags false } rest
+      else if a == "-fall" then parseArgs { o with flags := allFlags true, request.unstructuredSwitch := true } rest
+      else if a == "-fnone" then parseArgs { o with flags := allFlags false, request.unstructuredSwitch := false } rest
       else if a == "-fpic" || a == "-fPIC" then parseArgs { o with config.pic := true } rest
       else if a == "-fno-pic" || a == "-fno-PIC" then parseArgs { o with config.pic := false } rest
       else if a == "-fcommon" then parseArgs { o with config.common := true } rest
@@ -64,18 +68,31 @@ partial def parseArgs (o : Options) : List String → Except String Options
       else if o.output.isEmpty then parseArgs { o with output := a } rest
       else .error s!"unexpected argument {a}"
 
+/-- The macros CompCert's driver sets (`Frontend.predefined_macros`,
+`abi_macros`, and `CPREPRO_OPTIONS` of the x86-64 Linux configuration),
+for CompCert 3.17. -/
+def compcertMacros : Array (String × String) := #[
+  ("U", "__GNUC__"), ("U", "__SIZEOF_INT128__"),
+  ("D", "__COMPCERT__"), ("D", "__COMPCERT_MAJOR__=3"), ("D", "__COMPCERT_MINOR__=17"),
+  ("D", "__COMPCERT_VERSION__=317"), ("U", "__STDC_IEC_559_COMPLEX__"),
+  ("D", "__STDC_NO_ATOMICS__"), ("D", "__STDC_NO_COMPLEX__"), ("D", "__STDC_NO_THREADS__"),
+  ("D", "__STDC_NO_VLA__"), ("D", "__COMPCERT_WCHAR_TYPE__=int")]
+
 def run (args : List String) : IO UInt32 := do
   let o ← match parseArgs {} args with
     | .ok o => pure o
     | .error e => IO.eprintln s!"leanFrontend: {e}"; return 2
   if o.source.isEmpty || o.output.isEmpty then
-    IO.eprintln "usage: leanFrontend SOURCE OUTPUT [options]"
+    IO.eprintln "usage: leanFrontend SOURCE OUTPUT [-stdlib DIR] [options]"
     return 2
-  let req := { o.request with file := o.source, prelude := preludeText }
+  let req := { o.request with
+    file := o.source, prelude := preludeText,
+    includeDirs := (match o.stdlib with | some d => #[d ++ "/include"] | none => #[]) ++ o.request.includeDirs,
+    macros := compcertMacros ++ o.request.macros }
   let elabd ← match ← elaborate req with
     | .ok e => pure e
     | .error msg => IO.eprintln msg; return 1
-  let facts := castTable elabd.tree
+  let facts := { castTable elabd.tree with compositeDefs := compositeDefinitions elabd.tokens }
   match (translate elabd.program facts o.flags).run {} with
   | .error msg => IO.eprintln s!"{o.source}: error: {msg}"; return 1
   | .ok (out, _) =>

@@ -43,6 +43,8 @@ structure FrontendRequest where
 structure Elaborated where
   program : Ast.Program
   tree : Syntax.TranslationUnit
+  /-- The tokens the tree was parsed from. -/
+  tokens : Array Syntax.Token
   warnings : Array Diagnostic
 
 /-- The ISO dialect for a CompCert `-std=` value. The frontend has no C99
@@ -57,9 +59,9 @@ def dialectFor : String → Option Dialect
 itself. Unstructured `switch` is rejected unless `-funstructured-switch`
 asks for CompCert's normalisation, which the translator does not have, so
 it is rejected then too. -/
-def profileFor (_req : FrontendRequest) : Profile :=
-  Profile.ofList [.stmtExpr, .unstructuredSwitch, .vla, .atomics, .threadLocal, .complex,
-    .int128, .longDouble, .bitInt]
+def profileFor (req : FrontendRequest) : Profile :=
+  Profile.ofList ((if req.unstructuredSwitch then [] else [.unstructuredSwitch]) ++
+    [.stmtExpr, .vla, .atomics, .threadLocal, .complex, .int128, .longDouble, .bitInt])
 
 def macroOption : String × String → Option MacroOption
   | ("D", arg) => some (.define arg)
@@ -98,7 +100,7 @@ def elaborate (req : FrontendRequest) : IO (Except String Elaborated) := do
   let diags := front ++ TokenOrigins.annotate origins ds
   if diags.any (·.severity == .error) then return .error (renderDiagnostics diags)
   match Check.checkWellTyped options.target p with
-  | .ok () => return .ok { program := p, tree := tu, warnings := diags }
+  | .ok () => return .ok { program := p, tree := tu, tokens := toks, warnings := diags }
   | .error e => return .error s!"internal error in the C frontend: the elaborated program is not well typed ({e.msg})"
 
 end CompCert4Lean.Import
