@@ -500,10 +500,21 @@ def instruction (definedHere : ident → Bool) (i : instruction) : M Unit := do
       let cfa := (← get).cfa + signed32 n
       modify fun s => { s with cfa }
       item (.cfi (.defCfaOffset cfa))
-  | .Pfmadd132 .. | .Pfmadd213 .. | .Pfmadd231 .. | .Pfmsub132 .. | .Pfmsub213 ..
-  | .Pfmsub231 .. | .Pfnmadd132 .. | .Pfnmadd213 .. | .Pfnmadd231 .. | .Pfnmsub132 ..
-  | .Pfnmsub213 .. | .Pfnmsub231 .. =>
-      unsupported "a fused multiply-add (Kraken has no FMA instructions: lean-verified-asm#32)"
+  -- The FMA3 scalar double forms. CompCert prints `Pfmadd132 res a1 a2` as
+  -- `vfmadd132sd a2, a1, res` (AT&T order), Kraken's `vfmadd132sd res a1 a2`. They need the
+  -- CPU feature `fma`, which `target` enables.
+  | .Pfmadd132 rd r1 r2 => instr (avx (.vfmadd132sd (xr rd) (xr r1) (.avx (xr r2))))
+  | .Pfmadd213 rd r1 r2 => instr (avx (.vfmadd213sd (xr rd) (xr r1) (.avx (xr r2))))
+  | .Pfmadd231 rd r1 r2 => instr (avx (.vfmadd231sd (xr rd) (xr r1) (.avx (xr r2))))
+  | .Pfmsub132 rd r1 r2 => instr (avx (.vfmsub132sd (xr rd) (xr r1) (.avx (xr r2))))
+  | .Pfmsub213 rd r1 r2 => instr (avx (.vfmsub213sd (xr rd) (xr r1) (.avx (xr r2))))
+  | .Pfmsub231 rd r1 r2 => instr (avx (.vfmsub231sd (xr rd) (xr r1) (.avx (xr r2))))
+  | .Pfnmadd132 rd r1 r2 => instr (avx (.vfnmadd132sd (xr rd) (xr r1) (.avx (xr r2))))
+  | .Pfnmadd213 rd r1 r2 => instr (avx (.vfnmadd213sd (xr rd) (xr r1) (.avx (xr r2))))
+  | .Pfnmadd231 rd r1 r2 => instr (avx (.vfnmadd231sd (xr rd) (xr r1) (.avx (xr r2))))
+  | .Pfnmsub132 rd r1 r2 => instr (avx (.vfnmsub132sd (xr rd) (xr r1) (.avx (xr r2))))
+  | .Pfnmsub213 rd r1 r2 => instr (avx (.vfnmsub213sd (xr rd) (xr r1) (.avx (xr r2))))
+  | .Pfnmsub231 rd r1 r2 => instr (avx (.vfnmsub231sd (xr rd) (xr r1) (.avx (xr r2))))
   | .Pmaxsd rd r2 => instr (avx (.maxsd (xr rd) (.avx (xr r2))))
   | .Pminsd rd r2 => instr (avx (.minsd (xr rd) (.avx (xr r2))))
   | .Pmovb_rm rd a => instr (ins .W8 (.mov (.reg (r8 rd)) (omem (← addressing a))))
