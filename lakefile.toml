@@ -27,3 +27,21 @@ rev = "b5356151f9384310991b505da5074a25065a312d"
 [[lean_exe]]
 name = "leanFrontend"
 root = "LeanFrontend"
+
+# The assembly library behind the opt-in `--printer=lean` path. Only the
+# `CompCert4LeanAsm` library and the `leanPrinter` executable import it; the
+# compiler library and `leanCompiler` do not, so the default targets never
+# build it.
+[[require]]
+name = "lean-verified-asm"
+git = "https://github.com/kim-em/lean-verified-asm.git"
+rev = "b18303855033dd914bcf8af361f1261c7abaf75e"
+
+# The Lean assembly expansion and printer (`--printer=lean`). Not a default
+# target: build it with `lake build leanPrinter`.
+[[lean_lib]]
+name = "CompCert4LeanAsm"
+
+[[lean_exe]]
+name = "leanPrinter"
+root = "CompCert4LeanAsm.Main"

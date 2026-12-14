@@ -77,3 +77,23 @@ jobs:
               print(f"{name}: {', '.join(axs)}")
           sys.exit(1 if bad else 0)
           PY
+
+      - name: Lean assembly printer (opt-in --printer=lean)
+        run: |
+          lake build leanPrinter
+          lake env lean --run tests/prototype/NoSorry.lean \
+            CompCert4LeanAsm.Library CompCert4LeanAsm.Expand CompCert4LeanAsm.Emit CompCert4LeanAsm.Main
+          lake env lean tests/prototype/PrinterTrust.lean | tee printer-trust.log
+          python3 - <<'PY'
+          import re, sys
+          allowed = {"propext", "Classical.choice", "Quot.sound"}
+          reports = re.findall(r"'([^']+)' (?:depends on axioms: \[([^\]]*)\]|does not depend on any axioms)",
+                               open("printer-trust.log").read())
+          if not reports:
+              sys.exit("no axiom reports found in PrinterTrust.lean output")
+          bad = {name: sorted(set(a.strip() for a in axs.split(",") if a.strip()) - allowed) for name, axs in reports}
+          bad = {k: v for k, v in bad.items() if v}
+          for name, axs in bad.items():
+              print(f"{name}: {', '.join(axs)}")
+          sys.exit(1 if bad else 0)
+          PY

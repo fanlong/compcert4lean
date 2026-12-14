@@ -5,7 +5,7 @@ import argparse
 from pathlib import Path
 import sys
 
-from prototype import CompileError, REPO, compile_source
+from prototype import CompileError, PRINTERS, REPO, compile_source
 
 
 class PreprocessorOption(argparse.Action):
@@ -54,6 +54,8 @@ def parse_args(argv=None):
     parser.add_argument("--compcert-root", type=Path, default=REPO.parent / "CompCert")
     parser.add_argument("--frontend", choices=["ocaml", "lean"], default="ocaml",
                         help="C frontend: CompCert's (default) or the Lean C frontend (leanFrontend)")
+    parser.add_argument("--printer", choices=PRINTERS, default="ocaml",
+                        help="assembly expansion and printing: CompCert's OCaml printer or the Lean one")
     parser.add_argument("--keep-temps", action="store_true")
     parser.add_argument("--compile-timeout", type=float, default=300)
     parser.add_argument("--link-timeout", type=float, default=300)
@@ -69,7 +71,7 @@ def parse_args(argv=None):
         elif argument.startswith("-"):
             normalized.append(argument)
             if argument in {"-o", "-I", "-D", "-U", "-L", "-l", "-std", "--compcert-root", "--frontend",
-                            "--compile-timeout", "--link-timeout"}:
+                            "--compile-timeout", "--link-timeout", "--printer"}:
                 value = next(arguments, None)
                 if value is None:
                     parser.error(f"{argument} requires a value")
