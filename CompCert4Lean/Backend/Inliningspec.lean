@@ -1236,11 +1236,11 @@ private theorem expand_instr_unchanged_aux :
           simp only [hret] at h
           exact set_instr_other (spc ctx pc) _ s x s' i pc' h hne
   | Icall sig ros args result succ =>
-      cases hcan : can_inline fe ros with
+      cases hcan : can_inline fe sig ros with
       | Cannot_inline =>
           simp only [hcan] at h
           exact set_instr_other (spc ctx pc) _ s x s' i pc' h hne
-      | Can_inline id f target lookup =>
+      | Can_inline id f target lookup _ =>
           simp only [hcan] at h
           unfold Inlining.bind at h
           cases hi : inline_function fe rec ctx id f lookup args succ result s with
@@ -1257,7 +1257,7 @@ private theorem expand_instr_unchanged_aux :
                   exact (set_instr_other (spc ctx pc) (Inop next) s1 u s2 i2 pc'
                     hs hne).trans hinline
   | Itailcall sig ros args =>
-      cases hcan : can_inline fe ros with
+      cases hcan : can_inline fe sig ros with
       | Cannot_inline =>
           cases hret : ctx.retinfo with
           | none =>
@@ -1266,7 +1266,7 @@ private theorem expand_instr_unchanged_aux :
           | some returnInfo =>
               simp only [hcan, hret] at h
               exact set_instr_other (spc ctx pc) _ s x s' i pc' h hne
-      | Can_inline id f target lookup =>
+      | Can_inline id f target lookup _ =>
           simp only [hcan] at h
           unfold Inlining.bind at h
           cases hi : inline_tail_function fe rec ctx id f lookup args s with
@@ -1748,7 +1748,7 @@ private theorem inliningspec_expand_instr_spec_aux : expand_instr_specStatement 
           · exact hbase _ _ _ _ _ _ _ hexp hsame
           · exact hret
   | Icall sig ros args result succ =>
-      cases hcan : can_inline fe ros with
+      cases hcan : can_inline fe sig ros with
       | Cannot_inline =>
           simp only [Inlining.expand_instr] at hexp
           simp only [hcan] at hexp
@@ -1757,7 +1757,7 @@ private theorem inliningspec_expand_instr_spec_aux : expand_instr_specStatement 
           apply tr_instr.tr_call
           · exact hdefs _ rfl
           · exact hbase _ _ _ _ _ _ _ hexp hsame
-      | Can_inline id f target lookup =>
+      | Can_inline id f target lookup _ =>
           subst ros
           simp only [hcan] at hexp
           unfold Inlining.bind at hexp
@@ -1974,7 +1974,7 @@ private theorem inliningspec_expand_instr_spec_aux : expand_instr_specStatement 
                           omega
                         -/
   | Itailcall sig ros args =>
-      cases hcan : can_inline fe ros with
+      cases hcan : can_inline fe sig ros with
       | Cannot_inline =>
           cases hret : ctx.retinfo with
           | none =>
@@ -1994,7 +1994,7 @@ private theorem inliningspec_expand_instr_spec_aux : expand_instr_specStatement 
               apply tr_instr.tr_tailcall_call
               · exact hbase _ _ _ _ _ _ _ hexp hsame
               · exact hret
-      | Can_inline id f target lookup =>
+      | Can_inline id f target lookup _ =>
           subst ros
           simp only [hcan] at hexp
           unfold Inlining.bind at hexp
