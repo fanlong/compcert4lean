@@ -17,8 +17,10 @@ library's printed program as from CompCert's:
 * the same CFI: `.cfi_startproc`, `.cfi_endproc` and CompCert's relative
   `.cfi_adjust_cfa_offset` (the library checks and encodes it as the absolute
   `.cfi_def_cfa_offset` `as` resolves it to);
-* symbols in the order CompCert's output first names them, which is the order `as` creates
-  them and so the order of the ELF symbol table.
+* symbols in the order CompCert's output first names them, with their declarations printed
+  at their first use (`PrintOptions.declsAtUse`, `Library.print`), so that `as` creates them,
+  and the section symbols between them, in the same order: the same ELF symbol table;
+* alignment padded by the assembler (`AlignFill.assembler`), as CompCert's `.align` is.
 
 Two choices differ from CompCert's text without changing the object: direct calls and jumps to
 symbols defined elsewhere carry `@PLT` in position-dependent code (`as` emits
@@ -194,10 +196,11 @@ def withSize (sz : Nat) : SectionSpec → SectionSpec
 
 def log2 (n : Nat) : Nat := if n ≤ 1 then 0 else 1 + log2 (n / 2)
 
-/-- `print_align`: `.align n`, for a power of two `n`. -/
+/-- `print_align`: `.align n`, for a power of two `n`, padded as CompCert's `.align` is, with
+the assembler's own fill (`.p2align` without fill: `as`'s multi-byte no-ops in code). -/
 def align (n : Nat) : M Unit := do
   unless n > 0 && n &&& (n - 1) == 0 do fail s!"alignment {n} is not a power of two"
-  item (VerifiedAsm.Item.align (log2 n) .explicit)
+  item (VerifiedAsm.Item.align (log2 n) .assembler)
 
 /-! ## Registers, operands and instructions -/
 
