@@ -24,9 +24,11 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   X86/Builtins1.lean and X86_64/Archi.lean. Common/Events/Core.lean comes from
   common/Events.v. The independently written Common/ExternalCalls.lean and
   Lib/Floats/Sqrt.lean are MIT, as are the float bridge proofs
-  Lib/FloatsBridge.lean, Lib/FloatsBridgeArith.lean, Lib/FloatsBridgeConv.lean
-  and Lib/FloatsBridgeFlocq.lean (independently written proofs about the
-  translated definitions). For the Coq-derived files in Lib/, see below.
+  Lib/FloatsBridge.lean, Lib/FloatsBridgeArith.lean, Lib/FloatsBridgeConv.lean,
+  Lib/FloatsBridgeFlocq.lean and Lib/FloatsBridgeBuiltins.lean (independently
+  written proofs about the translated definitions). Lib/Floats.lean and
+  Lib/FloatsLegacy.lean both come from lib/Floats.v. For the Coq-derived files
+  in Lib/, see below.
 
 * Flocq 4.2.1, LGPL-3.0-or-later. This covers Flocq/, the Lean translation
   of the floating-point library bundled with CompCert 3.17. The adjacent
@@ -64,8 +66,8 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   package hardwarefloat, pinned in lake-manifest.json) is copyright Lean FRO,
   LLC and licensed under the Apache License 2.0 (LICENSES/Apache-2.0.txt). Its
   NOTICE file is reproduced in LICENSES/lean-hardware-float-NOTICE.txt and must
-  accompany any distribution that includes it. Only the float differential test
-  (tests/floats/, MIT) imports it; the CompCert4Lean library does not.
+  accompany any distribution that includes it. The CompCert4Lean library imports
+  it: Lib/Floats.lean runs every floating-point operation on it.
 
 Upstream copyright and license texts
 
