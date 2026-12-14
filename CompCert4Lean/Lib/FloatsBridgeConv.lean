@@ -6,7 +6,7 @@ Bridge theorems for the conversions: CompCert4Lean's `Float.of_single`,
 `of_long`, `of_longu` (binary64 and binary32) agree with lean-hardware-float's
 `X86Float` operations on raw bits.
 
-The rounding cases go through `Flocq.IEEE754.CoreModel`: Flocq's
+The rounding cases go through `Flocq.IEEE754.CoreModel` (in `Lib/FloatsBridgeFlocq.lean`): Flocq's
 `binary_normalize` (round to nearest even), encoded as bits, is Lean core's
 `Float.Model` `pack (normalize ...)`, which upstream's `pack_normalize`
 identifies with the library's rounding `Spec.finite`.  NaNs are compared
@@ -17,7 +17,7 @@ Not imported by the compiler library; `tests/floats/Main.lean` imports it.
 -/
 import CompCert4Lean.Lib.FloatsBridge
 import CompCert4Lean.Lib.FloatsBridgeArith
-import CompCert4Lean.Flocq.IEEE754.CoreModel
+import CompCert4Lean.Lib.FloatsBridgeFlocq
 
 namespace CompCert4Lean.Lib.Floats.Bridge
 open CompCert4Lean.Lib.Floats
