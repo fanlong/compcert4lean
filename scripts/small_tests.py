@@ -101,6 +101,7 @@ class Stages:
                 artifacts = self.folder / f"compile-{len(self.records):03d}"
                 arguments = [str(source), "-" + self.options.optimization, "-S" if assembly else "-c", *flags,
                              "-o", str(target), "--compcert-root", str(self.root),
+                             "--frontend", self.options.frontend,
                              "--link-timeout", str(self.options.link_timeout)]
                 try:
                     self.call("compile", "lean_rejection", lambda: compile_source(compiler_options(arguments),
@@ -303,6 +304,8 @@ def parse_args(argv=None):
     parser.add_argument("--run-timeout", type=float, default=300)
     parser.add_argument("--seed", type=int, default=20260922)
     parser.add_argument("--compcert-root", type=Path, default=REPO.parent / "CompCert")
+    parser.add_argument("--frontend", choices=["ocaml", "lean"], default="ocaml",
+                        help="C frontend of the Lean pipeline")
     parser.add_argument("--artifacts", type=Path)
     options = parser.parse_args(argv)
     if not 1 <= options.jobs <= 32 or min(options.compile_timeout, options.link_timeout, options.run_timeout) <= 0:
@@ -341,7 +344,7 @@ def main(argv=None):
     fixtures = folder / "fixtures"
     try:
         summary["provenance"] = verify_corpus()
-        summary["versions"] = prepare(root)
+        summary["versions"] = prepare(root, frontend=options.frontend)
     except (CompileError, OSError) as error:
         setup_error = str(error)
         summary["setup_error"] = setup_error

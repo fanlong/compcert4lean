@@ -90,7 +90,7 @@ def run (args : List String) : IO UInt32 := do
     IO.eprintln "usage: leanFrontend SOURCE OUTPUT [-stdlib DIR] [options]"
     return 2
   let req := { o.request with
-    file := o.source, prelude := preludeText,
+    file := o.source, prelude := preludeText, rejectedNames := rejectedBuiltins,
     includeDirs := (match o.stdlib with | some d => #[d ++ "/include"] | none => #[]) ++ o.request.includeDirs,
     macros := compcertMacros ++ o.request.macros }
   let elabd ← match ← elaborate req with

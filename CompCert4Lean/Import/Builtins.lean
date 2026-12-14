@@ -65,8 +65,8 @@ def compcertBuiltins : List BuiltinSig := [
   { name := "__builtin_sqrt", res := tDouble, args := [tDouble] },
   { name := "__builtin_memcpy_aligned", res := .Tvoid, args := [tVoidPtr, tVoidPtr, tULong, tULong],
     prelude := "void __builtin_memcpy_aligned(void *, const void *, unsigned long, unsigned long);" },
-  { name := "__builtin_sel", res := .Tvoid, args := [tBool], vararg := true,
-    prelude := "void __builtin_sel(_Bool, ...);" },
+  -- Type-generic: the frontend cannot declare it (`rejectedBuiltins`).
+  { name := "__builtin_sel", res := .Tvoid, args := [tBool], vararg := true },
   { name := "__builtin_annot", res := .Tvoid, args := [tCharPtr], vararg := true,
     prelude := "void __builtin_annot(const char *, ...);" },
   { name := "__builtin_annot_intval", res := tInt, args := [tCharPtr, tInt],
@@ -108,6 +108,11 @@ def builtinType (b : BuiltinSig) : type := .Tfunction b.args b.res (builtinCallc
 
 def findBuiltin (name : String) : Option BuiltinSig :=
   compcertBuiltins.find? (·.name == name)
+
+/-- CompCert builtins whose type depends on their arguments, which the
+frontend cannot declare: their uses are rejected before elaboration. -/
+def rejectedBuiltins : List (String × String) :=
+  [("__builtin_sel", "unsupported feature: '__builtin_sel' with the Lean C frontend (its type depends on its arguments)")]
 
 /-- Declarations of the builtins the C frontend does not know. -/
 def preludeText : String :=

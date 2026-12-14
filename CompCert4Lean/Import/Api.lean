@@ -38,6 +38,8 @@ structure FrontendRequest where
   /-- Declarations read before the file, under a `#line` that restores the
   file's own positions. -/
   prelude : String := ""
+  /-- Identifiers rejected before elaboration, with the reason. -/
+  rejectedNames : List (String × String) := []
 
 /-- An elaborated translation unit with its parse tree. -/
 structure Elaborated where
@@ -92,6 +94,10 @@ def elaborate (req : FrontendRequest) : IO (Except String Elaborated) := do
   let options := env.toOptions
   let name := displayName req.file
   let (toks, lexDiags, origins) := lexPreprocessed options.dialect name r.text r.provenance
+  for t in toks do
+    if let .ident n := t.kind then
+      if let some why := req.rejectedNames.lookup n then
+        return .error s!"{t.pos.file}:{t.pos.line}:{t.pos.col}: error: {why}"
   let sys := toks.foldl (fun (acc : Std.HashSet String) t =>
     if t.sysHeader then acc.insert t.pos.file else acc) {}
   let (tu, parseDiags) := Syntax.parse options.dialect toks

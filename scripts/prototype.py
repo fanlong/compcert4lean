@@ -18,6 +18,7 @@ SWITCH = "compcert-3.17"
 ALLOCATOR = "irc"
 BUILD = REPO / ".lake" / "prototype"
 LEAN = REPO / ".lake" / "build" / "bin" / "leanCompiler"
+LEAN_FRONTEND = REPO / ".lake" / "build" / "bin" / "leanFrontend"
 def reference_flags(optimization="O0"):
     if optimization not in {"O0", "O2"}:
         raise ValueError("unsupported normalized optimization profile")
@@ -82,18 +83,18 @@ def tool_environment(root):
     return {**os.environ, "COMPCERT_CONFIG": str(root / "compcert.ini")}
 
 
-def prepare(root, *, lean_session=None):
+def prepare(root, *, lean_session=None, frontend="ocaml"):
     if lean_session is not None:
         lean_session.close()
     try:
-        return prepare_toolchain(root, lean_session)
+        return prepare_toolchain(root, lean_session, frontend)
     except BaseException:
         if lean_session is not None:
             lean_session.close()
         raise
 
 
-def prepare_toolchain(root, lean_session):
+def prepare_toolchain(root, lean_session, frontend="ocaml"):
     root = Path(root).resolve()
     if revision(root) != PIN:
         raise CompileError(f"CompCert must be pinned at {PIN}")
@@ -105,7 +106,9 @@ def prepare_toolchain(root, lean_session):
         "compcert": [root / "ccomp", "-version"],
     }
     with ThreadPoolExecutor(max_workers=len(version_commands) + 1) as executor:
-        lean_build = executor.submit(execute, ["lake", "build", "leanCompiler"],
+        # The Lean C frontend (and its dependency) is built only when used.
+        targets = ["leanCompiler"] + (["leanFrontend"] if frontend == "lean" else [])
+        lean_build = executor.submit(execute, ["lake", "build", *targets],
                                      cwd=REPO, log=BUILD / "lean-build")
         outputs = executor.map(
             lambda command: execute(command, cwd=REPO, env=tool_environment(root)).decode().strip(),
@@ -411,7 +414,7 @@ def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, 
         lean_session = LeanSession(folder)
     try:
         if not prepared:
-            prepare(root, lean_session=lean_session)
+            prepare(root, lean_session=lean_session, frontend=getattr(options, "frontend", "ocaml"))
         timeout = options.compile_timeout if timeout is None else timeout
         if timeout <= 0:
             raise CompileError("compilation timeout must be positive")
@@ -422,6 +425,7 @@ def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, 
                                       "optimization": options.optimization},
                     "standard": options.std,
                     "language": options.language, "preprocessor": options.preprocessor, "stages": [],
+                    "frontend": getattr(options, "frontend", "ocaml"),
                     "versions": versions, "success": False}
     except BaseException:
         if owns_session:
@@ -453,22 +457,43 @@ def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, 
             generated = source
             if source.suffix == ".c":
                 deadline = time.monotonic() + timeout
+                lean_frontend = getattr(options, "frontend", "ocaml") == "lean"
                 bridge = bridge_session or Bridge(root, unit, deadline)
                 try:
-                    record("frontend", lambda: bridge.request({"root": str(root), "source": str(source),
-                           "preprocessor": options.preprocessor, "language": options.language,
-                           "standard": options.std,
-                           "configuration": metadata["configuration"],
-                           "preprocessed": str(unit / "input.i"), "csyntax": str(unit / "csyntax.json")},
-                           deadline=deadline))
+                    if lean_frontend:
+                        # The Lean C frontend and CompCert4Lean.Import write
+                        # the Csyntax interchange file; the bridge prints the
+                        # assembly from its names and declaration facts.
+                        record("frontend", lambda: execute([LEAN_FRONTEND, source, unit / "csyntax.json",
+                               "-stdlib", root / "runtime", *options.preprocessor, *options.language,
+                               "-std=" + options.std, "-" + options.optimization,
+                               "-fpic" if options.pic else "-fno-pic",
+                               "-fcommon" if options.common else "-fno-common"],
+                               timeout=max(0.001, deadline - time.monotonic()), log=unit / "lean-frontend"))
+                    else:
+                        record("frontend", lambda: bridge.request({"root": str(root), "source": str(source),
+                               "preprocessor": options.preprocessor, "language": options.language,
+                               "standard": options.std,
+                               "configuration": metadata["configuration"],
+                               "preprocessed": str(unit / "input.i"), "csyntax": str(unit / "csyntax.json")},
+                               deadline=deadline))
                     if lean_session is None:
                         record("lean", lambda: execute([LEAN, unit / "csyntax.json", unit / "asm.json"], cwd=REPO,
                                timeout=max(0.001, deadline - time.monotonic()), log=unit / "lean"))
                     else:
                         record("lean", lambda: lean_session.compile(unit / "csyntax.json", unit / "asm.json",
                                deadline=deadline, log=unit / "lean"))
-                    record("assembly_print", lambda: bridge.request({"operation": "print", "input": str(unit / "asm.json"),
-                           "output": str(unit / "output.s")}, deadline=deadline))
+                    if lean_frontend:
+                        csyntax = json.loads((unit / "csyntax.json").read_text())
+                        record("assembly_print", lambda: bridge.request({"operation": "print_named",
+                               "root": str(root), "standard": options.std,
+                               "configuration": metadata["configuration"],
+                               "names": csyntax["names"], "declarations": csyntax["declarations"],
+                               "input": str(unit / "asm.json"), "output": str(unit / "output.s")},
+                               deadline=deadline))
+                    else:
+                        record("assembly_print", lambda: bridge.request({"operation": "print", "input": str(unit / "asm.json"),
+                               "output": str(unit / "output.s")}, deadline=deadline))
                     generated = unit / "output.s"
                 except BaseException:
                     if bridge_session is not None:
