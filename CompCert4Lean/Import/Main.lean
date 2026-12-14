@@ -82,6 +82,12 @@ def compcertMacros : Array (String × String) := #[
   -- takes the GNU dialect with the strict dialect's macros.
   ("D", "__STRICT_ANSI__=1"), ("U", "linux"), ("U", "unix")]
 
+/-- `__STDC_VERSION__` for `-std=c99`, which the frontend's C11 dialect
+would give as `201112L` (`Api.dialectFor`).
+WORKAROUND for kim-em/lean-c-frontend#45 (a C99 dialect). -/
+def stdcVersion (standard : String) : Array (String × String) :=
+  if standard == "c99" then #[("U", "__STDC_VERSION__"), ("D", "__STDC_VERSION__=199901L")] else #[]
+
 def run (args : List String) : IO UInt32 := do
   let o ← match parseArgs {} args with
     | .ok o => pure o
@@ -92,7 +98,7 @@ def run (args : List String) : IO UInt32 := do
   let req := { o.request with
     file := o.source, prelude := preludeText, rejectedNames := rejectedBuiltins,
     includeDirs := (match o.stdlib with | some d => #[d ++ "/include"] | none => #[]) ++ o.request.includeDirs,
-    macros := compcertMacros ++ o.request.macros }
+    macros := compcertMacros ++ stdcVersion o.request.standard ++ o.request.macros }
   let elabd ← match ← elaborate req with
     | .ok e => pure e
     | .error msg => IO.eprintln msg; return 1

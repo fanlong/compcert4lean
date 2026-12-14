@@ -33,6 +33,26 @@ no later pass tells the forms apart.
 
 The census (`census.json`, `census.md` in the output folder) records each
 source's verdict and, for a mismatch, the first differing path.
+
+Known differences that the corpus does not show, or shows only as above
+(each marked in the translator where it arises):
+
+- sizeof/_Alignof folding (kim-em/lean-c-frontend#44): besides the
+  `Esizeof` constants, a composite that only a `sizeof` operand names is
+  missing from `composites` (regression/sizeof1.c, the one `different`
+  source). No pass reads a composite that no expression or definition uses.
+- `-std=c99` is elaborated with the frontend's C11 dialect (#45); the driver
+  sets `__STDC_VERSION__` to `199901L` as CompCert does, so only programs
+  that use C11-only syntax under `-std=c99` are treated differently
+  (accepted instead of rejected).
+- Elab's `nullconst` replaces only the literal `0` (`Cutil.is_literal_0`);
+  the translator replaces any null pointer constant of type `int` that the
+  frontend folded to `0` and did not cast, e.g. an enumeration constant
+  `0`: the Csyntax then has `(void *) 0` where C2C has the constant, with
+  the same value.
+- StructPassing temporaries for structure-returning calls inside the
+  initialisers of compound literals are allocated in the translator's
+  traversal order, which may number them differently from CompCert.
 """
 
 import argparse
