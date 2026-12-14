@@ -84,6 +84,10 @@ structure Facts where
   forInits : Std.HashSet Nat := {}
   /-- The offsets of the uses of `__func__`. -/
   funcUses : Std.HashSet Nat := {}
+  /-- The offsets of the unary `*` operators the source writes. `ExtendedAsm` takes the address
+  of a memory operand with `Cutil.eaddrof`, which makes `&*p` `p` but keeps `&p[i]`; the
+  elaborated AST has a `deref` node for both. WORKAROUND, like the cast table (#44). -/
+  derefs : Std.HashSet Nat := {}
   /-- The file-scope declarations, in order. -/
   topDecls : Array TopDecl := #[]
   /-- The functions whose body uses `__func__`. -/
@@ -127,6 +131,7 @@ partial def castsExpr (t : Facts) : Expr → Facts
         | .ident _ name => { t with callees := t.callees.insert l.pos.offset name }
         | _ => t
       args.foldl castsExpr (castsExpr t f)
+  | .unary l .deref e => castsExpr { t with derefs := t.derefs.insert l.pos.offset } e
   | .member _ e _ | .arrow _ e _ | .postInc _ e | .postDec _ e | .unary _ _ e
   | .extension _ e | .realImag _ _ e => castsExpr t e
   | .compoundLit _ _ items => items.foldl castsItem t

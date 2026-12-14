@@ -54,6 +54,9 @@ Known differences that the corpus does not show, or shows only as above
   with C2C's message (CompCert rejects it too, but only where C2C meets
   it), with `-flongdouble` (which `-fall` sets) because CompCert then makes
   it `double` and the frontend cannot. The corpus has none.
+- An `asm` clobber written with a leading `%` (`"%rax"`), which CompCert
+  rejects, is taken as `"rax"`: the frontend's `AsmInfo.clobbers` drop the
+  `%`.
 - StructPassing temporaries for structure-returning calls inside the
   initialisers of compound literals are allocated in the translator's
   traversal order, which may number them differently from CompCert.

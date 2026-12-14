@@ -223,7 +223,7 @@ def initKindOf (data : List Common.AST.init_data) : String :=
 /-- Translate a program. -/
 def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Output := do
   modify fun s => { s with program := p, flags, castOperands := facts.casts, calleeNames := facts.callees,
-                           forInits := facts.forInits, funcUses := facts.funcUses,
+                           forInits := facts.forInits, funcUses := facts.funcUses, derefs := facts.derefs,
                            compositeDefs := facts.compositeDefs }
   -- Cleanup: what the externally visible definitions refer to.
   let globalsBy : Std.HashMap String GlobalVar := p.globals.foldl (fun m g => m.insert g.symbol g) {}
