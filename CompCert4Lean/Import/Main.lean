@@ -71,13 +71,20 @@ partial def parseArgs (o : Options) : List String → Except String Options
 
 /-- The macros CompCert's driver sets (`Frontend.predefined_macros`,
 `abi_macros`, and `CPREPRO_OPTIONS` of the x86-64 Linux configuration),
-for CompCert 3.17. -/
+for CompCert 3.17, less those that the profile sets (`Api.profileFor`:
+`__STDC_NO_VLA__`, `__STDC_NO_ATOMICS__` and `__STDC_NO_COMPLEX__` 1, no
+`__SIZEOF_INT128__`). CompCert's `-U__STDC_IEC_559_COMPLEX__` has no effect
+with glibc, whose `stdc-predef.h`, which GCC includes after the command
+line, defines it again from GCC's `__GCC_IEC_559_COMPLEX` 2; the frontend
+does not include that header and sets `__GCC_IEC_559_COMPLEX` to 0 under
+the profile, so both are set here as CompCert's programs see them. -/
 def compcertMacros : Array (String × String) := #[
-  ("U", "__GNUC__"), ("U", "__SIZEOF_INT128__"),
+  ("U", "__GNUC__"),
   ("D", "__COMPCERT__"), ("D", "__COMPCERT_MAJOR__=3"), ("D", "__COMPCERT_MINOR__=17"),
-  ("D", "__COMPCERT_VERSION__=317"), ("U", "__STDC_IEC_559_COMPLEX__"),
-  ("D", "__STDC_NO_ATOMICS__"), ("D", "__STDC_NO_COMPLEX__"), ("D", "__STDC_NO_THREADS__"),
-  ("D", "__STDC_NO_VLA__"), ("D", "__COMPCERT_WCHAR_TYPE__=int"),
+  ("D", "__COMPCERT_VERSION__=317"),
+  ("U", "__GCC_IEC_559_COMPLEX"), ("D", "__GCC_IEC_559_COMPLEX=2"),
+  ("D", "__STDC_IEC_559_COMPLEX__=1"),
+  ("D", "__STDC_NO_THREADS__"), ("D", "__COMPCERT_WCHAR_TYPE__=int"),
   -- CompCert's parser accepts GNU syntax whatever `-std=` says, but runs
   -- GCC's preprocessor with `-std=c99` (or `c11`, `c18`): the frontend
   -- takes the GNU dialect with the strict dialect's macros.

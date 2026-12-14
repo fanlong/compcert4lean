@@ -393,7 +393,7 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
       evalof (← convLV e)
   | .intConst v => constInt v (← convType e.ty)
   | .floatConst bits => constFloat bits (← convType e.ty)
-  | .complexConst .. => unsupported "complex types"
+  | .complexConst .. => excluded "complex types"
   | .unary op _ x =>
       let r ← convRV .val x
       eunop (match op with | .neg => .Oneg | .bitNot => .Onotint) r
@@ -416,7 +416,7 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
       let r2 ← convRV .val b
       let r1 ← convRV .val a
       ebinop .Osub r1 r2
-  | .vmPtrAdd .. | .vmPtrDiff .. => unsupported "variable length arrays"
+  | .vmPtrAdd .. | .vmPtrDiff .. => excluded "variable length arrays"
   | .logAnd a b =>
       let r2 ← convTop .val b
       let r1 ← convRV .val a
@@ -435,7 +435,7 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
       let r1 ← convRV .effects a
       ecomma r1 r2
   | .addrOf x => eaddrof (← convLV x)
-  | .complexPart .. => unsupported "complex types"
+  | .complexPart .. => excluded "complex types"
   | .assign l r =>
       match structCall? r with
       | some (fn, args) =>
@@ -463,10 +463,10 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
       let ty ← convType e.ty
       vaArg ty (← convRV .val ap)
   | .compoundLit .. => evalof (← convLV e)
-  | .stmtExpr .. => unsupported "statement expressions"
+  | .stmtExpr .. => excluded "statement expressions"
   | .atomicLoad .. | .atomicStore .. | .atomicExchange .. | .atomicRMW ..
   | .atomicCompareExchange .. | .atomicFence _ | .atomicSignalFence _ =>
-      unsupported "atomic operations"
+      excluded "atomic operations"
 
 /-- A chain of conversions at the offset of a cast's operand: the casts
 become `Ecast`s, the other conversions disappear.
@@ -729,7 +729,7 @@ partial def convBuiltin (b : Builtin) (args : Array AExpr) (call : AExpr) : M ex
   | .popcount _ => unsupported "'__builtin_popcount' (not a CompCert builtin)"
   | .memcpy => unsupported "'__builtin_memcpy' (not a CompCert builtin)"
   | .overflow _ => unsupported "overflow-checking builtins (not CompCert builtins)"
-  | .complex => unsupported "complex types"
+  | .complex => excluded "complex types"
 
 /-- `clzl` or `clzll`, by the name the source wrote.
 WORKAROUND for kim-em/lean-c-frontend#46 (keep the builtin's callee

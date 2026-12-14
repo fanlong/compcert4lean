@@ -47,7 +47,7 @@ def intType (k : CFrontend.IntKind) (a : attr) : M type :=
   | .uint => return .Tint .I32 .Unsigned a
   | .long | .llong => return .Tlong .Signed a
   | .ulong | .ullong => return .Tlong .Unsigned a
-  | .int128 | .uint128 => fail "unsupported feature: '__int128' type"
+  | .int128 | .uint128 => excluded "'__int128'"
 
 def compositeIdent (id : Nat) : M Ident := do
   let some name := (← get).compositeNames[id]? | fail s!"internal error: composite {id}"
@@ -74,7 +74,7 @@ partial def convCType (t : CType) (a : attr) : M type := do
   | .enum _ => return .Tint .I32 .Signed a
   | .float .float => return .Tfloat .F32 a
   | .float .double | .float .longDouble => return .Tfloat .F64 a
-  | .complex _ => fail "unsupported feature: complex types"
+  | .complex _ => excluded "complex types"
   | .pointer p => return .Tpointer (← convType p) a
   -- `va_list` is `unsigned long[3]` for CompCert (`Machine.x86_64`), and
   -- an array of one `__va_list_tag` for the frontend (as for GCC); both
@@ -94,7 +94,7 @@ partial def convCType (t : CType) (a : attr) : M type := do
       let x ← compositeIdent id
       return if ← isUnionComposite id then .Tunion x a else .Tstruct x a
   | .nullptr => fail "unsupported feature: 'nullptr_t'"
-  | .atomic .. => fail "unsupported feature: '_Atomic' types"
+  | .atomic .. => excluded "'_Atomic' types"
 
 /-- A function type, after `StructPassing`'s rewriting with
 `-fstruct-passing` (x86-64: `SR_ref`, `SP_ref_callee`): a structure or

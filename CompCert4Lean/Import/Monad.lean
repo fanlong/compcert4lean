@@ -105,6 +105,11 @@ abbrev M := StateT St (Except String)
 
 def fail {α : Type} (msg : String) : M α := throw msg
 
+/-- A construct that the frontend's profile rejects (`Api.profileFor`), so
+that the elaborated program never has it. -/
+def excluded {α : Type} (what : String) : M α :=
+  fail s!"internal error: {what} in the elaborated program, which the elaboration profile excludes"
+
 def intern (name : String) : M Ident := do
   let s ← get
   match s.atoms.get? name with

@@ -78,7 +78,8 @@ asks for CompCert's normalisation, which the translator does not have, so
 it is rejected then too. -/
 def profileFor (req : FrontendRequest) : Profile :=
   Profile.ofList ((if req.unstructuredSwitch then [] else [.unstructuredSwitch]) ++
-    [.stmtExpr, .vla, .atomics, .threadLocal, .complex, .int128, .longDouble, .bitInt])
+    [.stmtExpr, .vla, .atomics, .threadLocal, .complex, .int128, .longDouble, .bitInt,
+     .memcpyNonConstant])
 
 def macroOption : String × String → Option MacroOption
   | ("D", arg) => some (.define arg)
