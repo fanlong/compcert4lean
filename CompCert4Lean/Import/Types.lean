@@ -62,9 +62,11 @@ def isVaListTag (id : Nat) : M Bool := do
   return id == 0 && ((← get).program.composites[0]?.bind (·.tag)) == some "__va_list_tag"
 
 mutual
-/-- The CompCert type of a frontend type. -/
+/-- The CompCert type of a frontend type. The alignment of a GNU aligned
+type (`Quals.align`) is CompCert's `_Alignas` attribute, as C2C converts
+`aligned` (`convertAttribute`). -/
 partial def convType (q : QualType) : M type := do
-  let a := attrOf q.quals.volatile
+  let a := attrOf q.quals.volatile (if q.quals.align > 0 then some (log2 q.quals.align) else none)
   convCType q.ty a
 
 partial def convCType (t : CType) (a : attr) : M type := do
@@ -120,6 +122,38 @@ partial def callconv (f : FunType) (nparams : Nat) (structret : Bool) :
   { cc_vararg := if f.prototyped && f.variadic then some (zOfNat nparams) else none,
     cc_unproto := !f.prototyped, cc_structret := structret }
 end
+
+/-- The alignment attribute (a log2) that CompCert's Elab gives the type of
+an object declared with an explicit alignment (`_Alignas`, `aligned`). The
+frontend records only the object's alignment (`GlobalVar.align`,
+`LocalVar.align`): an alignment other than the type's own, or (for an
+object with static storage, `static`) than the ABI's minimum of 16 for an
+array object of 16 bytes or more, is explicit.
+An explicit alignment equal to that default is not seen.
+WORKAROUND (no issue filed; a candidate request): the AST does not say
+whether a declaration gives the object an explicit alignment. -/
+def explicitAlignas (q : QualType) (t : type) (align : Nat) (static : Bool) : M (Option Nat) := do
+  -- An incomplete type has no alignment of its own to compare with.
+  let complete ← match q.ty with
+    | .array _ (.fixed _) => pure true
+    | .array .. | .void | .function _ => pure false
+    | .composite id => pure ((← get).program.composites[id]?.any (·.complete))
+    | _ => pure true
+  if !complete then return none
+  let env := (← get).compEnv
+  let natural := natOfZ (alignof env t)
+  let default := if static && q.ty matches .array .. then
+      (if intOfZ (sizeof env t) ≥ 16 then max natural 16 else natural)
+    else natural
+  return if align == default then none else some (log2 align)
+
+/-- The CompCert type of an object: its type, with the alignment attribute
+of an explicit alignment (`explicitAlignas`). -/
+def objectType (q : QualType) (align : Nat) (static : Bool := false) : M (type × Option Nat) := do
+  let t ← convType q
+  match ← explicitAlignas q t align static with
+  | some l => return (setAlignas l t, some l)
+  | none => return (t, none)
 
 /-- The integer kind and signedness of a bit-field's declared type, as C2C
 gives them (`convertTyp ~bitwidth`): an enumerated bit-field is unsigned

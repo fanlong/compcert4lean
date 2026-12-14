@@ -489,7 +489,8 @@ partial def convLV (e : AExpr) : M expr := do
   match e.node with
   | .var (.local n) =>
       let some info := (← get).locals.get? n | fail s!"internal error: local {n}"
-      return .Evar (← intern info.name) (← convType e.ty)
+      let t ← convType e.ty
+      return .Evar (← intern info.name) (match info.alignas with | some l => setAlignas l t | none => t)
   | .var (.global sym) =>
       -- After an unprototyped definition (`int f() {...}`, or K&R), Elab
       -- gives the function the prototype of its parameters
@@ -498,6 +499,9 @@ partial def convLV (e : AExpr) : M expr := do
         | .function (.mk _ _ _ false), some (ofs, t) =>
             if ofs < offsetOf e then convType t else convType e.ty
         | _, _ => convType e.ty
+      let ty := match (← get).globalAlignas.get? sym with
+        | some l => setAlignas l ty
+        | none => ty
       return .Evar (← intern (← globalName sym)) ty
   | .deref x =>
       -- `*f` for a function designator `f` is `f` (`Elab`, unary `*` on a

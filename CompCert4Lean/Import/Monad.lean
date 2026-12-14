@@ -32,6 +32,9 @@ structure StringLit where
 structure LocalInfo where
   name : String
   type : type
+  /-- The `_Alignas` attribute (a log2) of an explicit alignment
+  (`Types.explicitAlignas`), which the references to it carry. -/
+  alignas : Option Nat := none
   deriving Inhabited
 
 /-- CompCert's language options (`-fstruct-passing`, ...). -/
@@ -64,6 +67,9 @@ structure St where
   compounds : Array (String × type) := #[]
   /-- CompCert's name for each global symbol of the frontend. -/
   globalNames : Std.HashMap String String := {}
+  /-- The `_Alignas` attribute (a log2) of the globals with an explicit
+  alignment, by symbol (`Types.explicitAlignas`). -/
+  globalAlignas : Std.HashMap String Nat := {}
   /-- CompCert's member names, per composite of the frontend's table. -/
   memberNames : Std.HashMap Nat (Array String) := {}
   /-- The offsets of `for` loops' initialising expressions. -/

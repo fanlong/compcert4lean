@@ -112,14 +112,28 @@ def longDoubleAt? (toks : Array Syntax.Token) : Option Syntax.Token := Id.run do
     | _ => hasLong := false; hasDouble := false
   return none
 
-/-- The frontend's environment for a request. -/
+/-- The frontend's environment for a request.
+
+- `permissive` (`-fpermissive`): CompCert's Elab only warns about what it
+  makes warnings (implicit `int`, implicit function declarations,
+  integer/pointer conversions without a cast, incompatible pointer
+  assignments, a character array initialised from a longer string, which
+  it truncates), and so does the frontend then. CompCert has no option
+  that makes them errors, other than `-Werror`, which the driver does not
+  pass here.
+- No `annex-f` profile class: CompCert's preprocessor (GCC's, with glibc's
+  `stdc-predef.h`) defines `__STDC_IEC_559__` 1 and `__GCC_IEC_559` 2, as
+  the frontend does without the class.
+- The `STDC FENV_ACCESS` and `FENV_ROUND` pragmas, which CompCert ignores,
+  are rejected by the frontend when they would change the floating-point
+  environment; there is no option. -/
 def envFor (req : FrontendRequest) : IO (Except String Env) := do
   let some dialect := dialectFor req.standard
     | return .error s!"unsupported C standard {req.standard}"
   let (date, time) ← InternalCpp.dateAndTime
   return .ok { Env.x86_64LinuxGlibc req.systemDirs req.includeDirs with
     dialect, profile := profileFor req, macros := req.macros.filterMap macroOption, date, time,
-    builtins := req.builtins }
+    builtins := req.builtins, permissive := true }
 
 /-- Preprocess, parse, elaborate and check the request's file. -/
 def elaborate (req : FrontendRequest) : IO (Except String Elaborated) := do

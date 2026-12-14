@@ -30,6 +30,18 @@ source's verdict and, for a mismatch, the first differing path.
 Known differences that the corpus does not show, or shows only as above
 (each marked in the translator where it arises):
 
+- `#pragma STDC FENV_ACCESS ON` (and `FENV_ROUND` other than to nearest),
+  which CompCert ignores, is rejected by the Lean C frontend.
+- An explicit alignment that equals the object's default one (`_Alignas(16)
+  char a[16]` at file scope, where the ABI aligns such arrays to 16) is not
+  seen, and the type has no `_Alignas` attribute where CompCert's has one:
+  the AST records the object's alignment, not whether it is explicit.
+- CompCert puts an `aligned` attribute of a declaration into its type, so
+  that a `sizeof` operand of that type has the attribute too; for the Lean
+  C frontend, as for GCC, it belongs to the declaration
+  (regression/aligned.c). CompCert lets `aligned(1)` lower a member's
+  alignment; GCC and the frontend do not, so such a structure's layout
+  differs (regression/aligned.c, `struct t2`).
 - Elab's `nullconst` replaces only the literal `0` (`Cutil.is_literal_0`);
   the translator replaces any null pointer constant of type `int` that the
   frontend folded to `0` and did not cast, e.g. an enumeration constant
