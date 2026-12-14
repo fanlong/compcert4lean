@@ -166,6 +166,21 @@ def topPosition (decls : Array TopDecl) (name : String) : Option Nat :=
   let last (k : TopKind) := (ds.filter (·.kind == k)).back?.map (·.offset)
   (last .definition).orElse fun _ => (last .tentative).orElse fun _ => last .extern
 
+/-- The storage class Elab gives the declaration that `topPosition` picks:
+`Elab.combine_toplevel_definitions` over the declarations up to it. -/
+def topStorage (decls : Array TopDecl) (name : String) (isFunction : Bool) : Option String := do
+  let pos ← topPosition decls name
+  let ds := decls.filter (fun d => d.name == name && d.offset ≤ pos)
+  let first ← ds[0]?
+  return ds.foldl (init := first.sclass) fun old d =>
+    let sto := d.sclass
+    if old == sto then sto
+    else if sto == "static" then "static"
+    else if old == "static" then "static"
+    else if old == "extern" then (if isFunction then "extern" else sto)
+    else if sto == "extern" then "extern"
+    else old
+
 /-- A sort key: position, then rank among the objects emitted at that
 position (an enclosing function's `__func__` and block-scope statics come
 before it), then source offset. -/
@@ -252,7 +267,7 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
     (p.globals.filter (fun g => g.linkage == .external && kept.contains g.symbol)).toList.map (·.name) ++
     (p.functions.filter (fun f => f.linkage == .external && kept.contains f.symbol)).toList.map (·.name)
   let reserved : Std.HashSet String := (builtinNames ++ publicNames).foldl (·.insert ·) {}
-  nameComposites reserved
+  nameComposites reserved keptComposites
   let compDefs ← convComposites
   checkLayouts
   let compositeNames := (← get).compositeNames
@@ -273,17 +288,31 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
   let mut entities : Array (Key × Entity) := #[]
   for g in p.globals do
     if !kept.contains g.symbol then continue
+    -- Block-scope statics and block-scope `extern` declarations without a
+    -- file-scope one are emitted by Elab before the enclosing function.
+    let blockKey (ofs : Nat) : Key := ((enclosing ofs).getD ofs, 1, ofs)
     let key : Key := match g.linkage with
-      | .none => ((enclosing g.loc.offset).getD g.loc.offset, 1, g.loc.offset)
-      | _ => ((topPosition facts.topDecls g.name).getD g.loc.offset, 2, 0)
+      | .none => blockKey g.loc.offset
+      | _ => match topPosition facts.topDecls g.name with
+        | some pos => (pos, 2, 0)
+        | none => blockKey g.loc.offset
     entities := entities.push (key, .var g)
   for f in p.functions do
     if !kept.contains f.symbol || isBuiltin f.name then continue
-    let pos := (topPosition facts.topDecls f.name).getD f.loc.offset
-    entities := entities.push ((pos, 2, 0), .fn f)
+    let key : Key := match topPosition facts.topDecls f.name with
+      | some pos => (pos, 2, 0)
+      | none => ((enclosing f.loc.offset).getD f.loc.offset, 1, f.loc.offset)
+    let pos := key.1
+    entities := entities.push (key, .fn f)
     if f.body.isSome && facts.funcUsers.contains f.name then
       entities := entities.push ((pos, 0, 0), .func f)
   let ordered := entities.qsort (fun a b => keyLt a.1 b.1)
+  for f in p.functions do
+    if let some body := f.body then
+      if let .mk ret _ va false := f.type then
+        let ofs := (topPosition facts.topDecls f.name).getD f.loc.offset
+        let t : QualType := .ofType (.function (.mk ret (body.params.toList.map (·.var.type)) va true))
+        modify fun s => { s with definedTypes := s.definedTypes.insert f.symbol (ofs, t) }
   -- Rename the globals that are not public, in order.
   let mut globalNames : Std.HashMap String String := {}
   let mut funcNames : Std.HashMap String String := {}
@@ -344,7 +373,7 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
         userDefs := userDefs.push (x, .Gvar gv)
         let storage := match g.linkage, g.status with
           | .external, .declaration => "extern"
-          | .external, _ => "default"
+          | .external, _ => (topStorage facts.topDecls g.name false).getD "default"
           | _, _ => "static"
         let info : DeclInfo := ⟨storage, init.isSome, some size, some align.toNat,
           [variableSection g size complete initKind], "default", "none"⟩
@@ -367,7 +396,9 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
             userDefs := userDefs.push (x, .Gfun (.Internal fd))
             let inline := if f.noinline || f.type.variadic then "noinline"
               else if f.isInline then "inline" else "none"
-            let info : DeclInfo := ⟨if f.linkage == .external then "default" else "static", true, none, none,
+            let storage := if f.linkage == .external then (topStorage facts.topDecls f.name true).getD "default"
+              else "static"
+            let info : DeclInfo := ⟨storage, true, none, none,
               functionSections f, "default", inline⟩
             decls := decls.push (x, info)
   -- String literals, in C2C's numbering (OCaml's hash table order cannot be

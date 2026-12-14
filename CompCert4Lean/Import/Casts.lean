@@ -58,7 +58,14 @@ structure TopDecl where
   name : String
   offset : Nat
   kind : TopKind
+  /-- The storage class written: `static`, `extern` or `default`. -/
+  sclass : String := "default"
   deriving Inhabited
+
+def storageOf (specs : Array DeclSpec) : String :=
+  if specs.any (fun s => match s with | .storage _ .static => true | _ => false) then "static"
+  else if specs.any (fun s => match s with | .storage _ .extern => true | _ => false) then "extern"
+  else "default"
 
 /-- What the translator reads from the parse tree. -/
 structure Facts where
@@ -94,19 +101,13 @@ def shapeOf : TypeName → CastShape
       | .abstract => { depth := ptrs.size, base }
       | _ => { depth := ptrs.size, base := .unknown }
 
-partial def stripPlus : Expr → Expr
-  | .unary _ .plus y | .extension _ y => stripPlus y
-  | y => y
-
 mutual
 partial def castsExpr (t : Facts) : Expr → Facts
   | .cast _ tn x =>
       let (inner, shapes) := castBase x #[shapeOf tn]
       let t := castsExpr t inner
-      -- Unary plus is only a promotion, at its operand's position (as C2C
-      -- drops `Oplus`).
-      let ofs := exprOffset (stripPlus inner)
-      { t with casts := t.casts.insert ofs (shapes.reverse ++ t.casts.getD ofs #[]) }
+      (operandOffsets inner).foldl (fun t ofs =>
+        { t with casts := t.casts.insert ofs (shapes.reverse ++ t.casts.getD ofs #[]) }) t
   | .ident l "__func__" => { t with funcUses := t.funcUses.insert l.pos.offset }
   | .ident .. | .int .. | .float .. | .char .. | .string .. | .bool .. | .nullptr .. => t
   | .generic _ c as => as.foldl (fun t (.mk _ _ e) => castsExpr t e) (castsExpr t c)
@@ -188,6 +189,14 @@ partial def exprOffset : Expr → Nat
   | .cond l .. | .assign l .. | .comma l .. | .vaArg l .. | .offsetof l .. | .typesCompatible l ..
   | .realImag l .. => l.pos.offset
   | .extension _ e => exprOffset e
+
+/-- The offsets at which the elaborated node of a cast's operand may be:
+unary plus is only a promotion, at its operand's position (as C2C drops
+`Oplus`), and a generic selection is its selected association. -/
+partial def operandOffsets : Expr → List Nat
+  | .unary _ .plus y | .extension _ y => operandOffsets y
+  | .generic _ _ as => as.toList.flatMap fun (.mk _ _ e) => operandOffsets e
+  | y => [exprOffset y]
 end
 
 mutual
@@ -209,7 +218,8 @@ def castTable (tu : TranslationUnit) : Facts :=
         let t := castsStmt t f.body
         match declaratorName f.decl with
         | some (n, ofs) =>
-            let t := { t with topDecls := t.topDecls.push { name := n, offset := ofs, kind := .definition } }
+            let td : TopDecl := ⟨n, ofs, .definition, storageOf f.specs⟩
+            let t := { t with topDecls := t.topDecls.push td }
             if t.funcUses.size != before then { t with funcUsers := t.funcUsers.insert n } else t
         | none => t
     | .decl d =>
@@ -222,7 +232,7 @@ def castTable (tu : TranslationUnit) : Facts :=
             inits.foldl (fun t (.mk _ _ decl _ _ init) => match declaratorName decl with
               | some (n, ofs) =>
                   let kind : TopKind := if init.isSome then .definition else if isExtern then .extern else .tentative
-                  { t with topDecls := t.topDecls.push { name := n, offset := ofs, kind } }
+                  { t with topDecls := t.topDecls.push { name := n, offset := ofs, kind, sclass := storageOf specs } }
               | none => t) t
         | _ => t
     | _ => t) {}

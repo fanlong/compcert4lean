@@ -31,25 +31,6 @@ open CFrontend.Ast (QualType CType SubobjectStep InitStep LocalVar)
 
 abbrev AStmt := CFrontend.Ast.Stmt
 
-/-- The value an initialisation assignment stores. -/
-inductive InitVal where
-  | expr (e : AExpr)
-  /-- `0` (of type `int`), for integers, enumerations and bit-fields. -/
-  | intZero
-  /-- `0.0` (of type `double`). -/
-  | floatZero
-  /-- `(void *) 0`. -/
-  | nullPtr
-  /-- A character of a string initialiser, as an `int` constant. -/
-  | char (v : Nat)
-  deriving Inhabited
-
-inductive IExpr where
-  | src (e : AExpr)
-  /-- The assignment of `v` to the subobject at `path` of the local `var`. -/
-  | init (var : String) (path : Array SubobjectStep) (v : InitVal)
-  deriving Inhabited
-
 inductive ILabel where
   | case (v : Int)
   | default
@@ -81,94 +62,6 @@ def sseq : IStmt → IStmt → IStmt
   | a, b => .seq a b
 
 /-! ## Unblock -/
-
-def pathKey (p : Array SubobjectStep) : String :=
-  String.intercalate "/" (p.toList.map fun
-    | .member c i => s!"m{c}.{i}"
-    | .element i => s!"e{i}")
-
-def stepPath : InitStep → Array SubobjectStep
-  | .store p _ | .zero p | .string p _ _ => p
-
-def composite (id : Nat) : M CFrontend.Ast.Composite := do
-  let some c := (← get).program.composites[id]? | fail s!"internal error: composite {id}"
-  return c
-
-/-- The members an initialiser covers: all but unnamed bit-fields. -/
-def initMembers (c : CFrontend.Ast.Composite) : List Nat :=
-  (List.range c.members.size).filter fun i =>
-    let m := c.members[i]!
-    !(m.name.isNone && m.bitField.isSome)
-
-def defaultValue (t : QualType) : M InitVal := do
-  match t.ty with
-  | .int _ | .enum _ => return .intZero
-  | .float _ => return .floatZero
-  | .pointer _ => return .nullPtr
-  | _ => fail "internal error: no default initialiser for this type"
-
-/-- The assignments of the default initialiser at `path`
-(`Cutil.default_init`, expanded as `Unblock.local_initializer` does). -/
-partial def defaultAssigns (var : String) (path : Array SubobjectStep) (t : QualType) :
-    M (List IExpr) := do
-  match t.ty with
-  | .array elem len =>
-      let n := match len with | .fixed n => n | _ => 0
-      (List.range n).flatMapM fun i => defaultAssigns var (path.push (.element i)) elem
-  | .composite id =>
-      let c ← composite id
-      if c.isUnion then
-        match initMembers c with
-        | i :: _ => defaultAssigns var (path.push (.member id i)) c.members[i]!.type
-        | [] => fail "internal error: union without members"
-      else
-        (initMembers c).flatMapM fun i => defaultAssigns var (path.push (.member id i)) c.members[i]!.type
-  | _ => return [.init var path (← defaultValue t)]
-
-structure InitIndex where
-  byKey : Std.HashMap String InitStep
-  prefixes : Std.HashSet String
-
-partial def initGo (ix : InitIndex) (var : String) (path : Array SubobjectStep) (t : QualType) :
-    M (List IExpr) := do
-  let k := pathKey path
-  if ix.prefixes.contains k then
-    match t.ty with
-    | .array elem len =>
-        let n := match len with | .fixed n => n | _ => 0
-        (List.range n).flatMapM fun i => initGo ix var (path.push (.element i)) elem
-    | .composite id =>
-        let c ← composite id
-        if c.isUnion then
-          let chosen := (initMembers c).find? fun i =>
-            let k' := pathKey (path.push (.member id i))
-            ix.prefixes.contains k' || ix.byKey.contains k'
-          match chosen with
-          | some i => initGo ix var (path.push (.member id i)) c.members[i]!.type
-          | none => defaultAssigns var path t
-        else
-          (initMembers c).flatMapM fun i => initGo ix var (path.push (.member id i)) c.members[i]!.type
-    | _ => fail "internal error: initialiser path through a scalar"
-  else
-    match ix.byKey.get? k with
-    | some (.store _ v) => return [.init var path (.expr v)]
-    | some (.string _ units count) =>
-        match t.ty with
-        | .array _ len =>
-            let n := match len with | .fixed n => n | _ => 0
-            return (List.range n).map fun i =>
-              .init var (path.push (.element i)) (.char (if i < count then units[i]! else 0))
-        | _ => fail "internal error: string initialiser of a non-array"
-    | _ => defaultAssigns var path t
-
-/-- The assignments of an automatic object's initialiser
-(`Unblock.local_initializer`). -/
-def initAssigns (var : String) (t : QualType) (steps : Array InitStep) : M (List IExpr) := do
-  let byKey : Std.HashMap String InitStep := steps.foldl (fun m s => m.insert (pathKey (stepPath s)) s) {}
-  let prefixes : Std.HashSet String := steps.foldl (fun acc s =>
-    let p := stepPath s
-    (List.range p.size).foldl (fun acc n => acc.insert (pathKey (p.extract 0 n))) acc) {}
-  initGo { byKey, prefixes } var #[] t
 
 /-! ## SwitchNorm -/
 
@@ -237,15 +130,6 @@ def normalizeSwitch (e : AExpr) (body : IStmt) : M IStmt := do
   return .seq (.switch e (table'.map fun (l, g) => (l, .goto g)))
     (sseq newBody (.label endLabel .skip))
 
-/-- The declared type of a local. -/
-def localType (name : String) : M QualType := do
-  let some body := (← get).currentBody | fail "internal error: no function"
-  match body.locals.find? (·.name == name) with
-  | some v => return v.type
-  | none => match body.params.find? (·.var.name == name) with
-    | some p => return p.var.type
-    | none => fail s!"internal error: local {name}"
-
 def stepStmt : Option AExpr → IStmt
   | some e => .do_ (.src e)
   | none => .skip
@@ -303,18 +187,6 @@ partial def unblockBlock : List AStmt → M IStmt
 end
 
 /-! ## StructPassing's temporaries -/
-
-/-- The expression C's AST has after conversions that the source does not
-write: under the implicit conversions. -/
-partial def underImplicit (casts : CastTable) (e : AExpr) : AExpr :=
-  match e.node with
-  | .conv k x => if isLvalueKind k || casts.contains (offsetOf e) then e else underImplicit casts x
-  | _ => e
-
-def isStructCall (e : AExpr) : Bool :=
-  match e.node, e.ty.ty with
-  | .call .., .composite _ => true
-  | _, _ => false
 
 /-- The calls that get a struct-return temporary, in the order
 `StructPassing` makes the temporaries. OCaml evaluates constructor and
@@ -396,35 +268,6 @@ def renameIn (used : Std.HashSet String) (base : String) : String × Std.HashSet
 
 /-! ## C2C -/
 
-def ptrTo (t : type) : type := .Tpointer t noattr
-
-/-- The lvalue an initialisation assigns. -/
-def initLvalue (var : String) (path : Array SubobjectStep) : M expr := do
-  let some info := (← get).locals.get? var | fail s!"internal error: local {var}"
-  let mut cur : expr := .Evar (← intern info.name) info.type
-  for st in path do
-    match st with
-    | .element i =>
-        let p ← ebinop .Oadd (← evalof cur) (econstInt i .Signed)
-        cur ← ederef p
-    | .member c i => cur ← efield (← evalof cur) (← memberName c i)
-  return cur
-
-def convInit (var : String) (path : Array SubobjectStep) (v : InitVal) : M expr := do
-  let lhs ← initLvalue var path
-  match v with
-  | .expr e =>
-      let casts := (← get).castOperands
-      let e' := underImplicit casts e
-      match e'.node with
-      | .call fn args _ =>
-          if isStructCall e' then return ← convCall .effects (some lhs) fn args e'
-          eassign lhs (← convRV .val e)
-      | _ => eassign lhs (← convRV .val e)
-  | .intZero => eassign lhs (econstInt 0 .Signed)
-  | .char c => eassign lhs (econstInt c .Signed)
-  | .floatZero => eassign lhs (.Eval (.Vfloat Lib.Floats.Float.zero) (.Tfloat .F64 noattr))
-  | .nullPtr => eassign lhs (← ecast (ptrTo .Tvoid) (econstInt 0 .Signed))
 
 /-- A case label's value, as `C2C.convertSwitchCase` reads it: unsigned,
 modulo 2^32 or 2^64. -/
@@ -434,26 +277,26 @@ def caseValue (is64 : Bool) (v : Int) : Z :=
 /-- `C2C.convertStmt`, in its order of translation. -/
 partial def convStmt : IStmt → M statement
   | .skip => return .Sskip
-  | .do_ (.src e) => return .Sdo (← convRV .effects e)
+  | .do_ (.src e) => return .Sdo (← convTop .effects e)
   | .do_ (.init var path v) => return .Sdo (← convInit var path v)
   | .seq a b => do
       let s1 ← convStmt a
       let s2 ← convStmt b
       return .Ssequence s1 s2
   | .ite c a b => do
-      let te ← convRV .val c
+      let te ← convTop .val c
       let s2 ← convStmt b
       let s1 ← convStmt a
       return .Sifthenelse te s1 s2
   | .while_ c b => do
-      let te ← convRV .val c
+      let te ← convTop .val c
       return .Swhile te (← convStmt b)
   | .doWhile b c => do
-      let te ← convRV .val c
+      let te ← convTop .val c
       return .Sdowhile te (← convStmt b)
   | .for_ i c st b => do
       let te ← match c with
-        | some c => convRV .val c
+        | some c => convTop .val c
         | none => pure (econstInt 1 .Signed)
       let s3 ← convStmt b
       let s2 ← convStmt st
@@ -462,7 +305,7 @@ partial def convStmt : IStmt → M statement
   | .brk => return .Sbreak
   | .cont => return .Scontinue
   | .switch e cases => do
-      let te ← convRV .val e
+      let te ← convTop .val e
       let is64 := match typeof te with | .Tlong .. => true | _ => false
       let mut ls : labeled_statements := .LSnil
       for (l, s) in cases.reverse do
@@ -480,9 +323,9 @@ partial def convStmt : IStmt → M statement
       | some ptrTy =>
           let some resName := (← get).locals.get? "_res" | fail "internal error: _res"
           let dst ← ederef (← evalof (.Evar (← intern resName.name) ptrTy))
-          let r ← convRV .val e
+          let r ← convTop .val e
           return .Ssequence (.Sdo (← eassign dst r)) (.Sreturn none)
-      | none => return .Sreturn (some (← convRV .val e))
+      | none => return .Sreturn (some (← convTop .val e))
 
 /-- The Lean C frontend puts `main`'s implicit `return 0` (C11 5.1.2.2.3)
 at the end of the body's block, at the position of the definition;

@@ -27,7 +27,8 @@ namespace CompCert4Lean.Import
 
 open Foundation.Numbers.Rocq.Coq
 open Cfrontend.Ctypes Cfrontend.Cop Cfrontend.Csyntax
-open CFrontend.Ast (ConvKind ExprNode VarRef QualType CType Builtin ArithOp CmpOp UnaryArith)
+open CFrontend.Ast (ConvKind ExprNode VarRef QualType CType Builtin ArithOp CmpOp UnaryArith
+  SubobjectStep InitStep)
 
 abbrev AExpr := CFrontend.Ast.Expr
 
@@ -209,6 +210,152 @@ def vaArg (ty : type) (ap : expr) : M expr := do
       return .Evalof (.Ederef (.Ecast call (.Tpointer ty noattr)) ty) ty
   | _ => unsupported "va_arg at this type"
 
+/-! ## Initialisers (`Unblock.local_initializer`) -/
+
+def ptrTo (t : type) : type := .Tpointer t noattr
+
+/-- The value an initialisation assignment stores. -/
+inductive InitVal where
+  | expr (e : AExpr)
+  /-- `0` (of type `int`), for integers, enumerations and bit-fields. -/
+  | intZero
+  /-- `0.0` (of type `double`). -/
+  | floatZero
+  /-- `(void *) 0`. -/
+  | nullPtr
+  /-- A character of a string initialiser, as an `int` constant. -/
+  | char (v : Nat)
+  deriving Inhabited
+
+inductive IExpr where
+  | src (e : AExpr)
+  /-- The assignment of `v` to the subobject at `path` of the local `var`. -/
+  | init (var : String) (path : Array SubobjectStep) (v : InitVal)
+  deriving Inhabited
+
+def pathKey (p : Array SubobjectStep) : String :=
+  String.intercalate "/" (p.toList.map fun
+    | .member c i => s!"m{c}.{i}"
+    | .element i => s!"e{i}")
+
+def stepPath : InitStep → Array SubobjectStep
+  | .store p _ | .zero p | .string p _ _ => p
+
+def composite (id : Nat) : M CFrontend.Ast.Composite := do
+  let some c := (← get).program.composites[id]? | fail s!"internal error: composite {id}"
+  return c
+
+/-- The members an initialiser covers: all but unnamed bit-fields. -/
+def initMembers (c : CFrontend.Ast.Composite) : List Nat :=
+  (List.range c.members.size).filter fun i =>
+    let m := c.members[i]!
+    !(m.name.isNone && m.bitField.isSome)
+
+def defaultValue (t : QualType) : M InitVal := do
+  match t.ty with
+  | .int _ | .enum _ => return .intZero
+  | .float _ => return .floatZero
+  | .pointer _ => return .nullPtr
+  | _ => fail "internal error: no default initialiser for this type"
+
+/-- The assignments of the default initialiser at `path`
+(`Cutil.default_init`, expanded as `Unblock.local_initializer` does). -/
+partial def defaultAssigns (var : String) (path : Array SubobjectStep) (t : QualType) :
+    M (List IExpr) := do
+  match t.ty with
+  | .array elem len =>
+      let n := match len with | .fixed n => n | _ => 0
+      (List.range n).flatMapM fun i => defaultAssigns var (path.push (.element i)) elem
+  | .composite id =>
+      let c ← composite id
+      if c.isUnion then
+        match initMembers c with
+        | i :: _ => defaultAssigns var (path.push (.member id i)) c.members[i]!.type
+        | [] => fail "internal error: union without members"
+      else
+        (initMembers c).flatMapM fun i => defaultAssigns var (path.push (.member id i)) c.members[i]!.type
+  | _ => return [.init var path (← defaultValue t)]
+
+structure InitIndex where
+  byKey : Std.HashMap String InitStep
+  prefixes : Std.HashSet String
+
+partial def initGo (ix : InitIndex) (var : String) (path : Array SubobjectStep) (t : QualType) :
+    M (List IExpr) := do
+  let k := pathKey path
+  if ix.prefixes.contains k then
+    match t.ty with
+    | .array elem len =>
+        let n := match len with | .fixed n => n | _ => 0
+        (List.range n).flatMapM fun i => initGo ix var (path.push (.element i)) elem
+    | .composite id =>
+        let c ← composite id
+        if c.isUnion then
+          let chosen := (initMembers c).find? fun i =>
+            let k' := pathKey (path.push (.member id i))
+            ix.prefixes.contains k' || ix.byKey.contains k'
+          match chosen with
+          | some i => initGo ix var (path.push (.member id i)) c.members[i]!.type
+          | none => defaultAssigns var path t
+        else
+          (initMembers c).flatMapM fun i => initGo ix var (path.push (.member id i)) c.members[i]!.type
+    | _ => fail "internal error: initialiser path through a scalar"
+  else
+    match ix.byKey.get? k with
+    | some (.store _ v) => return [.init var path (.expr v)]
+    | some (.string _ units count) =>
+        match t.ty with
+        | .array _ len =>
+            let n := match len with | .fixed n => n | _ => 0
+            return (List.range n).map fun i =>
+              .init var (path.push (.element i)) (.char (if i < count then units[i]! else 0))
+        | _ => fail "internal error: string initialiser of a non-array"
+    | _ => defaultAssigns var path t
+
+/-- The assignments of an automatic object's initialiser
+(`Unblock.local_initializer`). -/
+def initAssigns (var : String) (t : QualType) (steps : Array InitStep) : M (List IExpr) := do
+  let byKey : Std.HashMap String InitStep := steps.foldl (fun m s => m.insert (pathKey (stepPath s)) s) {}
+  let prefixes : Std.HashSet String := steps.foldl (fun acc s =>
+    let p := stepPath s
+    (List.range p.size).foldl (fun acc n => acc.insert (pathKey (p.extract 0 n))) acc) {}
+  initGo { byKey, prefixes } var #[] t
+
+/-- The declared type of a local. -/
+def localType (name : String) : M QualType := do
+  let some body := (← get).currentBody | fail "internal error: no function"
+  match body.locals.find? (·.name == name) with
+  | some v => return v.type
+  | none => match body.params.find? (·.var.name == name) with
+    | some p => return p.var.type
+    | none => fail s!"internal error: local {name}"
+
+/-- The expression C's AST has after conversions that the source does not
+write: under the implicit conversions. -/
+partial def underImplicit (casts : CastTable) (e : AExpr) : AExpr :=
+  match e.node with
+  | .conv k x => if isLvalueKind k || casts.contains (offsetOf e) then e else underImplicit casts x
+  | _ => e
+
+def isStructCall (e : AExpr) : Bool :=
+  match e.node, e.ty.ty with
+  | .call .., .composite _ => true
+  | _, _ => false
+
+/-- Elab's `nullconst`, `(void *) 0`, which replaces a literal `0`
+compared with a pointer or opposite one in a conditional
+(`Elab.elab_comparison`, `elab_conditional`); the frontend has a
+null-pointer conversion of it to the other operand's type. -/
+def nullConst? (e : AExpr) : M (Option expr) := do
+  if (← get).castOperands.contains (offsetOf e) then return none
+  match e.node with
+  | .conv .nullToPointer x =>
+      if x.node matches .intConst 0 then
+        if !(← get).castOperands.contains (offsetOf x) then
+          return some (.Ecast (.Eval (.Vint (mkInt 0)) (.Tint .I32 .Signed noattr)) (.Tpointer .Tvoid noattr))
+      return none
+  | _ => return none
+
 mutual
 
 /-- An rvalue (`C2C.convertExpr`). -/
@@ -238,8 +385,8 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
       let r1 ← convRV .val a
       ebinop (arithOp op) r1 r2
   | .cmp op _ a b =>
-      let r2 ← convRV .val b
-      let r1 ← convRV .val a
+      let r2 ← match ← nullConst? b with | some n => pure n | none => convRV .val b
+      let r1 ← match ← nullConst? a with | some n => pure n | none => convRV .val a
       ebinop (cmpOp op) r1 r2
   | .ptrAdd p i _ sub =>
       -- `i + p` and `i[p]` keep their operand order.
@@ -253,20 +400,20 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
       ebinop .Osub r1 r2
   | .vmPtrAdd .. | .vmPtrDiff .. => unsupported "variable length arrays"
   | .logAnd a b =>
-      let r2 ← convRV .val b
+      let r2 ← convTop .val b
       let r1 ← convRV .val a
       eseqand r1 r2
   | .logOr a b =>
-      let r2 ← convRV .val b
+      let r2 ← convTop .val b
       let r1 ← convRV .val a
       eseqor r1 r2
   | .cond c a b =>
-      let r3 ← convRV ctx b
-      let r2 ← convRV ctx a
+      let r3 ← match ← nullConst? b with | some n => pure n | none => convTop ctx b
+      let r2 ← match ← nullConst? a with | some n => pure n | none => convTop ctx a
       let r1 ← convRV .val c
       econdition r1 r2 r3
   | .comma a b =>
-      let r2 ← convRV ctx b
+      let r2 ← convTop ctx b
       let r1 ← convRV .effects a
       ecomma r1 r2
   | .addrOf x => eaddrof (← convLV x)
@@ -342,8 +489,21 @@ partial def convLV (e : AExpr) : M expr := do
       let some info := (← get).locals.get? n | fail s!"internal error: local {n}"
       return .Evar (← intern info.name) (← convType e.ty)
   | .var (.global sym) =>
-      return .Evar (← intern (← globalName sym)) (← convType e.ty)
-  | .deref x => ederef (← convRV .val x)
+      -- After an unprototyped definition (`int f() {...}`, or K&R), Elab
+      -- gives the function the prototype of its parameters
+      -- (`Elab.elab_fundef`).
+      let ty ← match e.ty.ty, (← get).definedTypes.get? sym with
+        | .function (.mk _ _ _ false), some (ofs, t) =>
+            if ofs < offsetOf e then convType t else convType e.ty
+        | _, _ => convType e.ty
+      return .Evar (← intern (← globalName sym)) ty
+  | .deref x =>
+      -- `*f` for a function designator `f` is `f` (`Elab`, unary `*` on a
+      -- function).
+      match e.ty.ty, x.node with
+      | .function _, .conv .functionDecay z =>
+          if (← get).castOperands.contains (offsetOf x) then ederef (← convRV .val x) else convLV z
+      | _, _ => ederef (← convRV .val x)
   | .member x comp idx | .bitField x comp idx =>
       let r ← if x.cat == .lvalue then evalof (← convLV x) else convRV .val x
       efield r (← memberName comp idx)
@@ -352,13 +512,72 @@ partial def convLV (e : AExpr) : M expr := do
         let some (n, t) := (← get).funcGlobal | fail "internal error: __func__"
         return .Evar (← intern n) t
       stringLiteral sym
-  | .compoundLit name _ =>
+  | .compoundLit name steps =>
       let some info := (← get).locals.get? name | fail s!"internal error: compound literal {name}"
+      -- Its initialisation is done at the enclosing `expandExpr` boundary.
+      modify fun s => { s with compoundPending := s.compoundPending.push (offsetOf e, name, steps) }
       return .Evar (← intern info.name) info.type
   | .conv k x =>
       -- An lvalue under a conversion node: only through stacked lvalues.
       if isLvalueKind k then convLV x else fail "illegal lvalue"
   | _ => fail "illegal lvalue"
+
+/-- The lvalue an initialisation assigns. -/
+partial def initLvalue (var : String) (path : Array SubobjectStep) : M expr := do
+  let some info := (← get).locals.get? var | fail s!"internal error: local {var}"
+  let mut cur : expr := .Evar (← intern info.name) info.type
+  for st in path do
+    match st with
+    | .element i =>
+        let p ← ebinop .Oadd (← evalof cur) (econstInt i .Signed)
+        cur ← ederef p
+    | .member c i => cur ← efield (← evalof cur) (← memberName c i)
+  return cur
+
+partial def convInit (var : String) (path : Array SubobjectStep) (v : InitVal) : M expr := do
+  let lhs ← initLvalue var path
+  match v with
+  | .expr e =>
+      let casts := (← get).castOperands
+      let e' := underImplicit casts e
+      match e'.node with
+      | .call fn args _ =>
+          if isStructCall e' then return ← convCall .effects (some lhs) fn args e'
+          eassign lhs (← convTop .val e)
+      | _ => eassign lhs (← convTop .val e)
+  | .intZero => eassign lhs (econstInt 0 .Signed)
+  | .char c => eassign lhs (econstInt c .Signed)
+  | .floatZero => eassign lhs (.Eval (.Vfloat Lib.Floats.Float.zero) (.Tfloat .F64 noattr))
+  | .nullPtr => eassign lhs (← ecast (ptrTo .Tvoid) (econstInt 0 .Signed))
+
+/-- `Unblock.expand_expr`: the compound literals of the expression `k`
+converts are initialised before it, `(assignments, e)`. Unblock puts the
+assignments of later literals first; C2C converts `ecomma a e` as `e` then
+`a`, so they are converted last first. -/
+partial def expandExpr (k : M expr) : M expr := do
+  let saved := (← get).compoundPending
+  modify fun s => { s with compoundPending := #[] }
+  let r ← k
+  let lits := (← get).compoundPending
+  modify fun s => { s with compoundPending := saved }
+  if lits.isEmpty then return r
+  let ordered := lits.qsort (fun a b => a.1 > b.1)
+  let mut assigns : Array IExpr := #[]
+  for (_, name, steps) in ordered do
+    assigns := assigns ++ (← initAssigns name (← localType name) steps).toArray
+  let mut conv : List expr := []
+  for a in assigns.toList.reverse do
+    conv := (← convIExpr .effects a) :: conv
+  match conv with
+  | [] => return r
+  | c :: cs => ecomma (← cs.foldlM ecomma c) r
+
+/-- An expression at an `expand_expr` boundary. -/
+partial def convTop (ctx : Ctx) (e : AExpr) : M expr := expandExpr (convRV ctx e)
+
+partial def convIExpr (ctx : Ctx) : IExpr → M expr
+  | .src e => convTop ctx e
+  | .init var path v => convInit var path v
 
 /-- A call. Calls of a function returning a structure or union get a
 temporary for the result (`StructPassing.transf_call`). -/
@@ -387,7 +606,7 @@ partial def convCall (ctx : Ctx) (lhs : Option expr) (fn : AExpr) (args : Array 
     let c ← ecall fn' (addr :: args')
     match ctx, lhs with
     | .effects, none => return c
-    | .val, none => ecomma c tmp
+    | .val, none => ecomma c (← evalof tmp)
     | _, some l => ecomma c (← eassign l (← evalof tmp))
   else
     let c ← ecall fn' args'

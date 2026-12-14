@@ -140,12 +140,17 @@ def bitfieldKind (t : CType) (width : Nat) : M (intsize × signedness) := do
 
 /-- The names of the composites, as CompCert's Rename gives them: the tag,
 `<tag>__N` when a tag is reused, and `_N` for an untagged one. -/
-def nameComposites (reserved : Std.HashSet String) : M Unit := do
+def nameComposites (reserved : Std.HashSet String) (kept : Std.HashSet Nat) : M Unit := do
   let p := (← get).program
   let mut used := reserved
   let mut names := #[]
   let mut anon := 0
-  for c in p.composites do
+  for h : j in [0:p.composites.size] do
+    let c := p.composites[j]
+    -- Rename runs after Cleanup: only the composites kept are named.
+    if !kept.contains j then
+      names := names.push s!"<unused {j}>"
+      continue
     let base ← match c.tag with
       | some t => pure t
       | none => anon := anon + 1; pure s!"_{anon}"

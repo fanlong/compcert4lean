@@ -92,6 +92,12 @@ structure St where
   program : CFrontend.Ast.Program := default
   /-- The struct and union definitions of the source (`Facts.compositeDefs`). -/
   compositeDefs : Array (Option String × Nat) := #[]
+  /-- The function definitions, by symbol: the offset of the definition
+  and its type with the parameters of the definition. -/
+  definedTypes : Std.HashMap String (Nat × CFrontend.Ast.QualType) := {}
+  /-- The compound literals met since the innermost `Unblock.expand_expr`
+  boundary: offset, local and initialiser. -/
+  compoundPending : Array (Nat × String × Array CFrontend.Ast.InitStep) := #[]
   /-- The labels SwitchNorm has generated (`SwitchNorm.new_label`). -/
   switchLabels : Nat := 0
 
