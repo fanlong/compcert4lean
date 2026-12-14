@@ -14,8 +14,9 @@ library's printed program as from CompCert's:
 * the same sections, fragments and data, the same `.L` label numbers (`as` keeps some of them
   in the symbol table: those relocations into mergeable sections refer to), literal pools per
   function, jump tables, and the `__negd_mask` family;
-* the CFA offsets of `.cfi_adjust_cfa_offset`, as the absolute `.cfi_def_cfa_offset` `as`
-  encodes for it;
+* the same CFI: `.cfi_startproc`, `.cfi_endproc` and CompCert's relative
+  `.cfi_adjust_cfa_offset` (the library checks and encodes it as the absolute
+  `.cfi_def_cfa_offset` `as` resolves it to);
 * symbols in the order CompCert's output first names them, which is the order `as` creates
   them and so the order of the ELF symbol table.
 
@@ -95,8 +96,6 @@ structure State where
   /-- Symbol names in the order CompCert's output first names them. -/
   mentions : Array String := #[]
   mentioned : Std.HashSet String := {}
-  /-- The CFA offset in the current function. -/
-  cfa : Int := 8
   functionCount : Nat := 0
 
 abbrev M := ReaderT Config (StateT State (Except String))
@@ -496,10 +495,7 @@ def instruction (definedHere : ident → Bool) (i : instruction) : M Unit := do
   | .Pbswap64 rd => instr (ins .W64 (.bswap (r64 rd)))
   | .Pbswap32 rd => instr (ins .W32 (.bswap (r32 rd)))
   | .Pbswap16 rd => instr (ins .W16 (.rol (.reg (r16 rd)) (.imm8 (i64 8))))
-  | .Pcfi_adjust n =>
-      let cfa := (← get).cfa + signed32 n
-      modify fun s => { s with cfa }
-      item (.cfi (.defCfaOffset cfa))
+  | .Pcfi_adjust n => item (.cfi (.adjustCfaOffset (signed32 n)))
   -- The FMA3 scalar double forms. CompCert prints `Pfmadd132 res a1 a2` as
   -- `vfmadd132sd a2, a1, res` (AT&T order), Kraken's `vfmadd132sd res a1 a2`. They need the
   -- CPU feature `fma`, which `target` enables.
@@ -590,7 +586,7 @@ def emitJumptables (sec : SectionSpec) : M Unit := do
 
 /-- `print_function`. Returns the function's end label. -/
 def emitFunction (definedHere : ident → Bool) (id : ident) (f : function) : M String := do
-  modify fun s => { s with labels := {}, cfa := 8 }
+  modify fun s => { s with labels := {} }
   let (textSec, lit, jmptbl) ← match ← sectionsOf id with
     | [t, l, j] => pure (t, l, j)
     | _ => pure (SectionSpec.text, SectionSpec.literal 0, SectionSpec.jumptable)
