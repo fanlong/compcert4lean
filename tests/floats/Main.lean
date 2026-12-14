@@ -10,6 +10,10 @@ op); `0` runs the edge values and their pairs only.  CI runs 100.
 -/
 import CompCert4Lean.Lib.Floats
 import CompCert4Lean.X86.Builtins1
+-- Not used by the test; imported so `lake build floatDiff` checks the proved
+-- counterparts of the mapping below.
+import CompCert4Lean.Lib.FloatsBridge
+import CompCert4Lean.Lib.FloatsBridgeArith
 import X86Float
 
 namespace FloatDiff
