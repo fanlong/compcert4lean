@@ -31,12 +31,19 @@ relocation).
 Of CompCert's assembler comments, which no object contains, the annotations of
 `__builtin_annot` and `__builtin_annot_intval` are kept, with CompCert's text
 (`annotation: "..."`, operands substituted, OCaml string escapes), as library comment items,
-printed on a line of their own after a tab. The others are not: the header naming the CompCert
-version and the `ccomp` command line, which this back end does not see; the decimal value
-CompCert writes at the end of a line loading or defining a float constant, which a comment
-item could only put on a line of its own; those around inline assembly, which this back end
-refuses; and those of debug annotations, which the frontend makes only with `-g` (whose line
-annotations this back end refuses).
+printed on a line of their own after a tab, and so are the `begin inline assembly` and
+`end inline assembly` around inline assembly. The others are not: the header naming the
+CompCert version and the `ccomp` command line, which this back end does not see; the decimal
+value CompCert writes at the end of a line loading or defining a float constant, which a
+comment item could only put on a line of its own; and those of debug annotations, which the
+frontend makes only with `-g` (whose line annotations this back end refuses).
+
+Inline assembly (`EF_inline_asm`, `-finline-asm`) is not printed as text. Its template is
+substituted as `PrintAsmaux.print_inline_asm` does, then parsed by the library
+(`Lib.parseTemplate`) into checked instructions, whose writes are checked against the
+block's output register and declared clobbers (`Lib.checkClobbers`). A template the library
+refuses, or whose writes fall outside the declared ones, is refused with the library's
+diagnostic (`inlineAsm`).
 -/
 
 namespace CompCert4LeanAsm.Emit
@@ -87,6 +94,8 @@ structure Config where
   name : ident → Option String
   /-- The frontend's declaration facts of each identifier. -/
   declaration : ident → Option Declaration
+  /-- The CPU features the target enables (the instructions of inline assembly may use these). -/
+  features : Lib.FeatureSet := []
 
 /-! ## State -/
 
@@ -109,6 +118,8 @@ structure State where
   mentions : Array String := #[]
   mentioned : Std.HashSet String := {}
   functionCount : Nat := 0
+  /-- The name of the function being printed (for diagnostics). -/
+  currentFunction : String := ""
 
 abbrev M := ReaderT Config (StateT State (Except String))
 
@@ -408,6 +419,148 @@ def camlString (bytes : List UInt8) : String :=
            else String.ofList ('\\' :: (toString (1000 + n)).toList.drop 1)
   "\"" ++ String.join (bytes.map esc) ++ "\""
 
+/-! ## Inline assembly (`PrintAsmaux.print_inline_asm`)
+
+The operand substitution is a Lean adaptation of CompCert's `backend/PrintAsmaux.ml`
+(`print_inline_asm`, `print_asm_argument`, `builtin_arg_of_res`) and `x86/TargetPrinter.ml`
+(`preg_asm`, `int64_reg_name`, `int32_reg_name`), and carries the INRIA terms with the rest of
+this file (`Emit.lean.license`). What CompCert then prints as text is parsed and checked by the
+library instead (`inlineAsm`). -/
+
+/-- `TargetPrinter.int64_reg_name`. -/
+def int64RegName : ireg → String
+  | .RAX => "%rax" | .RBX => "%rbx" | .RCX => "%rcx" | .RDX => "%rdx"
+  | .RSI => "%rsi" | .RDI => "%rdi" | .RBP => "%rbp" | .RSP => "%rsp"
+  | .R8 => "%r8" | .R9 => "%r9" | .R10 => "%r10" | .R11 => "%r11"
+  | .R12 => "%r12" | .R13 => "%r13" | .R14 => "%r14" | .R15 => "%r15"
+
+/-- `TargetPrinter.int32_reg_name`. -/
+def int32RegName : ireg → String
+  | .RAX => "%eax" | .RBX => "%ebx" | .RCX => "%ecx" | .RDX => "%edx"
+  | .RSI => "%esi" | .RDI => "%edi" | .RBP => "%ebp" | .RSP => "%esp"
+  | .R8 => "%r8d" | .R9 => "%r9d" | .R10 => "%r10d" | .R11 => "%r11d"
+  | .R12 => "%r12d" | .R13 => "%r13d" | .R14 => "%r14d" | .R15 => "%r15d"
+
+/-- `TargetPrinter.preg_asm`: an integer register at 64 bits for `Tlong` and at 32 bits
+otherwise (`Tany64` included), a float register as `%xmmN`. -/
+def pregAsm (ty : typ) : preg → M String
+  | .IR r => return if ty == .Tlong then int64RegName r else int32RegName r
+  | .FR r => pregAnnot (.FR r)
+  | _ => fail "an inline assembly operand is not an integer or float register"
+
+/-- `PrintAsmaux.print_asm_argument`; `none` where CompCert fails with `bad asm argument`,
+which `print_inline_asm` prints as `<bad parameter ...>`. -/
+def asmArgument (modifier : String) (ty : typ) : builtin_arg preg → M (Option String)
+  | .BA r => some <$> pregAsm ty r
+  | .BA_splitlong (.BA hi) (.BA lo) =>
+      match modifier with
+      | "R" => some <$> pregAsm .Tint hi
+      | "Q" => some <$> pregAsm .Tint lo
+      | _ => return some ((← pregAsm .Tint hi) ++ ":" ++ (← pregAsm .Tint lo))
+  | _ => return none
+
+/-- `PrintAsmaux.builtin_arg_of_res`. -/
+def argOfRes : builtin_res preg → M (builtin_arg preg)
+  | .BR r => return .BA r
+  | .BR_splitlong (.BR hi) (.BR lo) => return .BA_splitlong (.BA hi) (.BA lo)
+  | _ => fail "an inline assembly result is not a register"
+
+/-- `print_inline_asm`'s text: the template with `%%` as `%`, and each `%n`, `%Qn` and `%Rn`
+(`Str.regexp "%%\\|%[QR]?[0-9]+"`, scanned left to right) as the `n`th operand: the result
+first, if the signature has one, then the arguments, each at its signature type. An operand
+that does not exist or cannot be printed is `<bad parameter %...>`, as in CompCert. -/
+def inlineAsmText (txt : List UInt8) (sg : signature) (args : List (builtin_arg preg))
+    (res : builtin_res preg) : M (List UInt8) := do
+  let (operands, types) ← match sg.sig_res with
+    | .Xvoid => pure (args, proj_sig_args sg)
+    | tres => pure ((← argOfRes res) :: args, proj_xtype tres :: proj_sig_args sg)
+  let byte (c : Char) : UInt8 := c.toNat.toUInt8
+  let isDigit (b : UInt8) := byte '0' ≤ b && b ≤ byte '9'
+  let mut out : Array UInt8 := #[]
+  let mut rest := txt
+  while !rest.isEmpty do
+    match rest with
+    | b :: more =>
+        if b == byte '%' then
+          match more with
+          | b' :: more' =>
+              if b' == byte '%' then
+                out := out.push b
+                rest := more'
+                continue
+              -- `[QR]?`, then one or more digits.
+              let (modifier, afterMod) :=
+                if (b' == byte 'Q' || b' == byte 'R') && (more'.head?.any isDigit) then
+                  ([b'], more')
+                else ([], more)
+              let ds := afterMod.takeWhile isDigit
+              if ds.isEmpty then
+                out := out.push b
+                rest := more
+                continue
+              rest := afterMod.drop ds.length
+              let n := ds.foldl (fun n d => 10 * n + (d.toNat - '0'.toNat)) 0
+              -- `int_of_string` fails (uncaught in CompCert) beyond OCaml's `max_int`.
+              if n ≥ 2 ^ 62 then fail "an inline assembly operand number is out of range"
+              let delim : List UInt8 := b :: modifier ++ ds
+              let mstr := String.fromUTF8! (ByteArray.mk modifier.toArray)
+              let text ← match operands[n]?, types[n]? with
+                | some a, some ty => asmArgument mstr ty a
+                | _, _ => pure none
+              let text := text.getD
+                ("<bad parameter " ++ String.fromUTF8! (ByteArray.mk delim.toArray) ++ ">")
+              out := out ++ text.toUTF8.toList
+          | [] =>
+              out := out.push b
+              rest := []
+        else
+          out := out.push b
+          rest := more
+    | [] => pure ()
+  return out.toList
+
+/-- A clobber as CompCert gives it (`C2C.convertAsm` upper-cases them; CompCert accepts the
+names of `Machregs.register_names`, `memory` and `cc`), as a GCC clobber name for the
+library: lower case, and `st0` (CompCert's name of the x87 top of stack) as `st`. -/
+def clobberName (c : String) : String :=
+  let c := c.toLower
+  if c == "st0" then "st" else c
+
+/-- The register outputs of an inline-asm block: its result register, if any. -/
+def asmOutputs : builtin_res preg → List Lib.InlineAsmOutput
+  | .BR (.IR r) => [.gpr (reg64 r)]
+  | .BR (.FR r) => [.vec (Lib.vectorIndex (mm r))]
+  | .BR_splitlong hi lo => asmOutputs hi ++ asmOutputs lo
+  | _ => []
+
+/-- `EF_inline_asm`: the template, substituted as `print_inline_asm` does, parsed by the library
+into checked instructions, and their writes checked against the result register and the
+declared clobbers. Between CompCert's `begin inline assembly` and `end inline assembly`
+comments. -/
+def inlineAsm (txt : List UInt8) (sg : signature) (clob : List Expand.RocqString)
+    (args : List (builtin_arg preg)) (res : builtin_res preg) : M Unit := do
+  let text ← inlineAsmText txt sg args res
+  let fn := (← get).currentFunction
+  let template := camlString txt ++
+    (if text == txt then "" else s!" (after operand substitution: {camlString text})")
+  let refuse {α} (why : String) : M α :=
+    fail s!"inline assembly in function `{fn}` is refused: {why}\n  template: {template}"
+  let source ← match String.fromUTF8? (ByteArray.mk text.toArray) with
+    | some t => pure t
+    | none => refuse "the template is not valid UTF-8"
+  let clobbers := clob.map (clobberName ∘ rocqText)
+  let items ← match Lib.parseTemplate source clobbers (← read).features with
+    | .ok items => pure items
+    | .error e => refuse (toString e)
+  match Lib.checkClobbers items (asmOutputs res) clobbers with
+  | .ok () => pure ()
+  | .error e => refuse (toString e)
+  item (.comment "begin inline assembly")
+  for i in items do
+    for n in Lib.mentions i do mention n
+    item i
+  item (.comment "end inline assembly")
+
 /-- `label_literal64`. -/
 def literal64 (b : UInt64) : M String := do
   match (← get).literal64.find? (·.1 == b) with
@@ -672,7 +825,7 @@ def instruction (definedHere : ident → Bool) (i : instruction) : M Unit := do
   | .Psubq_ri rd n => instr (ins .W64 (.sub (.reg (r64 rd)) (← intconst64 n)))
   | .Plabel l => labelItem (← translLabel l)
   | .Pallocframe .. | .Pfreeframe .. => fail "a frame pseudo-instruction survived expansion"
-  | .Pbuiltin ef args _ =>
+  | .Pbuiltin ef args res =>
       match ef with
       | .EF_annot kind txt _ =>
           match posToNat kind with
@@ -684,8 +837,7 @@ def instruction (definedHere : ident → Bool) (i : instruction) : M Unit := do
           | _ => fail "invalid annotation kind"
       | .EF_debug kind _ _ =>
           if posToNat kind == 1 then unsupported "a debug line annotation (-g)" else pure ()
-      | .EF_inline_asm _ _ _ =>
-          unsupported "inline assembly (the library has no item for unchecked assembler text)"
+      | .EF_inline_asm txt sg clob => inlineAsm (Expand.rocqBytes txt) sg clob args res
       | _ => fail "a builtin survived expansion"
 
 /-! ## Functions and variables -/
@@ -731,6 +883,7 @@ def emitFunction (definedHere : ident → Bool) (id : ident) (f : function) : M 
   section' textSec
   align 16
   let n ← symbol id
+  modify fun s => { s with currentFunction := n }
   labelItem n
   item (.cfi .startproc)
   let body : List X86.Asm.instruction := f.fn_code
