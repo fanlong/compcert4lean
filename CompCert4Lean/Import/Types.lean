@@ -6,9 +6,10 @@ import CompCert4Lean.Import.Monad
 The frontend's types become CompCert C types as the OCaml frontend's C2C
 makes them (`cfrontend/C2C.ml`, `convertTyp`): `const` and `restrict` are
 dropped, `volatile` is kept, enumerated types are `int`, `long` is 64-bit,
-`long double` is `double` (as with `-flongdouble`; the frontend rejects every
-`long double` value, so only declarations reach here), and an incomplete
-array has length 0.
+`long double` is `double` under `-flongdouble` and C2C's error otherwise
+(`convertFkind`; the frontend's profile has rejected every `long double`
+outside the system headers then, so only the types of system-header
+declarations reach here), and an incomplete array has length 0.
 
 Composite layouts are never recomputed silently: after the composite
 environment is built with CompCert's own rules (`Ctypes.build_composite_env`),
@@ -76,7 +77,9 @@ partial def convCType (t : CType) (a : attr) : M type := do
   | .enum _ => return .Tint .I32 .Signed a
   | .float .float => return .Tfloat .F32 a
   | .float .double => return .Tfloat .F64 a
-  | .float .longDouble => fail (longDoubleError (← get).flags.longDouble)
+  | .float .longDouble =>
+      if (← get).flags.longDouble then return .Tfloat .F64 a
+      else fail "unsupported feature: 'long double' type"
   | .complex _ => excluded "complex types"
   | .pointer p => return .Tpointer (← convType p) a
   -- `va_list` is `unsigned long[3]` for CompCert (`Machine.x86_64`), and

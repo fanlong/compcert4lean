@@ -179,7 +179,7 @@ def run_pipeline(case, pipeline, folder, root, options, fixtures):
         shutil.copytree(source_tree / group, work)
         shutil.copy2(CORPUS / "endian.h", folder / "endian.h")
         sources = [work / Path(name).name for name in case["sources"]]
-        flags = case["flags"]
+        flags = case["flags"] + options.case_flag
         check = case["check"]
         kind = check["kind"]
         if group == "pic":
@@ -313,6 +313,9 @@ def parse_args(argv=None):
                         help="extra code-generation flag for the Lean pipeline only (repeatable)")
     parser.add_argument("--printer", choices=PRINTERS, default="ocaml",
                         help="assembly printer of the Lean pipeline (see compile_c.py --printer)")
+    parser.add_argument("--case-flag", action="append", default=[],
+                        help="flag added to every case's flags, for every pipeline and the reference "
+                             "(repeatable), e.g. --case-flag=-flongdouble")
     options = parser.parse_args(argv)
     if not 1 <= options.jobs <= 32 or min(options.compile_timeout, options.link_timeout, options.run_timeout) <= 0:
         parser.error("jobs must be 1..32 and timeouts positive")

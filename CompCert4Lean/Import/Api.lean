@@ -51,9 +51,9 @@ structure FrontendRequest where
   prelude : String := ""
   /-- The embedder builtins (`Env.builtins`). -/
   builtins : Array Ast.BuiltinDecl := #[]
-  /-- The error for `long double` written outside system headers, if any
-  (`Main.longDoubleError`). -/
-  longDoubleError : Option String := none
+  /-- Whether `-flongdouble` is in effect: `long double` is then `double`,
+  otherwise the profile rejects it (`profileFor`). -/
+  longDouble : Bool := false
 
 /-- An elaborated translation unit with its parse tree. -/
 structure Elaborated where
@@ -76,11 +76,19 @@ def dialectFor : String → Option Dialect
 /-- The features CompCert does not support, rejected by the frontend
 itself. Unstructured `switch` is rejected unless `-funstructured-switch`
 asks for CompCert's normalisation, which the translator does not have, so
-it is rejected then too. -/
+it is rejected then too.
+
+`long double` is rejected unless `-flongdouble` makes it `double`
+(`Clflags.option_flongdouble`, `C2C.convertFkind`). The class rejects it
+written anywhere outside the system headers, and every `long double` value:
+CompCert rejects it only where C2C meets the type, after Elab has folded
+the constant expressions (array bounds, `case` labels, enumerators) and
+Cleanup has removed unused declarations and typedefs, so these, which
+CompCert accepts, are rejected here (`tests/long-double/cases.c`). -/
 def profileFor (req : FrontendRequest) : Profile :=
   Profile.ofList ((if req.unstructuredSwitch then [] else [.unstructuredSwitch]) ++
-    [.stmtExpr, .vla, .atomics, .threadLocal, .complex, .int128, .longDouble, .bitInt,
-     .memcpyNonConstant])
+    [.stmtExpr, .vla, .atomics, .threadLocal, .complex, .int128] ++
+    (if req.longDouble then [] else [.longDouble]) ++ [.bitInt, .memcpyNonConstant])
 
 def macroOption : String × String → Option MacroOption
   | ("D", arg) => some (.define arg)
@@ -89,28 +97,6 @@ def macroOption : String × String → Option MacroOption
 
 def renderDiagnostics (ds : Array Diagnostic) : String :=
   String.intercalate "\n" (ds.toList.map Diagnostic.render)
-
-/-- The first `long double` type specifier outside system headers: a run of
-keywords with both `long` and `double` (C11 6.7.2p2 allows any order and
-qualifiers in between). The frontend lays `long double` out as x86-64's
-16 bytes, where CompCert's is 8, and a constant it folds (an array bound,
-a `case` label, an enumerator, a static initialiser) keeps no trace of a
-`long double` in a `sizeof` or `_Alignof` operand, so the type is found in
-the tokens.
-WORKAROUND (no issue filed; a candidate request): a profile class that
-rejects `long double` in every type, or a target whose `long double` is
-binary64. -/
-def longDoubleAt? (toks : Array Syntax.Token) : Option Syntax.Token := Id.run do
-  let mut hasLong := false
-  let mut hasDouble := false
-  for t in toks do
-    match t.kind with
-    | .kw k =>
-        if k == .long then hasLong := true
-        if k == .double then hasDouble := true
-        if hasLong && hasDouble && !t.sysHeader then return some t
-    | _ => hasLong := false; hasDouble := false
-  return none
 
 /-- The frontend's environment for a request.
 
@@ -126,12 +112,21 @@ def longDoubleAt? (toks : Array Syntax.Token) : Option Syntax.Token := Id.run do
   the frontend does without the class.
 - The `STDC FENV_ACCESS` and `FENV_ROUND` pragmas, which CompCert ignores,
   are rejected by the frontend when they would change the floating-point
-  environment; there is no option. -/
+  environment; there is no option.
+- The target is `x86_64-linux-ldbl64` (GCC's `-mlong-double-64`), with or
+  without `-flongdouble`: CompCert's x86-64 configuration
+  (`Machine.x86_64`) gives `long double` the size and alignment of
+  `double`, 8 and 8, in both cases, and the values are binary64 when
+  `-flongdouble` accepts them. Its predefined macros differ from those of
+  CompCert's preprocessor, GCC's for an x87 `long double`:
+  `__SIZEOF_LONG_DOUBLE__` is 8 (16 for CompCert), the `__LDBL_*__`
+  macros are binary64's and `__LONG_DOUBLE_64__` is defined. `<float.h>`
+  is CompCert's own (`-stdlib`), binary64 in both. -/
 def envFor (req : FrontendRequest) : IO (Except String Env) := do
   let some dialect := dialectFor req.standard
     | return .error s!"unsupported C standard {req.standard}"
   let (date, time) ← InternalCpp.dateAndTime
-  return .ok { Env.x86_64LinuxGlibc req.systemDirs req.includeDirs with
+  return .ok { Env.forTarget Target.x86_64_linux_ldbl64 req.systemDirs req.includeDirs with
     dialect, profile := profileFor req, macros := req.macros.filterMap macroOption, date, time,
     builtins := req.builtins, permissive := true }
 
@@ -148,9 +143,6 @@ def elaborate (req : FrontendRequest) : IO (Except String Elaborated) := do
   let options := env.toOptions
   let name := displayName req.file
   let (toks, _, _) := lexPreprocessed options.dialect name r.text r.provenance
-  if let some why := req.longDoubleError then
-    if let some t := longDoubleAt? toks then
-      return .error s!"{t.pos.file}:{t.pos.line}:{t.pos.col}: error: {why}"
   match elaboratePreprocessed options name r.text r.provenance r.diagnostics with
   | .error ds => return .error (renderDiagnostics ds)
   | .ok e =>

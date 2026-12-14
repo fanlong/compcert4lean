@@ -109,15 +109,6 @@ abbrev M := StateT St (Except String)
 
 def fail {α : Type} (msg : String) : M α := throw msg
 
-/-- The error for a `long double` type. Without `-flongdouble` it is C2C's
-(`convertFkind`). With it, CompCert makes `long double` a `double`, which
-the frontend cannot do: its `long double` has x86-64's 16-byte layout,
-which `sizeof`, structure layouts and the folded constants already use. -/
-def longDoubleError (flongdouble : Bool) : String :=
-  if flongdouble then
-    "unsupported feature: 'long double' with the Lean C frontend (-flongdouble makes it 'double' for CompCert, while the frontend lays it out as x86-64's 16-byte 'long double')"
-  else "unsupported feature: 'long double' type"
-
 /-- A construct that the frontend's profile rejects (`Api.profileFor`), so
 that the elaborated program never has it. -/
 def excluded {α : Type} (what : String) : M α :=
