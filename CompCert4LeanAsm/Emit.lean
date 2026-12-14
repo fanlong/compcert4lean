@@ -321,6 +321,9 @@ def instruction (definedHere : ident → Bool) (i : instruction) : M Unit := do
       let v := signed64 n
       let u := zi (Lib.Integers.Int64.unsigned n)
       if u < 4294967296 then instr (ins .W32 (.mov (.reg (r32 rd)) (oimm u)))
+      else if v == -9223372036854775808 then
+        fail ("movabsq $-2^63 has no lowering: lean-verified-asm does not print the immediate " ++
+          "Int64.minValue (operandShape, Kraken gap 2)")
       else instr (ins .W64 (.mov (.reg (r64 rd)) (oimm v)))
   | .Pmov_rs rd id =>
       let s ← symbol id

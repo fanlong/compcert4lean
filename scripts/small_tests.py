@@ -15,7 +15,7 @@ import tempfile
 import time
 
 from compile_c import parse_args as compiler_options
-from prototype import BUILD, REPO, SWITCH, CompileError, reference_flags
+from prototype import BUILD, PRINTERS, REPO, SWITCH, CompileError, reference_flags
 from prototype import compile_source, execute, prepare, tool_environment
 
 CORPUS = REPO / "tests/small-tests"
@@ -100,8 +100,10 @@ class Stages:
             if pipeline == "lean":
                 artifacts = self.folder / f"compile-{len(self.records):03d}"
                 arguments = [str(source), "-" + self.options.optimization, "-S" if assembly else "-c", *flags,
+                             *self.options.flag,
                              "-o", str(target), "--compcert-root", str(self.root),
-                             "--link-timeout", str(self.options.link_timeout)]
+                             "--link-timeout", str(self.options.link_timeout),
+                             "--printer", self.options.printer]
                 try:
                     self.call("compile", "lean_rejection", lambda: compile_source(compiler_options(arguments),
                               prepared=True, artifact_dir=artifacts, timeout=self.options.compile_timeout))
@@ -304,6 +306,10 @@ def parse_args(argv=None):
     parser.add_argument("--seed", type=int, default=20260922)
     parser.add_argument("--compcert-root", type=Path, default=REPO.parent / "CompCert")
     parser.add_argument("--artifacts", type=Path)
+    parser.add_argument("--flag", action="append", default=[], choices=["-fpic", "-fcommon"],
+                        help="extra code-generation flag for the Lean pipeline only (repeatable)")
+    parser.add_argument("--printer", choices=PRINTERS, default="ocaml",
+                        help="assembly printer of the Lean pipeline (see compile_c.py --printer)")
     options = parser.parse_args(argv)
     if not 1 <= options.jobs <= 32 or min(options.compile_timeout, options.link_timeout, options.run_timeout) <= 0:
         parser.error("jobs must be 1..32 and timeouts positive")
@@ -341,7 +347,7 @@ def main(argv=None):
     fixtures = folder / "fixtures"
     try:
         summary["provenance"] = verify_corpus()
-        summary["versions"] = prepare(root)
+        summary["versions"] = prepare(root, printer=options.printer)
     except (CompileError, OSError) as error:
         setup_error = str(error)
         summary["setup_error"] = setup_error
