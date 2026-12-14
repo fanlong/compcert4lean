@@ -118,35 +118,64 @@ def tool_environment(root):
     return {**os.environ, "COMPCERT_CONFIG": str(root / "compcert.ini")}
 
 
-def prepare(root, *, lean_session=None, frontend="ocaml", printer="ocaml"):
-    if printer not in PRINTERS:
-        raise CompileError(f"unknown printer: {printer}")
+# Set to make every attempt to start the OCaml bridge fail (the evidence that
+# `--frontend=lean --printer=lean` never uses it).
+NO_BRIDGE = "COMPCERT4LEAN_NO_BRIDGE"
+
+
+def uses_ocaml(frontend, printer):
+    """Whether a configuration runs CompCert's OCaml code: the bridge serves the
+    OCaml frontend, the OCaml printer and (`print_named`) the OCaml printer
+    behind the Lean frontend. Only `--frontend=lean --printer=lean` does not."""
+    return frontend != "lean" or printer != "lean"
+
+
+def check_bridge_allowed():
+    if os.environ.get(NO_BRIDGE):
+        raise CompileError(f"the OCaml bridge is disabled ({NO_BRIDGE} is set)")
+
+
+def prepare(root, *, lean_session=None, frontend="ocaml", printer="ocaml", configurations=None):
+    """Build and check the toolchain for `configurations`, the (frontend,
+    printer) pairs to be compiled with (by default only `(frontend, printer)`)."""
+    configurations = list(configurations or [(frontend, printer)])
+    for frontend, printer in configurations:
+        if frontend not in ("ocaml", "lean"):
+            raise CompileError(f"unknown frontend: {frontend}")
+        if printer not in PRINTERS:
+            raise CompileError(f"unknown printer: {printer}")
     if lean_session is not None:
         lean_session.close()
     try:
-        return prepare_toolchain(root, lean_session, frontend, printer)
+        return prepare_toolchain(root, lean_session, configurations)
     except BaseException:
         if lean_session is not None:
             lean_session.close()
         raise
 
 
-def prepare_toolchain(root, lean_session, frontend="ocaml", printer="ocaml"):
+def prepare_toolchain(root, lean_session, configurations):
     root = Path(root).resolve()
     if revision(root) != PIN:
         raise CompileError(f"CompCert must be pinned at {PIN}")
     BUILD.mkdir(parents=True, exist_ok=True)
+    # The all-Lean configuration neither builds nor runs any OCaml program (the
+    # bridge, `ccomp`, `modorder`, opam): it uses the CompCert checkout only for
+    # its `runtime/` (headers and the prebuilt `libcompcert.a`) and `compcert.ini`.
+    ocaml = any(uses_ocaml(*configuration) for configuration in configurations)
+    frontends = {frontend for frontend, _ in configurations}
+    printers = {printer for _, printer in configurations}
     version_commands = {
-        "ocaml_tools": ["opam", "exec", "--switch=" + SWITCH, "--", "sh", "-c",
-                        "ocamlopt -version && ocamlfind query -format '%v' yojson"],
+        **({"ocaml_tools": ["opam", "exec", "--switch=" + SWITCH, "--", "sh", "-c",
+                            "ocamlopt -version && ocamlfind query -format '%v' yojson"]} if ocaml else {}),
         "gcc": ["gcc", "--version"],
-        "compcert": [root / "ccomp", "-version"],
+        **({"compcert": [root / "ccomp", "-version"]} if ocaml else {}),
     }
     with ThreadPoolExecutor(max_workers=len(version_commands) + 1) as executor:
         # The Lean C frontend and the Lean printer (and their dependencies)
         # are built only when used.
-        targets = ["leanCompiler", *(["leanFrontend"] if frontend == "lean" else []),
-                   *(["leanPrinter"] if printer == "lean" else [])]
+        targets = ["leanCompiler", *(["leanFrontend"] if "lean" in frontends else []),
+                   *(["leanPrinter"] if "lean" in printers else [])]
         lean_build = executor.submit(execute, ["lake", "build", *targets],
                                      cwd=REPO, log=BUILD / "-".join(["lean-build", *targets[1:]]))
         outputs = executor.map(
@@ -156,13 +185,20 @@ def prepare_toolchain(root, lean_session, frontend="ocaml", printer="ocaml"):
         lean_build.result()
         versions["lean"] = (execute([LEAN, "--version"], cwd=REPO).decode().strip() if lean_session is None
                             else lean_session.version(deadline=time.monotonic() + 300))
+        lean_version = (REPO / "lean-toolchain").read_text().strip().rsplit(":v", 1)[-1]
+        if lean_version not in versions["lean"]:
+            raise CompileError(f"expected Lean {lean_version}: " + repr(versions))
+        if not ocaml:
+            versions["configurations"] = [list(configuration) for configuration in configurations]
+            versions.update({"compcert_revision": PIN, "lean_revision": revision(REPO), "allocator": ALLOCATOR})
+            versions["prototype_sha256"] = prototype_digests()
+            (BUILD / "versions.json").write_text(json.dumps(versions, indent=2) + "\n")
+            return versions
         ocaml_tools = versions.pop("ocaml_tools").splitlines()
         if len(ocaml_tools) != 2:
             raise CompileError("invalid OCaml tool version output: " + repr(ocaml_tools))
         versions["ocaml"], versions["yojson"] = ocaml_tools
-        lean_version = (REPO / "lean-toolchain").read_text().strip().rsplit(":v", 1)[-1]
-        if (lean_version not in versions["lean"] or not versions["ocaml"].startswith("4.14.")
-                or versions["yojson"].split(".")[0] not in ("2", "3")):
+        if not versions["ocaml"].startswith("4.14.") or versions["yojson"].split(".")[0] not in ("2", "3"):
             raise CompileError(f"expected Lean {lean_version}, OCaml 4.14 and yojson 2 or 3: " + repr(versions))
     bridge_dir = BUILD / "bridge"
     bridge_dir.mkdir(exist_ok=True)
@@ -187,17 +223,23 @@ def prepare_toolchain(root, lean_session, frontend="ocaml", printer="ocaml"):
         execute(command, cwd=bridge_dir, log=BUILD / "bridge-build")
         stamp.write_text(digest.hexdigest())
     versions.update({"compcert_revision": PIN, "lean_revision": revision(REPO), "allocator": ALLOCATOR})
-    versions["prototype_sha256"] = {str(path.relative_to(REPO)): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in sorted([REPO / "lakefile.toml", *REPO.glob("CompCert4Lean/Prototype/*.lean"),
-                            *REPO.glob("CompCert4Lean/Allocator/*.lean"),
-                            *REPO.glob("CompCert4LeanAsm/*.lean"),
-                            *REPO.glob("bridge/*.ml"), *REPO.glob("scripts/*.py")])}
+    versions["prototype_sha256"] = prototype_digests()
     (BUILD / "versions.json").write_text(json.dumps(versions, indent=2) + "\n")
     return versions
 
 
+def prototype_digests():
+    return {str(path.relative_to(REPO)): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted([REPO / "lakefile.toml", *REPO.glob("CompCert4Lean/Prototype/*.lean"),
+                            *REPO.glob("CompCert4Lean/Allocator/*.lean"),
+                            *REPO.glob("CompCert4Lean/Import/*.lean"),
+                            *REPO.glob("CompCert4LeanAsm/*.lean"),
+                            *REPO.glob("bridge/*.ml"), *REPO.glob("scripts/*.py")])}
+
+
 class Bridge:
     def __init__(self, root, folder, deadline):
+        check_bridge_allowed()
         self.deadline = deadline
         self.buffer = b""
         self.stderr_path = folder / "bridge.stderr"
@@ -243,6 +285,23 @@ class Bridge:
         self.transcript.close()
 
 
+class LazyBridge:
+    """A `Bridge` started at the first request."""
+
+    def __init__(self, root, folder, deadline):
+        self.arguments = (root, folder, deadline)
+        self.bridge = None
+
+    def request(self, data, *, deadline=None):
+        if self.bridge is None:
+            self.bridge = Bridge(*self.arguments)
+        return self.bridge.request(data, deadline=deadline)
+
+    def close(self):
+        if self.bridge is not None:
+            self.bridge.close()
+
+
 class BridgeServer:
     def __init__(self, root, folder):
         self.root = Path(root).resolve()
@@ -263,6 +322,7 @@ class BridgeServer:
             self.reset()
         if self.process is not None:
             return
+        check_bridge_allowed()
         environment = {**tool_environment(self.root), "COMPCERT4LEAN_BRIDGE_SERVER": "1"}
         self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=self.stderr, env=environment, cwd=cwd, start_new_session=True)
@@ -502,7 +562,9 @@ def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, 
             if source.suffix == ".c":
                 deadline = time.monotonic() + timeout
                 lean_frontend = getattr(options, "frontend", "ocaml") == "lean"
-                bridge = bridge_session or Bridge(root, unit, deadline)
+                # The bridge process starts at its first request: the all-Lean
+                # configuration makes none.
+                bridge = bridge_session or LazyBridge(root, unit, deadline)
                 try:
                     if lean_frontend:
                         # The Lean C frontend and CompCert4Lean.Import write
