@@ -275,17 +275,17 @@ def checkLayouts : M Unit := do
     for m in c.members, cm in ms do
       let fid := name_member cm
       let r := if c.isUnion then union_field_offset s.compEnv fid ms else field_offset s.compEnv fid ms
+      -- Unnamed bit-fields are padding: they have no placement of their own.
+      if m.bitField.isSome && m.name.isNone then continue
       match m.bitField, r with
       | none, .OK (ofs, .Full) =>
           unless intOfZ ofs == m.offset do mismatch s!"the offset of member {m.name.getD "?"}"
-      | some bf, .OK (ofs, .Bits sz _ pos width) =>
-          let unit : Nat := match sz with | .I8 | .IBool => 1 | .I16 => 2 | .I32 => 4
-          unless intOfZ ofs == bf.unitOffset && unit == bf.unitSize && intOfZ pos == bf.bitPos &&
+      | some bf, .OK (ofs, .Bits _ _ pos width) =>
+          -- The bits a bit-field occupies (little-endian: bit `pos` of the
+          -- carrier at byte `ofs`); the carriers may differ.
+          unless 8 * intOfZ ofs + intOfZ pos == 8 * bf.unitOffset + bf.bitPos &&
               intOfZ width == bf.width do
-            mismatch s!"the placement of bit-field {m.name.getD "<unnamed>"}"
-      | some bf, .Error _ =>
-          -- Zero-width and unnamed bit-fields have no placement of their own.
-          unless bf.width == 0 || m.name.isNone do mismatch s!"bit-field {m.name.getD "?"}"
+            mismatch s!"the placement of bit-field {m.name.getD "?"}"
       | _, _ => mismatch s!"member {m.name.getD "?"}"
 
 end CompCert4Lean.Import

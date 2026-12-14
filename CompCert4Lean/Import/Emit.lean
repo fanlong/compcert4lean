@@ -47,6 +47,9 @@ def declJson (d : DeclInfo) : Json :=
     ("sections", .arr (d.sections.map sectionJson).toArray),
     ("access", .str d.access), ("inline", .str d.inline)]
 
+def sortDedup (xs : Array String) : Array String :=
+  xs.qsort (· < ·) |>.foldl (fun acc x => if acc.back? == some x then acc else acc.push x) #[]
+
 def outputJson (cfg : Configuration) (o : Output) : Except String Json := do
   let declsBy : Std.HashMap Nat DeclInfo :=
     o.decls.foldl (fun m (x, d) => m.insert (Foundation.Numbers.Rocq.Coq.PArith.BinPos.Pos.to_nat x) d) {}
@@ -70,7 +73,7 @@ def outputJson (cfg : Configuration) (o : Output) : Except String Json := do
     ("format", .str formatVersion),
     ("target", .str s!"x86_64-linux-sysv-{cfg.optimization}"),
     ("configuration", configuration),
-    ("allocationContext", Json.mkObj [("reserved", .arr #[])]),
+    ("allocationContext", Json.mkObj [("reserved", .arr ((sortDedup o.reserved).map Json.str))]),
     ("fresh", posJson o.fresh),
     ("definitions", .arr defs.toArray),
     ("public", .arr (o.publics.map identJson).toArray),

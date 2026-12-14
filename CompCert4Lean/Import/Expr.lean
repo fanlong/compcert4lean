@@ -342,6 +342,22 @@ def isStructCall (e : AExpr) : Bool :=
   | .call .., .composite _ => true
   | _, _ => false
 
+/-- The operands of an expression, in source order. -/
+partial def exprChildren (e : AExpr) : List AExpr :=
+  match e.node with
+  | .conv _ x | .unary _ _ x | .logNot x | .deref x | .addrOf x | .member x .. | .bitField x ..
+  | .complexPart _ x | .incDec _ _ x _ _ | .ptrIncDec _ _ x _ | .vaArg x | .atomicLoad x _ => [x]
+  | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _
+  | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ => [a, b]
+  | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .cond a b c | .atomicCompareExchange a b c .. => [a, b, c]
+  | .call f args _ => f :: args.toList
+  | .builtin _ args => args.toList
+  | .compoundLit _ steps => steps.toList.filterMap fun
+      | .store _ v => some v
+      | _ => none
+  | _ => []
+
 /-- Elab's `nullconst`, `(void *) 0`, which replaces a literal `0`
 compared with a pointer or opposite one in a conditional
 (`Elab.elab_comparison`, `elab_conditional`); the frontend has a
@@ -670,7 +686,8 @@ partial def annotArgType (a : AExpr) : M type := do
 
 /-- The text of a string literal argument. -/
 partial def literalText (a : AExpr) : M String := do
-  match (stripImplicit a).node with
+  match a.node with
+  | .conv _ x => literalText x
   | .stringLit sym =>
       let some sd := (← get).program.strings.find? (·.symbol == sym) | fail "internal error: string"
       let bytes := (sd.units.toList.dropLast).map fun u => UInt8.ofNat u

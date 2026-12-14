@@ -47,12 +47,14 @@ structure Elaborated where
   tokens : Array Syntax.Token
   warnings : Array Diagnostic
 
-/-- The ISO dialect for a CompCert `-std=` value. The frontend has no C99
-dialect; C11 is the nearest, and differs from C99 only in features that
-C99 programs do not use (and in `__STDC_VERSION__`). -/
+/-- The dialect for a CompCert `-std=` value: GNU, as CompCert's parser
+accepts GNU syntax (`asm`, attributes, stray `;`) whatever the standard.
+The frontend has no C99 dialect; C11 is the nearest, and differs from C99
+only in features that C99 programs do not use (and in `__STDC_VERSION__`).
+The driver adds the macros of the strict dialect (`Main.compcertMacros`). -/
 def dialectFor : String → Option Dialect
-  | "c99" | "c11" => some ⟨.c11, false⟩
-  | "c18" => some ⟨.c17, false⟩
+  | "c99" | "c11" => some ⟨.c11, true⟩
+  | "c18" => some ⟨.c17, true⟩
   | _ => none
 
 /-- The features CompCert does not support, rejected by the frontend

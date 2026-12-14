@@ -337,6 +337,72 @@ def unblockBody (f : CFrontend.Ast.FunctionDecl) (body : CFrontend.Ast.FunctionB
         return sseq (← unblockStmt (.block ls stmts.pop)) (.ret (some e))
   unblockStmt body.body
 
+/-! ## The order of the locals -/
+
+/-- The compound literals of an expression, in the order Unblock's list of
+locals has them. Unblock adds each local at the front of the list as it
+meets it, and meets an expression's operands left to right, a call's
+arguments before its function, and a conditional's operands last first
+(OCaml evaluates constructor arguments right to left); the list is then in
+the reverse order. A literal comes before those of its initialiser. -/
+partial def compoundsOf (e : AExpr) : List String :=
+  match e.node with
+  | .compoundLit n _ => n :: (exprChildren e).reverse.flatMap compoundsOf
+  | .call f args _ => compoundsOf f ++ args.toList.reverse.flatMap compoundsOf
+  | .cond a b c => compoundsOf a ++ compoundsOf b ++ compoundsOf c
+  | _ => (exprChildren e).reverse.flatMap compoundsOf
+
+/-- The compound literals of a body, by statement: those of a declaration's
+initialiser with the declared local (Unblock adds the local, then the
+literals of its initialiser). Statements come in source order, as Unblock
+processes a block's rest before its head. -/
+partial def compoundGroups : AStmt → List (Option String × List String)
+  | .expr e => [(none, compoundsOf e)]
+  | .init n steps => [(some n, steps.toList.reverse.flatMap fun
+      | .store _ v => compoundsOf v
+      | _ => [])]
+  | .block _ b => b.toList.flatMap compoundGroups
+  | .ite c t e => (none, compoundsOf c) :: compoundGroups t ++ compoundGroups e
+  | .while c b => (none, compoundsOf c) :: compoundGroups b
+  | .doWhile b c => compoundGroups b ++ [(none, compoundsOf c)]
+  | .for c st b => (none, (c.map compoundsOf).getD []) :: (none, (st.map compoundsOf).getD []) ::
+      compoundGroups b
+  | .switch e b => (none, compoundsOf e) :: compoundGroups b
+  | .case _ _ s | .default s | .label _ s => compoundGroups s
+  | .ret (some e) => [(none, compoundsOf e)]
+  | _ => []
+
+/-- The locals of a body in the order of `Unblock.unblock_fundef`'s list:
+the frontend's order, declaration order, with each statement's compound
+literals in Unblock's order and before a local they initialise. -/
+def unblockLocals (body : CFrontend.Ast.FunctionBody) : Array LocalVar := Id.run do
+  let groups := (compoundGroups body.body).toArray
+  let mut groupOf : Std.HashMap String Nat := {}
+  let mut anchorOf : Std.HashMap String Nat := {}
+  for h : g in [0:groups.size] do
+    let (anchor, names) := groups[g]
+    for n in names do groupOf := groupOf.insert n g
+    if let some a := anchor then
+      if !names.isEmpty then anchorOf := anchorOf.insert a g
+  let byName : Std.HashMap String LocalVar := body.locals.foldl (fun m v => m.insert v.name v) {}
+  let mut done : Std.HashSet Nat := {}
+  let mut emitted : Std.HashSet String := {}
+  let mut out : Array LocalVar := #[]
+  for v in body.locals do
+    let g? := (groupOf.get? v.name).orElse fun _ => anchorOf.get? v.name
+    if let some g := g? then
+      if !done.contains g then
+        done := done.insert g
+        for n in groups[g]!.2 do
+          if let some w := byName.get? n then
+            if !emitted.contains n then
+              out := out.push w
+              emitted := emitted.insert n
+    if !emitted.contains v.name then
+      out := out.push v
+      emitted := emitted.insert v.name
+  return out
+
 /-- A function definition (`C2C.convertFundef`). `used` are the names
 Rename has given before it. -/
 def convFunction (f : CFrontend.Ast.FunctionDecl) (body : CFrontend.Ast.FunctionBody)
@@ -368,7 +434,7 @@ def convFunction (f : CFrontend.Ast.FunctionDecl) (body : CFrontend.Ast.Function
     locals := locals.insert p.var.name { name := n, type := t }
     params := params.push (← intern n, t)
   let mut vars : Array (Ident × type) := #[]
-  for v in body.locals do
+  for v in unblockLocals body do
     let base := if v.source.isEmpty then "__compound" else v.source
     let (n, u) := renameIn used base
     used := u

@@ -133,6 +133,7 @@ def normalise(data):
     config = data["configuration"]
     return {
         "configuration": {k: v for k, v in config.items() if k not in {"functions", "symbols"}},
+        "allocationContext": data["allocationContext"],
         "functions": keyed(config["functions"]),
         "symbols": keyed(config["symbols"]),
         "definition order": [name for name, _ in defs],
@@ -350,7 +351,8 @@ def main():
         lines.append(f"## {r['case']} {r.get('source', '')}: {r['verdict']}")
         for name in ["ocaml_error", "lean_error"]:
             if r.get(name):
-                lines.append(f"- {name}: {r[name].splitlines()[-1] if r[name].splitlines() else ''}")
+                errors = [l for l in r[name].splitlines() if "error" in l] or r[name].splitlines()
+                lines.append(f"- {name}: {errors[0] if errors else ''}")
         if r.get("asm_error"):
             lines.append(f"- asm_error: {r['asm_error'].splitlines()[-1]}")
         for d in r.get("differences", []) + r.get("asm_differences", []):

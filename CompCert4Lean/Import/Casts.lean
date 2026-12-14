@@ -81,6 +81,8 @@ structure Facts where
   topDecls : Array TopDecl := #[]
   /-- The functions whose body uses `__func__`. -/
   funcUsers : Std.HashSet String := {}
+  /-- The `#pragma` lines, with their offsets. -/
+  pragmas : Array (Nat × String) := #[]
   /-- The struct and union definitions (`compositeDefinitions`). -/
   compositeDefs : Array (Option String × Nat) := #[]
   deriving Inhabited

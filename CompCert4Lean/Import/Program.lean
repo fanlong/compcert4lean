@@ -1,5 +1,6 @@
 import CompCert4Lean.Import.Stmt
 import CompCert4Lean.Import.Data
+import CompCert4Lean.Import.Pragmas
 
 /-!
 # Programs
@@ -25,19 +26,6 @@ open Foundation.Numbers.Rocq.Coq
 open Cfrontend.Ctypes Cfrontend.Csyntax
 open CFrontend.Ast (QualType CType StaticInit GlobalVar FunctionDecl Linkage DefStatus FunctionDef)
 
-/-- `Sections.section_name`, as the interchange file spells it. -/
-inductive Section where
-  | text
-  | data (init : String)
-  | smallData (init : String)
-  | const (init : String)
-  | smallConst (init : String)
-  | string (size : Nat)
-  | literal (size : Nat)
-  | jumptable
-  | user (name : String) (writable executable : Bool)
-  deriving Inhabited
-
 /-- `C2C.atom_info`. -/
 structure DeclInfo where
   storage : String
@@ -57,23 +45,10 @@ structure Output where
   decls : Array (Ident × DeclInfo)
   names : Array (Nat × String)
   fresh : Nat
+  /-- The registers `#pragma reserve_register` reserves. -/
+  reserved : Array String := #[]
 
 /-! ## References (`Cleanup`) -/
-
-partial def exprChildren (e : AExpr) : List AExpr :=
-  match e.node with
-  | .conv _ x | .unary _ _ x | .logNot x | .deref x | .addrOf x | .member x .. | .bitField x ..
-  | .complexPart _ x | .incDec _ _ x _ _ | .ptrIncDec _ _ x _ | .vaArg x | .atomicLoad x _ => [x]
-  | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
-  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _
-  | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ => [a, b]
-  | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .cond a b c | .atomicCompareExchange a b c .. => [a, b, c]
-  | .call f args _ => f :: args.toList
-  | .builtin _ args => args.toList
-  | .compoundLit _ steps => steps.toList.filterMap fun
-      | .store _ v => some v
-      | _ => none
-  | _ => []
 
 /-- The global symbols and types an expression refers to. -/
 partial def exprRefs (acc : Array String × Array QualType) (e : AExpr) : Array String × Array QualType :=
@@ -143,19 +118,42 @@ def isComplete (q : QualType) : M Bool := do
   | .void => return false
   | _ => return true
 
-/-- `Sections.for_variable`. -/
-def variableSection (g : GlobalVar) (size : Int) (complete : Bool) (initKind : String) : Section :=
+def SectionInfo.pick (si : SectionInfo) (initKind : String) : Section :=
+  match initKind with
+  | "uninit" => si.uninit
+  | "init_reloc" => si.initReloc
+  | _ => si.init
+
+/-- `Sections.for_variable`: the section and the access mode. -/
+def variableSection (pst : PragmaState) (name : String) (g : GlobalVar) (size : Int) (complete : Bool)
+    (initKind : String) : Section × String :=
   let q := topQuals g.type
   let readonly := q.const && !q.volatile
-  match g.attrs.sectionName with
-  | some n => .user n (!readonly) false
-  | none =>
+  match pst.uses.get? name, g.attrs.sectionName with
+  | some si, _ => (si.pick initKind, si.access)
+  | none, some n => (.user n (!readonly) false, "default")
+  | none, none =>
+      -- `-fsmall-data` and `-fsmall-const` are 0; an incomplete type has
+      -- the largest size.
       let small := complete && size ≤ 0
-      if readonly then (if small then .smallConst initKind else .const initKind)
-      else (if small then .smallData initKind else .data initKind)
+      let cls := if readonly then (if small then "SCONST" else "CONST") else (if small then "SDATA" else "DATA")
+      let si := pst.table.getD cls default
+      (si.pick initKind, si.access)
 
-def functionSections (f : FunctionDecl) : List Section :=
-  [match f.attrs.sectionName with | some n => .user n false true | none => .text, .literal 0, .jumptable]
+/-- `Sections.for_function`. -/
+def functionSections (pst : PragmaState) (name : String) (f : FunctionDecl) : List Section :=
+  let code := match pst.uses.get? name, f.attrs.sectionName with
+    | some si, _ => si.init
+    | none, some n => .user n false true
+    | none, none => (pst.table.getD "CODE" default).init
+  [code, (pst.table.getD "LITERAL" default).init, (pst.table.getD "JUMPTABLE" default).init]
+
+/-- `Sections.for_stringlit` (`with_size`). -/
+def stringSection (pst : PragmaState) (size : Nat) : Section :=
+  match (pst.table.getD "STRING" default).init with
+  | .string _ => .string size
+  | .literal _ => .literal size
+  | s => s
 
 /-! ## Ordering and names -/
 
@@ -180,6 +178,9 @@ def topStorage (decls : Array TopDecl) (name : String) (isFunction : Bool) : Opt
     else if old == "extern" then (if isFunction then "extern" else sto)
     else if sto == "extern" then "extern"
     else old
+
+/-- The frontend's objects for compound literals outside functions. -/
+def isCompoundLiteral (name : String) : Bool := name.startsWith "__compound_literal."
 
 /-- A sort key: position, then rank among the objects emitted at that
 position (an enclosing function's `__func__` and block-scope statics come
@@ -283,8 +284,12 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
   let defOffsets : Array (Nat × FunctionDecl) :=
     (p.functions.filter (·.body.isSome)).filterMap fun f =>
       (topPosition facts.topDecls f.name).map (·, f)
+  -- The function definition containing an offset: the last one before
+  -- it, with no file-scope declaration in between.
   let enclosing (ofs : Nat) : Option Nat :=
-    (defOffsets.filter (·.1 < ofs)).foldl (fun acc (o, _) => some (max o (acc.getD 0))) none
+    match (defOffsets.filter (·.1 < ofs)).foldl (fun acc (o, _) => some (max o (acc.getD 0))) none with
+    | some o => if facts.topDecls.any (fun d => o < d.offset && d.offset < ofs) then none else some o
+    | none => none
   let mut entities : Array (Key × Entity) := #[]
   for g in p.globals do
     if !kept.contains g.symbol then continue
@@ -292,7 +297,13 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
     -- file-scope one are emitted by Elab before the enclosing function.
     let blockKey (ofs : Nat) : Key := ((enclosing ofs).getD ofs, 1, ofs)
     let key : Key := match g.linkage with
-      | .none => blockKey g.loc.offset
+      | .none =>
+          if isCompoundLiteral g.name && (enclosing g.loc.offset).isNone then
+            -- `Unblock.unblock_decl`: a file-scope compound literal is a
+            -- static before the declaration whose initialiser has it.
+            let user := (facts.topDecls.filter (·.offset ≤ g.loc.offset)).foldl (fun a d => max a d.offset) 0
+            (user, 1, g.loc.offset)
+          else blockKey g.loc.offset
       | _ => match topPosition facts.topDecls g.name with
         | some pos => (pos, 2, 0)
         | none => blockKey g.loc.offset
@@ -322,7 +333,7 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
     | .var g =>
         if g.linkage == .external then globalNames := globalNames.insert g.symbol g.name
         else
-          let (n, u) := renameIn used g.name
+          let (n, u) := renameIn used (if isCompoundLiteral g.name then "__compound" else g.name)
           used := u
           globalNames := globalNames.insert g.symbol n
     | .fn f =>
@@ -340,7 +351,21 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
   -- Translate.
   let mut userDefs : Array (Ident × Common.AST.globdef (fundef function) type) := #[]
   let mut decls : Array (Ident × DeclInfo) := #[]
-  for (_, ent) in ordered do
+  -- CompCert's pragmas take effect for the globals after them.
+  let mut pst : PragmaState := {}
+  let mut pendingPragmas := facts.pragmas.toList
+  for (key, ent) in ordered do
+    while true do
+      match pendingPragmas with
+      | (ofs, text) :: rest =>
+          if ofs < key.1 then
+            pendingPragmas := rest
+            match pst.process text with
+            | .ok (some st) => pst := st
+            | .ok none => pure ()
+            | .error msg => fail msg
+          else break
+      | [] => break
     match ent with
     | .func f =>
         let some n := funcNames.get? f.symbol | fail "internal error: __func__"
@@ -375,8 +400,8 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
           | .external, .declaration => "extern"
           | .external, _ => (topStorage facts.topDecls g.name false).getD "default"
           | _, _ => "static"
-        let info : DeclInfo := ⟨storage, init.isSome, some size, some align.toNat,
-          [variableSection g size complete initKind], "default", "none"⟩
+        let (sec, access) := variableSection pst name g size complete initKind
+        let info : DeclInfo := ⟨storage, init.isSome, some size, some align.toNat, [sec], access, "none"⟩
         decls := decls.push (x, info)
     | .fn f =>
         let name ← globalName f.symbol
@@ -399,7 +424,7 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
             let storage := if f.linkage == .external then (topStorage facts.topDecls f.name true).getD "default"
               else "static"
             let info : DeclInfo := ⟨storage, true, none, none,
-              functionSections f, "default", inline⟩
+              functionSections pst name f, "default", inline⟩
             decls := decls.push (x, info)
   -- String literals, in C2C's numbering (OCaml's hash table order cannot be
   -- reproduced; the definitions are in numbering order).
@@ -420,7 +445,7 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
     stringDefs := stringDefs.push (x, .Gvar gv)
     let mergeable := if (lit.units.toList.dropLast).contains 0 then 0 else elemSize
     let info : DeclInfo := ⟨"static", true, some (lit.units.size * elemSize), some elemSize,
-      [.string mergeable], "default", "none"⟩
+      [stringSection pst mergeable], "default", "none"⟩
     decls := decls.push (x, info)
   -- CompCert's builtins, `__builtin_debug`, and the runtime helpers.
   let mut builtinDefs : Array (Ident × Common.AST.globdef (fundef function) type) := #[]
@@ -455,6 +480,7 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
   let composites := compDefs.filter fun d => match d with
     | .Composite x _ _ _ => keptIdents.contains (PArith.BinPos.Pos.to_nat x)
   let names := s.atomNames.toList.zipIdx.toArray.map fun (n, i) => (i + 1, n)
-  return { defs, publics, main, composites, decls, names, fresh := s.atomNames.size + 1 }
+  return { defs, publics, main, composites, decls, names, fresh := s.atomNames.size + 1,
+           reserved := pst.reserved }
 
 end CompCert4Lean.Import

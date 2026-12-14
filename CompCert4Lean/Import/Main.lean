@@ -76,7 +76,11 @@ def compcertMacros : Array (String × String) := #[
   ("D", "__COMPCERT__"), ("D", "__COMPCERT_MAJOR__=3"), ("D", "__COMPCERT_MINOR__=17"),
   ("D", "__COMPCERT_VERSION__=317"), ("U", "__STDC_IEC_559_COMPLEX__"),
   ("D", "__STDC_NO_ATOMICS__"), ("D", "__STDC_NO_COMPLEX__"), ("D", "__STDC_NO_THREADS__"),
-  ("D", "__STDC_NO_VLA__"), ("D", "__COMPCERT_WCHAR_TYPE__=int")]
+  ("D", "__STDC_NO_VLA__"), ("D", "__COMPCERT_WCHAR_TYPE__=int"),
+  -- CompCert's parser accepts GNU syntax whatever `-std=` says, but runs
+  -- GCC's preprocessor with `-std=c99` (or `c11`, `c18`): the frontend
+  -- takes the GNU dialect with the strict dialect's macros.
+  ("D", "__STRICT_ANSI__=1"), ("U", "linux"), ("U", "unix")]
 
 def run (args : List String) : IO UInt32 := do
   let o ← match parseArgs {} args with
@@ -92,7 +96,10 @@ def run (args : List String) : IO UInt32 := do
   let elabd ← match ← elaborate req with
     | .ok e => pure e
     | .error msg => IO.eprintln msg; return 1
-  let facts := { castTable elabd.tree with compositeDefs := compositeDefinitions elabd.tokens }
+  let pragmas := elabd.tokens.filterMap fun t => match t.kind with
+    | .pragma text => some (t.pos.offset, text)
+    | _ => none
+  let facts := { castTable elabd.tree with compositeDefs := compositeDefinitions elabd.tokens, pragmas }
   match (translate elabd.program facts o.flags).run {} with
   | .error msg => IO.eprintln s!"{o.source}: error: {msg}"; return 1
   | .ok (out, _) =>
