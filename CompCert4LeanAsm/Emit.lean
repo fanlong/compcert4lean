@@ -17,8 +17,10 @@ library's printed program as from CompCert's:
 * the same CFI: `.cfi_startproc`, `.cfi_endproc` and CompCert's relative
   `.cfi_adjust_cfa_offset` (the library checks and encodes it as the absolute
   `.cfi_def_cfa_offset` `as` resolves it to);
-* symbols in the order CompCert's output first names them, which is the order `as` creates
-  them and so the order of the ELF symbol table.
+* symbols in the order CompCert's output first names them, with their declarations printed
+  at their first use (`PrintOptions.declsAtUse`, `Library.print`), so that `as` creates them,
+  and the section symbols between them, in the same order: the same ELF symbol table;
+* alignment padded by the assembler (`AlignFill.assembler`), as CompCert's `.align` is.
 
 Two choices differ from CompCert's text without changing the object: direct calls and jumps to
 symbols defined elsewhere carry `@PLT` in position-dependent code (`as` emits
@@ -194,10 +196,11 @@ def withSize (sz : Nat) : SectionSpec → SectionSpec
 
 def log2 (n : Nat) : Nat := if n ≤ 1 then 0 else 1 + log2 (n / 2)
 
-/-- `print_align`: `.align n`, for a power of two `n`. -/
+/-- `print_align`: `.align n`, for a power of two `n`, padded as CompCert's `.align` is, with
+the assembler's own fill (`.p2align` without fill: `as`'s multi-byte no-ops in code). -/
 def align (n : Nat) : M Unit := do
   unless n > 0 && n &&& (n - 1) == 0 do fail s!"alignment {n} is not a power of two"
-  item (VerifiedAsm.Item.align (log2 n))
+  item (VerifiedAsm.Item.align (log2 n) .assembler)
 
 /-! ## Registers, operands and instructions -/
 
@@ -456,9 +459,6 @@ def instruction (definedHere : ident → Bool) (i : instruction) : M Unit := do
       let v := signed64 n
       let u := zi (Lib.Integers.Int64.unsigned n)
       if u < 4294967296 then instr (ins .W32 (.mov (.reg (r32 rd)) (oimm u)))
-      else if v == -9223372036854775808 then
-        fail ("movabsq $-2^63 has no lowering: lean-verified-asm does not print the immediate " ++
-          "Int64.minValue (operandShape, Kraken gap 2)")
       else instr (ins .W64 (.mov (.reg (r64 rd)) (oimm v)))
   | .Pmov_rs rd id =>
       let s ← symbol id
@@ -821,6 +821,14 @@ def emitProgram (p : program) : M Lib.Program := do
       unless ← isIsoInline id do printed := printed.insert (posToNat id)
   let definedHere (id : ident) := printed.contains (posToNat id)
   let mut defined : Std.HashMap String (ident × Defined) := {}
+  -- The variables declared but not defined here (`extern`): undefined symbols of type `object`,
+  -- which the library lets non-PIC code reach directly, through a copy relocation if a shared
+  -- library defines them (`Symbol.copyable`, `Target.assumeCopyRelocs`). `as` gives an
+  -- undefined symbol no type, and the library prints `.type` only for defined symbols, so the
+  -- object is the same. Functions defined elsewhere stay untyped: the library does not accept
+  -- a direct reference to their address (`leaq f(%rip)`, which needs a canonical PLT entry),
+  -- so non-PIC code taking one is refused (`preemptibleDirect`).
+  let mut externData : Std.HashSet String := {}
   for (id, d) in p.prog_defs do
     match d with
     | .Gfun (.Internal f) =>
@@ -831,6 +839,7 @@ def emitProgram (p : program) : M Lib.Program := do
     | .Gvar v =>
         if let some k ← emitVariable id v then
           defined := defined.insert (← nameOf id) (id, .var k)
+        else externData := externData.insert (← nameOf id)
   emitMasks
   let s ← get
   let mut symbols : Array Lib.Symbol := #[]
@@ -844,7 +853,7 @@ def emitProgram (p : program) : M Lib.Program := do
               | .fn e => symbolOf n b .«function» (some (.atLabel (.untilLabel e) 4))
               | .var (.atLabel size al) => symbolOf n b .object (some (.atLabel (.bytes size) al))
               | .var (.common size al) => symbolOf n b .object (some (.common size al)))
-        | none => pure (symbolOf n .global .notype none)
+        | none => pure (symbolOf n .global (if externData.contains n then .object else .notype) none)
     symbols := symbols.push sym
   return { sections := s.sections.toList.map fun f => { name := f.name, items := f.items.toList },
            symbols := symbols.toList }

@@ -138,9 +138,18 @@ def lower (input : Input) : CodecResult Lib.Program := do
 
 /-- The library target. CompCert expands `__builtin_fmadd` and its family to FMA3 instructions
 whatever the CPU, so the feature `fma` is enabled; no other instruction CompCert emits needs an
-optional feature. -/
+optional feature.
+
+Without `-fpic`, CompCert's code reaches every global variable directly (`movl x(%rip), %eax`,
+as GCC's `-fno-pic` code does), including those defined elsewhere and common symbols, which
+the library treats as preemptible. `assumeCopyRelocs` accepts these direct references to
+undefined and common data objects (`Symbol.copyable`): `ld` resolves them into the executable,
+statically or with a copy relocation. That is a property of the whole link, which the user of
+a non-PIC object guarantees as with CompCert's own output (the contract in lean-verified-asm's
+`docs/ASM.md`, *Copy relocations*: such objects are linked into non-PIE executables). -/
 def target (input : Input) : Lib.Target :=
-  { codeModel := if input.pic then .pic else .nonPic, features := [.fma] }
+  { codeModel := if input.pic then .pic else .nonPic, features := [.fma]
+    assumeCopyRelocs := !input.pic }
 
 /-- Compile one input to assembly text and, optionally, the library's ELF object. -/
 def printFiles (csyntax asm output : System.FilePath) (object : Option System.FilePath) :

@@ -34,8 +34,9 @@ def symPcRel32 := X86Asm.Item.symPcRel32
 /-- Run every checker of the library for `t`. -/
 def check (t : Target) (p : Program) : Except (Array Error) CheckedProgram := X86Asm.check t p
 
-/-- GNU `as` source for a checked program. -/
-def print (c : CheckedProgram) : String := X86Asm.print c
+/-- GNU `as` source for a checked program, with each symbol's declarations just before the
+first item that mentions it (`PrintOptions.declsAtUse`), as CompCert places them. -/
+def print (c : CheckedProgram) : String := X86Asm.print c { declsAtUse := true }
 
 /-- The ELF object the library writes directly for a checked program. -/
 def encodeObject (c : CheckedProgram) : Except Error ByteArray := X86Asm.encodeObject c

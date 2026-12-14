@@ -3,24 +3,27 @@
 
 Each C source of the corpus is compiled once to `csyntax.json` and `asm.json` (OCaml printer
 path, `-S`). The same `asm.json` is then printed by `leanPrinter`. Both `.s` files are assembled
-with `gcc -m64 -c`. Byte-equal objects are `identical`. Otherwise the comparison is strict,
-section by section (names and order, type, flags, size, alignment, entry size, info; contents;
-relocations as offset, symbol name, type and addend; symbols as name, binding and type,
-visibility, section, value and size), except for exactly two normalisations, which the status
-names:
+with `gcc -m64 -c`. The comparison is byte for byte: byte-equal objects are `identical`, anything
+else is a `mismatch`, described section by section (names and order, type, flags, size,
+alignment, entry size, info; contents; relocations as offset, symbol name, type and addend;
+symbols as name, binding and type, visibility, section, value and size).
 
-* `equal_modulo_padding`: in executable sections, bytes that no `STT_FUNC` symbol covers may
-  differ (the section sizes and all function bytes may not). These are the alignment fills
-  between functions: CompCert's `.align 16` lets `as` choose multi-byte nops, lean-verified-asm
-  prints explicit `.p2align` fills.
-* `equal_modulo_padding_and_symbol_order`: in addition, the symbol table may be a permutation
-  that keeps the relative order of every symbol other than section symbols, local `STT_NOTYPE`
-  symbols and `_GLOBAL_OFFSET_TABLE_`. `as` creates those at the first `.section`, first mention
-  and first `@GOTPCREL` respectively, and lean-verified-asm prints every symbol declaration before
-  the first section. The string table is then compared as a multiset of names, and the
-  relocation sections by resolved symbol name rather than by symbol index.
+`--allow-symbol-order` re-enables one normalisation, for the two cases where the library's
+printer cannot yet place a declaration where CompCert does, and `as` therefore creates some
+symbols in a different order (`equal_modulo_symbol_order`): the symbol table may be a
+permutation that keeps the relative order of every symbol except common symbols and
+`_GLOBAL_OFFSET_TABLE_`; the string table is then compared as a multiset of names, and the
+relocation sections by resolved symbol name rather than by symbol index. The two cases:
 
-Anything else is a `mismatch`.
+* common symbols (with `-fcommon`, the uninitialised file-scope variables, `.local` if static):
+  CompCert prints `.comm` in definition order, the library prints it after the sections, and
+  its declarations (`.globl`, `.local`) before the first item that mentions the symbol;
+* `_GLOBAL_OFFSET_TABLE_`: `as` creates it at the first `@GOTPCREL`, before the symbol of that
+  operand. When that operand is the symbol's first mention, the library prints the symbol's
+  declarations (`.globl`) just before the instruction, so `as` creates the symbol first.
+
+No other normalisation remains: the alignment fills are `as`'s own (`.p2align` without fill) and
+every other declaration is printed at its first use, as CompCert prints it.
 
 With `--frontend=lean` the Lean side is instead the whole all-Lean configuration,
 `compile_c.py --frontend=lean --printer=lean -S` (leanFrontend, leanCompiler, leanPrinter), and
@@ -29,10 +32,10 @@ printer). A Lean-side failure is then `lean_frontend_rejected` (the Lean fronten
 (leanCompiler) or `lean_refused` (leanPrinter). The two frontends agree on the numbering of the
 string literals `__stringlit_N` but not on their order: C2C emits them in the iteration order of
 an OCaml hash table, the Lean frontend in numbering order (compare_frontends.py, normalisation 2).
-In this mode only, a third normalisation, named by the suffix `_and_string_order`, therefore
-puts the string literals of each section, in both objects, in numbering order before the
-comparison (`order_string_literals`: their bytes, symbols, and the addends of relocations against
-the section symbol that point into them).
+In this mode only, a frontend normalisation, named `equal_modulo_string_order` (or the suffix
+`_and_string_order`), therefore puts the string literals of each section, in both objects, in
+numbering order before the comparison (`order_string_literals`: their bytes, symbols, and the
+addends of relocations against the section symbol that point into them).
 
 Writes `census.json` and `census.md` in the artifact directory and prints the counts.
 """
@@ -113,16 +116,6 @@ def elf(path):
     return headers, symbols, relocations
 
 
-def function_bytes(headers, symbols, section):
-    """For each offset of an executable section, whether a function symbol covers it."""
-    covered = bytearray(section["size"])
-    for symbol in symbols:
-        if symbol["section"] == section["name"] and symbol["info"] & 0xF == 2:
-            for offset in range(symbol["value"], min(section["size"], symbol["value"] + symbol["size"])):
-                covered[offset] = 1
-    return covered
-
-
 STRING_LITERAL = re.compile(r"__stringlit_(\d+)$")
 
 
@@ -192,10 +185,12 @@ def order_string_literals(headers, symbols, relocations):
     return moved
 
 
-def compare_objects(reference, candidate, strings=False):
-    """The differences between two objects, as short descriptions; empty if equal modulo padding
-    (and, with `strings`, the order of the string literals). Also whether the symbol table was
-    reordered and whether string literals were."""
+def compare_objects(reference, candidate, movable=None, strings=False):
+    """The differences between two objects, as short descriptions, and whether the symbol table
+    was reordered. With a set of names `movable` (`--allow-symbol-order`), a permutation of the
+    symbol table that moves only these and `_GLOBAL_OFFSET_TABLE_` is not a difference (see the
+    module documentation). With `strings`, the string literals are first put in numbering order
+    (`order_string_literals`); also returns whether that moved any."""
     ref_headers, ref_symbols, ref_relocations = elf(reference)
     new_headers, new_symbols, new_relocations = elf(candidate)
     strings_moved = False
@@ -211,22 +206,21 @@ def compare_objects(reference, candidate, strings=False):
     if ref_symbols != new_symbols:
         ref_set = [(s["name"], s["info"], s["other"], s["section"], s["value"], s["size"]) for s in ref_symbols]
         new_set = [(s["name"], s["info"], s["other"], s["section"], s["value"], s["size"]) for s in new_symbols]
-        if sorted(map(str, ref_set)) == sorted(map(str, new_set)):
-            # `as` creates a section symbol when the section is first entered, a local symbol
-            # without `.type` at its first mention and `_GLOBAL_OFFSET_TABLE_` at the first
-            # `@GOTPCREL`; lean-verified-asm prints every declaration before the first section,
-            # so only these may move.
-            def placed(symbols):
-                return [s for s in symbols if s[1] & 0xF != 3 and s[1] != 0
-                        and s[0] != "_GLOBAL_OFFSET_TABLE_"]
-            if placed(ref_set) == placed(new_set):
-                reordered = True
-            else:
-                differences.append("symtab: order differs beyond section and untyped local symbols")
-        else:
+        if sorted(map(str, ref_set)) != sorted(map(str, new_set)):
             missing = [s for s in ref_set if s not in new_set][:3]
             extra = [s for s in new_set if s not in ref_set][:3]
             differences.append(f"symtab: missing {missing} extra {extra}")
+        elif movable is None:
+            first = next(i for i, (a, b) in enumerate(zip(ref_set, new_set)) if a != b)
+            differences.append(f"symtab: order differs at {first}: {ref_set[first][0]} vs {new_set[first][0]}")
+        else:
+            # The common symbols and `_GLOBAL_OFFSET_TABLE_` may move.
+            def placed(symbols):
+                return [s for s in symbols if s[0] not in movable and s[0] != "_GLOBAL_OFFSET_TABLE_"]
+            if placed(ref_set) == placed(new_set):
+                reordered = True
+            else:
+                differences.append("symtab: order differs beyond common symbols and _GLOBAL_OFFSET_TABLE_")
     for ref, new in zip(ref_headers, new_headers):
         for field in ("type", "flags", "size", "align", "entsize", "info"):
             if ref[field] != new[field]:
@@ -240,12 +234,9 @@ def compare_objects(reference, candidate, strings=False):
             if sorted(ref["data"].split(b"\0")) != sorted(new["data"].split(b"\0")):
                 differences.append(".strtab: names differ")
             continue
-        if ref["data"] != new["data"] and ref["size"] == new["size"]:
-            mask = function_bytes(ref_headers, ref_symbols, ref) if ref["flags"] & 4 else bytearray(ref["size"])
-            uncovered = [i for i in range(ref["size"]) if ref["data"][i] != new["data"][i]]
-            if all(not mask[i] for i in uncovered) and ref["flags"] & 4:
-                continue
-            first = next(i for i in uncovered if mask[i] or not ref["flags"] & 4)
+        if ref["data"] != new["data"]:
+            first = next((i for i, (a, b) in enumerate(zip(ref["data"], new["data"])) if a != b),
+                         min(len(ref["data"]), len(new["data"])))
             differences.append(f"{ref['name']}: contents differ at {first:#x}")
     for name in sorted(set(ref_relocations) | set(new_relocations)):
         if ref_relocations.get(name) != new_relocations.get(name):
@@ -253,6 +244,9 @@ def compare_objects(reference, candidate, strings=False):
             first = next((i for i, (a, b) in enumerate(zip(ref, new)) if a != b), min(len(ref), len(new)))
             differences.append(f"{name}: relocation {first}: "
                                f"{ref[first] if first < len(ref) else None} vs {new[first] if first < len(new) else None}")
+    if not differences and not reordered and not strings_moved:
+        # The sections, symbols and relocations agree, but the bytes do not (e.g. the headers).
+        differences.append("objects differ outside the compared sections")
     return differences, reordered, strings_moved
 
 
@@ -310,7 +304,10 @@ def run_unit(unit, variant, folder, options):
     if (work / "ocaml.o").read_bytes() == (work / "lean.o").read_bytes():
         result["status"] = "identical"
         return result
-    differences, reordered, strings_moved = compare_objects(work / "ocaml.o", work / "lean.o",
+    # The common symbols: `.comm` in the Lean program (a local one is in `.bss`, not SHN_COMMON).
+    movable = (set(re.findall(r"^\t\.comm ([^,]+),", (work / "lean.s").read_text(), re.MULTILINE))
+               if options.allow_symbol_order else None)
+    differences, reordered, strings_moved = compare_objects(work / "ocaml.o", work / "lean.o", movable,
                                                             strings=options.frontend == "lean")
     if differences:
         result.update(status="mismatch", differences=differences)
@@ -318,8 +315,8 @@ def run_unit(unit, variant, folder, options):
             dump = subprocess.run(["objdump", "-dr", work / f"{name}.o"], capture_output=True, text=True)
             (work / f"{name}.objdump").write_text(dump.stdout.split("\n", 2)[-1])
     else:
-        result["status"] = (("equal_modulo_padding_and_symbol_order" if reordered else "equal_modulo_padding")
-                            + ("_and_string_order" if strings_moved else ""))
+        result["status"] = ("equal_modulo_symbol_order_and_string_order" if reordered and strings_moved
+                            else "equal_modulo_symbol_order" if reordered else "equal_modulo_string_order")
     return result
 
 
@@ -356,6 +353,9 @@ def main():
     parser.add_argument("--artifacts", type=Path)
     parser.add_argument("--frontend", choices=["ocaml", "lean"], default="ocaml",
                         help="frontend of the Lean side: 'lean' compares the all-Lean configuration")
+    parser.add_argument("--allow-symbol-order", action="store_true",
+                        help="accept symbol tables that differ only in where common symbols and "
+                             "_GLOBAL_OFFSET_TABLE_ are (see the module documentation)")
     options = parser.parse_args()
     if not 1 <= options.jobs <= 32:
         parser.error("--jobs must be between 1 and 32")
