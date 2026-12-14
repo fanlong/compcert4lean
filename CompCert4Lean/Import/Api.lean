@@ -18,11 +18,11 @@ from the disk as the preprocessor asks for them (`InternalCpp.runEnvIO`, as
 
 The preprocessed text then goes through the frontend's own
 `elaboratePreprocessed` (lexer, parser, elaborator, checker). The
-translator also reads the tokens and the parse tree (`Casts.lean`), so
-they are lexed and parsed once more here: the pure `CFrontend.elaborate`
-returns only the program. When the AST carries what the translator now
-reads from the parse tree (lean-c-frontend #44, #46, #47), this becomes a
-single call of `CFrontend.elaborateIO`.
+translator also reads the tokens and the parse tree (`Casts.lean`: which
+conversions are casts, unary `*` against `E1[E2]`, the storage class of
+each file-scope declaration), so they are lexed and parsed once more here:
+the pure `CFrontend.elaborate` returns only the program. When the AST
+carries those, this becomes a single call of `CFrontend.elaborateIO`.
 
 The profile rejects every feature class that CompCert does not support
 (lean-c-frontend #40), so the translator never sees them.
@@ -49,8 +49,8 @@ structure FrontendRequest where
   /-- Declarations read before the file, under a `#line` that restores the
   file's own positions. -/
   prelude : String := ""
-  /-- Identifiers rejected before elaboration, with the reason. -/
-  rejectedNames : List (String × String) := []
+  /-- The embedder builtins (`Env.builtins`). -/
+  builtins : Array Ast.BuiltinDecl := #[]
   /-- The error for `long double` written outside system headers, if any
   (`Main.longDoubleError`). -/
   longDoubleError : Option String := none
@@ -64,14 +64,12 @@ structure Elaborated where
   warnings : Array Diagnostic
 
 /-- The dialect for a CompCert `-std=` value: GNU, as CompCert's parser
-accepts GNU syntax (`asm`, attributes, stray `;`) whatever the standard.
-The frontend has no C99 dialect; C11 is the nearest, and differs from C99
-only in features that C99 programs do not use (and in `__STDC_VERSION__`).
-The driver adds the macros of the strict dialect (`Main.compcertMacros`).
-WORKAROUND for kim-em/lean-c-frontend#45 (a C99 dialect): map `c99` to it
-once it exists. -/
+accepts GNU syntax (`asm`, attributes, stray `;`) and the C11 keywords
+whatever the standard. The driver adds the macros of the strict dialect
+(`Main.compcertMacros`), as CompCert runs its preprocessor in it. -/
 def dialectFor : String → Option Dialect
-  | "c99" | "c11" => some ⟨.c11, true⟩
+  | "c99" => some ⟨.c99, true⟩
+  | "c11" => some ⟨.c11, true⟩
   | "c18" => some ⟨.c17, true⟩
   | _ => none
 
@@ -94,10 +92,14 @@ def renderDiagnostics (ds : Array Diagnostic) : String :=
 
 /-- The first `long double` type specifier outside system headers: a run of
 keywords with both `long` and `double` (C11 6.7.2p2 allows any order and
-qualifiers in between). The elaborated program keeps no trace of a
-`long double` in a `sizeof` or `_Alignof` operand (lean-c-frontend #44),
-so it is found in the tokens.
-WORKAROUND for kim-em/lean-c-frontend#44 (sizeof operand types). -/
+qualifiers in between). The frontend lays `long double` out as x86-64's
+16 bytes, where CompCert's is 8, and a constant it folds (an array bound,
+a `case` label, an enumerator, a static initialiser) keeps no trace of a
+`long double` in a `sizeof` or `_Alignof` operand, so the type is found in
+the tokens.
+WORKAROUND (no issue filed; a candidate request): a profile class that
+rejects `long double` in every type, or a target whose `long double` is
+binary64. -/
 def longDoubleAt? (toks : Array Syntax.Token) : Option Syntax.Token := Id.run do
   let mut hasLong := false
   let mut hasDouble := false
@@ -110,13 +112,28 @@ def longDoubleAt? (toks : Array Syntax.Token) : Option Syntax.Token := Id.run do
     | _ => hasLong := false; hasDouble := false
   return none
 
-/-- The frontend's environment for a request. -/
+/-- The frontend's environment for a request.
+
+- `permissive` (`-fpermissive`): CompCert's Elab only warns about what it
+  makes warnings (implicit `int`, implicit function declarations,
+  integer/pointer conversions without a cast, incompatible pointer
+  assignments, a character array initialised from a longer string, which
+  it truncates), and so does the frontend then. CompCert has no option
+  that makes them errors, other than `-Werror`, which the driver does not
+  pass here.
+- No `annex-f` profile class: CompCert's preprocessor (GCC's, with glibc's
+  `stdc-predef.h`) defines `__STDC_IEC_559__` 1 and `__GCC_IEC_559` 2, as
+  the frontend does without the class.
+- The `STDC FENV_ACCESS` and `FENV_ROUND` pragmas, which CompCert ignores,
+  are rejected by the frontend when they would change the floating-point
+  environment; there is no option. -/
 def envFor (req : FrontendRequest) : IO (Except String Env) := do
   let some dialect := dialectFor req.standard
     | return .error s!"unsupported C standard {req.standard}"
   let (date, time) ← InternalCpp.dateAndTime
   return .ok { Env.x86_64LinuxGlibc req.systemDirs req.includeDirs with
-    dialect, profile := profileFor req, macros := req.macros.filterMap macroOption, date, time }
+    dialect, profile := profileFor req, macros := req.macros.filterMap macroOption, date, time,
+    builtins := req.builtins, permissive := true }
 
 /-- Preprocess, parse, elaborate and check the request's file. -/
 def elaborate (req : FrontendRequest) : IO (Except String Elaborated) := do
@@ -131,12 +148,6 @@ def elaborate (req : FrontendRequest) : IO (Except String Elaborated) := do
   let options := env.toOptions
   let name := displayName req.file
   let (toks, _, _) := lexPreprocessed options.dialect name r.text r.provenance
-  for t in toks do
-    -- WORKAROUND for kim-em/lean-c-frontend#46 (type-generic embedder
-    -- builtins): delete `rejectedNames` once `__builtin_sel` can be declared.
-    if let .ident n := t.kind then
-      if let some why := req.rejectedNames.lookup n then
-        return .error s!"{t.pos.file}:{t.pos.line}:{t.pos.col}: error: {why}"
   if let some why := req.longDoubleError then
     if let some t := longDoubleAt? toks then
       return .error s!"{t.pos.file}:{t.pos.line}:{t.pos.col}: error: {why}"

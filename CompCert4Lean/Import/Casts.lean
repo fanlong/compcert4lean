@@ -3,50 +3,33 @@ import CFrontend
 /-!
 # The casts the source writes
 
-The elaborated AST makes every conversion explicit, but does not say which
-conversions come from a cast operator (C11 6.5.4): `(char *)p` and the
-implicit conversion in `char *q = p` (with `void *p`) are the same
-`pointerToPointer` node, and a cast to the operand's own pointer type leaves
-no node at all. CompCert C keeps exactly the casts of the source, so the
-translator needs them.
+The elaborated AST makes every conversion explicit, and every cast operator
+(C11 6.5.4) has a conversion node, one that needs no conversion included
+(an identity `conv cast`, lean-c-frontend #44). But the node does not say
+whether a cast wrote it: `(char *)p` and the implicit conversion in
+`char *q = p` (with `void *p`) are the same `pointerToPointer` node, and so
+are `(int *)0` and `int *p = 0` (`nullToPointer`). CompCert C keeps exactly
+the casts of the source, so the translator needs them.
 
 This module reads them from the parse tree: for every cast in a function
 body, the byte offset of the token its innermost operand starts at (the
-elaborated operand has the same `loc`), and how many casts are stacked on
-it. `Expr.lean` matches the conversion nodes at that offset against the
-count.
+elaborated operand and its conversions have the same `loc`), and how many
+casts are stacked on it. `Expr.lean` takes that many conversions of the
+kinds a cast makes at that offset as the casts (`convCastChain`).
 
-WORKAROUND for kim-em/lean-c-frontend#44 (keep identity explicit casts).
-The cast table (`castsExpr`, `castBase`, `operandOffsets`, the `casts` field
-of `Facts`) and its consumers in `Expr.lean` (`castOperands`,
-`convCastChain`, `underImplicit`; search for `#44`) recover the casts of the
-source. Once the AST marks cast conversions, delete them and read the casts
-from the AST.
+WORKAROUND (no issue filed; a candidate request): the AST does not mark
+the conversions of cast operators. The cast table (`castsExpr`,
+`castBase`, `operandOffsets`, the `casts` field of `Facts`) and its
+consumers in `Expr.lean` (`castOperands`, `convCastChain`,
+`underImplicit`) go once it does.
 -/
 
 namespace CompCert4Lean.Import
 
 open CFrontend.Syntax
 
-/-- What a cast's type name says about the type, enough to tell a pointer
-cast from an implicit pointer conversion next to it: the number of pointer
-declarators and the base type. -/
-inductive ShapeBase where
-  | void
-  | tag (isUnion : Bool) (name : String)
-  | typedefName (name : String)
-  | other
-  /-- A declarator with arrays or functions: no shape is recorded. -/
-  | unknown
-  deriving Inhabited, BEq
-
-structure CastShape where
-  depth : Nat
-  base : ShapeBase
-  deriving Inhabited, BEq
-
-/-- Operand offset ↦ the casts applied to it, innermost first. -/
-abbrev CastTable := Std.HashMap Nat (Array CastShape)
+/-- Operand offset ↦ the number of casts applied to it. -/
+abbrev CastTable := Std.HashMap Nat Nat
 
 /-- How a file-scope declarator declares its identifier. -/
 inductive TopKind where
@@ -58,9 +41,13 @@ inductive TopKind where
   deriving Inhabited, BEq
 
 /-- A file-scope declaration of an identifier, at the offset of its name.
-WORKAROUND for kim-em/lean-c-frontend#47 (positions of all declarations
-of an entity): `topDecls` and its users in `Program.lean` (`topPosition`,
-`topStorage`) read them from the parse tree. -/
+The AST has the positions of all the declarations of an entity
+(`declLocs`, lean-c-frontend #47), but not which of them are at file
+scope, which are definitions, tentative definitions or `extern`, nor the
+storage class each one writes, which C2C's placement and `decl_atom` need.
+WORKAROUND (no issue filed; a candidate request): `topDecls` and its users
+in `Program.lean` (`topPosition`, `topStorage`) read them from the parse
+tree. -/
 structure TopDecl where
   name : String
   offset : Nat
@@ -77,8 +64,6 @@ def storageOf (specs : Array DeclSpec) : String :=
 /-- What the translator reads from the parse tree. -/
 structure Facts where
   casts : CastTable := {}
-  /-- The callee identifier of each call, by the call's offset. -/
-  callees : Std.HashMap Nat String := {}
   /-- The offsets of the expressions that initialise a `for` loop (C2C keeps
   them in the loop, where the frontend puts them before it). -/
   forInits : Std.HashSet Nat := {}
@@ -86,7 +71,7 @@ structure Facts where
   funcUses : Std.HashSet Nat := {}
   /-- The offsets of the unary `*` operators the source writes. `ExtendedAsm` takes the address
   of a memory operand with `Cutil.eaddrof`, which makes `&*p` `p` but keeps `&p[i]`; the
-  elaborated AST has a `deref` node for both. WORKAROUND, like the cast table (#44). -/
+  elaborated AST has a `deref` node for both. WORKAROUND for kim-em/lean-c-frontend#70. -/
   derefs : Std.HashSet Nat := {}
   /-- The file-scope declarations, in order. -/
   topDecls : Array TopDecl := #[]
@@ -94,43 +79,21 @@ structure Facts where
   funcUsers : Std.HashSet String := {}
   /-- The `#pragma` lines, with their offsets. -/
   pragmas : Array (Nat × String) := #[]
-  /-- The struct and union definitions (`compositeDefinitions`). -/
-  compositeDefs : Array (Option String × Nat) := #[]
   deriving Inhabited
-
-def shapeOf : TypeName → CastShape
-  | .mk _ specs (.mk ptrs direct) =>
-      let base := specs.foldl (fun acc s => match s with
-        | .type (.base _ .void) => .void
-        | .type (.struct _ (.mk isUnion _ (some tag) _ _)) => .tag isUnion tag
-        | .type (.struct ..) => .unknown
-        | .type (.typedefName _ n) => .typedefName n
-        | .type (.base ..) | .type (.enum ..) => match acc with
-            | .unknown => .other
-            | b => b
-        | .type _ => .unknown
-        | _ => acc) ShapeBase.unknown
-      match direct with
-      | .abstract => { depth := ptrs.size, base }
-      | _ => { depth := ptrs.size, base := .unknown }
 
 mutual
 partial def castsExpr (t : Facts) : Expr → Facts
-  | .cast _ tn x =>
-      let (inner, shapes) := castBase x #[shapeOf tn]
+  | .cast _ _ x =>
+      let (inner, n) := castBase x 1
       let t := castsExpr t inner
       (operandOffsets inner).foldl (fun t ofs =>
-        { t with casts := t.casts.insert ofs (shapes.reverse ++ t.casts.getD ofs #[]) }) t
+        { t with casts := t.casts.insert ofs (n + t.casts.getD ofs 0) }) t
   | .ident l "__func__" => { t with funcUses := t.funcUses.insert l.pos.offset }
   | .ident .. | .int .. | .float .. | .char .. | .string .. | .bool .. | .nullptr .. => t
   | .generic _ c as => as.foldl (fun t (.mk _ _ e) => castsExpr t e) (castsExpr t c)
   | .stmtExpr _ s => castsStmt t s
   | .index _ a b => castsExpr (castsExpr t a) b
-  | .call l f args =>
-      let t := match f with
-        | .ident _ name => { t with callees := t.callees.insert l.pos.offset name }
-        | _ => t
-      args.foldl castsExpr (castsExpr t f)
+  | .call _ f args => args.foldl castsExpr (castsExpr t f)
   | .unary l .deref e => castsExpr { t with derefs := t.derefs.insert l.pos.offset } e
   | .member _ e _ | .arrow _ e _ | .postInc _ e | .postDec _ e | .unary _ _ e
   | .extension _ e | .realImag _ _ e => castsExpr t e
@@ -141,12 +104,12 @@ partial def castsExpr (t : Facts) : Expr → Facts
   | .cond _ c a b => castsExpr (castsExpr (castsExpr t c) a) b
   | .vaArg _ ap _ => castsExpr t ap
 
-/-- The operand under a stack of casts, and the casts, outermost first. -/
-partial def castBase (x : Expr) (shapes : Array CastShape) : Expr × Array CastShape :=
+/-- The operand under a stack of casts, and the number of casts. -/
+partial def castBase (x : Expr) (n : Nat) : Expr × Nat :=
   match x with
-  | .cast _ tn y => castBase y (shapes.push (shapeOf tn))
-  | .extension _ y => castBase y shapes
-  | _ => (x, shapes)
+  | .cast _ _ y => castBase y (n + 1)
+  | .extension _ y => castBase y n
+  | _ => (x, n)
 
 partial def castsItem (t : Facts) : InitItem → Facts
   | .mk ds i =>
@@ -250,57 +213,5 @@ def castTable (tu : TranslationUnit) : Facts :=
               | none => t) t
         | _ => t
     | _ => t) {}
-
-/-- The struct and union definitions of a token sequence, in the order of
-their opening braces: each tag (`none` if anonymous) with the rank of its
-closing brace among the definitions. CompCert's Elab emits a definition
-when it completes, so nested definitions come before the enclosing one.
-WORKAROUND for kim-em/lean-c-frontend#47 (positions of composite
-definitions): delete this token scan once the AST locates them. -/
-def compositeDefinitions (toks : Array Token) : Array (Option String × Nat) := Id.run do
-  let mut defs : Array (Option String × Nat) := #[]
-  -- Open braces: the index in `defs` of a definition's brace, or none.
-  let mut braces : Array (Option Nat) := #[]
-  let mut closed := 0
-  let mut i := 0
-  while i < toks.size do
-    match toks[i]!.kind with
-    | .kw .struct | .kw .union =>
-        -- Skip the attributes after the keyword.
-        let mut j := i + 1
-        let mut more := true
-        while more && j < toks.size do
-          match toks[j]!.kind with
-          | .kw .attribute | .punct .lbracket =>
-              let opening := toks[j]!.kind
-              let (o, c) : Punct × Punct := if opening == .kw .attribute then (.lparen, .rparen)
-                else (.lbracket, .rbracket)
-              if opening == .kw .attribute then j := j + 1
-              let mut depth := 0
-              let mut first := true
-              while j < toks.size && (first || depth > 0) do
-                if toks[j]!.kind == .punct o then depth := depth + 1
-                else if toks[j]!.kind == .punct c then depth := depth - 1
-                first := false
-                j := j + 1
-          | _ => more := false
-        let tag := match toks[j]? with
-          | some { kind := .ident n, .. } => some n
-          | _ => none
-        let k := if tag.isSome then j + 1 else j
-        if (toks[k]?.map (·.kind)) == some (.punct .lbrace) then
-          braces := braces.push (some defs.size)
-          defs := defs.push (tag, 0)
-          i := k + 1
-        else i := k
-    | .punct .lbrace => braces := braces.push none; i := i + 1
-    | .punct .rbrace =>
-        if let some (some d) := braces.back? then
-          defs := defs.set! d (defs[d]!.1, closed)
-          closed := closed + 1
-        braces := braces.pop
-        i := i + 1
-    | _ => i := i + 1
-  return defs
 
 end CompCert4Lean.Import

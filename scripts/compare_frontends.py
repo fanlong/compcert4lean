@@ -21,15 +21,8 @@ Normalisation removes what differs by construction and nothing else:
    `configuration.symbols`, `declarations`), which the bridge sorts by
    number, are compared as maps from names.
 
-A source whose Csyntax is equal after this is `equal`. One known difference
-is not normalised away but classified: C2C keeps `sizeof`/`_Alignof` in
-expressions as `Esizeof`/`Ealignof`, whereas the Lean C frontend has folded
-them to an integer constant of the same type. A source that differs only by
-that is `equal except sizeof`, and for it the harness compiles both Csyntax
-files with `leanCompiler` at O0 and at O2 and compares the Asm programs
-(normalised as in 1 and 2): the verdict is `equal except sizeof (Asm equal)`
-only if they are equal, so the folded constants have the right values and
-no later pass tells the forms apart.
+A source whose Csyntax is equal after this is `equal`, and otherwise
+`different`.
 
 The census (`census.json`, `census.md` in the output folder) records each
 source's verdict and, for a mismatch, the first differing path.
@@ -37,14 +30,18 @@ source's verdict and, for a mismatch, the first differing path.
 Known differences that the corpus does not show, or shows only as above
 (each marked in the translator where it arises):
 
-- sizeof/_Alignof folding (kim-em/lean-c-frontend#44): besides the
-  `Esizeof` constants, a composite that only a `sizeof` operand names is
-  missing from `composites` (regression/sizeof1.c, the one `different`
-  source). No pass reads a composite that no expression or definition uses.
-- `-std=c99` is elaborated with the frontend's C11 dialect (#45); the driver
-  sets `__STDC_VERSION__` to `199901L` as CompCert does, so only programs
-  that use C11-only syntax under `-std=c99` are treated differently
-  (accepted instead of rejected).
+- `#pragma STDC FENV_ACCESS ON` (and `FENV_ROUND` other than to nearest),
+  which CompCert ignores, is rejected by the Lean C frontend.
+- An explicit alignment that equals the object's default one (`_Alignas(16)
+  char a[16]` at file scope, where the ABI aligns such arrays to 16) is not
+  seen, and the type has no `_Alignas` attribute where CompCert's has one:
+  the AST records the object's alignment, not whether it is explicit.
+- CompCert puts an `aligned` attribute of a declaration into its type, so
+  that a `sizeof` operand of that type has the attribute too; for the Lean
+  C frontend, as for GCC, it belongs to the declaration
+  (regression/aligned.c). CompCert lets `aligned(1)` lower a member's
+  alignment; GCC and the frontend do not, so such a structure's layout
+  differs (regression/aligned.c, `struct t2`).
 - Elab's `nullconst` replaces only the literal `0` (`Cutil.is_literal_0`);
   the translator replaces any null pointer constant of type `int` that the
   frontend folded to `0` and did not cast, e.g. an enumeration constant
@@ -174,28 +171,8 @@ def normalise(data):
 
 
 class Compare:
-    def __init__(self, sizeof=False):
-        self.sizeof = sizeof
-        self.folded = 0
-
-    def equal(self, a, b):
-        if not self.sizeof:
-            return a == b
-        if isinstance(a, list) and a and isinstance(a[0], str) and a[0] in {"Esizeof", "Ealignof"} and isinstance(b, list) and b and b[0] == "Eval":
-            if b[2] != a[2] or b[1][0] not in {"Vint", "Vlong"}:
-                return False
-            self.folded += 1
-            return True
-        if type(a) is not type(b):
-            return False
-        if isinstance(a, list):
-            return len(a) == len(b) and all(self.equal(x, y) for x, y in zip(a, b))
-        if isinstance(a, dict):
-            return a.keys() == b.keys() and all(self.equal(a[k], b[k]) for k in a)
-        return a == b
-
     def first_difference(self, a, b, path=()):
-        if self.equal(a, b):
+        if a == b:
             return None
         if isinstance(a, dict) and isinstance(b, dict):
             for k in sorted(a.keys() | b.keys()):
@@ -229,68 +206,8 @@ def differences(a, b, comparison):
 
 def compare_files(ocaml, lean):
     a, b = normalise(json.loads(Path(ocaml).read_text())), normalise(json.loads(Path(lean).read_text()))
-    strict = differences(a, b, Compare())
-    if not strict:
-        return "equal", []
-    tolerant = Compare(sizeof=True)
-    if not differences(a, b, tolerant):
-        return "equal except sizeof", strict
-    return "different", differences(a, b, Compare(sizeof=True)) or strict
-
-
-# -- Asm -------------------------------------------------------------------------
-
-ASM_IDENT_FIELDS = {"Pcall_s": [1], "Pjmp_s": [1], "Pmov_rs": [2], "BA_loadglobal": [2],
-                    "BA_addrglobal": [1], "Init_addrof": [1]}
-
-
-def normalise_asm(asm, csyntax):
-    n = Normaliser(csyntax)
-
-    def walk(x):
-        if isinstance(x, list) and x and isinstance(x[0], str):
-            if x[0] in ASM_IDENT_FIELDS:
-                fields = ASM_IDENT_FIELDS[x[0]]
-                return [x[0]] + [n.name(v) if i in fields else walk(v) for i, v in enumerate(x[1:], 1)]
-            if x[0] == "Addrmode" and isinstance(x[3], list) and x[3][0] == "inr":
-                return [x[0], walk(x[1]), walk(x[2]), ["inr", [n.name(x[3][1][0]), x[3][1][1]]]]
-        if isinstance(x, list):
-            return [walk(v) for v in x]
-        return x
-
-    _, defs, public, main = asm["program"]
-    order, table, strings = [], {}, {}
-    for ident, g in defs:
-        name = n.name(ident)
-        (strings if name.startswith("@str:") else table)[name] = walk(g)
-        if not name.startswith("@str:"):
-            order.append(name)
-    return {"order": order, "definitions": table, "strings": strings,
-            "public": [n.name(i) for i in public], "main": n.name(main)}
-
-
-def compile_asm(csyntax, optimization, folder, tag):
-    data = json.loads(Path(csyntax).read_text())
-    data["target"] = "x86_64-linux-sysv-" + optimization
-    data["configuration"]["optimization"] = optimization
-    source = folder / f"{tag}-{optimization}.csyntax.json"
-    source.write_text(json.dumps(data))
-    output = folder / f"{tag}-{optimization}.asm.json"
-    result = subprocess.run([str(prototype.LEAN), str(source), str(output)], capture_output=True, text=True,
-                            timeout=600, cwd=REPO)
-    if result.returncode != 0:
-        raise RuntimeError(f"leanCompiler ({tag}, {optimization}): " + (result.stderr or result.stdout)[-2000:])
-    return normalise_asm(json.loads(output.read_text()), data)
-
-
-def compare_asm(folder):
-    found = []
-    for optimization in ["O0", "O2"]:
-        a = compile_asm(folder / "ocaml.json", optimization, folder, "ocaml")
-        b = compile_asm(folder / "lean.json", optimization, folder, "lean")
-        for d in differences(a, b, Compare()):
-            found.append({**d, "path": f"asm {optimization}/" + d["path"]})
-    return found
+    found = differences(a, b, Compare())
+    return ("different", found) if found else ("equal", [])
 
 
 # -- Corpus --------------------------------------------------------------------
@@ -329,14 +246,6 @@ def compare_unit(root, folder, index, case, source, flags, std):
         return record
     verdict, found = compare_files(work / "ocaml.json", work / "lean.json")
     record.update(verdict=verdict, differences=found)
-    if verdict == "equal except sizeof":
-        try:
-            asm = compare_asm(work)
-        except Exception as error:  # noqa: BLE001
-            record.update(verdict="equal except sizeof (Asm not compared)", asm_error=str(error)[-2000:])
-            return record
-        record["verdict"] = "equal except sizeof (Asm equal)" if not asm else "equal except sizeof (Asm different)"
-        record["asm_differences"] = asm
     return record
 
 
@@ -373,22 +282,20 @@ def main():
     (folder / "census.json").write_text(json.dumps({"census": census, "units": records}, indent=2) + "\n")
     lines = ["# Csyntax equality census", "", *(f"- {k}: {v}" for k, v in sorted(census.items())), ""]
     for r in records:
-        if r["verdict"] in {"equal", "skipped", "equal except sizeof (Asm equal)"}:
+        if r["verdict"] in {"equal", "skipped"}:
             continue
         lines.append(f"## {r['case']} {r.get('source', '')}: {r['verdict']}")
         for name in ["ocaml_error", "lean_error"]:
             if r.get(name):
                 errors = [l for l in r[name].splitlines() if "error" in l] or r[name].splitlines()
                 lines.append(f"- {name}: {errors[0] if errors else ''}")
-        if r.get("asm_error"):
-            lines.append(f"- asm_error: {r['asm_error'].splitlines()[-1]}")
-        for d in r.get("differences", []) + r.get("asm_differences", []):
+        for d in r.get("differences", []):
             lines.extend([f"- `{d['path']}`", f"  - ocaml: `{d['ocaml']}`", f"  - lean: `{d['lean']}`"])
         lines.append("")
     (folder / "census.md").write_text("\n".join(lines) + "\n")
     print("\n".join(f"{k}: {v}" for k, v in sorted(census.items())))
     print(f"census: {folder / 'census.md'}")
-    accepted = {"equal", "skipped", "equal except sizeof (Asm equal)", "both rejected"}
+    accepted = {"equal", "skipped", "both rejected"}
     return 0 if all(r["verdict"] in accepted for r in records) else 1
 
 

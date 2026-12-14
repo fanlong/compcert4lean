@@ -32,6 +32,9 @@ structure StringLit where
 structure LocalInfo where
   name : String
   type : type
+  /-- The `_Alignas` attribute (a log2) of an explicit alignment
+  (`Types.explicitAlignas`), which the references to it carry. -/
+  alignas : Option Nat := none
   deriving Inhabited
 
 /-- CompCert's language options (`-fstruct-passing`, ...). -/
@@ -64,10 +67,11 @@ structure St where
   compounds : Array (String × type) := #[]
   /-- CompCert's name for each global symbol of the frontend. -/
   globalNames : Std.HashMap String String := {}
+  /-- The `_Alignas` attribute (a log2) of the globals with an explicit
+  alignment, by symbol (`Types.explicitAlignas`). -/
+  globalAlignas : Std.HashMap String Nat := {}
   /-- CompCert's member names, per composite of the frontend's table. -/
   memberNames : Std.HashMap Nat (Array String) := {}
-  /-- The callee named at each call site (offset of the call). -/
-  calleeNames : Std.HashMap Nat String := {}
   /-- The offsets of `for` loops' initialising expressions. -/
   forInits : Std.HashSet Nat := {}
   /-- The offsets of the source's unary `*` operators (`Facts.derefs`). -/
@@ -77,7 +81,7 @@ structure St where
   tempNames : Std.HashMap Nat String := {}
   /-- Global symbols referenced by the code (for dead-declaration removal). -/
   referenced : Std.HashSet String := {}
-  /-- Explicit casts recovered from the parse tree: operand offset ↦ count. -/
+  /-- Explicit casts recovered from the parse tree: operand offset ↦ count (`Casts.lean`). -/
   castOperands : CastTable := {}
   /-- Symbols whose functions are referenced with a type that the translator
   needs to declare (helpers such as `memcpy`). -/
@@ -92,8 +96,6 @@ structure St where
   currentBody : Option CFrontend.Ast.FunctionBody := none
   /-- The frontend program. -/
   program : CFrontend.Ast.Program := default
-  /-- The struct and union definitions of the source (`Facts.compositeDefs`). -/
-  compositeDefs : Array (Option String × Nat) := #[]
   /-- The function definitions, by symbol: the offset of the definition
   and its type with the parameters of the definition. -/
   definedTypes : Std.HashMap String (Nat × CFrontend.Ast.QualType) := {}

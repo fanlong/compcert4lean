@@ -116,27 +116,6 @@ def isLvalueKind : ConvKind → Bool
   | .lvalue | .arrayDecay | .functionDecay => true
   | _ => false
 
-/-- Whether a type has the shape a cast's type name gives. -/
-partial def shapeMatches (depth : Nat) (base : ShapeBase) (t : QualType) : M Bool := do
-  if depth > 0 then
-    match t.ty with
-    | .pointer p => shapeMatches (depth - 1) base p
-    | _ => return false
-  else
-    let p := (← get).program
-    match base with
-    | .unknown => return true
-    | .void => return (match t.ty with | .void => true | _ => false)
-    | .other => return (match t.ty with | .void | .composite _ | .pointer _ => false | _ => true)
-    | .tag isUnion name =>
-        match t.ty with
-        | .composite id => return (p.composites[id]?.map fun c => c.tag == some name && c.isUnion == isUnion).getD false
-        | _ => return false
-    | .typedefName n =>
-        match p.typedefs.find? (·.1 == n) with
-        | some (_, q) => return CType.same q.ty t.ty
-        | none => return true
-
 def stripAttrs (t : type) : type := change_attributes (fun _ => noattr) t
 
 /-! ## Struct-return calls -/
@@ -333,7 +312,7 @@ def localType (name : String) : M QualType := do
 
 /-- The expression C's AST has after conversions that the source does not
 write: under the implicit conversions.
-WORKAROUND for kim-em/lean-c-frontend#44 (see `Casts.lean`). -/
+WORKAROUND (no issue filed: casts are not marked; see `Casts.lean`). -/
 partial def underImplicit (casts : CastTable) (e : AExpr) : AExpr :=
   match e.node with
   | .conv k x => if isLvalueKind k || casts.contains (offsetOf e) then e else underImplicit casts x
@@ -354,7 +333,8 @@ partial def exprChildren (e : AExpr) : List AExpr :=
   | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ => [a, b]
   | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .cond a b c | .atomicCompareExchange a b c .. => [a, b, c]
   | .call f args _ => f :: args.toList
-  | .builtin _ args => args.toList
+  | .builtin _ args _ => args.toList
+  | .vlaSizeof _ size => [size]
   | .compoundLit _ steps => steps.toList.filterMap fun
       | .store _ v => some v
       | _ => none
@@ -378,12 +358,11 @@ mutual
 
 /-- An rvalue (`C2C.convertExpr`). -/
 partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
-  -- WORKAROUND for kim-em/lean-c-frontend#44 (see `Casts.lean`): the
-  -- operand of explicit casts, which may have no conversion node of its
-  -- own (a pointer cast to the operand's type).
-  if let some shapes := (← get).castOperands.get? (offsetOf e) then
+  -- WORKAROUND (no issue filed: casts are not marked; see `Casts.lean`):
+  -- the operand of explicit casts.
+  if let some n := (← get).castOperands.get? (offsetOf e) then
     modify fun s => { s with castOperands := s.castOperands.erase (offsetOf e) }
-    return ← convCastChain e shapes
+    return ← convCastChain e n
   match e.node with
   | .conv k x =>
       if isLvalueKind k then
@@ -459,7 +438,10 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
       let id : incr_or_decr := if inc then .Incr else .Decr
       if pre then epreincr id l' else epostincr id l'
   | .call fn args _ => convCall ctx none fn args e
-  | .builtin b args => convBuiltin b args e
+  | .builtin b args name => convBuiltin b args name e
+  | .sizeofType t _ => return esizeof (← convType t)
+  | .alignofType t _ => return ealignof (← convType t)
+  | .vlaSizeof .. => excluded "variable length arrays"
   | .vaArg ap => do
       let ty ← convType e.ty
       vaArg ty (← convRV .val ap)
@@ -469,10 +451,13 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
   | .atomicCompareExchange .. | .atomicFence _ | .atomicSignalFence _ =>
       excluded "atomic operations"
 
-/-- A chain of conversions at the offset of a cast's operand: the casts
-become `Ecast`s, the other conversions disappear.
-WORKAROUND for kim-em/lean-c-frontend#44 (see `Casts.lean`). -/
-partial def convCastChain (top : AExpr) (shapes : Array CastShape) : M expr := do
+/-- A chain of conversions at the offset of a cast's operand, with `n`
+casts on it: the casts become `Ecast`s, the other conversions disappear.
+Each cast has its conversion node (an identity `conv cast` if it needs no
+conversion), above the operand's lvalue conversion or decay and any
+implicit conversion of a unary `+` under it.
+WORKAROUND (no issue filed: casts are not marked; see `Casts.lean`). -/
+partial def convCastChain (top : AExpr) (n : Nat) : M expr := do
   let o := offsetOf top
   -- The conversions at `o`, top down, and the expression under them.
   let mut chain : Array (ConvKind × QualType) := #[]
@@ -490,16 +475,13 @@ partial def convCastChain (top : AExpr) (shapes : Array CastShape) : M expr := d
   -- Lvalue conversion and decay belong to the operand.
   let nLv := (bottomUp.toList.takeWhile fun (k, _) => isLvalueKind k).length
   let mut r ← if nLv > 0 then evalof (← convLV base) else convRV .val base
-  let mut rest := (bottomUp.toList.drop nLv)
-  for sh in shapes do
-    match rest with
-    | (k, t) :: more =>
-        if isCastKind k && (k == .cast || k == .toVoid || (← shapeMatches sh.depth sh.base t)) then
-          r ← ecast (← convType t) r
-          rest := more
-        else
-          r ← ecast (stripAttrs (typeof r)) r
-    | [] => r ← ecast (stripAttrs (typeof r)) r
+  let mut rest := bottomUp.toList.drop nLv
+  for _ in [0:n] do
+    match rest.dropWhile (fun (k, _) => !isCastKind k) with
+    | (_, t) :: more =>
+        r ← ecast (← convType t) r
+        rest := more
+    | [] => fail "internal error: a cast without its conversion"
   return r
 
 /-- An lvalue (`C2C.convertLvalue`). -/
@@ -507,7 +489,8 @@ partial def convLV (e : AExpr) : M expr := do
   match e.node with
   | .var (.local n) =>
       let some info := (← get).locals.get? n | fail s!"internal error: local {n}"
-      return .Evar (← intern info.name) (← convType e.ty)
+      let t ← convType e.ty
+      return .Evar (← intern info.name) (match info.alignas with | some l => setAlignas l t | none => t)
   | .var (.global sym) =>
       -- After an unprototyped definition (`int f() {...}`, or K&R), Elab
       -- gives the function the prototype of its parameters
@@ -516,6 +499,9 @@ partial def convLV (e : AExpr) : M expr := do
         | .function (.mk _ _ _ false), some (ofs, t) =>
             if ofs < offsetOf e then convType t else convType e.ty
         | _, _ => convType e.ty
+      let ty := match (← get).globalAlignas.get? sym with
+        | some l => setAlignas l ty
+        | none => ty
       return .Evar (← intern (← globalName sym)) ty
   | .deref x =>
       -- `*f` for a function designator `f` is `f` (`Elab`, unary `*` on a
@@ -670,7 +656,7 @@ partial def convSpecialCall (name : String) (args : Array AExpr) (call : AExpr) 
           return some (.Ebuiltin (.EF_memcpy (zInt n) (zInt a)) [typeconv (typeof dst), typeconv (typeof src)]
             (exprList [dst, src]) .Tvoid)
       | _ => fail "internal error: __builtin_memcpy_aligned"
-  | "__builtin_ais_annot" | "__builtin_sel" | "__builtin_debug" =>
+  | "__builtin_ais_annot" | "__builtin_debug" =>
       unsupported s!"'{name}' with the Lean C frontend"
   | _ => return none
 
@@ -698,8 +684,10 @@ partial def literalText (a : AExpr) : M String := do
       return String.fromUTF8! (ByteArray.mk bytes.toArray)
   | _ => fail "the first argument of an annotation must be a string literal"
 
-/-- The frontend's builtins. -/
-partial def convBuiltin (b : Builtin) (args : Array AExpr) (call : AExpr) : M expr := do
+/-- The frontend's builtins, and the embedder builtins the translator
+declares (`Builtins.embedderBuiltins`). `name` is the callee as written. -/
+partial def convBuiltin (b : Builtin) (args : Array AExpr) (name : String) (call : AExpr) :
+    M expr := do
   match b with
   | .vaStart =>
       let some ap := args[0]? | fail "internal error: va_start"
@@ -719,11 +707,9 @@ partial def convBuiltin (b : Builtin) (args : Array AExpr) (call : AExpr) : M ex
       eunop .Oabsfloat (← convRV .val x)
   | .bswap w => builtinCall (match w with | 16 => "__builtin_bswap16" | 32 => "__builtin_bswap32" | _ => "__builtin_bswap64") args call
   | .clz w =>
-      let n ← if w == 32 then pure "__builtin_clz" else suffixed "__builtin_clzl" "__builtin_clzll" call
-      builtinCall n args call
+      builtinCall (if w == 32 then "__builtin_clz" else suffixed "__builtin_clzl" "__builtin_clzll" name) args call
   | .ctz w =>
-      let n ← if w == 32 then pure "__builtin_ctz" else suffixed "__builtin_ctzl" "__builtin_ctzll" call
-      builtinCall n args call
+      builtinCall (if w == 32 then "__builtin_ctz" else suffixed "__builtin_ctzl" "__builtin_ctzll" name) args call
   | .sqrt => builtinCall "__builtin_sqrt" args call
   | .unreachable => builtinCall "__builtin_unreachable" args call
   | .trap => unsupported "'__builtin_trap' (not a CompCert builtin)"
@@ -731,14 +717,24 @@ partial def convBuiltin (b : Builtin) (args : Array AExpr) (call : AExpr) : M ex
   | .memcpy => unsupported "'__builtin_memcpy' (not a CompCert builtin)"
   | .overflow _ => unsupported "overflow-checking builtins (not CompCert builtins)"
   | .complex => excluded "complex types"
+  | .embedder =>
+      match name, args.toList with
+      | "__builtin_sel", [c, a, b] =>
+          -- `C2C`: `Ctyping.eselection` of the operands as written (the
+          -- frontend's conversions to the common type are implicit).
+          let r3 ← convRV .val b
+          let r2 ← convRV .val a
+          let r1 ← convRV .val c
+          let ty ← typeConditional (typeof r2) (typeof r3)
+          let t := Common.AST.inj_type (typ_of_type ty)
+          let sg : Common.AST.signature :=
+            { sig_args := [.Xint, t, t], sig_res := t, sig_cc := Common.AST.cc_default }
+          return .Ebuiltin (.EF_builtin (rocqString name) sg) [type_bool, ty, ty] (exprList [r1, r2, r3]) ty
+      | _, _ => fail s!"internal error: embedder builtin {name}"
 
-/-- `clzl` or `clzll`, by the name the source wrote.
-WORKAROUND for kim-em/lean-c-frontend#46 (keep the builtin's callee
-name): `calleeNames` comes from the parse tree (`Facts.callees`). -/
-partial def suffixed (l ll : String) (call : AExpr) : M String := do
-  match (← get).calleeNames.get? (offsetOf call) with
-  | some n => return if n == ll then ll else l
-  | none => return l
+/-- `clzl` or `clzll`, by the name the source wrote. -/
+partial def suffixed (l ll name : String) : String :=
+  if name == ll then ll else l
 
 /-- A call of one of CompCert's builtin functions, as an ordinary call. -/
 partial def builtinCall (name : String) (args : Array AExpr) (call : AExpr) : M expr := do

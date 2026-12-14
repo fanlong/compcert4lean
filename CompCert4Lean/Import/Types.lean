@@ -62,9 +62,11 @@ def isVaListTag (id : Nat) : M Bool := do
   return id == 0 && ((← get).program.composites[0]?.bind (·.tag)) == some "__va_list_tag"
 
 mutual
-/-- The CompCert type of a frontend type. -/
+/-- The CompCert type of a frontend type. The alignment of a GNU aligned
+type (`Quals.align`) is CompCert's `_Alignas` attribute, as C2C converts
+`aligned` (`convertAttribute`). -/
 partial def convType (q : QualType) : M type := do
-  let a := attrOf q.quals.volatile
+  let a := attrOf q.quals.volatile (if q.quals.align > 0 then some (log2 q.quals.align) else none)
   convCType q.ty a
 
 partial def convCType (t : CType) (a : attr) : M type := do
@@ -120,6 +122,38 @@ partial def callconv (f : FunType) (nparams : Nat) (structret : Bool) :
   { cc_vararg := if f.prototyped && f.variadic then some (zOfNat nparams) else none,
     cc_unproto := !f.prototyped, cc_structret := structret }
 end
+
+/-- The alignment attribute (a log2) that CompCert's Elab gives the type of
+an object declared with an explicit alignment (`_Alignas`, `aligned`). The
+frontend records only the object's alignment (`GlobalVar.align`,
+`LocalVar.align`): an alignment other than the type's own, or (for an
+object with static storage, `static`) than the ABI's minimum of 16 for an
+array object of 16 bytes or more, is explicit.
+An explicit alignment equal to that default is not seen.
+WORKAROUND (no issue filed; a candidate request): the AST does not say
+whether a declaration gives the object an explicit alignment. -/
+def explicitAlignas (q : QualType) (t : type) (align : Nat) (static : Bool) : M (Option Nat) := do
+  -- An incomplete type has no alignment of its own to compare with.
+  let complete ← match q.ty with
+    | .array _ (.fixed _) => pure true
+    | .array .. | .void | .function _ => pure false
+    | .composite id => pure ((← get).program.composites[id]?.any (·.complete))
+    | _ => pure true
+  if !complete then return none
+  let env := (← get).compEnv
+  let natural := natOfZ (alignof env t)
+  let default := if static && q.ty matches .array .. then
+      (if intOfZ (sizeof env t) ≥ 16 then max natural 16 else natural)
+    else natural
+  return if align == default then none else some (log2 align)
+
+/-- The CompCert type of an object: its type, with the alignment attribute
+of an explicit alignment (`explicitAlignas`). -/
+def objectType (q : QualType) (align : Nat) (static : Bool := false) : M (type × Option Nat) := do
+  let t ← convType q
+  match ← explicitAlignas q t align static with
+  | some l => return (setAlignas l t, some l)
+  | none => return (t, none)
 
 /-- The integer kind and signedness of a bit-field's declared type, as C2C
 gives them (`convertTyp ~bitwidth`): an enumerated bit-field is unsigned
@@ -199,24 +233,17 @@ def convMembers (j : Nat) (c : CFrontend.Ast.Composite) : M (List member) := do
   modify fun s => { s with memberNames := s.memberNames.insert j names }
   return out.toList
 
-/-- The composites in the order in which CompCert's Elab completes their
-definitions: the frontend's composites of each tag (and the anonymous ones)
-are matched in order with the source's definitions of that tag, whose
-closing braces give the order. Composites without a match follow. -/
-def compositeOrder (p : CFrontend.Ast.Program) (defs : Array (Option String × Nat)) : Array Nat := Id.run do
-  let mut byTag : Std.HashMap (Option String) (Array Nat) := {}
-  for (tag, rank) in defs do
-    byTag := byTag.insert tag ((byTag.getD tag #[]).push rank)
-  let mut seen : Std.HashMap (Option String) Nat := {}
+/-- The complete composites in the order in which CompCert's Elab
+completes their definitions: that of their closing braces
+(`Composite.defRange`). Composites without a definition follow. -/
+def compositeOrder (p : CFrontend.Ast.Program) : Array Nat := Id.run do
   let mut ranked : Array (Nat × Nat) := #[]
   let mut rest : Array Nat := #[]
   for h : j in [0:p.composites.size] do
     let c := p.composites[j]
     if !c.complete then continue
-    let k := seen.getD c.tag 0
-    seen := seen.insert c.tag (k + 1)
-    match (byTag.getD c.tag #[])[k]? with
-    | some rank => ranked := ranked.push (rank, j)
+    match c.defRange with
+    | some r => ranked := ranked.push (r.stop.offset, j)
     | none => rest := rest.push j
   return (ranked.qsort (fun a b => a.1 < b.1)).map (·.2) ++ rest
 
@@ -230,7 +257,7 @@ partial def convComposites : M (List composite_definition) := do
   -- C2C's order is that of the definitions' completion in the source
   -- (`compositeOrder`); an explicit stack puts contained composites first
   -- if that does not.
-  for i in compositeOrder p (← get).compositeDefs do
+  for i in compositeOrder p do
     let mut stack := #[(i, false)]
     while h : stack.size > 0 do
       let (j, expanded) := stack[stack.size - 1]

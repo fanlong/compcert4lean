@@ -56,6 +56,7 @@ partial def exprRefs (acc : Array String × Array QualType) (e : AExpr) : Array 
   let acc := match e.node with
     | .var (.global s) => (acc.1.push s, acc.2)
     | .stringLit s => (acc.1.push s, acc.2)
+    | .sizeofType t _ | .alignofType t _ => (acc.1, acc.2.push t)
     | _ => acc
   (exprChildren e).foldl exprRefs acc
 
@@ -159,17 +160,25 @@ def stringSection (pst : PragmaState) (size : Nat) : Section :=
 
 /-- Where C2C puts a file-scope identifier: at its definition, else at its
 last tentative definition, else at its last declaration.
-WORKAROUND for kim-em/lean-c-frontend#47 (see `TopDecl`). -/
+WORKAROUND (no issue filed; see `TopDecl`). -/
 def topPosition (decls : Array TopDecl) (name : String) : Option Nat :=
   let ds := decls.filter (·.name == name)
   let last (k : TopKind) := (ds.filter (·.kind == k)).back?.map (·.offset)
   (last .definition).orElse fun _ => (last .tentative).orElse fun _ => last .extern
 
 /-- The storage class Elab gives the declaration that `topPosition` picks:
-`Elab.combine_toplevel_definitions` over the declarations up to it. -/
-def topStorage (decls : Array TopDecl) (name : String) (isFunction : Bool) : Option String := do
+`Elab.combine_toplevel_definitions` over the declarations up to it. Those
+are the file-scope declarations and, for Elab declares them at file scope
+as `extern`, the block-scope ones and an implicit declaration of a
+function: the positions among `declLocs` that are not file-scope
+declarations. -/
+def topStorage (decls : Array TopDecl) (name : String) (declLocs : Array CFrontend.SrcPos)
+    (isFunction : Bool) : Option String := do
   let pos ← topPosition decls name
-  let ds := decls.filter (fun d => d.name == name && d.offset ≤ pos)
+  let top := decls.filter (fun d => d.name == name)
+  let inner : Array TopDecl := (declLocs.filter fun l => !top.any (·.offset == l.offset)).map
+    fun l => { name, offset := l.offset, kind := .extern, sclass := "extern" }
+  let ds := ((top ++ inner).filter (·.offset ≤ pos)).qsort (fun a b => a.offset < b.offset)
   let first ← ds[0]?
   return ds.foldl (init := first.sclass) fun old d =>
     let sto := d.sclass
@@ -222,9 +231,8 @@ def initKindOf (data : List Common.AST.init_data) : String :=
 
 /-- Translate a program. -/
 def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Output := do
-  modify fun s => { s with program := p, flags, castOperands := facts.casts, calleeNames := facts.callees,
-                           forInits := facts.forInits, funcUses := facts.funcUses, derefs := facts.derefs,
-                           compositeDefs := facts.compositeDefs }
+  modify fun s => { s with program := p, flags, castOperands := facts.casts,
+                           forInits := facts.forInits, funcUses := facts.funcUses, derefs := facts.derefs }
   -- Cleanup: what the externally visible definitions refer to.
   let globalsBy : Std.HashMap String GlobalVar := p.globals.foldl (fun m g => m.insert g.symbol g) {}
   let functionsBy : Std.HashMap String FunctionDecl := p.functions.foldl (fun m f => m.insert f.symbol f) {}
@@ -272,6 +280,11 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
   nameComposites reserved keptComposites
   let compDefs ← convComposites
   checkLayouts
+  -- The globals' explicit alignments, which their references carry.
+  for g in p.globals do
+    if kept.contains g.symbol then
+      if let some l ← explicitAlignas g.type (← convType g.type) g.align (static := true) then
+        modify fun s => { s with globalAlignas := s.globalAlignas.insert g.symbol l }
   let compositeNames := (← get).compositeNames
   let mut used := reserved
   for i in [0:compositeNames.size] do
@@ -323,7 +336,10 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
     if let some body := f.body then
       if let .mk ret _ va false := f.type then
         let ofs := (topPosition facts.topDecls f.name).getD f.loc.offset
-        let t : QualType := .ofType (.function (.mk ret (body.params.toList.map (·.var.type)) va true))
+        -- A promoted K&R parameter is passed at its promoted type (`Stmt.convFunction`).
+        let ps := body.params.toList.map fun p =>
+          if body.knr && !p.incoming.ty.same p.var.type.ty then p.incoming else p.var.type
+        let t : QualType := .ofType (.function (.mk ret ps va true))
         modify fun s => { s with definedTypes := s.definedTypes.insert f.symbol (ofs, t) }
   -- Rename the globals that are not public, in order.
   let mut globalNames : Std.HashMap String String := {}
@@ -381,7 +397,7 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
     | .var g =>
         let name ← globalName g.symbol
         let x ← intern name
-        let ty ← convType g.type
+        let (ty, _) ← objectType g.type g.align (static := true)
         let size ← sizeofT ty
         let align ← alignofT ty
         let complete ← isComplete g.type
@@ -399,7 +415,7 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
         userDefs := userDefs.push (x, .Gvar gv)
         let storage := match g.linkage, g.status with
           | .external, .declaration => "extern"
-          | .external, _ => (topStorage facts.topDecls g.name false).getD "default"
+          | .external, _ => (topStorage facts.topDecls g.name g.declLocs false).getD "default"
           | _, _ => "static"
         let (sec, access) := variableSection pst name g size complete initKind
         let info : DeclInfo := ⟨storage, init.isSome, some size, some align.toNat, [sec], access, "none"⟩
@@ -422,7 +438,7 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
             userDefs := userDefs.push (x, .Gfun (.Internal fd))
             let inline := if f.noinline || f.type.variadic then "noinline"
               else if f.isInline then "inline" else "none"
-            let storage := if f.linkage == .external then (topStorage facts.topDecls f.name true).getD "default"
+            let storage := if f.linkage == .external then (topStorage facts.topDecls f.name f.declLocs true).getD "default"
               else "static"
             let info : DeclInfo := ⟨storage, true, none, none,
               functionSections pst name f, "default", inline⟩

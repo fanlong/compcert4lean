@@ -211,7 +211,7 @@ partial def spExpr (casts : CastTable) (e : AExpr) : StateM (Array (Nat × QualT
       | .call fn args _ => go l; spCall casts r' fn args
       | _ => go r; go l
   | .call fn args _ => spCall casts e fn args
-  | .builtin _ args => for a in args.toList.reverse do go a
+  | .builtin _ args _ => for a in args.toList.reverse do go a
   | .compoundLit _ steps => for st in steps do
       match st with
       | .store _ v => go v
@@ -447,6 +447,10 @@ def unblockLocals (body : CFrontend.Ast.FunctionBody) : Array LocalVar := Id.run
       emitted := emitted.insert v.name
   return out
 
+/-- The translator's name for the incoming value of a promoted K&R
+parameter (not a C identifier, so no local has it). -/
+def incomingName (param : String) : String := s!"<incoming {param}>"
+
 /-- A function definition (`C2C.convertFundef`). `used` are the names
 Rename has given before it. -/
 def convFunction (f : CFrontend.Ast.FunctionDecl) (body : CFrontend.Ast.FunctionBody)
@@ -454,10 +458,18 @@ def convFunction (f : CFrontend.Ast.FunctionDecl) (body : CFrontend.Ast.Function
   let flags := (← get).flags
   if f.type.variadic && !flags.varargCalls then
     unsupported "variable-argument function (consider adding option [-fvararg-calls])"
-  if body.knr && body.params.any (fun p => !p.incoming.same p.var.type) then
-    unsupported "K&R parameter promotion"
   modify fun s => { s with currentBody := some body, locals := {}, tempNames := {}, structReturn := none }
-  let ist ← unblockBody f body
+  -- A K&R parameter whose type the default argument promotions change
+  -- (`char`, `short`, `float`) is passed at the promoted type, and a local
+  -- of the declared type is initialised from it at entry
+  -- (`Elab.elab_KR_function_parameters`, whose extra declarations open the
+  -- body).
+  -- Qualifiers are ignored (`compatible_types AttrIgnoreTop`).
+  let promoted := if body.knr then body.params.filter (fun p => !p.incoming.ty.same p.var.type.ty) else #[]
+  let ist := promoted.foldr (fun p k =>
+    let v : AExpr := .mk (.var (.local (incomingName p.var.name))) p.incoming .lvalue p.var.loc
+    let e : AExpr := .mk (.conv .lvalue v) p.incoming.unqual .rvalue p.var.loc
+    sseq (.do_ (.init p.var.name #[] (.expr e))) k) (← unblockBody f body)
   let casts := (← get).castOperands
   let ((), calls) := (spStmt casts ist).run #[]
   -- Rename: parameters, locals, then temporaries.
@@ -474,16 +486,25 @@ def convFunction (f : CFrontend.Ast.FunctionDecl) (body : CFrontend.Ast.Function
   for p in body.params do
     let (n, u) := renameIn used p.var.source
     used := u
-    let t ← convType p.var.type
-    locals := locals.insert p.var.name { name := n, type := t }
+    let isPromoted := promoted.any (·.var.name == p.var.name)
+    let (t, alignas) ← if isPromoted then pure (← convType p.incoming, none)
+      else objectType p.var.type p.var.align
+    locals := locals.insert (if isPromoted then incomingName p.var.name else p.var.name)
+      { name := n, type := t, alignas }
     params := params.push (← intern n, t)
   let mut vars : Array (Ident × type) := #[]
+  for p in promoted do
+    let (n, u) := renameIn used p.var.source
+    used := u
+    let (t, alignas) ← objectType p.var.type p.var.align
+    locals := locals.insert p.var.name { name := n, type := t, alignas }
+    vars := vars.push (← intern n, t)
   for v in unblockLocals body do
     let base := if v.source.isEmpty then "__compound" else v.source
     let (n, u) := renameIn used base
     used := u
-    let t ← convType v.type
-    locals := locals.insert v.name { name := n, type := t }
+    let (t, alignas) ← objectType v.type v.align
+    locals := locals.insert v.name { name := n, type := t, alignas }
     vars := vars.push (← intern n, t)
   let mut tempNames : Std.HashMap Nat String := {}
   let mut temps : Array (Ident × type) := #[]
