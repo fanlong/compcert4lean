@@ -6,7 +6,7 @@ import CompCert4Lean.Cfrontend.CsyntaxTy
 
 `compileSwitch` deduplicates and sorts the case table, then emits either one
 jumptable or a balanced tree of `CTiflt` tests ending in short `CTifeq`
-chains. `compileSwitch_valid` proves that its output passes Selection's
+chains. `compileSwitchComplete_valid` proves that its output passes Selection's
 `validate_switch` whenever every case key lies in `[0, modulus)` and
 `2^30 ≤ modulus` (true of both switch widths).
 
@@ -592,12 +592,12 @@ theorem lk_sub_keys {cs vc : List (Z × Nat)} (hl : ∀ x, lk x cs = lk x vc)
   exact hr _ hm
 
 /-- The prototype switch compiler's trees pass Selection's validation. -/
-theorem compileSwitch_valid (cases : table)
+theorem compileSwitchComplete_valid (cases : table)
     (hrange : ∀ p ∈ cases, 0 ≤ intOfZ p.1 ∧ intOfZ p.1 < intOfZ modulus)
     (hmod : 2 ^ 30 ≤ intOfZ modulus) :
-    validate_switch modulus dfl cases (compileSwitch modulus dfl cases) = true := by
+    validate_switch modulus dfl cases (compileSwitchComplete modulus dfl cases) = true := by
   obtain ⟨hsrt, hlk⟩ := sorted_props cases
-  unfold validate_switch compileSwitch
+  unfold validate_switch compileSwitchComplete compileSwitchWith
   dsimp only
   have hcs : (normalizeSwitch cases).mergeSort
       (fun left right => decide (intOfZ left.1 ≤ intOfZ right.1)) =
@@ -685,12 +685,12 @@ theorem intOfZ_int64_modulus : intOfZ Lib.Integers.Int64.modulus = 1844674407370
 
 /-- Selection's switch validation succeeds on the prototype oracle for 32- and
 64-bit switches whose case keys are in range. -/
-theorem selectionFor_validates (configuration : Config.CompilerConfig) (m : Z) (dfl : Nat)
+theorem selectionForComplete_validates (configuration : Config.CompilerConfig) (m : Z) (dfl : Nat)
     (cases : table) (hm : m = Lib.Integers.Int.modulus ∨ m = Lib.Integers.Int64.modulus)
     (hrange : ∀ p ∈ cases, 0 ≤ intOfZ p.1 ∧ intOfZ p.1 < intOfZ m) :
     validate_switch m dfl cases
-      (Backend.Selection.compile_switch (selectionFor configuration) m dfl cases) = true :=
-  compileSwitch_valid m dfl cases hrange (by
+      (Backend.Selection.compile_switch (selectionForComplete configuration) m dfl cases) = true :=
+  compileSwitchComplete_valid m dfl cases hrange (by
     rcases hm with rfl | rfl
     · rw [intOfZ_int_modulus]; decide
     · rw [intOfZ_int64_modulus]; decide)
@@ -706,14 +706,14 @@ theorem sel_switch_ok
     (configuration cfg : Config.CompilerConfig) (dm ki env) (isLong : Bool) (e)
     (cases : List (Z × Nat)) (dfl : Nat) (k)
     (h : ∀ p ∈ cases, 0 ≤ intOfZ p.1 ∧ intOfZ p.1 < intOfZ (modOf isLong)) :
-    ∃ s', Backend.Selection.sel_stmt cfg (selectionFor configuration) dm ki env
+    ∃ s', Backend.Selection.sel_stmt cfg (selectionForComplete configuration) dm ki env
       (.Sswitch isLong e cases dfl) k = .OK s' := by
   cases isLong
   · simp only [Backend.Selection.sel_stmt,
-      selectionFor_validates configuration _ dfl cases (Or.inl rfl) h, ↓reduceIte]
+      selectionForComplete_validates configuration _ dfl cases (Or.inl rfl) h, ↓reduceIte]
     exact ⟨_, rfl⟩
   · simp only [Backend.Selection.sel_stmt,
-      selectionFor_validates configuration _ dfl cases (Or.inr rfl) h, ↓reduceIte]
+      selectionForComplete_validates configuration _ dfl cases (Or.inr rfl) h, ↓reduceIte]
     exact ⟨_, rfl⟩
 
 /-- Every switch of a Cminor statement passes Selection's `validate_switch` with
@@ -727,12 +727,12 @@ def SwValid (oracle : Backend.Selection.SelectionOracle) : Backend.Cminor.stmt �
   | _ => True
 
 theorem swValid_of_keys (configuration : Config.CompilerConfig) :
-    ∀ s : Backend.Cminor.stmt, SwKeys s → SwValid (selectionFor configuration) s
+    ∀ s : Backend.Cminor.stmt, SwKeys s → SwValid (selectionForComplete configuration) s
   | .Sseq s1 s2, h | .Sifthenelse _ s1 s2, h =>
       ⟨swValid_of_keys configuration s1 h.1, swValid_of_keys configuration s2 h.2⟩
   | .Sloop s, h | .Sblock s, h | .Slabel _ s, h => swValid_of_keys configuration s h
   | .Sswitch isLong _ cases dfl, h =>
-      selectionFor_validates configuration _ dfl cases
+      selectionForComplete_validates configuration _ dfl cases
         (by cases isLong <;> simp [modOf]) h
   | .Sskip, _ | .Sassign .., _ | .Sstore .., _ | .Scall .., _ | .Stailcall .., _
   | .Sbuiltin .., _ | .Sexit _, _ | .Sreturn _, _ | .Sgoto _, _ => trivial
@@ -800,7 +800,7 @@ theorem frontend_switches_valid (configuration : Config.CompilerConfig) {ctx cfg
     (e2 : Cfrontend.Cshmgen.transl_program p2 = .OK q)
     (e3 : Cfrontend.Cminorgen.transl_program q = .OK r) :
     ∀ i g, (i, Common.AST.globdef.Gfun (Common.AST.Internal g)) ∈ r.prog_defs →
-      SwValid (selectionFor configuration) g.fn_body := fun i g hm =>
+      SwValid (selectionForComplete configuration) g.fn_body := fun i g hm =>
   swValid_of_keys configuration _
     (Cfrontend.CsyntaxTy.cminor_switch_keys hok hty hfi e0 e1 e2 e3 i g hm)
 

@@ -20,8 +20,8 @@ judgement.
 Cminor typing does not give everything the judgement needs. `SelPrem` adds
 the rest: no helper's address is taken outside direct calls, direct calls
 use the callee's declared signature, and no `Stailcall`. (Selection turns a
-call into a builtin only when the signatures agree.) `SwitchOk`
-bounds the switch oracle's jumptables. `selection_rtlgen_wt` composes
+call into a builtin only when the signatures agree, when the oracle sets
+`builtinCastsAsCalls`.) `SwitchOk` bounds the switch oracle's jumptables. `selection_rtlgen_wt` composes
 Selection with RTLgen into RTL well-typedness and runtime-call agreement.
 -/
 
@@ -1152,7 +1152,7 @@ theorem classify_call_builtin {dm : CompCert4Lean.Lib.Maps.PTree.t Selection.glo
   · cases h
   · exact ⟨_, by assumption⟩
 
-theorem sel_stmt_wt (hx : HelpersOk ext) {oracle : SelectionOracle} (hsw : SwitchOk oracle)
+theorem sel_stmt_wt (hx : HelpersOk ext) {oracle : SelectionOracle} (hsw : SwitchOk oracle) (hcast : oracle.builtinCastsAsCalls = true)
     {dm : CompCert4Lean.Lib.Maps.PTree.t Selection.globdef} {ki : Cminortyping.known_idents}
     {tret : xtype} :
     ∀ (s : Cminor.stmt) {k s' : stmt}, Cminortyping.wt_stmt env tret s → SelPrem ok ext s →
@@ -1198,6 +1198,7 @@ theorem sel_stmt_wt (hx : HelpersOk ext) {oracle : SelectionOracle} (hsw : Switc
       · rename_i ef hc
         split
         · rename_i he
+          have he : ef_sig ef = sg := by simpa [hcast] using he
           subst he
           exact sel_builtin_wt hok hext cfg hx wargs wopt pargs
         · obtain ⟨id, hid⟩ := classify_call_builtin hc
@@ -1222,7 +1223,7 @@ theorem sel_stmt_wt (hx : HelpersOk ext) {oracle : SelectionOracle} (hsw : Switc
         · cases h
         · rename_i s1' h1
           cases h
-          exact .wt_Sseq _ _ (sel_stmt_wt hx hsw s1 w1 hp.1 h1) (sel_stmt_wt hx hsw s2 w2 hp.2 h2)
+          exact .wt_Sseq _ _ (sel_stmt_wt hx hsw hcast s1 w1 hp.1 h1) (sel_stmt_wt hx hsw hcast s2 w2 hp.2 h2)
   | .Sifthenelse e s1 s2, k, s', hwt, hp, h => by
       cases hwt with
       | wt_Sifthenelse _ _ _ we w1 w2 =>
@@ -1236,7 +1237,7 @@ theorem sel_stmt_wt (hx : HelpersOk ext) {oracle : SelectionOracle} (hsw : Switc
           cases h
           exact .wt_Sifthenelse _ _ _
             (ckc_sound hok hext _ (condexpr_of_expr_ck (sel_expr_ck cfg hx we hp.1 [])))
-            (sel_stmt_wt hx hsw s1 w1 hp.2.1 h1) (sel_stmt_wt hx hsw s2 w2 hp.2.2 h2)
+            (sel_stmt_wt hx hsw hcast s1 w1 hp.2.1 h1) (sel_stmt_wt hx hsw hcast s2 w2 hp.2.2 h2)
         · cases h
         · cases h
   | .Sloop body, k, s', hwt, hp, h => by
@@ -1244,14 +1245,14 @@ theorem sel_stmt_wt (hx : HelpersOk ext) {oracle : SelectionOracle} (hsw : Switc
       | wt_Sloop _ w =>
       simp only [sel_stmt] at h
       split at h
-      · rename_i b hb; cases h; exact .wt_Sloop _ (sel_stmt_wt hx hsw body w hp hb)
+      · rename_i b hb; cases h; exact .wt_Sloop _ (sel_stmt_wt hx hsw hcast body w hp hb)
       · cases h
   | .Sblock body, k, s', hwt, hp, h => by
       cases hwt with
       | wt_Sblock _ w =>
       simp only [sel_stmt] at h
       split at h
-      · rename_i b hb; cases h; exact .wt_Sblock _ (sel_stmt_wt hx hsw body w hp hb)
+      · rename_i b hb; cases h; exact .wt_Sblock _ (sel_stmt_wt hx hsw hcast body w hp hb)
       · cases h
   | .Sexit n, k, s', _, _, h => by
       simp only [sel_stmt] at h; cases h; exact .wt_Sexit _
@@ -1287,7 +1288,7 @@ theorem sel_stmt_wt (hx : HelpersOk ext) {oracle : SelectionOracle} (hsw : Switc
       | wt_Slabel _ _ w =>
       simp only [sel_stmt] at h
       split at h
-      · rename_i b hb; cases h; exact .wt_Slabel _ _ (sel_stmt_wt hx hsw body w hp hb)
+      · rename_i b hb; cases h; exact .wt_Slabel _ _ (sel_stmt_wt hx hsw hcast body w hp hb)
       · cases h
   | .Sgoto lbl, k, s', _, _, h => by
       simp only [sel_stmt] at h; cases h; exact .wt_Sgoto _
@@ -1310,7 +1311,7 @@ include hok hext
 variable
   (cfg : CompCert4Lean.Config.CompilerConfig)
 
-theorem sel_function_wt {oracle : SelectionOracle} (hsw : SwitchOk oracle)
+theorem sel_function_wt {oracle : SelectionOracle} (hsw : SwitchOk oracle) (hcast : oracle.builtinCastsAsCalls = true)
     {dm : CompCert4Lean.Lib.Maps.PTree.t Selection.globdef} {hf : helper_functions}
     (hx : HelpersOk (hf := hf) ext) {f : Cminor.function} {f' : CminorSel.function}
     (hp : SelPrem ok ext f.fn_body) (h : sel_function cfg oracle dm hf f = .OK f') :
@@ -1326,9 +1327,9 @@ theorem sel_function_wt {oracle : SelectionOracle} (hsw : SwitchOk oracle)
       cases h
       cases Cminortyping.type_function_sound f env htf with
       | wt_function_intro _ hparams hbody =>
-        exact ⟨env, ⟨hparams, sel_stmt_wt (hf := hf) hok hext cfg hx hsw _ hbody hp hb⟩⟩
+        exact ⟨env, ⟨hparams, sel_stmt_wt (hf := hf) hok hext cfg hx hsw hcast _ hbody hp hb⟩⟩
 
-theorem sel_program_wt {oracle : SelectionOracle} (hsw : SwitchOk oracle) {p : Cminor.program}
+theorem sel_program_wt {oracle : SelectionOracle} (hsw : SwitchOk oracle) (hcast : oracle.builtinCastsAsCalls = true) {p : Cminor.program}
     {p' : CminorSel.program}
     (hx : ∀ hf, get_helpers (prog_defmap p) = .OK hf → HelpersOk (hf := hf) ext)
     (hp : ∀ i f, (i, Gfun (Internal f)) ∈ p.prog_defs → SelPrem ok ext f.fn_body)
@@ -1359,7 +1360,7 @@ theorem sel_program_wt {oracle : SelectionOracle} (hsw : SwitchOk oracle) {p : C
             | OK g =>
                 simp [hf'] at hfd
                 cases hfd
-                exact sel_function_wt hok hext cfg hsw (hx hf hgh) (hp i f hin) hf'
+                exact sel_function_wt hok hext cfg hsw hcast (hx hf hgh) (hp i f hin) hf'
 
 end SelProg
 
@@ -1407,6 +1408,8 @@ structure SelectionPremises (oracle : SelectionOracle) (p : Cminor.program) : Pr
   vars : ∀ i v, (i, Gvar v) ∈ p.prog_defs →
     ∀ id ofs, Init_addrof id ofs ∈ v.gvar_init → ∀ sg, ¬ CIsHelper p id sg
   switch : SwitchOk oracle
+  /-- The oracle selects builtins called at a foreign signature as calls. -/
+  casts : oracle.builtinCastsAsCalls = true
 
 theorem ext_of_transf {A B V : Type} {tf : A → res B}
     {defs : List (ident × globdef (fundef A) V)} {defs' : List (ident × globdef (fundef B) V)}
@@ -1479,7 +1482,7 @@ theorem selection_rtlgen_wt {oracle : SelectionOracle} {p : Cminor.program}
     intro id sg h sg' hH
     simp only [agreesExt, decide_eq_true_eq] at h
     exact h sg' (htr id sg' hH)
-  have hsel := sel_program_wt hok hext cfg hpre.switch hpre.helpers hpre.funs hs
+  have hsel := sel_program_wt hok hext cfg hpre.switch hpre.casts hpre.helpers hpre.funs hs
   obtain ⟨hwt, hfa⟩ := RTLgentyping.transl_program_wt (cfg := cfg) hsel hr
   refine ⟨hwt, ⟨hfa, ?_⟩⟩
   intro i w hm id ofs hin sg hH

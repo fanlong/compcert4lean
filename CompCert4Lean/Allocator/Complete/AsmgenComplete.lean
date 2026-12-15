@@ -47,7 +47,7 @@ open CompCert4Lean.Allocator.Complete.AsmgenReady (InternalIn FunctionHyps Bridg
 /-- Each internal function of the allocator's program is `allocate` of a typed internal
 function of its source. -/
 theorem allocated_of {cfg : CompilerConfig} {context : AllocationContext} {q : RTL.program}
-    {p' : LTL.program} (h : Allocation.transf_program cfg (regalloc cfg context) q = .OK p')
+    {p' : LTL.program} (h : Allocation.transf_program true cfg (regalloc cfg context) q = .OK p')
     {g : LTL.function} (hg : InternalIn p' g) :
     ∃ f env stats, InternalIn q f ∧ RTLtyping.type_function cfg f = .OK env ∧
       allocate cfg context f = .ok (g, stats) := by
@@ -96,7 +96,7 @@ theorem bridge_of_ready (cfg : CompilerConfig) (context : AllocationContext)
     (hs : BuiltinShapesPasses.ShapesReadyProgram q)
     (hb : ∀ f env, InternalIn q f → RTLtyping.type_function cfg f = .OK env →
       BuiltinReadiness.basesReadyB f env = true) :
-    ∀ p', Allocation.transf_program cfg (regalloc cfg context) q = .OK p' →
+    ∀ p', Allocation.transf_program true cfg (regalloc cfg context) q = .OK p' →
       BridgeAccepts cfg service p' := by
   intro p' hp'
   refine BridgeLTL.bridgeAccepts_of_builtinsOK cfg service p' fun g hg => ?_
@@ -112,7 +112,7 @@ function `tf`. (`ready` is derived: `AsmgenFinal.regalloc_asmgenReady`.) -/
 structure FunctionPremises (cfg : CompilerConfig) (service : Linearize.EnumerationService)
     (tf : LTL.function) : Prop where
   /-- The enumeration service orders the tunnelled CFG (checker: run it). -/
-  enumerate : Succeeds (Linearize.enumerate service (Tunneling.tunnel_function tf))
+  enumerate : Succeeds (Linearize.enumerate true service (Tunneling.tunnel_function tf))
   /-- The frame fits (`FrameFits`, checked on the Linear function reaching Stacking). -/
   frame : ∀ lf', ReachesStacking cfg service tf lf' → FrameFits cfg lf'
   /-- The code fits (`CodeFits`, checked on the Mach function Stacking produces). -/
@@ -132,7 +132,7 @@ theorem functionPremises_of_checks {cfg : CompilerConfig}
 /-- With the prototype's enumeration service, the enumeration premise always holds
 (`EnumerateValid.enumerateBlocks_valid`). -/
 theorem enumerate_prototype (tf : LTL.function) :
-    Succeeds (Linearize.enumerate Prototype.enumeration (Tunneling.tunnel_function tf)) :=
+    Succeeds (Linearize.enumerate true Prototype.enumeration (Tunneling.tunnel_function tf)) :=
   Prototype.EnumerateValid.enumerateBlocks_valid _
 
 /-- `FunctionPremises` for the prototype's enumeration service: the resource limits only. -/
@@ -250,7 +250,7 @@ theorem pipeline_complete_csyntax (cfg : CompilerConfig) (selOracle : Selection.
     (O : ∀ f, InternalIn q f → Obligations cfg context f)
     (hfun : ∀ f tf, InternalIn q f → regalloc cfg context f = .OK tf →
       FunctionPremises cfg service tf) :
-    ∃ asm, transf_c_program cfg selOracle inlineCfg (regalloc cfg context) service ctx p =
+    ∃ asm, transf_c_program true cfg selOracle inlineCfg (regalloc cfg context) service ctx p =
         .OK asm ∧ BridgeCompat.asmProgramCompatible asm = true := by
   obtain ⟨hcr, hcok⟩ :=
     BuiltinShapesSimplExpr.csyntax_cminor_ready ctx cfg p p0 p1 p2 p3 h0 h1 h2 h3 hready
@@ -263,7 +263,7 @@ theorem pipeline_complete_csyntax (cfg : CompilerConfig) (selOracle : Selection.
       inlineCfg ctx context hres hready h0 h1 h2 h3 h4 h5 hvar hq f hf env (hasm f hf env henv))
     (simpleBuiltins_of_shapes hsq) O (asmgenObligation_of cfg context service q hsq hbases
       (fun f hf => ⟨rtlSupported_of_csyntax cfg selOracle inlineCfg p1 p2 p3 p4 src q h2 h3 h4 h5 hq
-        f hf, NoAny32Pipeline.pipeline_noAny32 cfg selOracle inlineCfg ctx hok hty hfi hready h0 h1 h2
+        f hf, NoAny32Pipeline.pipeline_noAny32 cfg selOracle hsel.casts inlineCfg ctx hok hty hfi hready h0 h1 h2
         h3 h4 h5 hvar hq f hf⟩) hfun)
   refine ⟨asm, ?_, hcompat⟩
   simp only [transf_c_program, transf_clight_program, transf_cminor_program, apply_partial,

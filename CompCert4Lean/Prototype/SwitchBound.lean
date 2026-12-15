@@ -4,7 +4,7 @@ import CompCert4Lean.Backend.Selectiontyping
 /-!
 # The prototype switch compiler meets RTL's jumptable bound
 
-`compileSwitch` emits at most one jumptable, of `span + 1` entries, and only
+`compileSwitchComplete` emits at most one jumptable, of `span + 1` entries, and only
 when `span < 2^30 - 1`. So every table has at most `2^30 - 1` entries, and
 `4 * length ≤ Int.max_unsigned` holds as `wt_Ijumptable` requires. This
 discharges `Selectiontyping.SwitchOk` for the prototype's oracle.
@@ -52,9 +52,9 @@ theorem switchTree_bounded (fuel default : Nat) (cases : table) (lo hi : Int) :
 theorem intOfZ_max_unsigned :
     intOfZ Lib.Integers.Int.max_unsigned = 4294967295 := by decide
 
-theorem compileSwitch_bounded (modulus : Z) (default : Nat) (cases : table) :
-    TreeBounded (compileSwitch modulus default cases) := by
-  unfold compileSwitch
+theorem compileSwitchComplete_bounded (modulus : Z) (default : Nat) (cases : table) :
+    TreeBounded (compileSwitchComplete modulus default cases) := by
+  unfold compileSwitchComplete compileSwitchWith
   simp only
   split
   · split
@@ -69,8 +69,8 @@ theorem compileSwitch_bounded (modulus : Z) (default : Nat) (cases : table) :
     · exact switchTree_bounded _ _ _ _ _
   · trivial
 
-theorem selectionFor_switchOk (configuration : Config.CompilerConfig) :
-    SwitchOk (selectionFor configuration) :=
-  fun m dfl cases _ => compileSwitch_bounded m dfl cases
+theorem selectionForComplete_switchOk (configuration : Config.CompilerConfig) :
+    SwitchOk (selectionForComplete configuration) :=
+  fun m dfl cases _ => compileSwitchComplete_bounded m dfl cases
 
 end CompCert4Lean.Prototype

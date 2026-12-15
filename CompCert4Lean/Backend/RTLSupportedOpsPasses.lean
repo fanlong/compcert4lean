@@ -269,9 +269,9 @@ theorem constprop_transf_instr_ok
 
 theorem constprop_transf_program_ok
     (cfg : Cfg) (p : program) (h : NoUnsupportedOpsProgram p) :
-    NoUnsupportedOpsProgram (Constprop.transf_program cfg p) := by
+    NoUnsupportedOpsProgram (Constprop.transf_program true cfg p) := by
   refine transform_program_ok _ (fun f hf => ?_) p h
-  have : Constprop.transf_function cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg p)
+  have : Constprop.transf_function true cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg p)
       (Constprop.helpers_for p) f =
       RTL.transf_function (Constprop.transf_instr_checked cfg f
         (CompCert4Lean.Backend.ValueAnalysis.analyze cfg

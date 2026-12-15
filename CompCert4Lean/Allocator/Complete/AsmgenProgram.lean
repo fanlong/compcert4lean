@@ -107,13 +107,13 @@ theorem transform_partial_ok {F G V : Type} (t : F → res G) (Q : F → Prop)
 runs them. -/
 def downstreamProgram (cfg : Cfg) (service : CompCert4Lean.Backend.Linearize.EnumerationService)
     (p : CompCert4Lean.Backend.LTL.program) : res CompCert4Lean.X86.Asm.program :=
-  match CompCert4Lean.Backend.Linearize.transf_program service
+  match CompCert4Lean.Backend.Linearize.transf_program true service
       (CompCert4Lean.Backend.Tunneling.tunnel_program p) with
   | .Error e => .Error e
   | .OK p2 =>
       let p3 := CompCert4Lean.Backend.CleanupLabels.transf_program p2
       match (if CompCert4Lean.Driver.Compopts.debug cfg then
-          CompCert4Lean.Backend.Debugvar.transf_program cfg p3 else .OK p3) with
+          CompCert4Lean.Backend.Debugvar.transf_program true cfg p3 else .OK p3) with
       | .Error e => .Error e
       | .OK p4 =>
           match CompCert4Lean.Backend.Stacking.transf_program cfg p4 with
@@ -124,7 +124,7 @@ def downstreamProgram (cfg : Cfg) (service : CompCert4Lean.Backend.Linearize.Enu
 def FunctionHyps (cfg : Cfg) (service : CompCert4Lean.Backend.Linearize.EnumerationService)
     (f : LTLFunction) : Prop :=
   AsmgenReady cfg f = true ∧
-  Succeeds (CompCert4Lean.Backend.Linearize.enumerate service
+  Succeeds (CompCert4Lean.Backend.Linearize.enumerate true service
     (CompCert4Lean.Backend.Tunneling.tunnel_function f)) ∧
   (∀ lf', ReachesStacking cfg service f lf' → FrameFits cfg lf') ∧
   (∀ lf' mf, ReachesStacking cfg service f lf' →
@@ -163,7 +163,7 @@ theorem asmgen_accepts_program (cfg : Cfg) (service) (p : CompCert4Lean.Backend.
     obtain ⟨f, hf, rfl⟩ := transform_program_internal _ p g hg
     exact ⟨f, hp f hf, rfl⟩
   obtain ⟨p2, hp2, hmem2⟩ := transform_partial_ok
-    (CompCert4Lean.Backend.Linearize.transf_function service)
+    (CompCert4Lean.Backend.Linearize.transf_function true service)
     (fun g => ∃ f, FunctionHyps cfg service f ∧ g = CompCert4Lean.Backend.Tunneling.tunnel_function f)
     (by
       rintro g ⟨f, hf, rfl⟩
@@ -180,7 +180,7 @@ theorem asmgen_accepts_program (cfg : Cfg) (service) (p : CompCert4Lean.Backend.
     exact ⟨f, hf, by unfold linearOf; rw [hlin]⟩
   -- Debugvar: each internal function reaches Stacking
   have h4 : ∃ p4, (if CompCert4Lean.Driver.Compopts.debug cfg then
-        CompCert4Lean.Backend.Debugvar.transf_program cfg
+        CompCert4Lean.Backend.Debugvar.transf_program true cfg
           (CompCert4Lean.Backend.CleanupLabels.transf_program p2)
       else .OK (CompCert4Lean.Backend.CleanupLabels.transf_program p2)) = .OK p4 ∧
       ∀ g, InternalIn p4 g → ∃ f, FunctionHyps cfg service f ∧ ReachesStacking cfg service f g := by
@@ -189,7 +189,7 @@ theorem asmgen_accepts_program (cfg : Cfg) (service) (p : CompCert4Lean.Backend.
       obtain ⟨f, hf, hl⟩ := h3 g hg
       exact ⟨f, hf, g, hl, by simp [debugStage, hdb]⟩
     · obtain ⟨p4, hp4, hmem4⟩ := transform_partial_ok
-        (CompCert4Lean.Backend.Debugvar.transf_function cfg)
+        (CompCert4Lean.Backend.Debugvar.transf_function true cfg)
         (fun g => ∃ f, FunctionHyps cfg service f ∧ linearOf service f = .OK g)
         (by
           rintro g ⟨f, hf, hl⟩
@@ -236,7 +236,7 @@ theorem asmgen_accepts_program (cfg : Cfg) (service) (p : CompCert4Lean.Backend.
       exact ⟨g, f, hf, hr, hmf⟩)
   refine ⟨p6, ?_⟩
   unfold downstreamProgram
-  rw [show CompCert4Lean.Backend.Linearize.transf_program service
+  rw [show CompCert4Lean.Backend.Linearize.transf_program true service
       (CompCert4Lean.Backend.Tunneling.tunnel_program p) = .OK p2 from hp2]
   simp only []
   rw [hp4]
@@ -257,11 +257,11 @@ theorem compiler_tail (cfg : CompCert4Lean.Config.CompilerConfig) (service : Lin
     (let p19 := apply_total _ _ p18 (print print_LTL)
      let p20 := apply_total _ _ p19 (time n1 Tunneling.tunnel_program)
      let p21 := apply_partial _ _ p20
-       (time n2 (Linearize.transf_program service))
+       (time n2 (Linearize.transf_program true service))
      let p22 := apply_total _ _ p21 (time n3 CleanupLabels.transf_program)
      let p23 := apply_partial _ _ p22
        (partial_if (fun _ => Driver.Compopts.debug cfg)
-         (time n4 (Debugvar.transf_program cfg)))
+         (time n4 (Debugvar.transf_program true cfg)))
      let p24 := apply_partial _ _ p23 (time n5 (Stacking.transf_program cfg))
      let p25 := apply_total _ _ p24 (print print_Mach)
      apply_partial _ _ p25 (time n6 X86.Asmgen.transf_program)) =
@@ -271,12 +271,12 @@ theorem compiler_tail (cfg : CompCert4Lean.Config.CompilerConfig) (service : Lin
   | OK p =>
       simp only [apply_total, apply_partial, print, time, partial_if,
         downstreamProgram]
-      cases Linearize.transf_program service (Tunneling.tunnel_program p) with
+      cases Linearize.transf_program true service (Tunneling.tunnel_program p) with
       | Error e => rfl
       | OK p2 =>
           simp only []
           cases (if Driver.Compopts.debug cfg = true then
-              Debugvar.transf_program cfg (CleanupLabels.transf_program p2)
+              Debugvar.transf_program true cfg (CleanupLabels.transf_program p2)
             else OK (CleanupLabels.transf_program p2)) with
           | Error e => rfl
           | OK p4 =>

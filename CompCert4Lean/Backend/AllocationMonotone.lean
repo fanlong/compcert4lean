@@ -856,14 +856,14 @@ theorem entryAntitone (cfg : CompilerConfig) (f : RTL.function) (tf : LTL.functi
 
 /-- Every function the checker accepts admits an equation budget. -/
 theorem budget_of_check_function' {cfg : CompilerConfig} {f : RTL.function}
-    {tf : LTL.function} {env : regenv} (hcheck : check_function cfg f tf env = OK ()) :
+    {tf : LTL.function} {env : regenv} (hcheck : check_function true cfg f tf env = OK ()) :
     Nonempty (AllocationBudget cfg f tf env) :=
   budget_of_check_function (transferMonotone_all cfg f env) (entryAntitone cfg f tf env) hcheck
 
 /-- The checker accepts exactly the functions that admit an equation budget. -/
 theorem check_function_iff_budget {cfg : CompilerConfig} {f : RTL.function}
     {tf : LTL.function} {env : regenv} :
-    check_function cfg f tf env = OK () ↔ Nonempty (AllocationBudget cfg f tf env) :=
+    check_function true cfg f tf env = OK () ↔ Nonempty (AllocationBudget cfg f tf env) :=
   ⟨budget_of_check_function', fun ⟨B⟩ => check_function_of_budget B⟩
 
 end CompCert4Lean.Backend.AllocationComplete

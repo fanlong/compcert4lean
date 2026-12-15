@@ -359,7 +359,7 @@ private theorem transfer_ok {cfg : CompilerConfig} {f : RTL.function} {env : reg
 unchanged Allocation checker. -/
 theorem check_function_of_budget {cfg : CompilerConfig} {f : RTL.function}
     {tf : LTL.function} {env : regenv} (B : AllocationBudget cfg f tf env) :
-    check_function cfg f tf env = OK () := by
+    check_function true cfg f tf env = OK () := by
   let bsh := pair_codes f tf
   let Q : RTL.node → res eqs → Prop := fun n v =>
     B.live n → ∃ e, v = OK e ∧ EqsLe e (B.after n)
@@ -383,8 +383,8 @@ theorem check_function_of_budget {cfg : CompilerConfig} {f : RTL.function}
       obtain ⟨shs, hshs, hob⟩ := B.shape s hls
       obtain ⟨e', he', hle⟩ := hob e he
       exact ⟨e', transfer_ok hshs he', hle.trans (B.edge n sh s hl hn hs)⟩
-  unfold check_function analyze
-  simp only
+  unfold check_function analyze analyzeWF
+  simp only [↓reduceIte]
   unfold check_entrypoints
   obtain ⟨e, he, hle⟩ := hinv f.fn_entrypoint B.live_entry
   rw [he]
@@ -466,13 +466,13 @@ functions are monotone, every accepted allocation admits a budget. -/
 theorem budget_of_check_function {cfg : CompilerConfig} {f : RTL.function}
     {tf : LTL.function} {env : regenv}
     (hmono : ∀ sh, TransferMonotone cfg f env sh) (hentry : EntryAntitone cfg f tf env)
-    (hcheck : check_function cfg f tf env = OK ()) :
+    (hcheck : check_function true cfg f tf env = OK ()) :
     Nonempty (AllocationBudget cfg f tf env) := by
   classical
   let an := KildallWF.Backward.fixpoint_allnodes DS.L NodeSetBackward (pair_codes f tf)
     successors_block_shape (transfer cfg f env (pair_codes f tf)) (analysisPotential cfg f env (pair_codes f tf))
     KildallWF.nodeSetBackwardSize
-  have han : analyze cfg f env (pair_codes f tf) = some an := rfl
+  have han : analyze true cfg f env (pair_codes f tf) = some an := rfl
   unfold check_function at hcheck
   dsimp only at hcheck
   rw [han] at hcheck
@@ -496,7 +496,7 @@ theorem budget_of_check_function {cfg : CompilerConfig} {f : RTL.function}
           exact ⟨e, e1, hx, by rw [← hx]; exact hent⟩
       | succ n s sh _ hsh hs ih =>
           obtain ⟨e, _, he, _⟩ := ih
-          obtain ⟨e', ht, _⟩ := Allocproof.analyze_successors cfg f env (pair_codes f tf) an n sh s e
+          obtain ⟨e', ht, _⟩ := Allocproof.analyze_successors true cfg f env (pair_codes f tf) an n sh s e
             han hsh hs he
           obtain ⟨es, shs, hx, hshs, hts⟩ := transfer_cases ht
           exact ⟨es, e', hx, by rw [← hx]; exact ht⟩
@@ -524,7 +524,7 @@ theorem budget_of_check_function {cfg : CompilerConfig} {f : RTL.function}
       have hls : live s := Reach.succ n s sh hn hsh hs
       obtain ⟨hn1, _⟩ := hspec n hn
       obtain ⟨hs1, hs2⟩ := hspec s hls
-      obtain ⟨e', ht, hsub⟩ := Allocproof.analyze_successors cfg f env (pair_codes f tf) an n sh s
+      obtain ⟨e', ht, hsub⟩ := Allocproof.analyze_successors true cfg f env (pair_codes f tf) an n sh s
         (after n) han hsh hs hn1
       have ht' : transfer cfg f env (pair_codes f tf) s (OK (after s)) = OK e' :=
         (congrArg (transfer cfg f env (pair_codes f tf) s) hs1.symm).trans ht
@@ -553,7 +553,7 @@ returns a description of each violation found. -/
 def monotonicityProbe (cfg : CompilerConfig) (f : RTL.function) (tf : LTL.function)
     (env : regenv) : List String := Id.run do
   let bsh := pair_codes f tf
-  let some an := analyze cfg f env bsh | return ["analysis returned none"]
+  let some an := analyze true cfg f env bsh | return ["analysis returned none"]
   let mut problems : List String := []
   for (pc, sh) in PTree.elements bsh do
     match PMap.get pc an with

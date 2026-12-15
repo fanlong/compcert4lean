@@ -287,7 +287,7 @@ theorem regalloc_complete (cfg : CompilerConfig) (context : AllocationContext) (
       BuiltinFitsStrict.builtinFitsStrict context env f = true)
     (hsimple : KeyFinish.SimpleBuiltins f) (O : Obligations cfg context f) :
     ∃ env tf, RTLtyping.type_function cfg f = .OK env ∧ regalloc cfg context f = .OK tf ∧
-      Allocation.check_function cfg f tf env = .OK () := by
+      Allocation.check_function true cfg f tf env = .OK () := by
   obtain ⟨env0, hw⟩ := hwt
   obtain ⟨env, htype⟩ := RTLtyping.type_function_complete cfg f env0 hw
   obtain ⟨⟨tf, stats⟩, ha⟩ := allocate_ok cfg context f env hwin hres htype
@@ -310,14 +310,14 @@ theorem transf_function_complete (cfg : CompilerConfig) (context : AllocationCon
       BuiltinFitsStrict.builtinFitsStrict context env f = true)
     (hsimple : KeyFinish.SimpleBuiltins f) (O : Obligations cfg context f) :
     ∃ tf, regalloc cfg context f = .OK tf ∧
-      Allocation.transf_function cfg (regalloc cfg context) f = .OK tf := by
+      Allocation.transf_function true cfg (regalloc cfg context) f = .OK tf := by
   obtain ⟨env, tf, htype, hreg, hcheck⟩ := regalloc_complete cfg context f hwin hres hwt hasm hsimple O
   refine ⟨tf, hreg, ?_⟩
   simp [Allocation.transf_function, Allocation.regalloc, htype, hreg, hcheck]
 
 theorem regalloc_of_transf_function {cfg : CompilerConfig} {oracle : Allocation.RegallocOracle}
     {f : RTL.function} {tf : LTL.function}
-    (h : Allocation.transf_function cfg oracle f = .OK tf) : oracle f = .OK tf := by
+    (h : Allocation.transf_function true cfg oracle f = .OK tf) : oracle f = .OK tf := by
   unfold Allocation.transf_function at h
   split at h
   · cases h
@@ -352,7 +352,7 @@ theorem regalloc_complete_driver (cfg : CompilerConfig)
     (hsimple : KeyFinish.SimpleBuiltins f) (O : Obligations cfg AllocationContext.empty f) :
     ∃ env tf, RTLtyping.type_function cfg f = .OK env ∧
       regalloc cfg AllocationContext.empty f = .OK tf ∧
-      Allocation.check_function cfg f tf env = .OK () := by
+      Allocation.check_function true cfg f tf env = .OK () := by
   have hwin : X86_64.Archi.win64 cfg = false := by
     rcases hcfg with rfl | rfl
     · exact win64_cfg
@@ -379,7 +379,7 @@ structure AsmgenObligation (cfg : CompilerConfig) (context : AllocationContext)
   functionHyps : ∀ f tf, InternalIn q f → regalloc cfg context f = .OK tf →
     FunctionHyps cfg service tf
   /-- The bridge's builtin check accepts the Asm program (`BridgeCompat`, §5.11). -/
-  bridge : ∀ p', Allocation.transf_program cfg (regalloc cfg context) q = .OK p' →
+  bridge : ∀ p', Allocation.transf_program true cfg (regalloc cfg context) q = .OK p' →
     BridgeAccepts cfg service p'
 
 theorem wt_of_internal {cfg : CompilerConfig} {q : RTL.program} (hq : wt_program cfg q)
@@ -405,17 +405,17 @@ theorem pipeline_complete (cfg : CompilerConfig) (inlineCfg : Inlining.InliningC
     (hsimple : ∀ f, InternalIn q f → KeyFinish.SimpleBuiltins f)
     (O : ∀ f, InternalIn q f → Obligations cfg context f)
     (A : AsmgenObligation cfg context service q) :
-    ∃ asm, transf_rtl_program cfg inlineCfg (regalloc cfg context) service src = .OK asm ∧
+    ∃ asm, transf_rtl_program true cfg inlineCfg (regalloc cfg context) service src = .OK asm ∧
       BridgeCompat.asmProgramCompatible asm = true := by
   have hwq := rtlPrefix_wt_of_agree_discharged cfg inlineCfg src q hwt hagree hq
   obtain ⟨p', hp', hmem⟩ := AsmgenReady.transform_partial_ok
-    (Allocation.transf_function cfg (regalloc cfg context)) (InternalIn q)
+    (Allocation.transf_function true cfg (regalloc cfg context)) (InternalIn q)
     (fun f hf => by
       obtain ⟨tf, _, h⟩ := transf_function_complete cfg context f hwin hres (wt_of_internal hwq hf)
         (hasm f hf) (hsimple f hf) (O f hf)
       exact ⟨tf, h⟩)
     q (fun _ h => h)
-  have hp'' : Allocation.transf_program cfg (regalloc cfg context) q = .OK p' := hp'
+  have hp'' : Allocation.transf_program true cfg (regalloc cfg context) q = .OK p' := hp'
   obtain ⟨asm, hasm', hbridge⟩ := AsmgenReady.pipeline_accepts_program cfg service p'
     (fun g hg => by
       obtain ⟨f, hf, ht⟩ := hmem g hg

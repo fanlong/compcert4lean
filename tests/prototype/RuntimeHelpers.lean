@@ -47,8 +47,8 @@ def tests : Except String Unit := do
   let nodes := enumeration function
   require (nodes.map posToNat == [8, 7, 6, 5, 4, 3]) "block ordering, loop or unreachable block"
   require (nodes.map posToNat == (enumeration function).map posToNat) "nondeterministic layout"
-  require (match Linearize.enumerate enumeration function with | .OK _ => true | _ => false) "layout validator"
-  require (match Linearize.enumerate (fun _ => []) function with | .Error _ => true | _ => false) "invalid layout accepted"
+  require (match Linearize.enumerate false enumeration function with | .OK _ => true | _ => false) "layout validator"
+  require (match Linearize.enumerate false (fun _ => []) function with | .Error _ => true | _ => false) "invalid layout accepted"
   require (optimizedCfg.options.optimTailcalls && optimizedCfg.options.optimConstprop &&
     optimizedCfg.options.optimCSE && optimizedCfg.options.optimRedundancy &&
     optimizedCfg.options.propagateFloatConstants && optimizedCfg.options.generateFloatConstants &&

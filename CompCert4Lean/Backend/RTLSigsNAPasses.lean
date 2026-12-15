@@ -163,9 +163,9 @@ theorem constprop_transf_instr_na
 
 theorem constprop_transf_program_na
     (cfg : Cfg) (p : program) (h : SigsNAProgram p) :
-    SigsNAProgram (Constprop.transf_program cfg p) := by
+    SigsNAProgram (Constprop.transf_program true cfg p) := by
   refine transform_program_na _ (fun f hf => ?_) p h
-  have : Constprop.transf_function cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg p)
+  have : Constprop.transf_function true cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg p)
       (Constprop.helpers_for p) f =
       RTL.transf_function (Constprop.transf_instr_checked cfg f
         (CompCert4Lean.Backend.ValueAnalysis.analyze cfg

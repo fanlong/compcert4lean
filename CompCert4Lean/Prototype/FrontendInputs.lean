@@ -68,9 +68,9 @@ theorem frontend_inputs (cfg : Config.CompilerConfig)
       Cfrontend.SimplLocals.transf_program cfg p0 = .OK p1 ∧
       Cfrontend.Cshmgen.transl_program p1 = .OK p2 ∧
       Cfrontend.Cminorgen.transl_program p2 = .OK p3 ∧
-      Backend.Selection.sel_program cfg (selectionFor cfg) p3 = .OK p4 ∧
+      Backend.Selection.sel_program cfg (selectionForComplete cfg) p3 = .OK p4 ∧
       Backend.RTLgen.transl_program p4 = .OK src ∧
-      Backend.Selectiontyping.SelectionPremises (selectionFor cfg) p3 := by
+      Backend.Selectiontyping.SelectionPremises (selectionForComplete cfg) p3 := by
   obtain ⟨p0, p1, p2, p3, p4, e0, e1, e2, e3, e4⟩ :=
     FrontendSuccess.frontend_succeeds_source cfg cfg ctx hok hty hfi hst hhd
   obtain ⟨src, e5⟩ :=
@@ -108,12 +108,12 @@ theorem pipeline_complete_source (cfg : Config.CompilerConfig)
       (∀ f, CompCert4Lean.Allocator.Complete.AsmgenReady.InternalIn q f → Obligations cfg context f) →
       (∀ f tf, CompCert4Lean.Allocator.Complete.AsmgenReady.InternalIn q f → regalloc cfg context f = .OK tf →
         FunctionPremises cfg service tf) →
-      ∃ asm, transf_c_program cfg (selectionFor cfg) inlineCfg (regalloc cfg context) service ctx
+      ∃ asm, transf_c_program true cfg (selectionForComplete cfg) inlineCfg (regalloc cfg context) service ctx
           p = .OK asm ∧ BridgeCompat.asmProgramCompatible asm = true := by
   obtain ⟨p0, p1, p2, p3, p4, src, e0, e1, e2, e3, e4, e5, hsel⟩ :=
     frontend_inputs cfg ctx hok hty hfi hst hhd hn hu hcx
   exact ⟨src, fun q hq hvar hbases hwin hres hasm O hfun =>
-    pipeline_complete_csyntax cfg (selectionFor cfg) inlineCfg context service ctx p p0 p1 p2 p3
+    pipeline_complete_csyntax cfg (selectionForComplete cfg) inlineCfg context service ctx p p0 p1 p2 p3
       p4 src q e0 e1 e2 e3 e4 e5 hq hready hok hty hfi hvar hsel hbases hwin hres hasm O hfun⟩
 
 end CompCert4Lean.Prototype.FrontendInputs

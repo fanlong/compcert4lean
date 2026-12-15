@@ -31,7 +31,7 @@ def reportPipeline (configuration : Config.CompilerConfig) (inlining : Inlining.
   let clight ← reportResult (SimplLocals.transf_program configuration clight)
   let csharp ← reportResult (Cshmgen.transl_program clight)
   let cminor ← reportResult (Cminorgen.transl_program csharp)
-  let selected ← reportResult (Selection.sel_program configuration (selectionFor configuration) cminor)
+  let selected ← reportResult (Selection.sel_program configuration (selectionForComplete configuration) cminor)
   let rtl ← reportResult (RTLgen.transl_program selected)
   let defmap := prog_defmap cminor
   let sourceDefmap := prog_defmap (Ctypes.program_of_program source)
@@ -55,7 +55,7 @@ def reportPipeline (configuration : Config.CompilerConfig) (inlining : Inlining.
   let rtl ← reportResult (Inlining.transf_program inlining rtl)
   let rtl := Renumber.transf_program rtl
   let rtl := if options.optimConstprop then
-    Renumber.transf_program (Constprop.transf_program configuration rtl) else rtl
+    Renumber.transf_program (Constprop.transf_program true configuration rtl) else rtl
   let rtl ← reportResult (if options.optimCSE then CSE.transf_program configuration rtl else .OK rtl)
   let rtl ← reportResult (if options.optimRedundancy then Deadcode.transf_program configuration rtl else .OK rtl)
   let rtl ← reportResult (Unusedglob.transform_program rtl)
@@ -95,7 +95,7 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
             ("variadicNoinline", Json.null), ("csyntaxReady", Json.null)]
       let (target, stats) ← Allocator.Complete.allocate configuration context function
       let types ← reportResult (RTLtyping.type_function configuration function)
-      let _ ← reportResult (Allocation.check_function configuration function target types)
+      let _ ← reportResult (Allocation.check_function true configuration function target types)
       let probe := AllocationComplete.monotonicityProbe configuration function target types
       let budget := match Allocator.Complete.BudgetAnnotation.checkAllocation configuration context function with
         | .ok problems => problems
@@ -125,7 +125,7 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
         | some (pc, _) => toJson (Allocator.Complete.regKey pc)
         | none => Json.null
       let downstream : Except String Bool := do
-        let linear ← reportResult (Linearize.transf_function enumeration
+        let linear ← reportResult (Linearize.transf_function true enumeration
           (Tunneling.tunnel_function target))
         let linear := CleanupLabels.transf_function linear
         let mach ← reportResult (Stacking.transf_function configuration linear)

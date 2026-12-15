@@ -240,6 +240,7 @@ import CompCert4Lean.Allocator.Complete.OperandChainsProof
 #print axioms CompCert4Lean.Prototype.allocationReport
 #print axioms CompCert4Lean.Prototype.decodeInlining
 #print axioms CompCert4Lean.Prototype.compileSwitch
+#print axioms CompCert4Lean.Prototype.compileSwitchComplete
 #print axioms CompCert4Lean.Prototype.ifConversion
 #print axioms CompCert4Lean.Prototype.enumerateBlocks
 #print axioms CompCert4Lean.Backend.Allocation.analyze_isSome
@@ -750,7 +751,7 @@ import CompCert4Lean.Allocator.Complete.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.Complete.EntryConflicts.trace_extra
 #print axioms CompCert4Lean.Allocator.Complete.EntryObligation.holdsAtBlocks_finish
 #print axioms CompCert4Lean.Allocator.Complete.EntryObligation.holdsAtBlocks_keys
-#print axioms CompCert4Lean.Prototype.selectionFor_switchOk
+#print axioms CompCert4Lean.Prototype.selectionForComplete_switchOk
 #print axioms CompCert4Lean.Cfrontend.ClightOk.transl_program_ok
 #print axioms CompCert4Lean.Cfrontend.SimplLocalsOk.transf_program_ok
 #print axioms CompCert4Lean.Cfrontend.CsyntaxOk.transl_program_ok
@@ -770,7 +771,7 @@ import CompCert4Lean.Allocator.Complete.OperandChainsProof
 #print axioms CompCert4Lean.Allocator.Complete.EntryLayoutProof.entryLayoutFacts
 #print axioms CompCert4Lean.Cfrontend.CsyntaxTy.cminor_type_function
 #print axioms CompCert4Lean.Cfrontend.CsyntaxTy.transl_program_tempsFresh
-#print axioms CompCert4Lean.Prototype.SwitchValid.selectionFor_validates
+#print axioms CompCert4Lean.Prototype.SwitchValid.selectionForComplete_validates
 #print axioms CompCert4Lean.Cfrontend.CsyntaxTy.cminor_switch_keys
 #print axioms CompCert4Lean.Prototype.SwitchValid.sel_switch_ok
 #print axioms CompCert4Lean.Prototype.SwitchValid.frontend_switches_valid
@@ -901,6 +902,6 @@ import CompCert4Lean.Allocator.Complete.OperandChainsProof
 #print axioms CompCert4Lean.Backend.KildallWF.fixpoint_solution
 #print axioms CompCert4Lean.Backend.KildallWF.fixpoint_entry
 #print axioms CompCert4Lean.Backend.KildallWF.fixpoint_eq
-#print axioms CompCert4Lean.Backend.Linearize.reachable_eq_of_aux
+#print axioms CompCert4Lean.Backend.Linearize.reachableWF_eq_of_aux
 #print axioms CompCert4Lean.Backend.Linearizeproof.reachable_entrypoint
 #print axioms CompCert4Lean.Backend.Linearizeproof.reachable_successors

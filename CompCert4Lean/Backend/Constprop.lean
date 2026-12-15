@@ -287,26 +287,53 @@ def transf_instr_checked
   let instr' := transf_instr cfg f an rm pc instr
   if instr_ok f hs tenv instr instr' then instr' else instr
 
-def transf_function
+/-- The instruction the pipeline puts at `pc`: the guarded rewrite in the
+completeness pipeline (`complete`), CompCert's unguarded rewrite otherwise. -/
+def transf_instr_sel (complete : Bool)
+    (cfg : CompilerConfig) (f : function) (an : PMap.t VA.t) (rm : romem)
+    (hs : PTree.t Unit) (tenv : Option regenv)
+    (pc : node) (instr : instruction) : instruction :=
+  if complete then transf_instr_checked cfg f an rm hs tenv pc instr
+  else transf_instr cfg f an rm pc instr
+
+/-- The default pipeline (`complete = false`) runs CompCert's `transf_function`
+unchanged; the completeness pipeline guards each rewrite. `hs` is used only by
+the guards. -/
+def transf_function (complete : Bool)
     (cfg : CompilerConfig) (rm : romem) (hs : PTree.t Unit) (f : function) : function :=
   let an := CompCert4Lean.Backend.ValueAnalysis.analyze cfg rm f
   { fn_sig := f.fn_sig
     fn_params := f.fn_params
     fn_stacksize := f.fn_stacksize
-    fn_code := PTree.map
-      (transf_instr_checked cfg f an rm hs (type_env cfg f))
-      f.fn_code
+    fn_code :=
+      if complete then
+        PTree.map
+          (transf_instr_checked cfg f an rm hs (type_env cfg f))
+          f.fn_code
+      else
+        PTree.map
+          (transf_instr cfg f an rm)
+          f.fn_code
     fn_entrypoint := f.fn_entrypoint }
 
-def transf_fundef
+theorem transf_function_code (complete : Bool)
+    (cfg : CompilerConfig) (rm : romem) (hs : PTree.t Unit) (f : function) :
+    (transf_function complete cfg rm hs f).fn_code =
+      PTree.map
+        (transf_instr_sel complete cfg f
+          (CompCert4Lean.Backend.ValueAnalysis.analyze cfg rm f) rm hs (type_env cfg f))
+        f.fn_code := by
+  cases complete <;> rfl
+
+def transf_fundef (complete : Bool)
     (cfg : CompilerConfig) (rm : romem) (hs : PTree.t Unit) (fd : fundef) : fundef :=
   CompCert4Lean.Common.AST.transf_fundef
-    (transf_function cfg rm hs) fd
+    (transf_function complete cfg rm hs) fd
 
-def transf_program
+def transf_program (complete : Bool)
     (cfg : CompilerConfig) (p : program) : program :=
   let rm := CompCert4Lean.Backend.ValueAnalysis.romem_for cfg p
   CompCert4Lean.Common.AST.transform_program
-    (transf_fundef cfg rm (helpers_for p)) p
+    (transf_fundef complete cfg rm (helpers_for p)) p
 
 end CompCert4Lean.Backend.Constprop

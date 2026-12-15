@@ -286,7 +286,7 @@ def annotationProblems (cfg : CompilerConfig) (f : RTL.function) (tf : LTL.funct
   for (n, sh) in PTree.elements bsh do
     match transfer_aux cfg f env sh (after n) with
     | none =>
-        let detail := match analyze cfg f env bsh with
+        let detail := match analyze true cfg f env bsh with
           | some an => match PMap.get n an with
             | OK e => s!"; checker has [{diffText e (after n)}] not in annotation, annotation has [{diffText (after n) e}] beyond checker"
             | Error _ => ""

@@ -53,7 +53,7 @@ def traceAllocation (configuration : Config.CompilerConfig) (context : Allocatio
       let (original, _) := eliminateDeadCode initial live
       let target ← traceAllocationRounds configuration context original emit 40 0 {}
       emit "allocated"
-      let _ ← traceCoreResult (Allocation.check_function configuration function target types)
+      let _ ← traceCoreResult (Allocation.check_function true configuration function target types)
       emit "validated"
 
 end CompCert4Lean.Prototype.Complete

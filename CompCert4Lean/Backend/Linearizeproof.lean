@@ -132,51 +132,51 @@ end NodesetFacts
 
 /-! ## Program matching and preserved global-environment observations -/
 
-def match_prog (service : EnumerationService)
+def match_prog (complete : Bool) (service : EnumerationService)
     (p : LTL.program) (tp : Linear.program) : Prop :=
   @match_program LTL.fundef Unit Linear.fundef Unit
     (Linker_fundef LTL.function) Linker_unit
     (fun _ f tf =>
-      CompCert4Lean.Backend.Linearize.transf_fundef service f = .OK tf)
+      CompCert4Lean.Backend.Linearize.transf_fundef complete service f = .OK tf)
     (fun x y : Unit => x = y) p tp
 
 /-! ## State matching and the simulation measure -/
 
-inductive match_stackframes (service : EnumerationService) :
+inductive match_stackframes (complete : Bool) (service : EnumerationService) :
     LTL.stackframe -> Linear.stackframe -> Prop where
   | match_stackframe_intro
       (f : LTL.function) (sp : val) (bb : LTL.bblock) (ls : LTL.locset)
       (tf : Linear.function) (c : Linear.code)
-      (htrans : transf_function service f = .OK tf)
+      (htrans : transf_function complete service f = .OK tf)
       (hreach : forall pc, List.Mem pc (successors_block bb) ->
-        PMap.get pc (reachable f) = true)
+        PMap.get pc (reachable complete f) = true)
       (htail : is_tail c tf.fn_code) :
-      match_stackframes service
+      match_stackframes complete service
         (LTL.Stackframe f sp ls bb)
         (Linear.Stackframe tf sp ls (linearize_block bb c))
 
-inductive match_states (service : EnumerationService) :
+inductive match_states (complete : Bool) (service : EnumerationService) :
     LTL.state -> Linear.state -> Prop where
   | match_states_add_branch
       (s : List LTL.stackframe) (f : LTL.function) (sp : val)
       (pc : LTL.node) (ls : LTL.locset) (m : mem)
       (tf : Linear.function) (ts : List Linear.stackframe) (c : Linear.code)
-      (hstack : list_forall2 (match_stackframes service) s ts)
-      (htrans : transf_function service f = .OK tf)
-      (hreach : PMap.get pc (reachable f) = true)
+      (hstack : list_forall2 (match_stackframes complete service) s ts)
+      (htrans : transf_function complete service f = .OK tf)
+      (hreach : PMap.get pc (reachable complete f) = true)
       (htail : is_tail c tf.fn_code) :
-      match_states service (LTL.State s f sp pc ls m)
+      match_states complete service (LTL.State s f sp pc ls m)
         (Linear.State ts tf sp (add_branch pc c) ls m)
   | match_states_cond_taken
       (s : List LTL.stackframe) (f : LTL.function) (sp : val)
       (pc : LTL.node) (ls : LTL.locset) (m : mem)
       (tf : Linear.function) (ts : List Linear.stackframe)
       (cond : condition) (args : List mreg) (c : Linear.code)
-      (hstack : list_forall2 (match_stackframes service) s ts)
-      (htrans : transf_function service f = .OK tf)
-      (hreach : PMap.get pc (reachable f) = true)
+      (hstack : list_forall2 (match_stackframes complete service) s ts)
+      (htrans : transf_function complete service f = .OK tf)
+      (hreach : PMap.get pc (reachable complete f) = true)
       (hjump : eval_condition cond (reglist ls args) m = some true) :
-      match_states service
+      match_states complete service
         (LTL.State s f sp pc (undef_regs (destroyed_by_cond cond) ls) m)
         (Linear.State ts tf sp (Lcond cond args pc :: c) ls m)
   | match_states_jumptable
@@ -184,39 +184,39 @@ inductive match_states (service : EnumerationService) :
       (pc : LTL.node) (ls : LTL.locset) (m : mem)
       (tf : Linear.function) (ts : List Linear.stackframe)
       (arg : mreg) (tbl : List LTL.node) (c : Linear.code) (n : int)
-      (hstack : list_forall2 (match_stackframes service) s ts)
-      (htrans : transf_function service f = .OK tf)
-      (hreach : PMap.get pc (reachable f) = true)
+      (hstack : list_forall2 (match_stackframes complete service) s ts)
+      (htrans : transf_function complete service f = .OK tf)
+      (hreach : PMap.get pc (reachable complete f) = true)
       (harg : ls (R arg) = Vint n)
       (hjump : list_nth_z tbl
         (CompCert4Lean.Lib.Integers.Int.unsigned n) = some pc) :
-      match_states service
+      match_states complete service
         (LTL.State s f sp pc (undef_regs destroyed_by_jumptable ls) m)
         (Linear.State ts tf sp (Ljumptable arg tbl :: c) ls m)
   | match_states_block
       (s : List LTL.stackframe) (f : LTL.function) (sp : val)
       (bb : LTL.bblock) (ls : LTL.locset) (m : mem)
       (tf : Linear.function) (ts : List Linear.stackframe) (c : Linear.code)
-      (hstack : list_forall2 (match_stackframes service) s ts)
-      (htrans : transf_function service f = .OK tf)
+      (hstack : list_forall2 (match_stackframes complete service) s ts)
+      (htrans : transf_function complete service f = .OK tf)
       (hreach : forall pc, List.Mem pc (successors_block bb) ->
-        PMap.get pc (reachable f) = true)
+        PMap.get pc (reachable complete f) = true)
       (htail : is_tail c tf.fn_code) :
-      match_states service (LTL.Block s f sp bb ls m)
+      match_states complete service (LTL.Block s f sp bb ls m)
         (Linear.State ts tf sp (linearize_block bb c) ls m)
   | match_states_call
       (s : List LTL.stackframe) (f : LTL.fundef) (ls : LTL.locset) (m : mem)
       (tf : Linear.fundef) (ts : List Linear.stackframe)
-      (hstack : list_forall2 (match_stackframes service) s ts)
+      (hstack : list_forall2 (match_stackframes complete service) s ts)
       (htrans :
-        CompCert4Lean.Backend.Linearize.transf_fundef service f = .OK tf) :
-      match_states service (LTL.Callstate s f ls m)
+        CompCert4Lean.Backend.Linearize.transf_fundef complete service f = .OK tf) :
+      match_states complete service (LTL.Callstate s f ls m)
         (Linear.Callstate ts tf ls m)
   | match_states_return
       (s : List LTL.stackframe) (ls : LTL.locset) (m : mem)
       (ts : List Linear.stackframe)
-      (hstack : list_forall2 (match_stackframes service) s ts) :
-      match_states service (LTL.Returnstate s ls m)
+      (hstack : list_forall2 (match_stackframes complete service) s ts) :
+      match_states complete service (LTL.Returnstate s ls m)
         (Linear.Returnstate ts ls m)
 
 def measure : LTL.state -> Nat
@@ -228,74 +228,74 @@ def measure : LTL.state -> Nat
 /-! ## Exact statement descriptors for later proof migration -/
 
 def transf_program_matchStatement : Prop :=
-  forall (service : EnumerationService) (p : LTL.program)
+  forall (complete : Bool) (service : EnumerationService) (p : LTL.program)
     (tp : Linear.program),
-    transf_program service p = .OK tp -> match_prog service p tp
+    transf_program complete service p = .OK tp -> match_prog complete service p tp
 
 def functions_translatedStatement : Prop :=
-  forall (service : EnumerationService) (prog : LTL.program)
+  forall (complete : Bool) (service : EnumerationService) (prog : LTL.program)
     (tprog : Linear.program),
-    match_prog service prog tprog ->
+    match_prog complete service prog tprog ->
     forall (v : val) (f : LTL.fundef),
       Genv.find_funct (Genv.globalenv prog) v = some f ->
       exists tf,
         Genv.find_funct (Genv.globalenv tprog) v = some tf /\
-          CompCert4Lean.Backend.Linearize.transf_fundef service f = .OK tf
+          CompCert4Lean.Backend.Linearize.transf_fundef complete service f = .OK tf
 
 def function_ptr_translatedStatement : Prop :=
-  forall (service : EnumerationService) (prog : LTL.program)
+  forall (complete : Bool) (service : EnumerationService) (prog : LTL.program)
     (tprog : Linear.program),
-    match_prog service prog tprog ->
+    match_prog complete service prog tprog ->
     forall (v : block) (f : LTL.fundef),
       Genv.find_funct_ptr (Genv.globalenv prog) v = some f ->
       exists tf,
         Genv.find_funct_ptr (Genv.globalenv tprog) v = some tf /\
-          CompCert4Lean.Backend.Linearize.transf_fundef service f = .OK tf
+          CompCert4Lean.Backend.Linearize.transf_fundef complete service f = .OK tf
 
 def symbols_preservedStatement : Prop :=
-  forall (service : EnumerationService) (prog : LTL.program)
+  forall (complete : Bool) (service : EnumerationService) (prog : LTL.program)
     (tprog : Linear.program),
-    match_prog service prog tprog ->
+    match_prog complete service prog tprog ->
     forall id,
       Genv.find_symbol (Genv.globalenv tprog) id =
         Genv.find_symbol (Genv.globalenv prog) id
 
 def senv_preservedStatement : Prop :=
-  forall (service : EnumerationService) (prog : LTL.program)
+  forall (complete : Bool) (service : EnumerationService) (prog : LTL.program)
     (tprog : Linear.program),
-    match_prog service prog tprog ->
+    match_prog complete service prog tprog ->
     Senv.equiv (Genv.to_senv (Genv.globalenv prog))
       (Genv.to_senv (Genv.globalenv tprog))
 
 def sig_preservedStatement : Prop :=
-  forall (service : EnumerationService) (f : LTL.fundef)
+  forall (complete : Bool) (service : EnumerationService) (f : LTL.fundef)
     (tf : Linear.fundef),
-    CompCert4Lean.Backend.Linearize.transf_fundef service f = .OK tf ->
+    CompCert4Lean.Backend.Linearize.transf_fundef complete service f = .OK tf ->
       Linear.funsig tf = LTL.funsig f
 
 def stacksize_preservedStatement : Prop :=
-  forall (service : EnumerationService) (f : LTL.function)
+  forall (complete : Bool) (service : EnumerationService) (f : LTL.function)
     (tf : Linear.function),
-    transf_function service f = .OK tf -> tf.fn_stacksize = f.fn_stacksize
+    transf_function complete service f = .OK tf -> tf.fn_stacksize = f.fn_stacksize
 
 def find_function_translatedStatement : Prop :=
-  forall (service : EnumerationService) (prog : LTL.program)
+  forall (complete : Bool) (service : EnumerationService) (prog : LTL.program)
     (tprog : Linear.program),
-    match_prog service prog tprog ->
+    match_prog complete service prog tprog ->
     forall (ros : Sum mreg ident) (ls : LTL.locset) (f : LTL.fundef),
       LTL.find_function (Genv.globalenv prog) ros ls = some f ->
       exists tf,
         Linear.find_function (Genv.globalenv tprog) ros ls = some tf /\
-          CompCert4Lean.Backend.Linearize.transf_fundef service f = .OK tf
+          CompCert4Lean.Backend.Linearize.transf_fundef complete service f = .OK tf
 
 def reachable_entrypointStatement : Prop :=
-  forall f : LTL.function, PMap.get f.fn_entrypoint (reachable f) = true
+  forall (complete : Bool) (f : LTL.function), PMap.get f.fn_entrypoint (reachable complete f) = true
 
 def reachable_successorsStatement : Prop :=
-  forall (f : LTL.function) (pc pc' : LTL.node) (b : LTL.bblock),
+  forall (complete : Bool) (f : LTL.function) (pc pc' : LTL.node) (b : LTL.bblock),
     PTree.get pc f.fn_code = some b -> List.Mem pc' (successors_block b) ->
-    PMap.get pc (reachable f) = true ->
-    PMap.get pc' (reachable f) = true
+    PMap.get pc (reachable complete f) = true ->
+    PMap.get pc' (reachable complete f) = true
 
 def nodeset_of_list_correctStatement : Prop :=
   forall (l : List LTL.node) (s s' : Nodeset.t),
@@ -312,17 +312,17 @@ def check_reachable_correctStatement : Prop :=
     PMap.get pc reach = true -> Nodeset.In pc s
 
 def enumerate_completeStatement : Prop :=
-  forall (service : EnumerationService) (f : LTL.function)
+  forall (complete : Bool) (service : EnumerationService) (f : LTL.function)
     (enum : List LTL.node)
     (pc : LTL.node) (i : LTL.bblock),
-    enumerate service f = .OK enum ->
+    enumerate complete service f = .OK enum ->
     PTree.get pc f.fn_code = some i ->
-    PMap.get pc (reachable f) = true -> List.Mem pc enum
+    PMap.get pc (reachable complete f) = true -> List.Mem pc enum
 
 def enumerate_norepetStatement : Prop :=
-  forall (service : EnumerationService) (f : LTL.function)
+  forall (complete : Bool) (service : EnumerationService) (f : LTL.function)
     (enum : List LTL.node),
-    enumerate service f = .OK enum -> list_norepet enum
+    enumerate complete service f = .OK enum -> list_norepet enum
 
 def unique_labels : Linear.code -> Prop
   | [] => True
@@ -379,10 +379,10 @@ def find_label_lin_recStatement : Prop :=
         some (linearize_block b k)
 
 def find_label_linStatement : Prop :=
-  forall (service : EnumerationService) (f : LTL.function)
+  forall (complete : Bool) (service : EnumerationService) (f : LTL.function)
     (tf : Linear.function) (pc : LTL.node) (b : LTL.bblock),
-    transf_function service f = .OK tf -> PTree.get pc f.fn_code = some b ->
-    PMap.get pc (reachable f) = true ->
+    transf_function complete service f = .OK tf -> PTree.get pc f.fn_code = some b ->
+    PMap.get pc (reachable complete f) = true ->
     exists k,
       Linear.find_label pc tf.fn_code = some (linearize_block b k)
 
@@ -413,9 +413,9 @@ def unique_labels_lin_recStatement : Prop :=
     list_norepet enum -> unique_labels (linearize_body f enum)
 
 def unique_labels_transf_functionStatement : Prop :=
-  forall (service : EnumerationService) (f : LTL.function)
+  forall (complete : Bool) (service : EnumerationService) (f : LTL.function)
     (tf : Linear.function),
-    transf_function service f = .OK tf -> unique_labels tf.fn_code
+    transf_function complete service f = .OK tf -> unique_labels tf.fn_code
 
 def is_tail_find_labelStatement : Prop :=
   forall (lbl : Linear.label) (c2 c1 : Linear.code),
@@ -431,11 +431,11 @@ def is_tail_lin_blockStatement : Prop :=
 
 def add_branch_correct_genvStatement : Prop :=
   forall (cfg : CompilerConfig) (xi : ExternalCalls) (tge : Linear.genv)
-    (service : EnumerationService)
+    (complete : Bool) (service : EnumerationService)
     (lbl : Linear.label) (c k : Linear.code) (s : List Linear.stackframe)
     (f : LTL.function) (tf : Linear.function) (sp : val) (ls : Linear.locset)
     (m : mem),
-    transf_function service f = .OK tf -> is_tail k tf.fn_code ->
+    transf_function complete service f = .OK tf -> is_tail k tf.fn_code ->
     Linear.find_label lbl tf.fn_code = some c ->
     plus (fun ge => Linear.step cfg xi ge) tge
       (Linear.State s tf sp (add_branch lbl k) ls m) E0
@@ -443,55 +443,55 @@ def add_branch_correct_genvStatement : Prop :=
 
 def add_branch_correctStatement : Prop :=
   forall (cfg : CompilerConfig) (xi : ExternalCalls)
-    (service : EnumerationService) (tprog : Linear.program)
+    (complete : Bool) (service : EnumerationService) (tprog : Linear.program)
     (lbl : Linear.label) (c : Linear.code) (k : List Linear.instruction)
     (s : List Linear.stackframe) (f : LTL.function) (tf : Linear.function)
     (sp : val) (ls : Linear.locset) (m : mem),
-    transf_function service f = .OK tf -> is_tail k tf.fn_code ->
+    transf_function complete service f = .OK tf -> is_tail k tf.fn_code ->
     Linear.find_label lbl tf.fn_code = some c ->
     plus (fun ge => Linear.step cfg xi ge) (Genv.globalenv tprog)
       (Linear.State s tf sp (add_branch lbl k) ls m) E0
       (Linear.State s tf sp c ls m)
 
 def match_parent_locsetStatement : Prop :=
-  forall (service : EnumerationService) (s : List LTL.stackframe)
+  forall (complete : Bool) (service : EnumerationService) (s : List LTL.stackframe)
     (ts : List Linear.stackframe),
-    list_forall2 (match_stackframes service) s ts ->
+    list_forall2 (match_stackframes complete service) s ts ->
     Linear.parent_locset ts = LTL.parent_locset s
 
 def transf_step_correctStatement : Prop :=
   forall (cfg : CompilerConfig) (xi : ExternalCalls)
-    (service : EnumerationService)
+    (complete : Bool) (service : EnumerationService)
     (prog : LTL.program) (tprog : Linear.program),
-    match_prog service prog tprog ->
+    match_prog complete service prog tprog ->
     forall (s1 : LTL.state) (t : trace) (s2 : LTL.state),
       LTL.step
         cfg xi (Genv.globalenv prog) s1 t s2 ->
-      forall s1', match_states service s1 s1' ->
+      forall s1', match_states complete service s1 s1' ->
         (exists s2',
           plus (fun ge => Linear.step cfg xi ge) (Genv.globalenv tprog)
-            s1' t s2' /\ match_states service s2 s2') \/
-        (measure s2 < measure s1 /\ t = E0 /\ match_states service s2 s1')
+            s1' t s2' /\ match_states complete service s2 s2') \/
+        (measure s2 < measure s1 /\ t = E0 /\ match_states complete service s2 s1')
 
 def transf_initial_statesStatement : Prop :=
-  forall (service : EnumerationService) (prog : LTL.program)
+  forall (complete : Bool) (service : EnumerationService) (prog : LTL.program)
     (tprog : Linear.program),
-    match_prog service prog tprog ->
+    match_prog complete service prog tprog ->
     forall st1, LTL.initial_state prog st1 ->
       exists st2,
-        Linear.initial_state tprog st2 /\ match_states service st1 st2
+        Linear.initial_state tprog st2 /\ match_states complete service st1 st2
 
 def transf_final_statesStatement : Prop :=
-  forall (service : EnumerationService) (st1 : LTL.state)
+  forall (complete : Bool) (service : EnumerationService) (st1 : LTL.state)
     (st2 : Linear.state) (r : int),
-    match_states service st1 st2 ->
+    match_states complete service st1 st2 ->
       LTL.final_state st1 r -> Linear.final_state st2 r
 
 def transf_program_correctStatement : Prop :=
   forall (cfg : CompilerConfig) (xi : ExternalCalls)
-    (service : EnumerationService)
+    (complete : Bool) (service : EnumerationService)
     (prog : LTL.program) (tprog : Linear.program),
-    match_prog service prog tprog ->
+    match_prog complete service prog tprog ->
     forward_simulation
       (LTL.semantics cfg xi prog)
       (Linear.semantics cfg xi tprog)
@@ -509,13 +509,13 @@ theorem transf_program_match : transf_program_matchStatement := by
   letI : Linker Linear.fundef := Linker_fundef Linear.function
   letI : Linker Unit := Linker_unit
   letI : Linker LTL.program := Linker_prog LTL.fundef Unit
-  intro service p tp htrans
+  intro complete service p tp htrans
   unfold match_prog at *
   unfold CompCert4Lean.Backend.Linearize.transf_program
     CompCert4Lean.Common.AST.transform_partial_program
     CompCert4Lean.Common.AST.transform_partial_program2 at htrans
   cases hdefs : CompCert4Lean.Common.AST.transf_globdefs
-      (fun _ f => CompCert4Lean.Backend.Linearize.transf_fundef service f)
+      (fun _ f => CompCert4Lean.Backend.Linearize.transf_fundef complete service f)
       (fun _ v => .OK v) p.prog_defs with
   | Error msg =>
       simp only [hdefs] at htrans
@@ -526,12 +526,12 @@ theorem transf_program_match : transf_program_matchStatement := by
       have hlist : ∀ (xs : List (ident × globdef LTL.fundef Unit))
           (ys : List (ident × globdef Linear.fundef Unit)),
           CompCert4Lean.Common.AST.transf_globdefs
-              (fun _ f => CompCert4Lean.Backend.Linearize.transf_fundef service f)
+              (fun _ f => CompCert4Lean.Backend.Linearize.transf_fundef complete service f)
               (fun _ v => .OK v) xs = .OK ys →
             list_forall2
               (match_ident_globdef
                 (fun _ f tf =>
-                  CompCert4Lean.Backend.Linearize.transf_fundef service f = .OK tf)
+                  CompCert4Lean.Backend.Linearize.transf_fundef complete service f = .OK tf)
                 (fun x y : Unit => x = y) p) xs ys := by
         intro xs
         induction xs with
@@ -548,13 +548,13 @@ theorem transf_program_match : transf_program_matchStatement := by
             | mk id gd =>
                 cases gd with
                 | Gfun f =>
-                    cases htf : CompCert4Lean.Backend.Linearize.transf_fundef service f with
+                    cases htf : CompCert4Lean.Backend.Linearize.transf_fundef complete service f with
                     | Error msg =>
                         simp only [CompCert4Lean.Common.AST.transf_globdefs, htf] at h
                         cases h
                     | OK tf =>
                         cases htail : CompCert4Lean.Common.AST.transf_globdefs
-                            (fun _ f => CompCert4Lean.Backend.Linearize.transf_fundef service f)
+                            (fun _ f => CompCert4Lean.Backend.Linearize.transf_fundef complete service f)
                             (fun _ v => .OK v) tl with
                         | Error msg =>
                             simp only [CompCert4Lean.Common.AST.transf_globdefs, htf, htail] at h
@@ -578,7 +578,7 @@ theorem transf_program_match : transf_program_matchStatement := by
                                 · exact ih ys' htail
                 | Gvar v =>
                     cases htail : CompCert4Lean.Common.AST.transf_globdefs
-                        (fun _ f => CompCert4Lean.Backend.Linearize.transf_fundef service f)
+                        (fun _ f => CompCert4Lean.Backend.Linearize.transf_fundef complete service f)
                         (fun _ v => .OK v) tl with
                     | Error msg =>
                         simp only [CompCert4Lean.Common.AST.transf_globdefs,
@@ -747,12 +747,12 @@ private theorem linearize_match_genvs_add_globals
       simpa using (linearize_match_genvs_add_global R ge1 ge2 aid ag bg hm hab)
 
 private theorem linearize_globalenvs_match
-    (service : EnumerationService) (prog : LTL.program)
-    (tprog : Linear.program) (hm : match_prog service prog tprog) :
+    (complete : Bool) (service : EnumerationService) (prog : LTL.program)
+    (tprog : Linear.program) (hm : match_prog complete service prog tprog) :
     Genv.match_genvs
       (match_globdef
         (fun (_ : LTL.program) f tf =>
-          CompCert4Lean.Backend.Linearize.transf_fundef service f = .OK tf)
+          CompCert4Lean.Backend.Linearize.transf_fundef complete service f = .OK tf)
         (fun x y : Unit => x = y) prog)
       (Genv.globalenv prog) (Genv.globalenv tprog) := by
   letI : Linker LTL.fundef := Linker_fundef LTL.function
@@ -762,7 +762,7 @@ private theorem linearize_globalenvs_match
   let R : globdef LTL.fundef Unit → globdef Linear.fundef Unit → Prop :=
     match_globdef
       (fun (_ : LTL.program) f tf =>
-        CompCert4Lean.Backend.Linearize.transf_fundef service f = .OK tf)
+        CompCert4Lean.Backend.Linearize.transf_fundef complete service f = .OK tf)
       (fun x y : Unit => x = y) prog
   have hempty : Genv.match_genvs R
       (Genv.empty_genv LTL.fundef Unit prog.prog_public)
@@ -781,7 +781,7 @@ private theorem linearize_globalenvs_match
         (ys : List (ident × globdef Linear.fundef Unit)),
         list_forall2 (match_ident_globdef
           (fun (_ : LTL.program) f tf =>
-            CompCert4Lean.Backend.Linearize.transf_fundef service f = .OK tf)
+            CompCert4Lean.Backend.Linearize.transf_fundef complete service f = .OK tf)
           (fun x y : Unit => x = y) prog) xs ys →
         list_forall2 (fun a b => a.1 = b.1 ∧ R a.2 b.2) xs ys := by
       intro xs ys h
@@ -799,13 +799,13 @@ private theorem linearize_globalenvs_match
   simpa [Genv.globalenv, R] using hgenv
 
 private theorem linearize_function_ptr_translated
-    (service : EnumerationService) (prog : LTL.program)
-    (tprog : Linear.program) (hm : match_prog service prog tprog)
+    (complete : Bool) (service : EnumerationService) (prog : LTL.program)
+    (tprog : Linear.program) (hm : match_prog complete service prog tprog)
     (b : block) (f : LTL.fundef)
     (hfind : Genv.find_funct_ptr (Genv.globalenv prog) b = some f) :
     ∃ tf, Genv.find_funct_ptr (Genv.globalenv tprog) b = some tf ∧
-      CompCert4Lean.Backend.Linearize.transf_fundef service f = .OK tf := by
-  have hg := linearize_globalenvs_match service prog tprog hm
+      CompCert4Lean.Backend.Linearize.transf_fundef complete service f = .OK tf := by
+  have hg := linearize_globalenvs_match complete service prog tprog hm
   unfold Genv.find_funct_ptr Genv.find_def at hfind ⊢
   cases h1 : PTree.get b (Genv.globalenv prog).genv_defs with
   | none => simp [h1] at hfind
@@ -837,7 +837,7 @@ private theorem linearize_function_ptr_translated
       | Gvar v1 => simp [h1] at hfind
 
 theorem functions_translated : functions_translatedStatement := by
-  intro service prog tprog hm v f hfind
+  intro complete service prog tprog hm v f hfind
   unfold Genv.find_funct at hfind ⊢
   cases v with
   | Vundef => simp at hfind
@@ -851,15 +851,15 @@ theorem functions_translated : functions_translatedStatement := by
       | false => simp [hzero] at hfind
       | true =>
           simp [hzero] at hfind ⊢
-          exact linearize_function_ptr_translated service prog tprog hm b f hfind
+          exact linearize_function_ptr_translated complete service prog tprog hm b f hfind
 
 end CompCert4Lean.Backend.Linearizeproof
 
 namespace CompCert4Lean.Backend.Linearizeproof
 
 theorem function_ptr_translated : function_ptr_translatedStatement := by
-  intro service prog tprog hm v f hfind
-  exact linearize_function_ptr_translated service prog tprog hm v f hfind
+  intro complete service prog tprog hm v f hfind
+  exact linearize_function_ptr_translated complete service prog tprog hm v f hfind
 
 end CompCert4Lean.Backend.Linearizeproof
 
@@ -871,18 +871,18 @@ open CompCert4Lean.Common.Linking
 open CompCert4Lean.Lib.Maps
 
 theorem sig_preserved : sig_preservedStatement := by
-  intro service f tf htrans
+  intro complete service f tf htrans
   cases f with
   | Internal f =>
       unfold CompCert4Lean.Backend.Linearize.transf_fundef at htrans
       simp only [CompCert4Lean.Common.AST.transf_partial_fundef] at htrans
-      cases htf : CompCert4Lean.Backend.Linearize.transf_function service f with
+      cases htf : CompCert4Lean.Backend.Linearize.transf_function complete service f with
       | Error msg => rw [htf] at htrans; cases htrans
       | OK tf' =>
           rw [htf] at htrans
           cases htrans
           unfold CompCert4Lean.Backend.Linearize.transf_function at htf
-          cases henum : CompCert4Lean.Backend.Linearize.enumerate service f with
+          cases henum : CompCert4Lean.Backend.Linearize.enumerate complete service f with
           | Error msg => simp [henum] at htf
           | OK enum =>
               simp [henum] at htf
@@ -894,9 +894,9 @@ theorem sig_preserved : sig_preservedStatement := by
       rfl
 
 theorem stacksize_preserved : stacksize_preservedStatement := by
-  intro service f tf htrans
+  intro complete service f tf htrans
   unfold CompCert4Lean.Backend.Linearize.transf_function at htrans
-  cases henum : CompCert4Lean.Backend.Linearize.enumerate service f with
+  cases henum : CompCert4Lean.Backend.Linearize.enumerate complete service f with
   | Error msg => simp [henum] at htrans
   | OK enum =>
       simp [henum] at htrans
@@ -908,8 +908,8 @@ theorem symbols_preserved : symbols_preservedStatement := by
   letI : Linker Linear.fundef := Linker_fundef Linear.function
   letI : Linker Unit := Linker_unit
   letI : Linker LTL.program := Linker_prog LTL.fundef Unit
-  intro service prog tprog hm id
-  have hg := linearize_globalenvs_match service prog tprog hm
+  intro complete service prog tprog hm id
+  have hg := linearize_globalenvs_match complete service prog tprog hm
   simpa [Genv.find_symbol, Genv.globalenv] using hg.mge_symb id
 
 private theorem linearize_add_globals_public {F V : Type}
@@ -926,11 +926,11 @@ theorem senv_preserved : senv_preservedStatement := by
   letI : Linker Linear.fundef := Linker_fundef Linear.function
   letI : Linker Unit := Linker_unit
   letI : Linker LTL.program := Linker_prog LTL.fundef Unit
-  intro service prog tprog hm
+  intro complete service prog tprog hm
   unfold Senv.equiv
   constructor
   · intro id
-    exact symbols_preserved service prog tprog hm id
+    exact symbols_preserved complete service prog tprog hm id
   constructor
   · intro id
     change Genv.public_symbol (Genv.globalenv tprog) id =
@@ -942,13 +942,13 @@ theorem senv_preserved : senv_preservedStatement := by
       unfold Genv.globalenv
       exact linearize_add_globals_public _ _
     unfold Genv.public_symbol
-    rw [symbols_preserved service prog tprog hm id, ht, hp]
+    rw [symbols_preserved complete service prog tprog hm id, ht, hp]
     unfold match_prog match_program match_program_gen at hm
     rw [hm.2.2]
   · intro b
     change Genv.block_is_volatile (Genv.globalenv tprog) b =
       Genv.block_is_volatile (Genv.globalenv prog) b
-    have hg := linearize_globalenvs_match service prog tprog hm
+    have hg := linearize_globalenvs_match complete service prog tprog hm
     unfold Genv.block_is_volatile Genv.find_var_info Genv.find_def
     cases h1 : PTree.get b (Genv.globalenv prog).genv_defs with
     | none =>
@@ -982,12 +982,12 @@ namespace CompCert4Lean.Backend.Linearizeproof
 open CompCert4Lean.Common.Globalenvs
 
 theorem find_function_translated : find_function_translatedStatement := by
-  intro service prog tprog hm ros ls f hfind
+  intro complete service prog tprog hm ros ls f hfind
   cases ros with
   | inl r =>
       unfold CompCert4Lean.Backend.LTL.find_function at hfind
       unfold CompCert4Lean.Backend.Linear.find_function
-      exact functions_translated service prog tprog hm
+      exact functions_translated complete service prog tprog hm
         (ls (CompCert4Lean.Backend.Locations.R r)) f hfind
   | inr symb =>
       unfold CompCert4Lean.Backend.LTL.find_function at hfind
@@ -1001,13 +1001,13 @@ theorem find_function_translated : find_function_translatedStatement := by
           (match Genv.find_symbol (Genv.globalenv tprog) symb with
           | none => none
           | some b => Genv.find_funct_ptr (Genv.globalenv tprog) b) = some tf ∧
-            CompCert4Lean.Backend.Linearize.transf_fundef service f = .OK tf
+            CompCert4Lean.Backend.Linearize.transf_fundef complete service f = .OK tf
       cases hs : Genv.find_symbol (Genv.globalenv prog) symb with
       | none => simp [hs] at hfind
       | some b =>
-          have hs' := symbols_preserved service prog tprog hm symb
+          have hs' := symbols_preserved complete service prog tprog hm symb
           rw [hs', hs]
-          exact function_ptr_translated service prog tprog hm b f
+          exact function_ptr_translated complete service prog tprog hm b f
             (by simpa [hs] using hfind)
 
 end CompCert4Lean.Backend.Linearizeproof
@@ -1151,20 +1151,20 @@ private theorem linearize_nodeset_of_list_correct_aux :
                   (CompCert4Lean.Lib.FSetAVLplus.Make.add_2 s a pc hs)
 
 theorem enumerate_complete : enumerate_completeStatement := by
-  intro service f enum pc i henum hcode hreach
+  intro complete service f enum pc i henum hcode hreach
   unfold enumerate enumerateWithProposal at henum
   dsimp [enumerate_aux] at henum
   cases hnodes : nodeset_of_list (service f) Nodeset.empty with
   | Error msg =>
       simp [hnodes] at henum
   | OK s =>
-      cases hcheck : check_reachable f (reachable f) s with
+      cases hcheck : check_reachable f (reachable complete f) s with
       | false =>
           simp [hnodes, hcheck] at henum
       | true =>
           simp [hnodes, hcheck] at henum
           cases henum
-          have hs := check_reachable_correct f (reachable f) s pc i hcheck hcode hreach
+          have hs := check_reachable_correct f (reachable complete f) s pc i hcheck hcode hreach
           have hprops := linearize_nodeset_of_list_correct_aux
             (service f) Nodeset.empty s hnodes
           rcases (hprops.2.1 pc).mp hs with hempty | hmem
@@ -1173,14 +1173,14 @@ theorem enumerate_complete : enumerate_completeStatement := by
           · exact hmem
 
 theorem enumerate_norepet : enumerate_norepetStatement := by
-  intro service f enum henum
+  intro complete service f enum henum
   unfold enumerate enumerateWithProposal at henum
   dsimp [enumerate_aux] at henum
   cases hnodes : nodeset_of_list (service f) Nodeset.empty with
   | Error msg =>
       simp [hnodes] at henum
   | OK s =>
-      cases hcheck : check_reachable f (reachable f) s with
+      cases hcheck : check_reachable f (reachable complete f) s with
       | false =>
           simp [hnodes, hcheck] at henum
       | true =>
@@ -1540,15 +1540,15 @@ open CompCert4Lean.Backend.Linear
 open CompCert4Lean.Backend.Linearize
 
 theorem find_label_lin : find_label_linStatement := by
-  intro service f tf pc b htrans hcode hreach
+  intro complete service f tf pc b htrans hcode hreach
   unfold CompCert4Lean.Backend.Linearize.transf_function at htrans
-  cases henum : enumerate service f with
+  cases henum : enumerate complete service f with
   | Error msg =>
       simp [henum] at htrans
   | OK enum =>
       simp [henum] at htrans
       cases htrans
-      have hmem := enumerate_complete service f enum pc b henum hcode hreach
+      have hmem := enumerate_complete complete service f enum pc b henum hcode hreach
       rcases find_label_lin_rec f enum pc b hmem hcode with ⟨k, hk⟩
       refine ⟨k, ?_⟩
       change Linear.find_label (show Linear.label from pc)
@@ -1763,9 +1763,9 @@ theorem is_tail_lin_block : is_tail_lin_blockStatement := by
           exact starts_with_is_tail_cons_left _ _ _ h
 
 theorem unique_labels_transf_function : unique_labels_transf_functionStatement := by
-  intro service f tf htrans
+  intro complete service f tf htrans
   unfold CompCert4Lean.Backend.Linearize.transf_function at htrans
-  cases henum : enumerate service f with
+  cases henum : enumerate complete service f with
   | Error msg =>
       simp [henum] at htrans
   | OK enum =>
@@ -1773,14 +1773,14 @@ theorem unique_labels_transf_function : unique_labels_transf_functionStatement :
       cases htrans
       apply unique_labels_add_branch
       apply unique_labels_lin_rec
-      exact enumerate_norepet service f enum henum
+      exact enumerate_norepet complete service f enum henum
 
 end CompCert4Lean.Backend.Linearizeproof
 
 namespace CompCert4Lean.Backend.Linearizeproof
 
 theorem match_parent_locset : match_parent_locsetStatement := by
-  intro service s ts h
+  intro complete service s ts h
   induction h with
   | nil =>
       rfl
@@ -1800,12 +1800,12 @@ open CompCert4Lean.Common.Smallstep
 
 theorem add_branch_correct :
     add_branch_correctStatement := by
-  intro cfg xi service tprog lbl c k s f tf sp ls m htrans htail hfind
+  intro cfg xi complete service tprog lbl c k s f tf sp ls m htrans htail hfind
   unfold add_branch
   by_cases hs : starts_with lbl k
   · simp only [hs]
     exact starts_with_correct cfg xi tprog lbl k tf.fn_code c s tf sp ls m
-      htail (unique_labels_transf_function service f tf htrans) hs hfind
+      htail (unique_labels_transf_function complete service f tf htrans) hs hfind
   · simp only [hs]
     apply plus_one
     exact Linear.step.exec_Lgoto s tf sp lbl k ls m c hfind
@@ -1864,7 +1864,7 @@ private theorem linearize_initial_store_init_data_list
 
 private theorem linearize_initial_alloc_global
     [Linker LTL.program]
-    (service : EnumerationService)
+    (complete : Bool) (service : EnumerationService)
     {prog : LTL.program} {tprog : Linear.program}
     (hsymb : ∀ id,
       Genv.find_symbol (Genv.globalenv tprog) id =
@@ -1873,7 +1873,7 @@ private theorem linearize_initial_alloc_global
     {tg : globdef Linear.fundef Unit}
     (hgd : match_globdef
       (fun (_ : LTL.program) f tf =>
-        CompCert4Lean.Backend.Linearize.transf_fundef service f = .OK tf)
+        CompCert4Lean.Backend.Linearize.transf_fundef complete service f = .OK tf)
       (fun x y : Unit => x = y) prog gd tg)
     (m : mem) :
     Genv.alloc_global (Genv.globalenv prog) m (id, gd) =
@@ -1890,7 +1890,7 @@ private theorem linearize_initial_alloc_global
 
 private theorem linearize_initial_alloc_globals
     [Linker LTL.program]
-    (service : EnumerationService)
+    (complete : Bool) (service : EnumerationService)
     {prog : LTL.program} {tprog : Linear.program}
     (hsymb : ∀ id,
       Genv.find_symbol (Genv.globalenv tprog) id =
@@ -1900,7 +1900,7 @@ private theorem linearize_initial_alloc_globals
     (hlist : CompCert4Lean.Lib.Coqlib.list_forall2
       (match_ident_globdef
         (fun (_ : LTL.program) f tf =>
-          CompCert4Lean.Backend.Linearize.transf_fundef service f = .OK tf)
+          CompCert4Lean.Backend.Linearize.transf_fundef complete service f = .OK tf)
         (fun x y : Unit => x = y) prog) gl tgl) :
     ∀ (m m' : mem),
       Genv.alloc_globals (Genv.globalenv prog) m gl = some m' →
@@ -1919,7 +1919,7 @@ private theorem linearize_initial_alloc_globals
             Genv.alloc_global (Genv.globalenv tprog) m (tid, tgd) := by
         change id = tid at hid
         subst tid
-        exact linearize_initial_alloc_global service hsymb hgd m
+        exact linearize_initial_alloc_global complete service hsymb hgd m
       simp only [Genv.alloc_globals] at h ⊢
       rw [halloc] at h
       cases ha : Genv.alloc_global (Genv.globalenv tprog) m (tid, tgd) with
@@ -1933,24 +1933,24 @@ theorem transf_initial_states : transf_initial_statesStatement := by
   letI : Linker Linear.fundef := Linker_fundef Linear.function
   letI : Linker Unit := Linker_unit
   letI : Linker LTL.program := Linker_prog LTL.fundef Unit
-  intro service prog tprog hmatch st1 hinit
+  intro complete service prog tprog hmatch st1 hinit
   cases hinit with
   | intro b f m0 hmem hsymb hfun hsig =>
-      rcases function_ptr_translated service prog tprog hmatch b f hfun with
+      rcases function_ptr_translated complete service prog tprog hmatch b f hfun with
         ⟨tf, htf, htrans⟩
       refine ⟨Linear.Callstate [] tf
         (CompCert4Lean.Backend.Locations.Locmap.init Vundef) m0, ?_, ?_⟩
       · apply Linear.initial_state.initial_state_intro b tf m0
         · unfold Genv.init_mem at hmem ⊢
-          exact linearize_initial_alloc_globals service
-            (fun id => symbols_preserved service prog tprog hmatch id)
+          exact linearize_initial_alloc_globals complete service
+            (fun id => symbols_preserved complete service prog tprog hmatch id)
             prog.prog_defs tprog.prog_defs hmatch.1 Mem.empty m0 hmem
         · change Genv.find_symbol (Genv.globalenv tprog) tprog.prog_main = some b
           rw [hmatch.2.1]
-          rw [symbols_preserved service prog tprog hmatch prog.prog_main]
+          rw [symbols_preserved complete service prog tprog hmatch prog.prog_main]
           exact hsymb
         · exact htf
-        · rw [sig_preserved service f tf htrans]
+        · rw [sig_preserved complete service f tf htrans]
           exact hsig
       · exact match_states.match_states_call [] f
           (CompCert4Lean.Backend.Locations.Locmap.init Vundef) m0 tf []
@@ -1965,16 +1965,37 @@ open CompCert4Lean.Backend.LTL
 open CompCert4Lean.Lib.Maps
 
 theorem reachable_entrypoint : reachable_entrypointStatement := by
-  intro f
-  have hge := CompCert4Lean.Backend.KildallWF.fixpoint_entry
-    CompCert4Lean.Backend.Linearize.DS.L CompCert4Lean.Backend.Kildall.NodeSetForward
-    CompCert4Lean.Backend.Linearize.DS.law_obligation_proof.1
-    CompCert4Lean.Backend.Linearize.DS.law_obligation_proof.2
-    f.fn_code LTL.successors_block (fun _ reachable => reachable) CompCert4Lean.Backend.Linearize.booleanPotential
-    CompCert4Lean.Backend.KildallWF.nodeSetForwardSize f.fn_entrypoint true trivial
-  change PMap.get f.fn_entrypoint (reachable f) = true ∨
-    PMap.get f.fn_entrypoint (reachable f) = true at hge
-  rcases hge with hge | hge <;> exact hge
+  intro complete f
+  cases complete with
+  | true =>
+      have hge := CompCert4Lean.Backend.KildallWF.fixpoint_entry
+        CompCert4Lean.Backend.Linearize.DS.L CompCert4Lean.Backend.Kildall.NodeSetForward
+        CompCert4Lean.Backend.Linearize.DS.law_obligation_proof.1
+        CompCert4Lean.Backend.Linearize.DS.law_obligation_proof.2
+        f.fn_code LTL.successors_block (fun _ reachable => reachable) CompCert4Lean.Backend.Linearize.booleanPotential
+        CompCert4Lean.Backend.KildallWF.nodeSetForwardSize f.fn_entrypoint true trivial
+      change PMap.get f.fn_entrypoint (reachable true f) = true ∨
+        PMap.get f.fn_entrypoint (reachable true f) = true at hge
+      rcases hge with hge | hge <;> exact hge
+  | false =>
+      unfold reachable
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      cases h : reachable_aux f with
+      | none =>
+          change PMap.get f.fn_entrypoint (PMap.init true) = true
+          exact PMap.gi f.fn_entrypoint true
+      | some reach =>
+          have hfix : CompCert4Lean.Backend.Linearize.DS.fixpoint
+              f.fn_code LTL.successors_block (fun _ reachable => reachable)
+              f.fn_entrypoint true = some reach := by
+            exact h
+          have hentry := CompCert4Lean.Backend.Linearize.DS.fixpoint_entry_proof
+            CompCert4Lean.Backend.Linearize.DS.law_obligation_proof
+          have hge := hentry LTL.bblock f.fn_code LTL.successors_block
+            (fun _ reachable => reachable) f.fn_entrypoint true reach hfix
+          change PMap.get f.fn_entrypoint reach = true ∨
+            PMap.get f.fn_entrypoint reach = true at hge
+          rcases hge with hge | hge <;> exact hge
 
 end CompCert4Lean.Backend.Linearizeproof
 
@@ -1985,18 +2006,44 @@ open CompCert4Lean.Backend.LTL
 open CompCert4Lean.Lib.Maps
 
 theorem reachable_successors : reachable_successorsStatement := by
-  intro f pc pc' b hcode hsucc hreach
-  have hge := CompCert4Lean.Backend.KildallWF.fixpoint_solution
-    CompCert4Lean.Backend.Linearize.DS.L CompCert4Lean.Backend.Kildall.NodeSetForward
-    CompCert4Lean.Backend.Linearize.DS.law_obligation_proof.1
-    CompCert4Lean.Backend.Linearize.DS.law_obligation_proof.2
-    f.fn_code LTL.successors_block (fun _ reachable => reachable) CompCert4Lean.Backend.Linearize.booleanPotential
-    CompCert4Lean.Backend.KildallWF.nodeSetForwardSize f.fn_entrypoint true trivial
-    pc b pc' hcode hsucc (fun _ => rfl)
-  change PMap.get pc' (reachable f) = PMap.get pc (reachable f) ∨
-    PMap.get pc' (reachable f) = true at hge
-  rw [hreach] at hge
-  rcases hge with hge | hge <;> exact hge
+  intro complete f pc pc' b hcode hsucc hreach
+  cases complete with
+  | true =>
+      have hge := CompCert4Lean.Backend.KildallWF.fixpoint_solution
+        CompCert4Lean.Backend.Linearize.DS.L CompCert4Lean.Backend.Kildall.NodeSetForward
+        CompCert4Lean.Backend.Linearize.DS.law_obligation_proof.1
+        CompCert4Lean.Backend.Linearize.DS.law_obligation_proof.2
+        f.fn_code LTL.successors_block (fun _ reachable => reachable) CompCert4Lean.Backend.Linearize.booleanPotential
+        CompCert4Lean.Backend.KildallWF.nodeSetForwardSize f.fn_entrypoint true trivial
+        pc b pc' hcode hsucc (fun _ => rfl)
+      change PMap.get pc' (reachable true f) = PMap.get pc (reachable true f) ∨
+        PMap.get pc' (reachable true f) = true at hge
+      rw [hreach] at hge
+      rcases hge with hge | hge <;> exact hge
+  | false =>
+      unfold reachable at hreach ⊢
+      simp only [Bool.false_eq_true, ↓reduceIte] at hreach ⊢
+      cases h : reachable_aux f with
+      | none =>
+          simp only [h] at hreach ⊢
+          exact PMap.gi pc' true
+      | some reach =>
+          simp only [h] at hreach ⊢
+          have hfix : CompCert4Lean.Backend.Linearize.DS.fixpoint
+              f.fn_code LTL.successors_block (fun _ reachable => reachable)
+              f.fn_entrypoint true = some reach := by
+            exact h
+          have hsol := CompCert4Lean.Backend.Linearize.DS.fixpoint_solution_proof
+            CompCert4Lean.Backend.Linearize.DS.law_obligation_proof
+          have hge := hsol LTL.bblock f.fn_code LTL.successors_block
+            (fun _ reachable => reachable) f.fn_entrypoint true reach pc b pc'
+            hfix hcode hsucc (by
+              intro n
+              rfl)
+          change PMap.get pc' reach = PMap.get pc reach ∨
+            PMap.get pc' reach = true at hge
+          rw [hreach] at hge
+          rcases hge with hge | hge <;> exact hge
 
 end CompCert4Lean.Backend.Linearizeproof
 
@@ -2058,19 +2105,19 @@ private theorem linearize_step_senv_eq (se1 se2 : Senv.t)
   rfl
 
 private theorem linearize_step_global_senv
-    (service : EnumerationService) (prog : LTL.program) (tprog : Linear.program)
-    (hm : match_prog service prog tprog) :
+    (complete : Bool) (service : EnumerationService) (prog : LTL.program) (tprog : Linear.program)
+    (hm : match_prog complete service prog tprog) :
     Genv.to_senv (Genv.globalenv tprog) = Genv.to_senv (Genv.globalenv prog) := by
   apply linearize_step_senv_eq
-  · exact senv_preserved service prog tprog hm
-  · exact (linearize_globalenvs_match service prog tprog hm).mge_next
+  · exact senv_preserved complete service prog tprog hm
+  · exact (linearize_globalenvs_match complete service prog tprog hm).mge_next
 
 private theorem linearize_step_entry_code
-    (service : EnumerationService) (f : LTL.function) (tf : Linear.function)
-    (ht : transf_function service f = .OK tf) :
+    (complete : Bool) (service : EnumerationService) (f : LTL.function) (tf : Linear.function)
+    (ht : transf_function complete service f = .OK tf) :
     ∃ c, tf.fn_code = add_branch f.fn_entrypoint c ∧ is_tail c tf.fn_code := by
   unfold transf_function at ht
-  cases he : enumerate service f with
+  cases he : enumerate complete service f with
   | Error msg => simp [he] at ht
   | OK enum =>
       simp [he] at ht
@@ -2086,37 +2133,37 @@ section
 
 
 theorem transf_step_correct : transf_step_correctStatement := by
-  intro cfg xi service prog tprog hm s1 t s2 hstep s1' hmatch
-  have hsym := symbols_preserved service prog tprog hm
-  have hse := linearize_step_global_senv service prog tprog hm
+  intro cfg xi complete service prog tprog hm s1 t s2 hstep s1' hmatch
+  have hsym := symbols_preserved complete service prog tprog hm
+  have hse := linearize_step_global_senv complete service prog tprog hm
   cases hstep with
   | exec_start_block s f sp pc rs m bb hcode =>
       cases hmatch with
       | match_states_add_branch _ _ _ _ _ _ tf ts c hstack htrans hreach htail =>
-          obtain ⟨k, hk⟩ := find_label_lin service f tf pc bb htrans hcode hreach
+          obtain ⟨k, hk⟩ := find_label_lin complete service f tf pc bb htrans hcode hreach
           refine Or.inl ⟨Linear.State ts tf sp (linearize_block bb k) rs m, ?_, ?_⟩
-          · exact add_branch_correct cfg xi service tprog pc _ c ts f tf sp rs m
+          · exact add_branch_correct cfg xi complete service tprog pc _ c ts f tf sp rs m
               htrans htail hk
           · exact .match_states_block s f sp bb rs m tf ts k hstack htrans
-              (fun pc' hin => reachable_successors f pc pc' bb hcode hin hreach)
+              (fun pc' hin => reachable_successors complete f pc pc' bb hcode hin hreach)
               (is_tail_lin_block bb k tf.fn_code (is_tail_find_label pc _ _ hk))
       | match_states_cond_taken _ _ _ _ rs _ tf ts cond args c hstack htrans hreach heval =>
-          obtain ⟨k, hk⟩ := find_label_lin service f tf pc bb htrans hcode hreach
+          obtain ⟨k, hk⟩ := find_label_lin complete service f tf pc bb htrans hcode hreach
           refine Or.inl ⟨Linear.State ts tf sp (linearize_block bb k) (undef_regs (destroyed_by_cond cond) rs) m, ?_, ?_⟩
           · apply plus_one
             exact Linear.step.exec_Lcond_true ts tf sp cond args pc c rs m _ _
               heval rfl hk
           · exact .match_states_block s f sp bb _ m tf ts k hstack htrans
-              (fun pc' hin => reachable_successors f pc pc' bb hcode hin hreach)
+              (fun pc' hin => reachable_successors complete f pc pc' bb hcode hin hreach)
               (is_tail_lin_block bb k tf.fn_code (is_tail_find_label pc _ _ hk))
       | match_states_jumptable _ _ _ _ rs _ tf ts arg tbl c n hstack htrans hreach harg hnth =>
-          obtain ⟨k, hk⟩ := find_label_lin service f tf pc bb htrans hcode hreach
+          obtain ⟨k, hk⟩ := find_label_lin complete service f tf pc bb htrans hcode hreach
           refine Or.inl ⟨Linear.State ts tf sp (linearize_block bb k) (undef_regs destroyed_by_jumptable rs) m, ?_, ?_⟩
           · apply plus_one
             exact Linear.step.exec_Ljumptable ts tf sp arg tbl c rs m n pc _ _
               harg hnth hk rfl
           · exact .match_states_block s f sp bb _ m tf ts k hstack htrans
-              (fun pc' hin => reachable_successors f pc pc' bb hcode hin hreach)
+              (fun pc' hin => reachable_successors complete f pc pc' bb hcode hin hreach)
               (is_tail_lin_block bb k tf.fn_code (is_tail_find_label pc _ _ hk))
   | exec_Lgetstack s f sp sl ofs ty dst bb rs m rs' hrs =>
       cases hmatch with
@@ -2167,13 +2214,13 @@ theorem transf_step_correct : transf_step_correctStatement := by
   | exec_Lcall s f sp sig ros bb rs m fd hfind hsig =>
       cases hmatch with
       | match_states_block _ _ _ _ _ _ tf ts c hstack htrans hreach htail =>
-          obtain ⟨tfd, hfind', htfd⟩ := find_function_translated service prog tprog hm
+          obtain ⟨tfd, hfind', htfd⟩ := find_function_translated complete service prog tprog hm
             ros rs fd hfind
           refine Or.inl ⟨Linear.Callstate (Linear.Stackframe tf sp rs (linearize_block bb c) :: ts) tfd rs m, ?_, ?_⟩
           · apply plus_one
             apply Linear.step.exec_Lcall ts tf sp sig ros (linearize_block bb c)
               rs m tfd hfind'
-            rw [sig_preserved service fd tfd htfd]
+            rw [sig_preserved complete service fd tfd htfd]
             exact hsig.symm
           · apply match_states.match_states_call _ fd rs m tfd _ _ htfd
             exact .cons _ _ (.match_stackframe_intro f sp bb rs tf c htrans hreach htail)
@@ -2181,17 +2228,17 @@ theorem transf_step_correct : transf_step_correctStatement := by
   | exec_Ltailcall s f stk sig ros bb rs m fd rs' m' hrs hfind hsig hfree =>
       cases hmatch with
       | match_states_block _ _ _ _ _ _ tf ts c hstack htrans hreach htail =>
-          obtain ⟨tfd, hfind', htfd⟩ := find_function_translated service prog tprog hm
+          obtain ⟨tfd, hfind', htfd⟩ := find_function_translated complete service prog tprog hm
             ros rs' fd hfind
           refine Or.inl ⟨Linear.Callstate ts tfd rs' m', ?_, ?_⟩
           · apply plus_one
             apply Linear.step.exec_Ltailcall ts tf stk sig ros c rs m rs' tfd m'
-            · rw [match_parent_locset service s ts hstack]
+            · rw [match_parent_locset complete service s ts hstack]
               exact hrs
             · exact hfind'
-            · rw [sig_preserved service fd tfd htfd]
+            · rw [sig_preserved complete service fd tfd htfd]
               exact hsig.symm
-            · rw [stacksize_preserved service f tf htrans]
+            · rw [stacksize_preserved complete service f tf htrans]
               exact hfree
           · exact .match_states_call s fd rs' m' tfd ts hstack htfd
   | exec_Lbuiltin s f sp ef args res bb rs m vargs t vres rs' m' hargs hcall hrs =>
@@ -2263,28 +2310,28 @@ theorem transf_step_correct : transf_step_correctStatement := by
           refine Or.inl ⟨Linear.Returnstate ts (return_regs cfg (Linear.parent_locset ts) rs) m', ?_, ?_⟩
           · apply plus_one
             apply Linear.step.exec_Lreturn ts tf stk c rs m m'
-            rw [stacksize_preserved service f tf htrans]
+            rw [stacksize_preserved complete service f tf htrans]
             exact hfree
-          · rw [match_parent_locset service s ts hstack]
+          · rw [match_parent_locset complete service s ts hstack]
             exact .match_states_return s _ m' ts hstack
   | exec_function_internal s f rs m m' stk rs' halloc hrs =>
       cases hmatch with
       | match_states_call _ _ _ _ tf ts hstack htrans =>
           unfold CompCert4Lean.Backend.Linearize.transf_fundef transf_partial_fundef at htrans
-          cases ht : transf_function service f with
+          cases ht : transf_function complete service f with
           | Error msg => simp [ht] at htrans
           | OK tf' =>
               simp only [ht] at htrans
               cases htrans
-              obtain ⟨c, hc, htail⟩ := linearize_step_entry_code service f tf' ht
+              obtain ⟨c, hc, htail⟩ := linearize_step_entry_code complete service f tf' ht
               refine Or.inl ⟨Linear.State ts tf' (Vptr stk Ptrofs.zero) tf'.fn_code rs' m', ?_, ?_⟩
               · apply plus_one
                 apply Linear.step.exec_function_internal ts tf' rs m rs' m' stk _ hrs
-                rw [stacksize_preserved service f tf' ht]
+                rw [stacksize_preserved complete service f tf' ht]
                 exact halloc
               · rw [hc]
                 exact .match_states_add_branch s f _ f.fn_entrypoint rs' m' tf' ts c
-                  hstack ht (reachable_entrypoint f) htail
+                  hstack ht (reachable_entrypoint complete f) htail
   | exec_function_external s ef t args res rs m rs' m' hargs hcall hrs =>
       cases hmatch with
       | match_states_call _ _ _ _ tf ts hstack htrans =>
@@ -2316,7 +2363,7 @@ end CompCert4Lean.Backend.Linearizeproof
 namespace CompCert4Lean.Backend.Linearizeproof
 
 theorem transf_final_states : transf_final_statesStatement := by
-  intro service st1 st2 r hmatch hfinal
+  intro complete service st1 st2 r hmatch hfinal
   cases hfinal with
   | intro rs m retcode hresult =>
       cases hmatch with
@@ -2332,11 +2379,11 @@ open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 
 theorem transf_program_correct :
     transf_program_correctStatement := by
-  intro cfg xi service prog tprog hprog
+  intro cfg xi complete service prog tprog hprog
   exact CompCert4Lean.Common.Smallstep.forward_simulation_star _ _
-    (senv_preserved service prog tprog hprog).2.1 (match_states service)
-    (transf_initial_states service prog tprog hprog)
-    (transf_final_states service) measure
-    (transf_step_correct cfg xi service prog tprog hprog)
+    (senv_preserved complete service prog tprog hprog).2.1 (match_states complete service)
+    (transf_initial_states complete service prog tprog hprog)
+    (transf_final_states complete service) measure
+    (transf_step_correct cfg xi complete service prog tprog hprog)
 
 end CompCert4Lean.Backend.Linearizeproof

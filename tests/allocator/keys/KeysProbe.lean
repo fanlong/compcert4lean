@@ -340,7 +340,7 @@ def runDebug : IO Unit := do
     let fails := checkFn cfg {} fn
     let valid := match allocate cfg {} fn, RTLtyping.type_function cfg fn with
       | .ok (target, _), .OK env =>
-          match Allocation.check_function cfg fn target env with
+          match Allocation.check_function true cfg fn target env with
           | .OK () => "validated"
           | .Error _ => "REJECTED"
       | .error e, _ => s!"alloc error {e}"

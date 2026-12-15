@@ -29,36 +29,36 @@ open CompCert4Lean.X86
 /-- The pipeline from Cshmgen onward is a forward simulation from
 `Clight.semantics2` to Asm. -/
 theorem transf_clight2_program_forward
-    (cfg : CompCert4Lean.Config.CompilerConfig)
+    (complete : Bool) (cfg : CompCert4Lean.Config.CompilerConfig)
     (selectionOracle : Selection.SelectionOracle)
     (inlineCfg : Inlining.InliningConfig)
     (regallocOracle : Allocation.RegallocOracle)
     (enumerationService : Linearize.EnumerationService)
     (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
     (p : Clight.program) (tp : Asm.program)
-    (compiled : transf_clight2_program cfg selectionOracle inlineCfg regallocOracle
+    (compiled : transf_clight2_program complete cfg selectionOracle inlineCfg regallocOracle
       enumerationService p = .OK tp) :
     forward_simulation (Clight.semantics2 xi p) (Asm.semantics cfg xi tp) :=
-  match_clight2_prog_forward cfg selectionOracle inlineCfg regallocOracle enumerationService
+  match_clight2_prog_forward complete cfg selectionOracle inlineCfg regallocOracle enumerationService
     xi p tp
-    (transf_clight2_program_match cfg selectionOracle inlineCfg regallocOracle
+    (transf_clight2_program_match complete cfg selectionOracle inlineCfg regallocOracle
       enumerationService p tp compiled)
 
 /-- The pipeline from Cshmgen onward is a backward simulation from
 `Clight.semantics2` to Asm. -/
 theorem transf_clight2_program_correct
-    (cfg : CompCert4Lean.Config.CompilerConfig)
+    (complete : Bool) (cfg : CompCert4Lean.Config.CompilerConfig)
     (selectionOracle : Selection.SelectionOracle)
     (inlineCfg : Inlining.InliningConfig)
     (regallocOracle : Allocation.RegallocOracle)
     (enumerationService : Linearize.EnumerationService)
     (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
     (p : Clight.program) (tp : Asm.program)
-    (compiled : transf_clight2_program cfg selectionOracle inlineCfg regallocOracle
+    (compiled : transf_clight2_program complete cfg selectionOracle inlineCfg regallocOracle
       enumerationService p = .OK tp) :
     backward_simulation (Clight.semantics2 xi p) (Asm.semantics cfg xi tp) :=
   forward_to_backward_simulation _ _
-    (transf_clight2_program_forward cfg selectionOracle inlineCfg regallocOracle
+    (transf_clight2_program_forward complete cfg selectionOracle inlineCfg regallocOracle
       enumerationService xi p tp compiled)
     (Clight.semantics2_receptive xi p)
     (Asm.semantics_determinate_proof cfg xi tp)
@@ -66,7 +66,7 @@ theorem transf_clight2_program_correct
 /-- Semantic preservation from the Clight program produced by `SimplLocals`
 to the Asm program produced by `transf_c_program`. -/
 theorem transf_c_program_clight_correct
-    (cfg : CompCert4Lean.Config.CompilerConfig)
+    (complete : Bool) (cfg : CompCert4Lean.Config.CompilerConfig)
     (selectionOracle : Selection.SelectionOracle)
     (inlineCfg : Inlining.InliningConfig)
     (regallocOracle : Allocation.RegallocOracle)
@@ -74,14 +74,14 @@ theorem transf_c_program_clight_correct
     (ctx : SimplExpr.FreshIdentContext)
     (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
     (p : Csyntax.program) (c1 c2 : Clight.program) (tp : Asm.program)
-    (compiled : transf_c_program cfg selectionOracle inlineCfg regallocOracle
+    (compiled : transf_c_program complete cfg selectionOracle inlineCfg regallocOracle
       enumerationService ctx p = .OK tp)
     (h1 : SimplExpr.transl_program ctx p = .OK c1)
     (h2 : SimplLocals.transf_program cfg c1 = .OK c2) :
     backward_simulation (Clight.semantics2 xi c2) (Asm.semantics cfg xi tp) := by
-  rw [transf_c_program_eq_clight2 cfg selectionOracle inlineCfg regallocOracle
+  rw [transf_c_program_eq_clight2 complete cfg selectionOracle inlineCfg regallocOracle
     enumerationService ctx p c1 c2 h1 h2] at compiled
-  exact transf_clight2_program_correct cfg selectionOracle inlineCfg regallocOracle
+  exact transf_clight2_program_correct complete cfg selectionOracle inlineCfg regallocOracle
     enumerationService xi c2 tp compiled
 
 end CompCert4Lean.Driver.Compiler

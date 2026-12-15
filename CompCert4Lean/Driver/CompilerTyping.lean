@@ -101,7 +101,7 @@ def rtlPrefix (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig)
     (total_if (fun _ => Compopts.optim_constprop cfg)
       (time (ofString "Constant propagation")
         (Constprop.transf_program
-          cfg)))
+          true cfg)))
   let p9 := apply_total _ _ p8 (print (print_RTL (ZArith.BinInt.Z.of_nat 4)))
   let p10 := apply_total _ _ p9
     (total_if (fun _ => Compopts.optim_constprop cfg)
@@ -126,16 +126,16 @@ def rtlPrefix (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig)
 def afterPrefix (cfg : CompilerConfig) (oracle : Allocation.RegallocOracle)
     (enumerationService : Linearize.EnumerationService) (p17 : Res RTL.program) :
     Res Asm.program :=
-  let p18 := apply_partial _ _ p17 (time (ofString "Register allocation") (Allocation.transf_program cfg oracle))
+  let p18 := apply_partial _ _ p17 (time (ofString "Register allocation") (Allocation.transf_program true cfg oracle))
   let p19 := apply_total _ _ p18 (print print_LTL)
   let p20 := apply_total _ _ p19 (time (ofString "Branch tunneling") Tunneling.tunnel_program)
   let p21 := apply_partial _ _ p20
     (time (ofString "CFG linearization")
-      (Linearize.transf_program enumerationService))
+      (Linearize.transf_program true enumerationService))
   let p22 := apply_total _ _ p21 (time (ofString "Label cleanup") CleanupLabels.transf_program)
   let p23 := apply_partial _ _ p22
     (partial_if (fun _ => Compopts.debug cfg)
-      (time (ofString "Debugging info for local variables") (Debugvar.transf_program cfg)))
+      (time (ofString "Debugging info for local variables") (Debugvar.transf_program true cfg)))
   let p24 := apply_partial _ _ p23 (time (ofString "Mach generation") (Stacking.transf_program cfg))
   let p25 := apply_total _ _ p24 (print print_Mach)
   apply_partial _ _ p25 (time (ofString "Asm generation") Asmgen.transf_program)
@@ -143,7 +143,7 @@ def afterPrefix (cfg : CompilerConfig) (oracle : Allocation.RegallocOracle)
 theorem transf_rtl_program_prefix (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig)
     (oracle : Allocation.RegallocOracle) (enumerationService : Linearize.EnumerationService)
     (f : RTL.program) :
-    transf_rtl_program cfg inlineCfg oracle enumerationService f =
+    transf_rtl_program true cfg inlineCfg oracle enumerationService f =
       afterPrefix cfg oracle enumerationService (rtlPrefix cfg inlineCfg f) := rfl
 
 /-! ## Hypotheses for passes proved elsewhere -/
@@ -154,7 +154,7 @@ def InliningPreservesWT (cfg : CompilerConfig) (inlineCfg : Inlining.InliningCon
 def ConstpropPreservesWT (cfg : CompilerConfig) : Prop :=
   ∀ p, wt_program cfg p →
     wt_program cfg (Constprop.transf_program
-      cfg p)
+      true cfg p)
 
 def CSEPreservesWT (cfg : CompilerConfig) : Prop :=
   ∀ p p', CSE.transf_program
@@ -220,7 +220,7 @@ theorem inlining_preserves_agree (cfg : CompilerConfig) (inlineCfg : Inlining.In
 def ConstpropPreservesAgree (cfg : CompilerConfig) : Prop :=
   ∀ p, RuntimeCallsAgree p →
     RuntimeCallsAgree (Constprop.transf_program
-      cfg p)
+      true cfg p)
 
 /-- As `rtlPrefix_wt`, with CSE and Inlining discharged: the input's
 runtime calls agree with their declarations, and Constprop preserves that. -/

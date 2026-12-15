@@ -6217,7 +6217,11 @@ theorem sel_step_correct
           | Call_builtin externalFunction =>
               simp only [classification] at classified
               subst calledFunction
-              have signatureAgrees : ef_sig externalFunction = signature := signatureMatch
+              have signatureAgrees :
+                  (!oracle.builtinCastsAsCalls ||
+                    decide (ef_sig externalFunction = signature)) = true := by
+                simp only [Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq]
+                exact Or.inr signatureMatch
               simp only [sel_stmt, classification, if_pos signatureAgrees] at statementTranslated
               cases statementTranslated
               refine Or.inr (Or.inl ⟨by simp only [measure]; decide, rfl, ?_⟩)

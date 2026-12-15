@@ -39,7 +39,7 @@ theorem regalloc_complete_final (cfg : CompilerConfig) (context : AllocationCont
       BuiltinFitsStrict.builtinFitsStrict context env f = true)
     (hsimple : KeyFinish.SimpleBuiltins f) :
     ∃ env tf, RTLtyping.type_function cfg f = .OK env ∧ regalloc cfg context f = .OK tf ∧
-      Allocation.check_function cfg f tf env = .OK () :=
+      Allocation.check_function true cfg f tf env = .OK () :=
   regalloc_complete cfg context f hwin hres hwt hasm hsimple
     (RoundDegenerate.obligations cfg context f hall hres hasm hsimple)
 
@@ -52,7 +52,7 @@ theorem regalloc_complete_driver_final (cfg : CompilerConfig)
     (hsimple : KeyFinish.SimpleBuiltins f) :
     ∃ env tf, RTLtyping.type_function cfg f = .OK env ∧
       regalloc cfg AllocationContext.empty f = .OK tf ∧
-      Allocation.check_function cfg f tf env = .OK () :=
+      Allocation.check_function true cfg f tf env = .OK () :=
   regalloc_complete_driver cfg hcfg f hwt hasm hsimple
     (RoundDegenerate.obligations cfg _ f hall reservedAdmissible_empty hasm hsimple)
 
@@ -68,7 +68,7 @@ theorem pipeline_complete_final (cfg : CompilerConfig) (inlineCfg : Inlining.Inl
         BuiltinFitsStrict.builtinFitsStrict context env f = true)
     (hsimple : ∀ f, InternalIn q f → KeyFinish.SimpleBuiltins f)
     (A : AsmgenObligation cfg context service q) :
-    ∃ asm, transf_rtl_program cfg inlineCfg (regalloc cfg context) service src = .OK asm ∧
+    ∃ asm, transf_rtl_program true cfg inlineCfg (regalloc cfg context) service src = .OK asm ∧
       BridgeCompat.asmProgramCompatible asm = true :=
   pipeline_complete cfg inlineCfg context service src q hwin hres hwt hagree hq hasm hsimple
     (fun f hf => RoundDegenerate.obligations cfg context f hall hres (hasm f hf) (hsimple f hf)) A
@@ -102,7 +102,7 @@ theorem pipeline_complete_csyntax_final (cfg : CompilerConfig)
         BuiltinFitsPipeline.inlineAsmFits context env f = true)
     (hfun : ∀ f tf, InternalIn q f → regalloc cfg context f = .OK tf →
       FunctionPremises cfg service tf) :
-    ∃ asm, transf_c_program cfg selOracle inlineCfg (regalloc cfg context) service ctx p =
+    ∃ asm, transf_c_program true cfg selOracle inlineCfg (regalloc cfg context) service ctx p =
         .OK asm ∧ BridgeCompat.asmProgramCompatible asm = true := by
   obtain ⟨hcr, hcok⟩ :=
     BuiltinShapesSimplExpr.csyntax_cminor_ready ctx cfg p p0 p1 p2 p3 h0 h1 h2 h3 hready
@@ -152,7 +152,7 @@ theorem pipeline_complete_csyntax_driver_final (cfg : CompilerConfig)
     (hcode : ∀ f tf, InternalIn q f → regalloc cfg AllocationContext.empty f = .OK tf →
       ∀ lf' mf, AsmgenReady.ReachesStacking cfg Prototype.enumeration tf lf' →
         Stacking.transf_function cfg lf' = .OK mf → AsmgenReady.CodeFits mf) :
-    ∃ asm, transf_c_program cfg selOracle inlineCfg (regalloc cfg AllocationContext.empty)
+    ∃ asm, transf_c_program true cfg selOracle inlineCfg (regalloc cfg AllocationContext.empty)
         Prototype.enumeration ctx p = .OK asm ∧ BridgeCompat.asmProgramCompatible asm = true := by
   have hwin : X86_64.Archi.win64 cfg = false := by
     rcases hcfg with rfl | rfl

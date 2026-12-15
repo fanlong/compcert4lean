@@ -64,11 +64,11 @@ theorem frontend_succeeds (configuration cfg : Config.CompilerConfig)
     ∃ p2 p3 p4 p5, Cfrontend.SimplLocals.transf_program cfg p1 = .OK p2 ∧
       Cfrontend.Cshmgen.transl_program p2 = .OK p3 ∧
       Cfrontend.Cminorgen.transl_program p3 = .OK p4 ∧
-      Backend.Selection.sel_program cfg (selectionFor configuration) p4 = .OK p5 := by
+      Backend.Selection.sel_program cfg (selectionForComplete configuration) p4 = .OK p5 := by
   obtain ⟨p2, e1⟩ := Cfrontend.FrontendFresh.simplLocals_succeeds cfg hfi e0
   obtain ⟨p3, e2⟩ := Cfrontend.FrontendOk.cshmgen_ok hok e0 e1
   obtain ⟨p4, e3⟩ := Cfrontend.FrontendForms.cminorgen_succeeds hst e0 e1 e2
-  obtain ⟨p5, e4⟩ := sel_program_succeeds cfg (selectionFor configuration) p4
+  obtain ⟨p5, e4⟩ := sel_program_succeeds cfg (selectionForComplete configuration) p4
     (Cfrontend.FrontendHelpers.get_helpers_succeeds hhd e0 e1 e2 e3)
     (Cfrontend.CsyntaxTy.cminor_type_function hok hty hfi e0 e1 e2 e3)
     (SwitchValid.frontend_switches_valid configuration hok hty hfi e0 e1 e2 e3)
@@ -87,7 +87,7 @@ theorem frontend_succeeds_source (configuration cfg : Config.CompilerConfig)
       Cfrontend.SimplLocals.transf_program cfg p1 = .OK p2 ∧
       Cfrontend.Cshmgen.transl_program p2 = .OK p3 ∧
       Cfrontend.Cminorgen.transl_program p3 = .OK p4 ∧
-      Backend.Selection.sel_program cfg (selectionFor configuration) p4 = .OK p5 := by
+      Backend.Selection.sel_program cfg (selectionForComplete configuration) p4 = .OK p5 := by
   obtain ⟨p1, e0⟩ := Cfrontend.FrontendComplete.simplExpr_succeeds ctx hok
   obtain ⟨p2, p3, p4, p5, e1, e2, e3, e4⟩ :=
     frontend_succeeds configuration cfg hok hty hfi hst hhd e0

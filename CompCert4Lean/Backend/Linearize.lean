@@ -314,21 +314,30 @@ def booleanPotential :
 
 /-- The reachability analysis, iterated without a fuel bound (Kildall
 terminates by lattice height). It agrees with `reachable_aux` whenever that
-converges (`reachable_eq_of_aux`); CompCert instead falls back to marking
-every node when its fuel runs out. -/
-def reachable (f : LTL.function) : PMap.t Bool :=
+converges (`reachableWF_eq_of_aux`). -/
+def reachableWF (f : LTL.function) : PMap.t Bool :=
   CompCert4Lean.Backend.KildallWF.fixpoint
     booleanLattice CompCert4Lean.Backend.Kildall.NodeSetForward
     f.fn_code LTL.successors_block (fun _ reachable => reachable)
     booleanPotential CompCert4Lean.Backend.KildallWF.nodeSetForwardSize
     f.fn_entrypoint true trivial
 
-theorem reachable_eq_of_aux {f : LTL.function} {rs : PMap.t Bool}
-    (h : reachable_aux f = some rs) : reachable f = rs :=
+theorem reachableWF_eq_of_aux {f : LTL.function} {rs : PMap.t Bool}
+    (h : reachable_aux f = some rs) : reachableWF f = rs :=
   CompCert4Lean.Backend.KildallWF.fixpoint_eq booleanLattice
     CompCert4Lean.Backend.Kildall.NodeSetForward f.fn_code LTL.successors_block
     (fun _ reachable => reachable) booleanPotential
     CompCert4Lean.Backend.KildallWF.nodeSetForwardSize f.fn_entrypoint true trivial rs h
+
+/-- The reachable nodes. The default pipeline uses CompCert's fuel-bounded
+analysis, which falls back to marking every node when its fuel runs out. The
+completeness pipeline (`complete`) uses `reachableWF`, which has no fuel. -/
+def reachable (complete : Bool) (f : LTL.function) : PMap.t Bool :=
+  if complete then reachableWF f
+  else
+    match reachable_aux f with
+    | none => PMap.init true
+    | some rs => rs
 
 /-! ## Proposal interface and validation -/
 
@@ -357,9 +366,9 @@ def check_reachable
     (f : LTL.function) (reach : PMap.t Bool) (s : Nodeset.t) : Bool :=
   PTree.fold (check_reachable_aux reach s) f.fn_code true
 
-def enumerateWithProposal
+def enumerateWithProposal (complete : Bool)
     (f : LTL.function) (proposal : EnumerationProposal) : res (List LTL.node) :=
-  let reach := reachable f
+  let reach := reachable complete f
   let enum := enumerate_aux proposal f reach
   match nodeset_of_list enum Nodeset.empty with
   | .Error message => .Error message
@@ -369,9 +378,9 @@ def enumerateWithProposal
       else
         .Error (msg wrongEnumerationText)
 
-def enumerate (service : EnumerationService) (f : LTL.function) :
+def enumerate (complete : Bool) (service : EnumerationService) (f : LTL.function) :
     res (List LTL.node) :=
-  enumerateWithProposal f (service f)
+  enumerateWithProposal complete f (service f)
 
 /-! ## Translation from LTL blocks to linear code -/
 
@@ -428,9 +437,9 @@ def linearize_body (f : LTL.function) (enum : List LTL.node) : Linear.code :=
 
 /-! ## Entry points -/
 
-def transf_function (service : EnumerationService) (f : LTL.function) :
+def transf_function (complete : Bool) (service : EnumerationService) (f : LTL.function) :
     res Linear.function :=
-  match enumerate service f with
+  match enumerate complete service f with
   | .Error message => .Error message
   | .OK enum =>
       .OK
@@ -438,13 +447,13 @@ def transf_function (service : EnumerationService) (f : LTL.function) :
           fn_stacksize := f.fn_stacksize
           fn_code := add_branch f.fn_entrypoint (linearize_body f enum) }
 
-def transf_fundef (service : EnumerationService) (f : LTL.fundef) :
+def transf_fundef (complete : Bool) (service : EnumerationService) (f : LTL.fundef) :
     res Linear.fundef :=
-  CompCert4Lean.Common.AST.transf_partial_fundef (transf_function service) f
+  CompCert4Lean.Common.AST.transf_partial_fundef (transf_function complete service) f
 
-def transf_program (service : EnumerationService) (p : LTL.program) :
+def transf_program (complete : Bool) (service : EnumerationService) (p : LTL.program) :
     res Linear.program :=
-  CompCert4Lean.Common.AST.transform_partial_program (transf_fundef service) p
+  CompCert4Lean.Common.AST.transform_partial_program (transf_fundef complete service) p
 
 /-! ## Generated dataflow surface -/
 

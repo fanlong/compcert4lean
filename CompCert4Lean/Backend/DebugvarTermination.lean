@@ -4,8 +4,8 @@ import CompCert4Lean.Backend.Debugvar
 # Termination of Debugvar's analysis
 
 CompCert iterates `ana_iter` under a fuel budget (`PrimIter.iterate`, kept
-in `Debugvar.lean` as `ana_function_fuel`) and fails when it runs out. This
-port's `ana_function` iterates the same rounds with `DebugvarWF.iterate`,
+in `Debugvar.lean` as `ana_function_fuel`) and fails when it runs out. The
+completeness pipeline's `ana_functionWF` (`ana_function true`) iterates the same rounds with `DebugvarWF.iterate`,
 which continues only while the measure below decreases. A round asks for another
 round only if it changed a label's state, and every change either gives a
 state to a label that had none or replaces a state by a strictly shorter
@@ -292,13 +292,13 @@ theorem fuel_eq (cfg) (c : code) (lm r : labelmap)
 end Termination
 
 theorem ana_function_eq (cfg : CompCert4Lean.Config.CompilerConfig) (f : function) :
-    ana_function cfg f = some (Termination.iterate cfg f.fn_code (PTree.empty _, false)) := rfl
+    ana_function true cfg f = some (Termination.iterate cfg f.fn_code (PTree.empty _, false)) := rfl
 
 theorem ana_function_fuel_eq (cfg : CompCert4Lean.Config.CompilerConfig) (f : function)
-    (lm : labelmap) (h : ana_function_fuel cfg f = some lm) : ana_function cfg f = some lm :=
+    (lm : labelmap) (h : ana_function_fuel cfg f = some lm) : ana_function true cfg f = some lm :=
   congrArg some (Termination.fuel_eq cfg f.fn_code _ lm h)
 
 theorem ana_function_isSome (cfg : CompCert4Lean.Config.CompilerConfig) (f : function) :
-    (ana_function cfg f).isSome = true := rfl
+    (ana_function true cfg f).isSome = true := rfl
 
 end CompCert4Lean.Backend.Debugvar

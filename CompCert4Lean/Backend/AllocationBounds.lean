@@ -5,9 +5,9 @@ import CompCert4Lean.Backend.KildallWF
 # Termination of the allocation analysis
 
 Project work, not a translation: the finite equation universe, the potential
-on analysis results, and the fuel-free `analyze` built on
-`KildallWF.Backward.fixpoint_allnodes`. The checker that consumes `analyze` is
-in `Backend/Allocation.lean`.
+on analysis results, and the fuel-free `analyzeWF` built on
+`KildallWF.Backward.fixpoint_allnodes`. `Allocation.analyze` runs it in the
+completeness pipeline; the checker is in `Backend/Allocation.lean`.
 -/
 
 namespace CompCert4Lean.Backend.Allocation
@@ -38,7 +38,7 @@ occurring in the block shapes (moves, builtin argument locations, call and
 tail-call argument locations). `shapesBound` records the largest register
 and the largest absolute stack offset among them. Equations within these
 bounds form the finite set `eqUniverse`; the analysis lattice restricted to it
-has finite height, which gives `analyze` a well-founded termination measure.
+has finite height, which gives `analyzeWF` a well-founded termination measure.
 
 `transfer_bounded` shows `transfer` maps bounded equation sets to bounded
 ones, so every value the analysis stores stays in the universe. The bound is
@@ -1106,15 +1106,12 @@ def analysisPotential (cfg : CompilerConfig) (f : RTL.function) (env : regenv)
     eqsPot_grow _ old _ (analysisInv_transfer cfg f env bsh n x hx) hbeq
 
 /-- Fuel-free backward analysis: the same `Kildall` step iterated by
-well-founded recursion. Always returns `some`; the `Option` is kept for
-interface stability with `check_function` and its proof. -/
-def analyze (cfg : CompilerConfig) (f : RTL.function) (env : regenv)
+well-founded recursion. Always returns `some`. `Allocation.analyze true`, the
+completeness pipeline's analysis. -/
+def analyzeWF (cfg : CompilerConfig) (f : RTL.function) (env : regenv)
     (bsh : PTree.t block_shape) : Option (PMap.t (res eqs)) :=
   some (KildallWF.Backward.fixpoint_allnodes DS.L NodeSetBackward
     bsh successors_block_shape (transfer cfg f env bsh)
     (analysisPotential cfg f env bsh) KildallWF.nodeSetBackwardSize)
-
-theorem analyze_isSome (cfg : CompilerConfig) (f : RTL.function) (env : regenv)
-    (bsh : PTree.t block_shape) : (analyze cfg f env bsh).isSome = true := rfl
 
 end CompCert4Lean.Backend.Allocation

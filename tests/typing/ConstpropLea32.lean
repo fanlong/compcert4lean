@@ -43,7 +43,7 @@ def typed (f : RTL.function) : String :=
   | .Error e => "ill-typed: " ++ Prototype.errorText e
 
 def result : String :=
-  let q := Constprop.transf_program Prototype.cfg prog
+  let q := Constprop.transf_program true Prototype.cfg prog
   match q.prog_defs.find? (·.1 == p 20) with
   | some (_, .Gfun (.Internal f)) => "before: " ++ typed fn ++ "; after Constprop: " ++ typed f
   | _ => "missing function"

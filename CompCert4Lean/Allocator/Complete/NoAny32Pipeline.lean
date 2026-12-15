@@ -103,6 +103,7 @@ end
 `programOk`, `programTy`, `FreshIdents` and `CsyntaxReadyProgram`, every function the RTL
 passes hand to register allocation satisfies `NoAny32`. -/
 theorem pipeline_noAny32 (cfg : Config.CompilerConfig) (selOracle : Selection.SelectionOracle)
+    (hcast : selOracle.builtinCastsAsCalls = true)
     (inlineCfg : Inlining.InliningConfig) (ctx : Cfrontend.SimplExpr.FreshIdentContext)
     {p : Cfrontend.Csyntax.program} {p0 p1 : Cfrontend.Clight.program}
     {p2 : Cfrontend.Csharpminor.program} {p3 : Cminor.program} {p4 : CminorSel.program}
@@ -132,7 +133,7 @@ theorem pipeline_noAny32 (cfg : Config.CompilerConfig) (selOracle : Selection.Se
   have hsel := SelectionSupportedOps.sel_program_ok cfg selOracle p3 p4 hcok h4
   have hna := rtlPrefix_sigsNA cfg inlineCfg src q
     (RTLgenSigsNA.transl_program_na p4 src hsel
-      (SelectionSigsNA.sel_program_na cfg selOracle p3 p4
+      (SelectionSigsNA.sel_program_na cfg selOracle hcast p3 p4
         (Cfrontend.CminorSigsNA.cminor_na hclight h2 h3) h4) h5) hq
   rintro f ⟨i, hin⟩
   exact noAny32_of cfg f (hops i _ hin) (hna i f hin) (builtinResNA_of_shapes (hshapes i f hin))

@@ -1872,7 +1872,7 @@ def analysisLub (x y : res eqs) : res eqs :=
   | OK _, Error m => Error m
   | Error m, _ => Error m
 
-private def analysisLattice : SemiLattice where
+def analysisLattice : SemiLattice where
   t := res eqs
   bot := OK empty_eqs
   lub := analysisLub

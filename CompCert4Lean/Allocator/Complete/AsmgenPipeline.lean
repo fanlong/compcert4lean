@@ -217,7 +217,7 @@ theorem linearize_body_ok (cfg : Cfg) (f : LTLFunction) (enum : List CompCert4Le
 
 theorem linearize_ok (cfg : Cfg) (service) (f : LTLFunction) (lf : LinearFunction)
     (h : BlocksReady cfg f.fn_sig f.fn_code)
-    (hlf : CompCert4Lean.Backend.Linearize.transf_function service f = .OK lf) :
+    (hlf : CompCert4Lean.Backend.Linearize.transf_function true service f = .OK lf) :
     lf.fn_sig = f.fn_sig ∧ AllLin cfg f.fn_sig lf.fn_code := by
   unfold CompCert4Lean.Backend.Linearize.transf_function at hlf
   split at hlf
@@ -275,7 +275,7 @@ debug builtins it inserts reuse the locations of existing debug builtins;
 neither fact is proved here. -/
 def DebugvarPreserves (cfg : Cfg) (lf : LinearFunction) : Prop :=
   AllLin cfg lf.fn_sig lf.fn_code →
-    ∃ lf', CompCert4Lean.Backend.Debugvar.transf_function cfg lf = .OK lf' ∧
+    ∃ lf', CompCert4Lean.Backend.Debugvar.transf_function true cfg lf = .OK lf' ∧
       lf'.fn_sig = lf.fn_sig ∧ AllLin cfg lf'.fn_sig lf'.fn_code
 
 /-! ## The downstream pipeline -/
@@ -307,7 +307,7 @@ theorem stacking_asmgen_ok (cfg : Cfg) (lf : LinearFunction)
 /-- The Linear function Linearize and CleanupLabels produce. -/
 def linearOf (service : CompCert4Lean.Backend.Linearize.EnumerationService) (f : LTLFunction) :
     res LinearFunction :=
-  match CompCert4Lean.Backend.Linearize.transf_function service
+  match CompCert4Lean.Backend.Linearize.transf_function true service
       (CompCert4Lean.Backend.Tunneling.tunnel_function f) with
   | .OK lf => .OK (CompCert4Lean.Backend.CleanupLabels.transf_function lf)
   | .Error e => .Error e
@@ -315,12 +315,12 @@ def linearOf (service : CompCert4Lean.Backend.Linearize.EnumerationService) (f :
 /-- Tunneling, Linearize and CleanupLabels keep an `AsmgenReady` function ready,
 given that Linearize's enumeration oracle succeeds. -/
 theorem linearOf_ok (cfg : Cfg) (service) (f : LTLFunction) (hready : AsmgenReady cfg f = true)
-    (henum : Succeeds (CompCert4Lean.Backend.Linearize.enumerate service
+    (henum : Succeeds (CompCert4Lean.Backend.Linearize.enumerate true service
       (CompCert4Lean.Backend.Tunneling.tunnel_function f))) :
     ∃ lf, linearOf service f = .OK lf ∧ lf.fn_sig = f.fn_sig ∧ AllLin cfg lf.fn_sig lf.fn_code := by
   have hb := tunnel_blocks_ready cfg f (asmgenReady_blocks cfg f hready)
   obtain ⟨enum, he⟩ := henum
-  have hlin : CompCert4Lean.Backend.Linearize.transf_function service
+  have hlin : CompCert4Lean.Backend.Linearize.transf_function true service
       (CompCert4Lean.Backend.Tunneling.tunnel_function f) = .OK
       { fn_sig := f.fn_sig
         fn_stacksize := f.fn_stacksize
@@ -339,7 +339,7 @@ theorem linearOf_ok (cfg : Cfg) (service) (f : LTLFunction) (hready : AsmgenRead
 /-- Debugvar under `-g`, the identity otherwise. -/
 def debugStage (cfg : Cfg) (lf : LinearFunction) : res LinearFunction :=
   if CompCert4Lean.Driver.Compopts.debug cfg then
-    CompCert4Lean.Backend.Debugvar.transf_function cfg lf
+    CompCert4Lean.Backend.Debugvar.transf_function true cfg lf
   else .OK lf
 
 /-- `lf'` is the Linear function the pipeline hands to Stacking for `f`. -/
@@ -352,7 +352,7 @@ readiness, and the frame and the generated code of this function fit, then
 every pass from Tunneling to Asmgen accepts it. -/
 theorem asmgen_accepts (cfg : Cfg) (service) (f : LTLFunction)
     (hready : AsmgenReady cfg f = true)
-    (henum : Succeeds (CompCert4Lean.Backend.Linearize.enumerate service
+    (henum : Succeeds (CompCert4Lean.Backend.Linearize.enumerate true service
       (CompCert4Lean.Backend.Tunneling.tunnel_function f)))
     (hdebug : ∀ lf, linearOf service f = .OK lf →
       CompCert4Lean.Driver.Compopts.debug cfg = true → DebugvarPreserves cfg lf)

@@ -5,9 +5,14 @@ import CompCert4Lean.Backend.AllocationBounds
 
 Definition-bearing translation of CompCert's `backend/Allocation.v`, second
 part: the backward analysis, the entry-point check and the checker.  The
-equations and `transfer` are in `Backend/AllocationTransfer.lean`; the
-fuel-free `analyze` and its termination argument are project work in
-`Backend/AllocationBounds.lean`.
+equations and `transfer` are in `Backend/AllocationTransfer.lean`.
+
+`complete` selects the analysis. The default pipeline (`false`) runs CompCert's
+fuel-bounded Kildall solver, as on `main`, and rejects the function if it runs
+out of fuel. The completeness pipeline (`true`, `--allocator=complete`) runs the
+same solver to its fixpoint by well-founded recursion (`analyzeWF`, project work
+in `Backend/AllocationBounds.lean`), which always succeeds. Everything else is
+shared.
 -/
 
 namespace CompCert4Lean.Backend.Allocation
@@ -49,6 +54,18 @@ private def allocationAnalysisDivergesText := bytesToString
   [97, 108, 108, 111, 99, 97, 116, 105, 111, 110, 32, 97, 110, 97, 108, 121,
    115, 105, 115, 32, 100, 105, 118, 101, 114, 103, 101, 115]
 
+/-- The backward analysis: CompCert's fuel-bounded solver, or with `complete` the
+fuel-free `analyzeWF`. -/
+def analyze (complete : Bool) (cfg : CompilerConfig) (f : RTL.function) (env : regenv)
+    (bsh : PTree.t block_shape) : Option (PMap.t (res eqs)) :=
+  if complete then analyzeWF cfg f env bsh
+  else
+    Backward_Dataflow_Solver.fixpoint_allnodes analysisLattice NodeSetBackward
+      bsh successors_block_shape (transfer cfg f env bsh)
+
+theorem analyze_isSome (cfg : CompilerConfig) (f : RTL.function) (env : regenv)
+    (bsh : PTree.t block_shape) : (analyze true cfg f env bsh).isSome = true := rfl
+
 def compat_entry : List reg → List (rpair loc) → eqs → Bool
   | [], [], _ => true
   | r :: rs, .One l :: ls, e => compat_left r l e && compat_entry rs ls e
@@ -82,10 +99,10 @@ def check_entrypoints (cfg : CompilerConfig) (rtl : RTL.function)
       | none => Error (msg invalidAllocationAtEntryText)
       | some _ => OK ()
 
-def check_function (cfg : CompilerConfig) (rtl : RTL.function)
+def check_function (complete : Bool) (cfg : CompilerConfig) (rtl : RTL.function)
     (ltl : LTL.function) (env : regenv) : res Unit :=
   let bsh := pair_codes rtl ltl
-  match analyze cfg rtl env bsh with
+  match analyze complete cfg rtl env bsh with
   | none => Error (msg allocationAnalysisDivergesText)
   | some a => check_entrypoints cfg rtl ltl env bsh a
 
@@ -94,7 +111,7 @@ abbrev RegallocOracle := RTL.function → res LTL.function
 def regalloc (oracle : RegallocOracle) (f : RTL.function) : res LTL.function :=
   oracle f
 
-def transf_function (cfg : CompilerConfig) (oracle : RegallocOracle)
+def transf_function (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle)
     (f : RTL.function) : res LTL.function :=
   match CompCert4Lean.Backend.RTLtyping.type_function cfg f with
   | Error m => Error m
@@ -102,18 +119,18 @@ def transf_function (cfg : CompilerConfig) (oracle : RegallocOracle)
       match regalloc oracle f with
       | Error m => Error m
       | OK tf =>
-          match check_function cfg f tf env with
+          match check_function complete cfg f tf env with
           | Error m => Error m
           | OK _ => OK tf
 
-def transf_fundef (cfg : CompilerConfig) (oracle : RegallocOracle)
+def transf_fundef (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle)
     (fd : RTL.fundef) : res LTL.fundef :=
-  CompCert4Lean.Common.AST.transf_partial_fundef (transf_function cfg oracle) fd
+  CompCert4Lean.Common.AST.transf_partial_fundef (transf_function complete cfg oracle) fd
 
-def transf_program (cfg : CompilerConfig) (oracle : RegallocOracle)
+def transf_program (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle)
     (p : RTL.program) : res LTL.program :=
   CompCert4Lean.Common.AST.transform_partial_program
-    (transf_fundef cfg oracle) p
+    (transf_fundef complete cfg oracle) p
 
 namespace EqSet
 

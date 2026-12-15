@@ -338,11 +338,16 @@ def ana_function_fuel (cfg : CompilerConfig) (f : function) : Option labelmap :=
 
 /-- The analysis, iterated to its fixpoint without fuel (`Backend/DebugvarWF.lean`;
 `Backend/DebugvarTermination.lean` proves it agrees with `ana_function_fuel`). -/
-def ana_function (cfg : CompilerConfig) (f : function) : Option labelmap :=
+def ana_functionWF (cfg : CompilerConfig) (f : function) : Option labelmap :=
   some (CompCert4Lean.Backend.DebugvarWF.iterate (ana_iter cfg f.fn_code)
     (fun lm => CompCert4Lean.Backend.DebugvarWF.μ (fun s : avail => List.length s)
       (CompCert4Lean.Backend.DebugvarWF.codeLabels f.fn_code) lm.1)
     (PTree.empty _, false))
+
+/-- The analysis used by the pipeline: CompCert's fuel-bounded iteration by
+default, the fuel-free one in the completeness pipeline (`complete`). -/
+def ana_function (complete : Bool) (cfg : CompilerConfig) (f : function) : Option labelmap :=
+  if complete then ana_functionWF cfg f else ana_function_fuel cfg f
 
 /-! ## Code transformation -/
 
@@ -410,8 +415,8 @@ private def analysisDivergesText : RocqString :=
   bytesToString [68, 101, 98, 117, 103, 118, 97, 114, 58, 32, 97, 110, 97, 108,
     121, 115, 105, 115, 32, 100, 105, 118, 101, 114, 103, 101, 115]
 
-def transf_function (cfg : CompilerConfig) (f : function) : res function :=
-  match ana_function cfg f with
+def transf_function (complete : Bool) (cfg : CompilerConfig) (f : function) : res function :=
+  match ana_function complete cfg f with
   | none => Error (msg analysisDivergesText)
   | some lm =>
       OK
@@ -419,10 +424,10 @@ def transf_function (cfg : CompilerConfig) (f : function) : res function :=
           fn_stacksize := f.fn_stacksize
           fn_code := transf_code cfg lm (some top) f.fn_code }
 
-def transf_fundef (cfg : CompilerConfig) (fd : fundef) : res fundef :=
-  CompCert4Lean.Common.AST.transf_partial_fundef (transf_function cfg) fd
+def transf_fundef (complete : Bool) (cfg : CompilerConfig) (fd : fundef) : res fundef :=
+  CompCert4Lean.Common.AST.transf_partial_fundef (transf_function complete cfg) fd
 
-def transf_program (cfg : CompilerConfig) (p : program) : res program :=
-  CompCert4Lean.Common.AST.transform_partial_program (transf_fundef cfg) p
+def transf_program (complete : Bool) (cfg : CompilerConfig) (p : program) : res program :=
+  CompCert4Lean.Common.AST.transform_partial_program (transf_fundef complete cfg) p
 
 end CompCert4Lean.Backend.Debugvar

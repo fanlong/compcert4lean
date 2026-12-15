@@ -263,7 +263,7 @@ theorem constprop_transf_instr_wt
 
 theorem constprop_transf_function_wt
     (cfg : Cfg) (rm : romem) (hs : PTree.t Unit) :
-    PreservesWT cfg (Constprop.transf_function cfg rm hs) := by
+    PreservesWT cfg (Constprop.transf_function true cfg rm hs) := by
   intro f env hwt
   obtain ⟨env0, htype⟩ := type_function_complete cfg f env hwt
   have hwt0 := type_function_correct cfg f env0 htype
@@ -272,9 +272,14 @@ theorem constprop_transf_function_wt
   refine ⟨env0, ?_⟩
   let tr := Constprop.transf_instr_checked cfg f (ValueAnalysis.analyze cfg rm f) rm hs
     (some env0)
-  have heq : Constprop.transf_function cfg rm hs f = RTL.transf_function tr f := by
-    unfold Constprop.transf_function
-    rw [henv]
+  have heq : Constprop.transf_function true cfg rm hs f = RTL.transf_function tr f := by
+    show (Constprop.transf_function true cfg rm hs f) = _
+    have hc := Constprop.transf_function_code true cfg rm hs f
+    rw [henv] at hc
+    unfold RTL.transf_function
+    have htr : PTree.map tr f.fn_code = PTree.map (Constprop.transf_instr_sel true cfg f
+        (ValueAnalysis.analyze cfg rm f) rm hs (some env0)) f.fn_code := rfl
+    rw [htr, ← hc]
     rfl
   rw [heq]
   exact wt_transf_function tr hwt0 (fun pc i hi =>
@@ -284,7 +289,7 @@ theorem constprop_transf_function_wt
 /-- Constprop preserves well-typedness of whole programs. -/
 theorem constprop_transf_program_wt
     (cfg : Cfg) (p : program) (hp : wt_program cfg p) :
-    wt_program cfg (Constprop.transf_program cfg p) :=
+    wt_program cfg (Constprop.transf_program true cfg p) :=
   wt_program_transform cfg _ (constprop_transf_function_wt cfg _ _) p hp
 
 /-! ## Runtime-call agreement -/
@@ -346,7 +351,7 @@ theorem constprop_fun_agree
     (cfg : Cfg) (rm : romem) (H : ident → signature → Prop) (hs : PTree.t Unit)
     (hH : ∀ id sg, H id sg → Constprop.is_helper hs id = true)
     (f : function) (h : FunAgrees H f) :
-    FunAgrees H (Constprop.transf_function cfg rm hs f) := by
+    FunAgrees H (Constprop.transf_function true cfg rm hs f) := by
   intro pc i'' hi''
   have hmap := @PTree.gmap instruction instruction
     (Constprop.transf_instr_checked cfg f (ValueAnalysis.analyze cfg rm f) rm hs
@@ -406,8 +411,8 @@ theorem constprop_fun_agree
 /-- Constprop preserves runtime-call agreement. -/
 theorem constprop_transf_program_agree
     (cfg : Cfg) (p : program) (h : RuntimeCallsAgree p) :
-    RuntimeCallsAgree (Constprop.transf_program cfg p) := by
-  let tf := Constprop.transf_function cfg (ValueAnalysis.romem_for cfg p) (Constprop.helpers_for p)
+    RuntimeCallsAgree (Constprop.transf_program true cfg p) := by
+  let tf := Constprop.transf_function true cfg (ValueAnalysis.romem_for cfg p) (Constprop.helpers_for p)
   have hHp : ∀ id sg, IsHelper p id sg → Constprop.is_helper (Constprop.helpers_for p) id = true :=
     fun id sg ⟨name, hm⟩ => helper_set_mem p.prog_defs id name sg hm
   have hH := transform_isHelper tf p

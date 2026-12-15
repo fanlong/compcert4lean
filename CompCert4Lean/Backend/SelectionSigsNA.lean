@@ -70,6 +70,7 @@ theorem if_conversion_na (cfg : CompCert4Lean.Config.CompilerConfig) (oracle) (k
        · cases h)
 
 theorem sel_stmt_na (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : SelectionOracle)
+    (hcast : oracle.builtinCastsAsCalls = true)
     (dm : CompCert4Lean.Lib.Maps.PTree.t Selection.globdef) (ki) (env) :
     ∀ (s : Cminor.stmt) (k s' : CminorSel.stmt), cminorNA s = true →
       sel_stmt cfg oracle dm ki env s k = .OK s' → stmtNA s' = true
@@ -89,7 +90,9 @@ theorem sel_stmt_na (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : Select
       · exact hs
       · exact hs
       · split
-        · exact sel_builtin_na cfg _ _ _ (builtinNA_of_sig ‹_› hs)
+        · rename_i ef _ he
+          have he : ef_sig ef = sg := by simpa [hcast] using he
+          exact sel_builtin_na cfg _ _ _ (builtinNA_of_sig he hs)
         · split <;> exact hs
   | .Stailcall sg fn args, _, _, hs, h => by
       simp only [cminorNA] at hs
@@ -109,8 +112,8 @@ theorem sel_stmt_na (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : Select
         · rename_i s1' h1
           cases h
           simp only [stmtNA, Bool.and_eq_true]
-          exact ⟨sel_stmt_na cfg oracle dm ki env s1 _ _ hs.1 h1,
-            sel_stmt_na cfg oracle dm ki env s2 _ _ hs.2 h2⟩
+          exact ⟨sel_stmt_na cfg oracle hcast dm ki env s1 _ _ hs.1 h1,
+            sel_stmt_na cfg oracle hcast dm ki env s2 _ _ hs.2 h2⟩
   | .Sifthenelse c s1 s2, k, s', hs, h => by
       simp only [cminorNA, Bool.and_eq_true] at hs
       simp only [sel_stmt] at h
@@ -122,8 +125,8 @@ theorem sel_stmt_na (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : Select
         · rename_i s1' s2' h1 h2
           cases h
           simp only [stmtNA, Bool.and_eq_true]
-          exact ⟨sel_stmt_na cfg oracle dm ki env s1 _ _ hs.1 h1,
-            sel_stmt_na cfg oracle dm ki env s2 _ _ hs.2 h2⟩
+          exact ⟨sel_stmt_na cfg oracle hcast dm ki env s1 _ _ hs.1 h1,
+            sel_stmt_na cfg oracle hcast dm ki env s2 _ _ hs.2 h2⟩
         · cases h
         · cases h
   | .Sloop body, k, s', hs, h | .Sblock body, k, s', hs, h | .Slabel _ body, k, s', hs, h => by
@@ -132,7 +135,7 @@ theorem sel_stmt_na (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : Select
       · rename_i b hb
         cases h
         simp only [stmtNA]
-        exact sel_stmt_na cfg oracle dm ki env body _ _ (by simpa [cminorNA] using hs) hb
+        exact sel_stmt_na cfg oracle hcast dm ki env body _ _ (by simpa [cminorNA] using hs) hb
       · cases h
 
 end Sel
@@ -141,6 +144,7 @@ section Prog
 
 
 theorem sel_function_na (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : SelectionOracle)
+    (hcast : oracle.builtinCastsAsCalls = true)
     (dm) (hf : CompCert4Lean.Backend.SplitLong.helper_functions) (f : Cminor.function)
     (f' : CminorSel.function) (hs : sigNA f.fn_sig = true ∧ cminorNA f.fn_body = true)
     (h : sel_function cfg oracle dm hf f = .OK f') :
@@ -153,9 +157,10 @@ theorem sel_function_na (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : Se
     · cases h
     · rename_i body' hb
       cases h
-      exact ⟨hs.1, sel_stmt_na (hf := hf) cfg oracle dm _ _ _ _ _ hs.2 hb⟩
+      exact ⟨hs.1, sel_stmt_na (hf := hf) cfg oracle hcast dm _ _ _ _ _ hs.2 hb⟩
 
 theorem sel_program_na (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : SelectionOracle)
+    (hcast : oracle.builtinCastsAsCalls = true)
     (p : Cminor.program) (p' : CminorSel.program) (hp : CminorNA p)
     (h : sel_program cfg oracle p = .OK p') : CminorSelNA p' := by
   unfold sel_program at h
@@ -166,7 +171,7 @@ theorem sel_program_na (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : Sel
     intro i f' hm
     obtain ⟨f, hin, hf'⟩ :=
       SelectionSupportedOps.transform_partial_program_internal _ p p' h i f' hm
-    exact sel_function_na cfg oracle _ hf f f' (hp i f hin) hf'
+    exact sel_function_na cfg oracle hcast _ hf f f' (hp i f hin) hf'
 
 end Prog
 

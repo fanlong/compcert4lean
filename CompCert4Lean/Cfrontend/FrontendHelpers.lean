@@ -2166,18 +2166,19 @@ theorem agreesExt_of_qc (hv : viewL gvA p4.prog_defs = viewL gvC p.prog_defs) {i
   exact h n' sg' hm'
 
 /-- §7.5: the frontend establishes Selection's helper premises, given
-`NoHelperRefs` and `HelperUnique` on the source and Selection's switch
-premise. -/
+`NoHelperRefs` and `HelperUnique` on the source and Selection's switch and
+builtin-cast premises. -/
 theorem selectionPremises_of_source {oracle : Backend.Selection.SelectionOracle}
     (hn : NoHelperRefs p) (hu : HelperUnique p)
     (h1 : SimplExpr.transl_program ctx p = .OK p1) (h2 : SimplLocals.transf_program cfg p1 = .OK p2)
     (h3 : Cshmgen.transl_program p2 = .OK p3) (h4 : Cminorgen.transl_program p3 = .OK p4)
-    (hsw : Backend.Selectiontyping.SwitchOk oracle) :
+    (hsw : Backend.Selectiontyping.SwitchOk oracle)
+    (hcast : oracle.builtinCastsAsCalls = true) :
     Backend.Selectiontyping.SelectionPremises oracle p4 := by
   have hv := frontend_view h1 h2 h3 h4
   have hnot : ∀ id, id ∉ helperIds p → notHelper p4 id = true := fun id h => by
     simp only [notHelper, decide_eq_true_eq]; exact notHelper_of hv h
-  refine ⟨?_, ?_, ?_, hsw⟩
+  refine ⟨?_, ?_, ?_, hsw, hcast⟩
   · intro hf hg
     obtain ⟨-, d2, -, d4, -, d6, -⟩ := Backend.Selectionproof.get_helpers_correct p4 hf hg
     exact ⟨agreesExt_of_declared hv hu d2, agreesExt_of_declared hv hu d4,
@@ -2230,13 +2231,13 @@ theorem get_helpers_succeeds (hd : HelpersDeclared p)
   · cases hgv
 
 /-- `selectionPremises_of_source` for the prototype's Selection oracle,
-whose switch premise is `Prototype.selectionFor_switchOk`. -/
+whose switch premise is `Prototype.selectionForComplete_switchOk`. -/
 theorem selectionPremises_of_source_prototype (scfg : CompCert4Lean.Config.CompilerConfig)
     (hn : NoHelperRefs p) (hu : HelperUnique p)
     (h1 : SimplExpr.transl_program ctx p = .OK p1) (h2 : SimplLocals.transf_program cfg p1 = .OK p2)
     (h3 : Cshmgen.transl_program p2 = .OK p3) (h4 : Cminorgen.transl_program p3 = .OK p4) :
-    Backend.Selectiontyping.SelectionPremises (Prototype.selectionFor scfg) p4 :=
-  selectionPremises_of_source hn hu h1 h2 h3 h4 (Prototype.selectionFor_switchOk scfg)
+    Backend.Selectiontyping.SelectionPremises (Prototype.selectionForComplete scfg) p4 :=
+  selectionPremises_of_source hn hu h1 h2 h3 h4 (Prototype.selectionForComplete_switchOk scfg) rfl
 
 end
 

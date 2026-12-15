@@ -130,7 +130,7 @@ def checkAsmgenReady (name : String) (target : LTL.function) : Except String Uni
     throw s!"{name}: allocated code is not AsmgenReady"
   unless BridgeLTL.LTLBuiltinsOK target do
     throw s!"{name}: allocated builtins fail LTLBuiltinsOK"
-  let linear ← match Linearize.transf_function Prototype.enumeration
+  let linear ← match Linearize.transf_function true Prototype.enumeration
       (Tunneling.tunnel_function target) with
     | .OK linear => pure (CleanupLabels.transf_function linear)
     | .Error errors => throw (name ++ ": linearize: " ++ Prototype.errorText errors)
@@ -147,7 +147,7 @@ def validate (name : String) (source : RTL.function) (context : AllocationContex
   let types ← match RTLtyping.type_function Prototype.cfg source with
     | .OK types => pure types
     | .Error errors => throw (name ++ ": typing: " ++ Prototype.errorText errors)
-  match Allocation.check_function Prototype.cfg source target types with
+  match Allocation.check_function true Prototype.cfg source target types with
   | .OK () =>
       match AllocationComplete.monotonicityProbe Prototype.cfg source target types with
       | problem :: _ => throw (name ++ ": monotonicity probe: " ++ problem)
@@ -243,7 +243,7 @@ def testBasic : Except String Unit := do
     (first.locations.toList.zip second.locations.toList).all (fun (left, right) => locEqual left right))
     "allocation is not deterministic"
   let corrupted := { target with fn_stacksize := number 513 }
-  require (match Allocation.check_function Prototype.cfg source corrupted types with | .Error _ => true | _ => false)
+  require (match Allocation.check_function true Prototype.cfg source corrupted types with | .Error _ => true | _ => false)
     "validator accepted corrupted allocation"
   let disconnected := linear (sign []) []
     [integer 1 1, annotation [1], integer 2 1, annotation [1], ret 1]
@@ -413,7 +413,7 @@ def testSplitlongResult : Except String Unit := do
     | .OK types => pure types
     | .Error errors => throw (name ++ ": typing: " ++ Prototype.errorText errors)
   let (target, _) ← (allocate Prototype.cfg {} splitlongResult).mapError (name ++ ": " ++ ·)
-  match Allocation.check_function Prototype.cfg splitlongResult target types with
+  match Allocation.check_function true Prototype.cfg splitlongResult target types with
   | .OK () => throw s!"{name}: the validator now accepts it; revisit SimpleBuiltins"
   | .Error _ => pure ()
 

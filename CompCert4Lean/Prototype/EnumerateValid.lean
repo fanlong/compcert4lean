@@ -138,7 +138,7 @@ end Kildall
 
 /-- `reachable` marks only nodes reachable from the entry. -/
 theorem reachable_sound (f : LTL.function) (n : positive)
-    (hn : PMap.get n (Linearize.reachable f) = true) :
+    (hn : PMap.get n (Linearize.reachable true f) = true) :
     Kildall.reachable f.fn_code LTL.successors_block f.fn_entrypoint n :=
   @fixpoint_marked LTL.bblock Linearize.DS.L Kildall.NodeSetForward f.fn_code
     LTL.successors_block f.fn_entrypoint (fun b => b = true) (fun hb => nomatch hb)
@@ -605,11 +605,11 @@ theorem enumerateBlocks_reachable (S : LTL.function) (n : positive)
 
 /-- **The prototype's enumeration passes Linearize's validation.** -/
 theorem enumerateBlocks_valid (f : LTL.function) :
-    ∃ enum, Linearize.enumerate CompCert4Lean.Prototype.enumeration f = .OK enum := by
+    ∃ enum, Linearize.enumerate true CompCert4Lean.Prototype.enumeration f = .OK enum := by
   obtain ⟨hnd, _, _⟩ := enumerateBlocks_spec f
   obtain ⟨s, hs, hmem⟩ := nodeset_of_list_ok (CompCert4Lean.Prototype.enumerateBlocks f)
     Linearize.Nodeset.empty hnd (fun x _ hx => Linearize.Nodeset.empty_1_proof x hx)
-  have hcheck : Linearize.check_reachable f (Linearize.reachable f) s = true := by
+  have hcheck : Linearize.check_reachable f (Linearize.reachable true f) s = true := by
     apply check_reachable_ok
     intro pc i _ hr
     exact (hmem pc).mpr (Or.inr (enumerateBlocks_reachable f pc

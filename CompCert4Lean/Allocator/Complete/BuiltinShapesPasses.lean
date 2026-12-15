@@ -209,8 +209,8 @@ theorem constprop_instr_ready
 
 theorem constprop_function_ready
     (cfg rm hs) (f : RTLFun) (h : ShapesReady f) :
-    ShapesReady (Constprop.transf_function cfg rm hs f) := by
-  have : Constprop.transf_function cfg rm hs f =
+    ShapesReady (Constprop.transf_function true cfg rm hs f) := by
+  have : Constprop.transf_function true cfg rm hs f =
       RTL.transf_function (Constprop.transf_instr_checked cfg f
         (ValueAnalysis.analyze cfg rm f) rm hs (Constprop.type_env cfg f)) f := rfl
   rw [this]
@@ -257,7 +257,7 @@ theorem transform_partial_program_ready (tf : RTLFun → CompCert4Lean.Common.Er
 
 theorem constprop_program_ready
     (cfg) (p : RTL.program) (h : ShapesReadyProgram p) :
-    ShapesReadyProgram (Constprop.transf_program cfg p) :=
+    ShapesReadyProgram (Constprop.transf_program true cfg p) :=
   transform_program_ready _ (fun f hf => constprop_function_ready cfg _ _ f hf) p h
 
 /-! ## CSE and Deadcode: builtins are kept or replaced by other instructions -/

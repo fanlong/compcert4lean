@@ -280,8 +280,8 @@ theorem top_ok : OptOK cfg sig (some top) := by
   exact availOK_nil cfg sig
 
 theorem ana_function_ok (lf : LinearFunction) (hc : AllLin cfg sig lf.fn_code) (lm : labelmap)
-    (h : ana_function cfg lf = some lm) : LmOK cfg sig lm := by
-  unfold ana_function at h
+    (h : ana_function true cfg lf = some lm) : LmOK cfg sig lm := by
+  unfold ana_function ana_functionWF at h
   cases h
   have key : ∀ a, LmOK cfg sig a → LmOK cfg sig (Termination.iterate cfg lf.fn_code a) := by
     intro a
@@ -404,14 +404,14 @@ end
 
 /-- Debugvar's analysis converges within its fuel. -/
 def DebugvarConverges (cfg : Cfg) (lf : LinearFunction) : Prop :=
-  (ana_function cfg lf).isSome = true
+  (ana_function true cfg lf).isSome = true
 
 /-- Convergence is all Debugvar needs: it then keeps ready code ready. -/
 theorem debugvar_preserves (cfg : Cfg) (lf : LinearFunction) (h : DebugvarConverges cfg lf) :
     DebugvarPreserves cfg lf := by
   intro hc
   unfold DebugvarConverges at h
-  cases hlm : ana_function cfg lf with
+  cases hlm : ana_function true cfg lf with
   | none => rw [hlm] at h; cases h
   | some lm =>
       let lf' : LinearFunction := { fn_sig := lf.fn_sig, fn_stacksize := lf.fn_stacksize, fn_code := transf_code cfg lm (some top) lf.fn_code }
@@ -442,7 +442,7 @@ theorem debugvar_always_preserves (cfg : Cfg) (lf : LinearFunction) : DebugvarPr
 /-- `asmgen_accepts` without its Debugvar hypothesis. -/
 theorem asmgen_accepts_any_debug (cfg : Cfg) (service) (f : LTLFunction)
     (hready : AsmgenReady cfg f = true)
-    (henum : Succeeds (CompCert4Lean.Backend.Linearize.enumerate service
+    (henum : Succeeds (CompCert4Lean.Backend.Linearize.enumerate true service
       (CompCert4Lean.Backend.Tunneling.tunnel_function f)))
     (hframe : ∀ lf', ReachesStacking cfg service f lf' → FrameFits cfg lf')
     (hsize : ∀ lf' mf, ReachesStacking cfg service f lf' →

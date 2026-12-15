@@ -35,14 +35,14 @@ open CompCert4Lean.Common.Errors
 /-- Linearize's enumeration oracle succeeds on the tunnelled function. -/
 def enumerateB (service : CompCert4Lean.Backend.Linearize.EnumerationService)
     (tf : LTLFunction) : Bool :=
-  match CompCert4Lean.Backend.Linearize.enumerate service
+  match CompCert4Lean.Backend.Linearize.enumerate true service
       (CompCert4Lean.Backend.Tunneling.tunnel_function tf) with
   | .OK _ => true
   | .Error _ => false
 
 theorem enumerateB_sound {service : CompCert4Lean.Backend.Linearize.EnumerationService}
     {tf : LTLFunction} (h : enumerateB service tf = true) :
-    Succeeds (CompCert4Lean.Backend.Linearize.enumerate service
+    Succeeds (CompCert4Lean.Backend.Linearize.enumerate true service
       (CompCert4Lean.Backend.Tunneling.tunnel_function tf)) := by
   unfold enumerateB at h
   split at h

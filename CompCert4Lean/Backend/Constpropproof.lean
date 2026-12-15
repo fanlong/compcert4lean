@@ -67,13 +67,13 @@ private abbrev genv := CompCert4Lean.Backend.RTL.genv
 private abbrev romem := CompCert4Lean.Backend.ValueDomain.romem
 private abbrev CompilerConfig := CompCert4Lean.Config.CompilerConfig
 
-def match_prog
+def match_prog (complete : Bool)
     (cfg : CompilerConfig) (prog tprog : program) : Prop :=
   @match_program fundef Unit fundef Unit
     (Linker_fundef function) Linker_unit
     (fun cu f tf =>
       tf = CompCert4Lean.Backend.Constprop.transf_fundef
-        cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
+        complete cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
     (fun x y : Unit => x = y) prog tprog
 
@@ -93,66 +93,66 @@ inductive match_pc (f : function) (rs : regset) (m : mem) : Nat → node → nod
       match_pc f rs m (Nat.succ n) pc pcx
 
 inductive match_stackframes
-    (cfg : CompilerConfig) (prog : program) :
+    (complete : Bool) (cfg : CompilerConfig) (prog : program) :
   stackframe → stackframe → Prop where
-  | match_stackframe_intro (cfg prog)
+  | match_stackframe_intro (complete cfg prog)
       (res : reg) (sp : val) (pc : node) (rs : regset)
       (f : function) (rs' : regset) (cu : program)
       (hlink : linkorder cu prog)
       (hld : regs_lessdef rs rs') :
-      match_stackframes cfg prog
+      match_stackframes complete cfg prog
         (Stackframe res f sp pc rs)
         (Stackframe res
           (CompCert4Lean.Backend.Constprop.transf_function
-            cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
+            complete cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
           sp pc rs')
 
 inductive match_states
-    (cfg : CompilerConfig) (prog : program) :
+    (complete : Bool) (cfg : CompilerConfig) (prog : program) :
     Nat → state → state → Prop where
-  | match_states_intro (cfg prog)
+  | match_states_intro (complete cfg prog)
       (s : List stackframe) (sp : val) (pc : node) (rs : regset) (m : mem)
       (f : function) (s' : List stackframe) (pc' : node) (rs' : regset)
       (m' : mem) (cu : program) (n : Nat)
       (hlink : linkorder cu prog)
       (hstacks : list_forall2
-        (match_stackframes cfg prog) s s')
+        (match_stackframes complete cfg prog) s s')
       (hpc : match_pc f rs m n pc pc')
       (hregs : regs_lessdef rs rs')
       (hmem : Mem.extends m m') :
-      match_states cfg prog n
+      match_states complete cfg prog n
         (State s f sp pc rs m)
         (State s'
           (CompCert4Lean.Backend.Constprop.transf_function
-            cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
+            complete cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
           sp pc' rs' m')
-  | match_states_call (cfg prog)
+  | match_states_call (complete cfg prog)
       (s : List stackframe) (f : fundef) (args : List val) (m : mem)
       (s' : List stackframe) (args' : List val) (m' : mem) (cu : program)
       (hlink : linkorder cu prog)
       (hstacks : list_forall2
-        (match_stackframes cfg prog) s s')
+        (match_stackframes complete cfg prog) s s')
       (hargs : Val.lessdef_list args args')
       (hmem : Mem.extends m m') :
-      match_states cfg prog 0
+      match_states complete cfg prog 0
         (Callstate s f args m)
         (Callstate s'
           (CompCert4Lean.Backend.Constprop.transf_fundef
-            cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
+            complete cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
           args' m')
-  | match_states_return (cfg prog)
+  | match_states_return (complete cfg prog)
       (s : List stackframe) (v : val) (m : mem)
       (s' : List stackframe) (v' : val) (m' : mem)
       (hstacks : list_forall2
-        (match_stackframes cfg prog) s s')
+        (match_stackframes complete cfg prog) s s')
       (hres : Val.lessdef v v')
       (hmem : Mem.extends m m')
       (hstacks' : list_forall2
-        (match_stackframes cfg prog) s s') :
-      match_states cfg prog 0
+        (match_stackframes complete cfg prog) s s') :
+      match_states complete cfg prog 0
         (Returnstate s v m)
         (Returnstate s' v' m')
 
@@ -163,40 +163,40 @@ export match_states (match_states_intro match_states_call match_states_return)
 /-! Exact source statement descriptors for later proof migration. -/
 
 variable
-    (cfg : CompilerConfig)
+    (complete : Bool) (cfg : CompilerConfig)
 
 def symbols_preservedStatement : Prop :=
   ∀ (prog tprog : program),
-    match_prog cfg prog tprog →
+    match_prog complete cfg prog tprog →
     ∀ s : ident,
       Genv.find_symbol (Genv.globalenv tprog) s =
         Genv.find_symbol (Genv.globalenv prog) s
 
 def senv_preservedStatement : Prop :=
   ∀ (prog tprog : program),
-    match_prog cfg prog tprog →
+    match_prog complete cfg prog tprog →
     Senv.equiv (Genv.to_senv (Genv.globalenv prog))
       (Genv.to_senv (Genv.globalenv tprog))
 
 def functions_translatedStatement : Prop :=
   ∀ (prog tprog : program),
-    match_prog cfg prog tprog →
+    match_prog complete cfg prog tprog →
     ∀ (v : val) (f : fundef),
       Genv.find_funct (Genv.globalenv prog) v = some f →
       ∃ cu, Genv.find_funct (Genv.globalenv tprog) v =
         some (CompCert4Lean.Backend.Constprop.transf_fundef
-          cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
+          complete cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f) ∧
         linkorder cu prog
 
 def function_ptr_translatedStatement : Prop :=
   ∀ (prog tprog : program),
-    match_prog cfg prog tprog →
+    match_prog complete cfg prog tprog →
     ∀ (b : block) (f : fundef),
       Genv.find_funct_ptr (Genv.globalenv prog) b = some f →
       ∃ cu, Genv.find_funct_ptr (Genv.globalenv tprog) b =
         some (CompCert4Lean.Backend.Constprop.transf_fundef
-          cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
+          complete cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f) ∧
         linkorder cu prog
 
@@ -204,7 +204,7 @@ def sig_function_translatedStatement : Prop :=
   ∀ (rm : romem) (hs : PTree.t Unit) (f : fundef),
     CompCert4Lean.Backend.RTL.funsig
       (CompCert4Lean.Backend.Constprop.transf_fundef
-        cfg rm hs f) =
+        complete cfg rm hs f) =
       CompCert4Lean.Backend.RTL.funsig f
 
 def init_regs_lessdefStatement : Prop :=
@@ -214,7 +214,7 @@ def init_regs_lessdefStatement : Prop :=
 
 def transf_ros_correctStatement : Prop :=
   ∀ (prog tprog : program),
-    match_prog cfg prog tprog →
+    match_prog complete cfg prog tprog →
     ∀ (bc : block_classification) (rs : regset) (ae : aenv)
       (ros : Sum reg ident) (f : fundef) (rs' : regset),
       genv_match bc (Genv.globalenv prog) →
@@ -223,13 +223,13 @@ def transf_ros_correctStatement : Prop :=
       regs_lessdef rs rs' →
       ∃ cu, find_function (Genv.globalenv tprog) (transf_ros ae ros) rs' =
         some (CompCert4Lean.Backend.Constprop.transf_fundef
-          cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
+          complete cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f) ∧
         linkorder cu prog
 
 def const_for_result_correctStatement : Prop :=
   ∀ (prog tprog : program),
-    match_prog cfg prog tprog →
+    match_prog complete cfg prog tprog →
     ∀ (a : aval) (op : operation) (bc : block_classification) (v : val)
       (sp : block) (m : mem),
       const_for_result cfg cfg.relocation a = some op →
@@ -320,14 +320,14 @@ def match_states_succStatement : Prop :=
     (rs' : regset) (m' : mem) (cu : program),
     linkorder cu prog →
     list_forall2
-      (match_stackframes cfg prog) s s' →
+      (match_stackframes complete cfg prog) s s' →
     regs_lessdef rs rs' →
     Mem.extends m m' →
-    match_states cfg prog 0
+    match_states complete cfg prog 0
       (State s f sp pc rs m)
       (State s'
         (CompCert4Lean.Backend.Constprop.transf_function
-          cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
+          complete cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
         sp pc rs' m')
 
@@ -337,8 +337,8 @@ def transf_instr_atStatement : Prop :=
     PTree.get pc f.fn_code = some i →
     PTree.get pc
       (CompCert4Lean.Backend.Constprop.transf_function
-        cfg rm hs f).fn_code =
-      some (CompCert4Lean.Backend.Constprop.transf_instr_checked
+        complete cfg rm hs f).fn_code =
+      some (CompCert4Lean.Backend.Constprop.transf_instr_sel complete
         cfg f
         (CompCert4Lean.Backend.ValueAnalysis.analyze
           cfg rm f)
@@ -346,40 +346,40 @@ def transf_instr_atStatement : Prop :=
 
 def transf_step_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog tprog : program),
-    match_prog cfg prog tprog →
+    match_prog complete cfg prog tprog →
     ∀ (s1 : state) (t : trace) (s2 : state),
       step
         xi (Genv.globalenv prog) s1 t s2 →
       ∀ (n1 : Nat) (s1' : state),
         ValueAnalysis.sound_state cfg prog s1 →
-        match_states cfg prog n1 s1 s1' →
+        match_states complete cfg prog n1 s1 s1' →
         (∃ n2 s2',
           step
             xi (Genv.globalenv tprog) s1' t s2' ∧
-          match_states cfg prog n2 s2 s2') ∨
+          match_states complete cfg prog n2 s2 s2') ∨
         (∃ n2, n2 < n1 ∧ t = E0 ∧
-          match_states cfg prog n2 s2 s1')
+          match_states complete cfg prog n2 s2 s1')
 
 def transf_initial_statesStatement : Prop :=
   ∀ (prog tprog : program),
-    match_prog cfg prog tprog →
+    match_prog complete cfg prog tprog →
     ∀ (st1 : state), initial_state prog st1 →
       ∃ n st2, initial_state tprog st2 ∧
-        match_states cfg prog n st1 st2
+        match_states complete cfg prog n st1 st2
 
 def transf_final_statesStatement : Prop :=
   ∀ (prog : program) (n : Nat) (st1 st2 : state) (r : int),
-    match_states cfg prog n st1 st2 →
+    match_states complete cfg prog n st1 st2 →
     final_state st1 r → final_state st2 r
 
 def transf_program_matchStatement : Prop :=
   ∀ (prog : program),
-    match_prog cfg prog
-      (transf_program cfg prog)
+    match_prog complete cfg prog
+      (transf_program complete cfg prog)
 
 def transf_program_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog tprog : program),
-    match_prog cfg prog tprog →
+    match_prog complete cfg prog tprog →
     forward_simulation
       (semantics xi prog)
       (semantics xi tprog)
@@ -512,13 +512,13 @@ open CompCert4Lean.Common.Linking
 open CompCert4Lean.Lib.Coqlib
 
 
-theorem transf_program_match : ∀ cfg, transf_program_matchStatement cfg := by
+theorem transf_program_match : ∀ (complete : Bool) (cfg : CompilerConfig), transf_program_matchStatement complete cfg := by
   letI : Linker (CompCert4Lean.Backend.RTL.fundef) :=
     Linker_fundef CompCert4Lean.Backend.RTL.function
   letI : Linker Unit := Linker_unit
   letI : Linker (CompCert4Lean.Backend.RTL.program) :=
     Linker_prog (CompCert4Lean.Backend.RTL.fundef) Unit
-  intro cfg p
+  intro complete cfg p
   unfold match_prog CompCert4Lean.Backend.Constprop.transf_program
     CompCert4Lean.Common.AST.transform_program
   constructor
@@ -532,11 +532,11 @@ theorem transf_program_match : ∀ cfg, transf_program_matchStatement cfg := by
                 change list_forall2 _
                   ((id, Gfun f) :: tl)
                   ((id, Gfun (CompCert4Lean.Backend.Constprop.transf_fundef
-                    cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg p)
+                    complete cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg p)
                     (CompCert4Lean.Backend.Constprop.helpers_for p) f)) ::
                     List.map (transform_program_globdef (fun f =>
                       CompCert4Lean.Backend.Constprop.transf_fundef
-                        cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg p)
+                        complete cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg p)
                     (CompCert4Lean.Backend.Constprop.helpers_for p) f)) tl)
                 apply list_forall2.cons
                 · constructor
@@ -551,7 +551,7 @@ theorem transf_program_match : ∀ cfg, transf_program_matchStatement cfg := by
                   ((id, Gvar v) ::
                     List.map (transform_program_globdef (fun f =>
                       CompCert4Lean.Backend.Constprop.transf_fundef
-                        cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg p)
+                        complete cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg p)
                     (CompCert4Lean.Backend.Constprop.helpers_for p) f)) tl)
                 apply list_forall2.cons
                 · constructor
@@ -655,11 +655,11 @@ private theorem constprop_symbols_add_globals
                 (Genv.add_global ge (id, gd))
                 (Genv.add_global tge (id, tgd)) hnext' hsym'
 
-theorem symbols_preserved : ∀ cfg, symbols_preservedStatement cfg := by
+theorem symbols_preserved : ∀ (complete : Bool) (cfg : CompilerConfig), symbols_preservedStatement complete cfg := by
   letI : Linker fundef := Linker_fundef function
   letI : Linker Unit := Linker_unit
   letI : Linker program := Linker_prog fundef Unit
-  intro cfg prog tprog hm id
+  intro complete cfg prog tprog hm id
   unfold match_prog CompCert4Lean.Common.Linking.match_program at hm
   rcases hm with ⟨hdefs, hmain, hpublic⟩
   have hlist_of : ∀ (xs ys : List (ident × globdef fundef Unit)),
@@ -667,7 +667,7 @@ theorem symbols_preserved : ∀ cfg, symbols_preservedStatement cfg := by
         (Linker_prog fundef Unit)
         (fun (cu : program) f tf => tf =
           CompCert4Lean.Backend.Constprop.transf_fundef
-            cfg
+            complete cfg
             (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
         (fun x y : Unit => x = y) prog) xs ys →
@@ -766,13 +766,13 @@ private theorem constprop_match_genvs_add_globals
 
 private theorem constprop_globalenvs_match
     (cfg : CompilerConfig) (prog tprog : program)
-    (hm : match_prog cfg prog tprog) :
+    (hm : match_prog complete cfg prog tprog) :
     Genv.match_genvs
       (@match_globdef program fundef Unit fundef Unit
         (@Linker_prog fundef Unit (Linker_fundef function) Linker_unit)
         (fun (cu : program) f tf =>
           tf = CompCert4Lean.Backend.Constprop.transf_fundef
-            cfg
+            complete cfg
             (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
         (fun x y : Unit => x = y) prog)
@@ -782,7 +782,7 @@ private theorem constprop_globalenvs_match
       (@Linker_prog fundef Unit (Linker_fundef function) Linker_unit)
       (fun (cu : program) f tf =>
         tf = CompCert4Lean.Backend.Constprop.transf_fundef
-          cfg
+          complete cfg
           (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
       (fun x y : Unit => x = y) prog
@@ -801,7 +801,7 @@ private theorem constprop_globalenvs_match
         (@Linker_prog fundef Unit (Linker_fundef function) Linker_unit)
         (fun (cu : program) f tf =>
           tf = CompCert4Lean.Backend.Constprop.transf_fundef
-            cfg
+            complete cfg
             (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
         (fun x y : Unit => x = y) prog) xs ys →
@@ -817,11 +817,11 @@ private theorem constprop_globalenvs_match
   exact constprop_match_genvs_add_globals R prog.prog_defs tprog.prog_defs
     hlist _ _ hempty
 
-theorem function_ptr_translated : ∀ cfg, function_ptr_translatedStatement cfg := by
+theorem function_ptr_translated : ∀ (complete : Bool) (cfg : CompilerConfig), function_ptr_translatedStatement complete cfg := by
   letI : Linker fundef := Linker_fundef function
   letI : Linker Unit := Linker_unit
   letI : Linker program := Linker_prog fundef Unit
-  intro cfg prog tprog hm b f hfind
+  intro complete cfg prog tprog hm b f hfind
   have hg := constprop_globalenvs_match cfg prog tprog hm
   unfold Genv.find_funct_ptr Genv.find_def at hfind ⊢
   cases h1 : PTree.get b (Genv.globalenv prog).genv_defs with
@@ -889,11 +889,11 @@ open CompCert4Lean.Common.Linking
 open CompCert4Lean.Lib.Integers
 
 
-theorem functions_translated : ∀ cfg, functions_translatedStatement cfg := by
+theorem functions_translated : ∀ (complete : Bool) (cfg : CompilerConfig), functions_translatedStatement complete cfg := by
   letI : Linker fundef := Linker_fundef function
   letI : Linker Unit := Linker_unit
   letI : Linker program := Linker_prog fundef Unit
-  intro cfg prog tprog hm v f hfind
+  intro complete cfg prog tprog hm v f hfind
   unfold Genv.find_funct at hfind ⊢
   cases v with
   | Vundef => simp at hfind
@@ -906,7 +906,7 @@ theorem functions_translated : ∀ cfg, functions_translatedStatement cfg := by
       | false => simp [hzero] at hfind
       | true =>
           simp [hzero] at hfind ⊢
-          exact function_ptr_translated cfg prog tprog hm b f hfind
+          exact function_ptr_translated complete cfg prog tprog hm b f hfind
 
 end CompCert4Lean.Backend.Constpropproof
 
@@ -916,8 +916,8 @@ open CompCert4Lean.Backend.Constprop
 open CompCert4Lean.Backend.RTL
 
 
-theorem sig_function_translated : ∀ cfg, sig_function_translatedStatement cfg := by
-  intro cfg rm hs f
+theorem sig_function_translated : ∀ (complete : Bool) (cfg : CompilerConfig), sig_function_translatedStatement complete cfg := by
+  intro complete cfg rm hs f
   cases f with
   | Internal fn => rfl
   | External ef => rfl
@@ -1133,25 +1133,25 @@ private theorem transf_ros_lessdef_eq_of_find
 
 open CompCert4Lean.Lib.Integers
 
-theorem transf_ros_correct : ∀ cfg, transf_ros_correctStatement cfg := by
-  intro cfg prog tprog hm bc rs ae ros f rs' hgenv hmatch hfind hregs
+theorem transf_ros_correct : ∀ (complete : Bool) (cfg : CompilerConfig), transf_ros_correctStatement complete cfg := by
+  intro complete cfg prog tprog hm bc rs ae ros f rs' hgenv hmatch hfind hregs
   cases ros with
   | inr id =>
       simp [CompCert4Lean.Backend.Constprop.transf_ros,
         CompCert4Lean.Backend.RTL.find_function] at hfind ⊢
-      rw [symbols_preserved cfg prog tprog hm id]
+      rw [symbols_preserved complete cfg prog tprog hm id]
       cases hs : Genv.find_symbol (Genv.globalenv prog) id with
       | none => simp [hs] at hfind
       | some b =>
           simp [hs] at hfind ⊢
-          exact function_ptr_translated cfg prog tprog hm b f hfind
+          exact function_ptr_translated complete cfg prog tprog hm b f hfind
   | inl r =>
       have hfind' : Genv.find_funct (Genv.globalenv prog) (Regmap.get r rs) = some f := by
         simpa [CompCert4Lean.Backend.RTL.find_function] using hfind
       have hreg : Regmap.get r rs = Regmap.get r rs' :=
         transf_ros_lessdef_eq_of_find prog f (Regmap.get r rs) (Regmap.get r rs')
           hfind' (hregs r)
-      have hdefault := functions_translated cfg prog tprog hm (Regmap.get r rs) f hfind'
+      have hdefault := functions_translated complete cfg prog tprog hm (Regmap.get r rs) f hfind'
       have hvm := hmatch r
       change vmatch bc (Regmap.get r rs) (areg ae r) at hvm
       cases ha : areg ae r with
@@ -1222,7 +1222,7 @@ theorem transf_ros_correct : ∀ cfg, transf_ros_correctStatement cfg := by
                             unfold Genv.find_funct at hfind'
                             simp [hzero] at hfind'
                             exact hfind'
-                          rcases function_ptr_translated cfg prog tprog hm b f hfindptr with
+                          rcases function_ptr_translated complete cfg prog tprog hm b f hfindptr with
                             ⟨cu, hfindptr', hlink⟩
                           refine ⟨cu, ?_, hlink⟩
                           have hros :
@@ -1233,10 +1233,10 @@ theorem transf_ros_correct : ∀ cfg, transf_ros_correctStatement cfg := by
                           change (match Genv.find_symbol (Genv.globalenv tprog) id with
                             | none => none
                             | some b => Genv.find_funct_ptr (Genv.globalenv tprog) b) =
-                            some (CompCert4Lean.Backend.Constprop.transf_fundef cfg
+                            some (CompCert4Lean.Backend.Constprop.transf_fundef complete cfg
                               (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
-                          rw [symbols_preserved cfg prog tprog hm id, hfindsym]
+                          rw [symbols_preserved complete cfg prog tprog hm id, hfindsym]
                           exact hfindptr'
                   | ptrUndef p =>
                       simp [Genv.find_funct] at hfind'
@@ -1266,54 +1266,51 @@ open CompCert4Lean.X86.Machregs
 open CompCert4Lean.X86.Op
 
 
-theorem match_states_succ : ∀ (cfg : CompilerConfig), match_states_succStatement cfg := by
-  intro cfg prog s f sp pc rs m s' rs' m' cu hlink hstacks hregs hmem
-  exact match_states_intro cfg prog s sp pc rs m f s' pc rs' m' cu 0
+theorem match_states_succ : ∀ (complete : Bool) (cfg : CompilerConfig), match_states_succStatement complete cfg := by
+  intro complete cfg prog s f sp pc rs m s' rs' m' cu hlink hstacks hregs hmem
+  exact match_states_intro complete cfg prog s sp pc rs m f s' pc rs' m' cu 0
     hlink hstacks (match_pc_base f rs m 0 pc) hregs hmem
 
-theorem transf_instr_at : ∀ (cfg : CompilerConfig), transf_instr_atStatement cfg := by
-  intro cfg rm hs f pc i hi
-  unfold CompCert4Lean.Backend.Constprop.transf_function
-  change PTree.get (show positive from pc)
-      (PTree.map
-        (CompCert4Lean.Backend.Constprop.transf_instr_checked
-          cfg f
-          (CompCert4Lean.Backend.ValueAnalysis.analyze
-            cfg rm f) rm hs
-          (CompCert4Lean.Backend.Constprop.type_env cfg f))
-        f.fn_code) = _
+theorem transf_instr_at :
+    ∀ (complete : Bool) (cfg : CompilerConfig), transf_instr_atStatement complete cfg := by
+  intro complete cfg rm hs f pc i hi
+  rw [CompCert4Lean.Backend.Constprop.transf_function_code]
   rw [@PTree.gmap instruction instruction
-    (CompCert4Lean.Backend.Constprop.transf_instr_checked
+    (CompCert4Lean.Backend.Constprop.transf_instr_sel complete
       cfg f
       (CompCert4Lean.Backend.ValueAnalysis.analyze
         cfg rm f) rm hs
       (CompCert4Lean.Backend.Constprop.type_env cfg f))
-    (show positive from pc) f.fn_code]
-  simpa [hi]
+    (show positive from pc) f.fn_code, hi]
+  rfl
 
-/-- The guard either keeps the rewrite or keeps the original instruction. -/
-theorem transf_instr_checked_cases (cfg : CompilerConfig) (f : function)
+/-- The guard (if any) either keeps the rewrite or keeps the original instruction. -/
+theorem transf_instr_checked_cases (complete : Bool) (cfg : CompilerConfig) (f : function)
     (an : PMap.t VA.t) (rm : romem) (hs : PTree.t Unit)
     (tenv : Option CompCert4Lean.Backend.RTLtyping.regenv) (pc : node)
     (i : CompCert4Lean.Backend.RTL.instruction) :
-    CompCert4Lean.Backend.Constprop.transf_instr_checked
+    CompCert4Lean.Backend.Constprop.transf_instr_sel complete
         cfg f an rm hs tenv pc i = i ∨
-      CompCert4Lean.Backend.Constprop.transf_instr_checked
+      CompCert4Lean.Backend.Constprop.transf_instr_sel complete
         cfg f an rm hs tenv pc i =
       CompCert4Lean.Backend.Constprop.transf_instr
         cfg f an rm pc i := by
-  unfold CompCert4Lean.Backend.Constprop.transf_instr_checked
-  dsimp only
-  cases CompCert4Lean.Backend.Constprop.instr_ok f hs tenv i
-      (CompCert4Lean.Backend.Constprop.transf_instr cfg f an rm pc i)
-  · exact Or.inl rfl
-  · exact Or.inr rfl
+  cases complete with
+  | false => exact Or.inr rfl
+  | true =>
+      unfold CompCert4Lean.Backend.Constprop.transf_instr_sel
+        CompCert4Lean.Backend.Constprop.transf_instr_checked
+      dsimp only [↓reduceIte]
+      cases CompCert4Lean.Backend.Constprop.instr_ok f hs tenv i
+          (CompCert4Lean.Backend.Constprop.transf_instr cfg f an rm pc i)
+      · exact Or.inl rfl
+      · exact Or.inr rfl
 
 /-- When the guard keeps the rewrite at `pc`, the translated code holds it. -/
-theorem transf_instr_raw_at (cfg : CompilerConfig) (rm : romem) (hs : PTree.t Unit)
+theorem transf_instr_raw_at (complete : Bool) (cfg : CompilerConfig) (rm : romem) (hs : PTree.t Unit)
     (f : function) (pc : node) (i j : CompCert4Lean.Backend.RTL.instruction)
     (hi : PTree.get pc f.fn_code = some i)
-    (hraw : CompCert4Lean.Backend.Constprop.transf_instr_checked
+    (hraw : CompCert4Lean.Backend.Constprop.transf_instr_sel complete
         cfg f
         (CompCert4Lean.Backend.ValueAnalysis.analyze
           cfg rm f) rm hs
@@ -1325,14 +1322,14 @@ theorem transf_instr_raw_at (cfg : CompilerConfig) (rm : romem) (hs : PTree.t Un
     (hj : PTree.get pc f.fn_code = some j) :
     PTree.get pc
       (CompCert4Lean.Backend.Constprop.transf_function
-        cfg rm hs f).fn_code =
+        complete cfg rm hs f).fn_code =
       some (CompCert4Lean.Backend.Constprop.transf_instr
         cfg f
         (CompCert4Lean.Backend.ValueAnalysis.analyze
           cfg rm f) rm pc j) := by
   have hij : i = j := Option.some.inj (hi.symm.trans hj)
   subst hij
-  rw [transf_instr_at cfg rm hs f pc i hi, hraw]
+  rw [transf_instr_at complete cfg rm hs f pc i hi, hraw]
 
 end CompCert4Lean.Backend.Constpropproof
 
@@ -1462,8 +1459,8 @@ private theorem constprop_ptrofs_add_zero_l (x : Ptrofs.int) :
   exact Nat.mod_eq_of_lt (constprop_wordcore_val_lt x)
 
 theorem const_for_result_correct :
-    ∀ (cfg : CompilerConfig), const_for_result_correctStatement cfg := by
-  intro cfg prog tprog hprog a op bc v sp m hconst hvm hstack hgenv
+    ∀ (complete : Bool) (cfg : CompilerConfig), const_for_result_correctStatement complete cfg := by
+  intro complete cfg prog tprog hprog a op bc v sp m hconst hvm hstack hgenv
   cases a with
   | Vbot => simp [CompCert4Lean.X86.ConstpropOp.const_for_result] at hconst
   | I n =>
@@ -1531,7 +1528,7 @@ theorem const_for_result_correct :
                       have hfind : Genv.find_symbol (Genv.globalenv prog) id = some b :=
                         (hgenv.1 id b).mpr hbc
                       have hfind' : Genv.find_symbol (Genv.globalenv tprog) id = some b := by
-                        rw [symbols_preserved cfg prog tprog hprog id]
+                        rw [symbols_preserved complete cfg prog tprog hprog id]
                         exact hfind
                       have haddr : Genv.symbol_address (Genv.globalenv tprog)
                           id Ptrofs.zero = Vptr b Ptrofs.zero := by
@@ -1555,7 +1552,7 @@ theorem const_for_result_correct :
                     have hfind : Genv.find_symbol (Genv.globalenv prog) id = some b :=
                       (hgenv.1 id b).mpr hbc
                     have hfind' : Genv.find_symbol (Genv.globalenv tprog) id = some b := by
-                      rw [symbols_preserved cfg prog tprog hprog id]
+                      rw [symbols_preserved complete cfg prog tprog hprog id]
                       exact hfind
                     have haddr : Genv.symbol_address (Genv.globalenv tprog)
                         id ofs = Vptr b ofs := by
@@ -1647,7 +1644,7 @@ private theorem constprop_initial_alloc_global
     (hgd : match_globdef
       (fun (cu : program) f tf =>
         tf = CompCert4Lean.Backend.Constprop.transf_fundef
-          cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
+          complete cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
       (fun x y : Unit => x = y) prog gd tg)
     (m : mem) :
@@ -1677,7 +1674,7 @@ private theorem constprop_initial_alloc_globals
       (match_ident_globdef
         (fun (cu : program) f tf =>
           tf = CompCert4Lean.Backend.Constprop.transf_fundef
-            cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
+            complete cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
         (fun x y : Unit => x = y) prog) gl tgl) :
     ∀ (m m' : mem),
@@ -1770,41 +1767,41 @@ private theorem constprop_mem_extends_refl
   · intro b ofs k p hp
     exact Or.inl hp
 
-theorem transf_initial_states : ∀ cfg, transf_initial_statesStatement cfg := by
+theorem transf_initial_states : ∀ (complete : Bool) (cfg : CompilerConfig), transf_initial_statesStatement complete cfg := by
   letI : Linker fundef := Linker_fundef function
   letI : Linker Unit := Linker_unit
   letI : Linker program := Linker_prog fundef Unit
-  intro cfg prog tprog hmatch st1 hinit
+  intro complete cfg prog tprog hmatch st1 hinit
   have hmatch' := hmatch
   unfold match_prog at hmatch'
   cases hinit with
   | intro b f m0 hmem hsymb hfun hsig =>
-      rcases function_ptr_translated cfg prog tprog hmatch b f hfun with
+      rcases function_ptr_translated complete cfg prog tprog hmatch b f hfun with
         ⟨cu, hfind, hlink⟩
       let tf := CompCert4Lean.Backend.Constprop.transf_fundef
-        cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
+        complete cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f
       refine ⟨0, Callstate [] tf [] m0, ?_, ?_⟩
       · apply initial_state.intro b tf m0
         · unfold Genv.init_mem at hmem ⊢
           apply constprop_initial_alloc_globals cfg
-            (fun id => symbols_preserved cfg prog tprog hmatch id)
+            (fun id => symbols_preserved complete cfg prog tprog hmatch id)
             prog.prog_defs tprog.prog_defs hmatch'.1
           exact hmem
         · change Genv.find_symbol (Genv.globalenv tprog) tprog.prog_main = some b
           rw [hmatch'.2.1]
-          rw [symbols_preserved cfg prog tprog hmatch prog.prog_main]
+          rw [symbols_preserved complete cfg prog tprog hmatch prog.prog_main]
           exact hsymb
         · simpa [tf] using hfind
-        · rw [sig_function_translated cfg]
+        · rw [sig_function_translated complete cfg]
           exact hsig
       · simpa [tf] using
-          (match_states_call cfg prog [] f [] m0 [] [] m0 cu hlink
+          (match_states_call complete cfg prog [] f [] m0 [] [] m0 cu hlink
             (list_forall2.nil _) Val.lessdef_list.lessdef_list_nil
             (constprop_mem_extends_refl m0))
 
-theorem transf_final_states : ∀ cfg, transf_final_statesStatement cfg := by
-  intro cfg prog n st1 st2 r hmatch hfinal
+theorem transf_final_states : ∀ (complete : Bool) (cfg : CompilerConfig), transf_final_statesStatement complete cfg := by
+  intro complete cfg prog n st1 st2 r hmatch hfinal
   cases hfinal with
   | intro r m =>
       cases hmatch with
@@ -1822,8 +1819,8 @@ open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Common.Linking
 
 theorem senv_preserved :
-    ∀ (cfg : CompilerConfig), senv_preservedStatement cfg := by
-  intro cfg prog tprog hm
+    ∀ (complete : Bool) (cfg : CompilerConfig), senv_preservedStatement complete cfg := by
+  intro complete cfg prog tprog hm
   exact @Genv.senv_match program fundef Unit fundef Unit
     (@Linker_prog fundef Unit (Linker_fundef function) Linker_unit)
     _ _ prog prog tprog hm
@@ -1920,30 +1917,30 @@ open CompCert4Lean.X86.ValueAOp
 private theorem constprop_find_function_translated (cfg : CompilerConfig)
     (prog tprog : program)
     (hprog : match_prog
-      cfg prog tprog)
+      complete cfg prog tprog)
     (ros : Sum reg ident) (rs rs' : regset) (fd : fundef)
     (hfind : find_function (Genv.globalenv prog) ros rs = some fd)
     (hregs : regs_lessdef rs rs') :
     ∃ cu, find_function (Genv.globalenv tprog) ros rs' =
         some (CompCert4Lean.Backend.Constprop.transf_fundef
-          cfg (romem_for cfg cu) (helpers_for cu) fd) ∧
+          complete cfg (romem_for cfg cu) (helpers_for cu) fd) ∧
       linkorder cu prog := by
   cases ros with
   | inr id =>
       simp [CompCert4Lean.Backend.RTL.find_function] at hfind ⊢
-      rw [symbols_preserved cfg prog tprog hprog id]
+      rw [symbols_preserved complete cfg prog tprog hprog id]
       cases hs : Genv.find_symbol (Genv.globalenv prog) id with
       | none => simp [hs] at hfind
       | some b =>
           simp [hs] at hfind ⊢
-          exact function_ptr_translated cfg prog tprog hprog b fd hfind
+          exact function_ptr_translated complete cfg prog tprog hprog b fd hfind
   | inl r =>
       have hfind' : Genv.find_funct (Genv.globalenv prog) (Regmap.get r rs) = some fd := by
         simpa [CompCert4Lean.Backend.RTL.find_function] using hfind
       have hreg : Regmap.get r rs = Regmap.get r rs' :=
         transf_ros_lessdef_eq_of_find prog fd (Regmap.get r rs) (Regmap.get r rs')
           hfind' (hregs r)
-      have h := functions_translated cfg prog tprog hprog (Regmap.get r rs) fd hfind'
+      have h := functions_translated complete cfg prog tprog hprog (Regmap.get r rs) fd hfind'
       simpa [CompCert4Lean.Backend.RTL.find_function, hreg] using h
 
 /-- Executing the original instruction, as the guard may decide to keep it,
@@ -1951,16 +1948,16 @@ simulates the source step. -/
 private theorem constprop_identity_step (cfg : CompilerConfig) (providers : ExternalCalls)
     (prog tprog : program)
     (hprog : match_prog
-      cfg prog tprog)
+      complete cfg prog tprog)
     (frames frames' : List stackframe) (func : function) (sp : val) (pc : node)
     (regs regs' : regset) (memory memory' : mem) (cunit : program)
     (hlink : linkorder cunit prog)
     (hframes : list_forall2
       (match_stackframes
-        cfg prog) frames frames')
+        complete cfg prog) frames frames')
     (hregs : regs_lessdef regs regs') (hmem : Mem.extends memory memory')
     (instr : instruction) (hinstr : PTree.get pc func.fn_code = some instr)
-    (hsame : CompCert4Lean.Backend.Constprop.transf_instr_checked
+    (hsame : CompCert4Lean.Backend.Constprop.transf_instr_sel complete
         cfg func
         (analyze cfg (romem_for cfg cunit) func) (romem_for cfg cunit) (helpers_for cunit)
         (type_env cfg func) pc instr = instr)
@@ -1968,24 +1965,24 @@ private theorem constprop_identity_step (cfg : CompilerConfig) (providers : Exte
     (hstep : step providers (Genv.globalenv prog)
       (State frames func sp pc regs memory) events target) :
     ∃ n2 s2', step providers (Genv.globalenv tprog)
-        (State frames' (Constprop.transf_function cfg (romem_for cfg cunit) (helpers_for cunit) func)
+        (State frames' (Constprop.transf_function complete cfg (romem_for cfg cunit) (helpers_for cunit) func)
           sp pc regs' memory') events s2' ∧
-      match_states cfg prog n2 target s2' := by
-  have htarget := transf_instr_at cfg (romem_for cfg cunit) (helpers_for cunit) func pc instr hinstr
+      match_states complete cfg prog n2 target s2' := by
+  have htarget := transf_instr_at complete cfg (romem_for cfg cunit) (helpers_for cunit) func pc instr hinstr
   rw [hsame] at htarget
   cases hstep with
   | exec_Inop _ _ _ _ _ _ next hcode =>
       obtain rfl := Option.some.inj (hinstr.symm.trans hcode)
       exact ⟨0, _, exec_Inop _ _ _ _ _ _ _ htarget,
-        match_states_succ cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes hregs hmem⟩
+        match_states_succ complete cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes hregs hmem⟩
   | exec_Iop _ _ _ _ _ _ operation arguments destination next value hcode heval =>
       obtain rfl := Option.some.inj (hinstr.symm.trans hcode)
       obtain ⟨result, hresult, hless⟩ := eval_operation_lessdef _ _ _ sp operation _ _ value
         memory memory' (regs_lessdef_regs regs regs' hregs arguments) hmem heval
       have hresult' := (eval_operation_preserved _ _ _ _ _ _
-        (symbols_preserved cfg prog tprog hprog) sp operation _ memory').trans hresult
+        (symbols_preserved complete cfg prog tprog hprog) sp operation _ memory').trans hresult
       exact ⟨0, _, exec_Iop _ _ _ _ _ _ _ _ _ _ _ htarget hresult',
-        match_states_succ cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes
+        match_states_succ complete cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes
           (set_reg_lessdef destination value result regs regs' hless hregs) hmem⟩
   | exec_Iload _ _ _ _ _ _ chunk addressing arguments destination next address value
       hcode haddress hload =>
@@ -1995,9 +1992,9 @@ private theorem constprop_identity_step (cfg : CompilerConfig) (providers : Exte
       obtain ⟨result, hresult, hvalueLess⟩ := Mem.loadv_extends chunk memory memory' address
         address' value hmem hload hless
       have haddress'' := (eval_addressing_preserved _ _ _ _ _ _
-        (symbols_preserved cfg prog tprog hprog) sp addressing _).trans haddress'
+        (symbols_preserved complete cfg prog tprog hprog) sp addressing _).trans haddress'
       exact ⟨0, _, exec_Iload _ _ _ _ _ _ _ _ _ _ _ _ _ htarget haddress'' hresult,
-        match_states_succ cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes
+        match_states_succ complete cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes
           (set_reg_lessdef destination value result regs regs' hvalueLess hregs) hmem⟩
   | exec_Istore _ _ _ _ _ _ chunk addressing arguments register next address after
       hcode haddress hstore =>
@@ -2008,19 +2005,19 @@ private theorem constprop_identity_step (cfg : CompilerConfig) (providers : Exte
         address (Regmap.get register regs) after address' (Regmap.get register regs')
         hmem hstore hless (hregs register)
       have haddress'' := (eval_addressing_preserved _ _ _ _ _ _
-        (symbols_preserved cfg prog tprog hprog) sp addressing _).trans haddress'
+        (symbols_preserved complete cfg prog tprog hprog) sp addressing _).trans haddress'
       exact ⟨0, _, exec_Istore _ _ _ _ _ _ _ _ _ _ _ _ _ htarget haddress'' hstore',
-        match_states_succ cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes hregs hmem'⟩
+        match_states_succ complete cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes hregs hmem'⟩
   | exec_Icall _ _ _ _ _ _ signature targetFunction arguments destination next called
       hcode hfind hsignature =>
       obtain rfl := Option.some.inj (hinstr.symm.trans hcode)
       obtain ⟨calleeUnit, hfind', hcalleeLink⟩ := constprop_find_function_translated cfg prog
         tprog hprog targetFunction regs regs' called hfind hregs
       refine ⟨0, _, exec_Icall _ _ _ _ _ _ _ _ _ _ _ _ htarget hfind' ?_, ?_⟩
-      · exact (sig_function_translated cfg _ _ _).trans hsignature
-      · apply match_states_call cfg prog _ called _ memory _ _ memory' calleeUnit hcalleeLink
+      · exact (sig_function_translated complete cfg _ _ _).trans hsignature
+      · apply match_states_call complete cfg prog _ called _ memory _ _ memory' calleeUnit hcalleeLink
         · exact list_forall2.cons _ _
-            (match_stackframe_intro cfg prog destination sp next regs func regs' cunit hlink
+            (match_stackframe_intro complete cfg prog destination sp next regs func regs' cunit hlink
               hregs) hframes
         · exact regs_lessdef_regs regs regs' hregs arguments
         · exact hmem
@@ -2032,8 +2029,8 @@ private theorem constprop_identity_step (cfg : CompilerConfig) (providers : Exte
       obtain ⟨after', hfree', hmem'⟩ := Mem.free_parallel_extends memory memory'
         _ _ _ after hmem hfree
       refine ⟨0, _, exec_Itailcall _ _ _ _ _ _ _ _ _ _ _ htarget hfind' ?_ hfree', ?_⟩
-      · exact (sig_function_translated cfg _ _ _).trans hsignature
-      · exact match_states_call cfg prog _ called _ after _ _ after' calleeUnit
+      · exact (sig_function_translated complete cfg _ _ _).trans hsignature
+      · exact match_states_call complete cfg prog _ called _ after _ _ after' calleeUnit
           hcalleeLink hframes (regs_lessdef_regs regs regs' hregs arguments) hmem'
   | exec_Ibuiltin _ _ _ _ _ _ external arguments result next values events value after
       hcode harguments hcall =>
@@ -2046,10 +2043,10 @@ private theorem constprop_identity_step (cfg : CompilerConfig) (providers : Exte
       refine ⟨0, _, exec_Ibuiltin _ _ _ _ _ _ _ _ _ _ values' events value' after'
         htarget ?_ ?_, ?_⟩
       · exact eval_builtin_args_preserved reg _ _ _ _ _ _ _ _ _
-          (symbols_preserved cfg prog tprog hprog) _ _ hvalues'
+          (symbols_preserved complete cfg prog tprog hprog) _ _ hvalues'
       · exact external_call_symbols_preserved_proof providers external _ _ _ _ _ _ _
-          (senv_preserved cfg prog tprog hprog) hcall'
-      · exact match_states_succ cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes
+          (senv_preserved complete cfg prog tprog hprog) hcall'
+      · exact match_states_succ complete cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes
           (set_res_lessdef result value value' regs regs' hvalueLess hregs) hmem'
   | exec_Icond _ _ _ _ _ _ condition arguments ifso ifnot choice next hcode heval hnext =>
       obtain rfl := Option.some.inj (hinstr.symm.trans hcode)
@@ -2057,7 +2054,7 @@ private theorem constprop_identity_step (cfg : CompilerConfig) (providers : Exte
       refine ⟨0, _, exec_Icond _ _ _ _ _ _ condition arguments ifso ifnot choice _ htarget
         (eval_condition_lessdef condition _ _ choice memory memory'
           (regs_lessdef_regs regs regs' hregs arguments) hmem heval) rfl,
-        match_states_succ cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes hregs hmem⟩
+        match_states_succ complete cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes hregs hmem⟩
   | exec_Ijumptable _ _ _ _ _ _ register table number next hcode hregister hnth =>
       obtain rfl := Option.some.inj (hinstr.symm.trans hcode)
       have hregister' : Regmap.get register regs' = Vint number := by
@@ -2067,21 +2064,21 @@ private theorem constprop_identity_step (cfg : CompilerConfig) (providers : Exte
         cases hless
         rfl
       exact ⟨0, _, exec_Ijumptable _ _ _ _ _ _ _ _ _ _ htarget hregister' hnth,
-        match_states_succ cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes hregs hmem⟩
+        match_states_succ complete cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes hregs hmem⟩
   | exec_Ireturn _ _ _ _ _ _ result after hcode hfree =>
       obtain rfl := Option.some.inj (hinstr.symm.trans hcode)
       obtain ⟨after', hfree', hmem'⟩ := Mem.free_parallel_extends memory memory'
         _ _ _ after hmem hfree
       refine ⟨0, _, exec_Ireturn _ _ _ _ _ _ _ _ htarget hfree', ?_⟩
-      apply match_states_return cfg prog _ _ _ _ _ _ hframes _ hmem' hframes
+      apply match_states_return complete cfg prog _ _ _ _ _ _ hframes _ hmem' hframes
       cases result with
       | none => exact Val.lessdef_refl _
       | some register => exact hregs register
 
 private theorem constprop_step_simulation
     (operation_reduction : op_strength_reduction_correctStatement) :
-    ∀ cfg, transf_step_correctStatement cfg := by
-  intro cfg providers prog tprog hprog source events target hstep fuel translated hsound hmatch
+    ∀ complete cfg, transf_step_correctStatement complete cfg := by
+  intro complete cfg providers prog tprog hprog source events target hstep fuel translated hsound hmatch
   cases hmatch with
   | match_states_intro frames pointer pc regs memory func frames' targetPc regs' memory'
       cunit fuel hlink hframes hpc hregs hmem =>
@@ -2093,7 +2090,7 @@ private theorem constprop_step_simulation
           | match_pc_base fuel pc =>
               obtain ⟨instr, hinstr⟩ : ∃ i, PTree.get pc func.fn_code = some i := by
                 cases hstep <;> exact ⟨_, ‹_›⟩
-              refine (transf_instr_checked_cases cfg func (analyze cfg (romem_for cfg cunit) func)
+              refine (transf_instr_checked_cases complete cfg func (analyze cfg (romem_for cfg cunit) func)
                 (romem_for cfg cunit) (helpers_for cunit) (type_env cfg func) pc instr).elim
                 (fun hsame => ?_) (fun hraw => ?_)
               · exact Or.inl (constprop_identity_step cfg providers prog tprog hprog frames frames'
@@ -2101,30 +2098,30 @@ private theorem constprop_step_simulation
                   hsame events target hstep)
               cases hstep with
               | exec_Inop _ _ _ _ _ _ next hcode =>
-                  have htranslated := transf_instr_raw_at cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
+                  have htranslated := transf_instr_raw_at complete cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
                     hinstr hraw hcode
                   simp only [transf_instr, hanalysis] at htranslated
                   exact Or.inl ⟨0, _, exec_Inop _ _ _ _ _ _ _ htranslated,
-                    match_states_succ cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes hregs hmem⟩
+                    match_states_succ complete cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes hregs hmem⟩
               | exec_Iop _ _ _ _ _ _ operation arguments destination next value hcode heval =>
                   have habstract := eval_static_operation_sound cfg classification _ hglobals
                     stack hstack operation _ memory value _ heval
                     (aregs_sound classification regs environment arguments henv)
                   have hupdated := ematch_update classification regs environment value _
                     destination henv habstract
-                  have htranslated := transf_instr_raw_at cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
+                  have htranslated := transf_instr_raw_at complete cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
                     hinstr hraw hcode
                   simp only [transf_instr, hanalysis] at htranslated
                   cases hconstant : const_for_result cfg cfg.relocation
                       (eval_static_operation cfg operation (aregs environment arguments)) with
                   | some constant =>
                       rw [hconstant] at htranslated
-                      obtain ⟨result, hresult, hless⟩ := const_for_result_correct cfg prog tprog
+                      obtain ⟨result, hresult, hless⟩ := const_for_result_correct complete cfg prog tprog
                         hprog _ constant classification value stack memory' hconstant
                         habstract hstack hglobals
                       refine Or.inl ⟨num_iter, _, exec_Iop _ _ _ _ _ _ _ _ _ _ _
                         htranslated hresult, ?_⟩
-                      exact match_states_intro cfg prog _ _ _ _ _ _ _ _ _ _ cunit _ hlink
+                      exact match_states_intro complete cfg prog _ _ _ _ _ _ _ _ _ _ cunit _ hlink
                         hframes (match_successor cfg _ _ _ classification _ _ hupdated)
                         (set_reg_lessdef destination value result regs regs' hless hregs) hmem
                   | none =>
@@ -2141,11 +2138,11 @@ private theorem constprop_step_simulation
                             (Vptr stack Ptrofs.zero) operation' _ _ reduced memory memory'
                             (regs_lessdef_regs regs regs' hregs arguments') hmem hevaluated
                           have htarget := (eval_operation_preserved _ _ _ _ _ _
-                            (symbols_preserved cfg prog tprog hprog)
+                            (symbols_preserved complete cfg prog tprog hprog)
                             (Vptr stack Ptrofs.zero) operation' _ memory').trans hresult
                           refine Or.inl ⟨num_iter, _, exec_Iop _ _ _ _ _ _ _ _ _ _ _
                             htranslated htarget, ?_⟩
-                          exact match_states_intro cfg prog _ _ _ _ _ _ _ _ _ _ cunit _ hlink
+                          exact match_states_intro complete cfg prog _ _ _ _ _ _ _ _ _ _ cunit _ hlink
                             hframes (match_successor cfg _ _ _ classification _ _ hupdated)
                             (set_reg_lessdef destination value result regs regs'
                               (Val.lessdef_trans _ _ _ hless hless') hregs) hmem
@@ -2156,7 +2153,7 @@ private theorem constprop_step_simulation
                     (aregs_sound classification regs environment arguments henv)
                   have hvalueMatch := loadv_sound cfg classification chunk memory address value
                     (romem_for cfg cunit) abstractMemory _ hload hreadonly hmemory haddressMatch
-                  have htranslated := transf_instr_raw_at cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
+                  have htranslated := transf_instr_raw_at complete cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
                     hinstr hraw hcode
                   simp only [transf_instr, hanalysis] at htranslated
                   cases hconstant : const_for_result cfg cfg.relocation
@@ -2164,12 +2161,12 @@ private theorem constprop_step_simulation
                         (eval_static_addressing addressing (aregs environment arguments))) with
                   | some constant =>
                       rw [hconstant] at htranslated
-                      obtain ⟨result, hresult, hless⟩ := const_for_result_correct cfg prog tprog
+                      obtain ⟨result, hresult, hless⟩ := const_for_result_correct complete cfg prog tprog
                         hprog _ constant classification value stack memory' hconstant
                         hvalueMatch hstack hglobals
                       refine Or.inl ⟨0, _, exec_Iop _ _ _ _ _ _ _ _ _ _ _
                         htranslated hresult, ?_⟩
-                      exact match_states_succ cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes
+                      exact match_states_succ complete cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes
                         (set_reg_lessdef destination value result regs regs' hless hregs) hmem
                   | none =>
                       rw [hconstant] at htranslated
@@ -2188,15 +2185,15 @@ private theorem constprop_step_simulation
                             memory memory' address address' value hmem hload
                             (Val.lessdef_trans _ _ _ hless hless')
                           have htarget := (eval_addressing_preserved _ _ _ _ _ _
-                            (symbols_preserved cfg prog tprog hprog)
+                            (symbols_preserved complete cfg prog tprog hprog)
                             (Vptr stack Ptrofs.zero) addressing' _).trans haddress'
                           refine Or.inl ⟨0, _, exec_Iload _ _ _ _ _ _ _ _ _ _ _ _ _
                             htranslated htarget hresult, ?_⟩
-                          exact match_states_succ cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes
+                          exact match_states_succ complete cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes
                             (set_reg_lessdef destination value result regs regs' hvalueLess hregs) hmem
               | exec_Istore _ _ _ _ _ _ chunk addressing arguments register next address after
                   hcode haddress hstore =>
-                  have htranslated := transf_instr_raw_at cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
+                  have htranslated := transf_instr_raw_at complete cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
                     hinstr hraw hcode
                   simp only [transf_instr, hanalysis] at htranslated
                   have hreduce := addr_strength_reduction_correct classification _ hglobals
@@ -2214,58 +2211,58 @@ private theorem constprop_step_simulation
                         address (Regmap.get register regs) after address' (Regmap.get register regs')
                         hmem hstore (Val.lessdef_trans _ _ _ hless hless') (hregs register)
                       have htarget := (eval_addressing_preserved _ _ _ _ _ _
-                        (symbols_preserved cfg prog tprog hprog)
+                        (symbols_preserved complete cfg prog tprog hprog)
                         (Vptr stack Ptrofs.zero) addressing' _).trans haddress'
                       refine Or.inl ⟨0, _, exec_Istore _ _ _ _ _ _ _ _ _ _ _ _ _
                         htranslated htarget hstore', ?_⟩
-                      exact match_states_succ cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes hregs hmem'
+                      exact match_states_succ complete cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes hregs hmem'
               | exec_Icall _ _ _ _ _ _ signature targetFunction arguments destination next called
                   hcode hfind hsignature =>
-                  have htranslated := transf_instr_raw_at cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
+                  have htranslated := transf_instr_raw_at complete cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
                     hinstr hraw hcode
                   simp only [transf_instr, hanalysis] at htranslated
-                  obtain ⟨calleeUnit, hfind', hcalleeLink⟩ := transf_ros_correct cfg prog tprog
+                  obtain ⟨calleeUnit, hfind', hcalleeLink⟩ := transf_ros_correct complete cfg prog tprog
                     hprog classification regs environment targetFunction called regs'
                     hglobals henv hfind hregs
                   refine Or.inl ⟨0, _, exec_Icall _ _ _ _ _ _ _ _ _ _ _ _
                     htranslated hfind' ?_, ?_⟩
-                  · exact (sig_function_translated cfg _ _ _).trans hsignature
-                  · apply match_states_call cfg prog _ called _ memory _ _ memory' calleeUnit
+                  · exact (sig_function_translated complete cfg _ _ _).trans hsignature
+                  · apply match_states_call complete cfg prog _ called _ memory _ _ memory' calleeUnit
                       hcalleeLink
                     · exact list_forall2.cons _ _
-                        (match_stackframe_intro cfg prog destination (Vptr stack Ptrofs.zero)
+                        (match_stackframe_intro complete cfg prog destination (Vptr stack Ptrofs.zero)
                           next regs func regs' cunit hlink hregs) hframes
                     · exact regs_lessdef_regs regs regs' hregs arguments
                     · exact hmem
               | exec_Itailcall _ _ _ _ _ _ signature targetFunction arguments called after
                   hcode hfind hsignature hfree =>
-                  have htranslated := transf_instr_raw_at cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
+                  have htranslated := transf_instr_raw_at complete cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
                     hinstr hraw hcode
                   simp only [transf_instr, hanalysis] at htranslated
-                  obtain ⟨calleeUnit, hfind', hcalleeLink⟩ := transf_ros_correct cfg prog tprog
+                  obtain ⟨calleeUnit, hfind', hcalleeLink⟩ := transf_ros_correct complete cfg prog tprog
                     hprog classification regs environment targetFunction called regs'
                     hglobals henv hfind hregs
                   obtain ⟨after', hfree', hmem'⟩ := Mem.free_parallel_extends memory memory'
                     stack _ _ after hmem hfree
                   refine Or.inl ⟨0, _, exec_Itailcall _ _ _ _ _ _ _ _ _ _ _
                     htranslated hfind' ?_ hfree', ?_⟩
-                  · exact (sig_function_translated cfg _ _ _).trans hsignature
-                  · exact match_states_call cfg prog _ called _ after _ _ after' calleeUnit
+                  · exact (sig_function_translated complete cfg _ _ _).trans hsignature
+                  · exact match_states_call complete cfg prog _ called _ after _ _ after' calleeUnit
                       hcalleeLink hframes (regs_lessdef_regs regs regs' hregs arguments) hmem'
               | exec_Ibuiltin _ _ _ _ _ _ external arguments result next values events value after
                   hcode harguments hcall =>
-                  have htranslated := transf_instr_raw_at cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
+                  have htranslated := transf_instr_raw_at complete cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
                     hinstr hraw hcode
                   simp only [transf_instr, hanalysis] at htranslated
                   have hdefault :
-                      PTree.get pc (Constprop.transf_function cfg (romem_for cfg cunit) (helpers_for cunit) func).fn_code =
+                      PTree.get pc (Constprop.transf_function complete cfg (romem_for cfg cunit) (helpers_for cunit) func).fn_code =
                         some (Ibuiltin external (builtin_strength_reduction cfg environment external arguments)
                           result next) →
                       ∃ nextFuel nextState,
                         step providers (Genv.globalenv tprog)
-                          (State frames' (Constprop.transf_function cfg (romem_for cfg cunit) (helpers_for cunit) func)
+                          (State frames' (Constprop.transf_function complete cfg (romem_for cfg cunit) (helpers_for cunit) func)
                             (Vptr stack Ptrofs.zero) pc regs' memory') events nextState ∧
-                        match_states cfg prog nextFuel
+                        match_states complete cfg prog nextFuel
                           (State frames func (Vptr stack Ptrofs.zero) next
                             (regmap_setres result value regs) after) nextState := by
                     intro hcode'
@@ -2281,10 +2278,10 @@ private theorem constprop_step_simulation
                     refine ⟨0, _, exec_Ibuiltin _ _ _ _ _ _ _ _ _ _ values' events value' after'
                       hcode' ?_ ?_, ?_⟩
                     · exact eval_builtin_args_preserved reg _ _ _ _ _ _ _ _ _
-                        (symbols_preserved cfg prog tprog hprog) _ _ hvalues'
+                        (symbols_preserved complete cfg prog tprog hprog) _ _ hvalues'
                     · exact external_call_symbols_preserved_proof providers external _ _ _ _ _ _ _
-                        (senv_preserved cfg prog tprog hprog) hcall'
-                    · exact match_states_succ cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes
+                        (senv_preserved complete cfg prog tprog hprog) hcall'
+                    · exact match_states_succ complete cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes
                         (set_res_lessdef result value value' regs regs' hvalueLess hregs) hmem'
                   apply Or.inl
                   cases external with
@@ -2311,16 +2308,16 @@ private theorem constprop_step_simulation
                                             abstractMemory builtin arguments values value abstractValue
                                             henv hreadonly hmemory hglobals hstack harguments hstatic heval
                                           obtain ⟨value', heval', hvalueLess⟩ := const_for_result_correct
-                                            cfg prog tprog hprog abstractValue constant classification value
+                                            complete cfg prog tprog hprog abstractValue constant classification value
                                             stack memory' hconstant hvalueMatch hstack hglobals
                                           refine ⟨0, _, exec_Iop _ _ _ _ _ _ _ _ _ _ _ htranslated heval', ?_⟩
-                                          exact match_states_succ cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes
+                                          exact match_states_succ complete cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes
                                             (set_reg_lessdef destination value value' regs regs' hvalueLess hregs) hmem
                       | _ => exact hdefault htranslated
                   | _ => exact hdefault htranslated
               | exec_Icond _ _ _ _ _ _ condition arguments ifso ifnot choice next hcode heval hnext =>
                   subst next
-                  have htranslated := transf_instr_raw_at cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
+                  have htranslated := transf_instr_raw_at complete cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
                     hinstr hraw hcode
                   simp only [transf_instr, hanalysis] at htranslated
                   have hcondition := eval_static_condition_sound cfg classification condition
@@ -2328,7 +2325,7 @@ private theorem constprop_step_simulation
                   rw [heval] at hcondition
                   refine Or.inl ⟨0, State frames' _ (Vptr stack Ptrofs.zero)
                     (if choice then ifso else ifnot) regs' memory', ?_,
-                    match_states_succ cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes hregs hmem⟩
+                    match_states_succ complete cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes hregs hmem⟩
                   cases hbranch : resolve_branch
                       (eval_static_condition cfg condition (aregs environment arguments)) with
                   | some chosen =>
@@ -2351,7 +2348,7 @@ private theorem constprop_step_simulation
                               (hreduce.trans heval)
                           · rfl
               | exec_Ijumptable _ _ _ _ _ _ register table number next hcode hregister hnth =>
-                  have htranslated := transf_instr_raw_at cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
+                  have htranslated := transf_instr_raw_at complete cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
                     hinstr hraw hcode
                   simp only [transf_instr, hanalysis] at htranslated
                   have hregister' : Regmap.get register regs' = Vint number := by
@@ -2361,7 +2358,7 @@ private theorem constprop_step_simulation
                     cases hless
                     rfl
                   refine Or.inl ⟨0, State frames' _ (Vptr stack Ptrofs.zero) next regs' memory', ?_,
-                    match_states_succ cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes hregs hmem⟩
+                    match_states_succ complete cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes hregs hmem⟩
                   have habstract := henv register
                   change vmatch classification (Regmap.get register regs) (areg environment register) at habstract
                   cases hvalue : areg environment register with
@@ -2376,12 +2373,12 @@ private theorem constprop_step_simulation
               | exec_Ireturn _ _ _ _ _ _ result after hcode hfree =>
                   obtain ⟨after', hfree', hmem'⟩ := Mem.free_parallel_extends memory memory'
                     stack _ _ after hmem hfree
-                  have htranslated := transf_instr_raw_at cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
+                  have htranslated := transf_instr_raw_at complete cfg (romem_for cfg cunit) (helpers_for cunit) func pc _ _
                     hinstr hraw hcode
                   simp only [transf_instr, hanalysis] at htranslated
                   refine Or.inl ⟨0, _, exec_Ireturn _ _ _ _ _ _ _ _
                     htranslated hfree', ?_⟩
-                  apply match_states_return cfg prog _ _ _ _ _ _ hframes _ hmem' hframes
+                  apply match_states_return complete cfg prog _ _ _ _ _ _ hframes _ hmem' hframes
                   cases result with
                   | none => exact Val.lessdef_refl _
                   | some register => exact hregs register
@@ -2389,14 +2386,14 @@ private theorem constprop_step_simulation
               cases hstep <;> simp_all only [Option.some.injEq, reduceCtorEq]
               cases hcode
               exact Or.inr ⟨remaining, Nat.lt_succ_self _, True.intro,
-                match_states_intro cfg prog _ _ _ _ _ _ _ _ _ _ cunit _ hlink hframes
+                match_states_intro complete cfg prog _ _ _ _ _ _ _ _ _ _ cunit _ hlink hframes
                   hnext hregs hmem⟩
           | match_pc_cond remaining current condition arguments ifso ifnot finalPc hcode hnext =>
               cases hstep <;> simp_all only [Option.some.injEq, reduceCtorEq]
               cases hcode
               rename_i choice actualPc hbranch hactual heval
               exact Or.inr ⟨remaining, Nat.lt_succ_self _, True.intro,
-                match_states_intro cfg prog _ _ _ _ _ _ _ _ _ _ cunit _ hlink hframes
+                match_states_intro complete cfg prog _ _ _ _ _ _ _ _ _ _ cunit _ hlink hframes
                   (hnext choice hactual) hregs hmem⟩
   | match_states_call frames called arguments memory frames' arguments' memory' cunit
       hlink hframes hargs hmem =>
@@ -2406,15 +2403,15 @@ private theorem constprop_step_simulation
             _ _ stack after _ _ hmem halloc (by exact _root_.Int.le_refl _) (by exact _root_.Int.le_refl _)
           refine Or.inl ⟨0, _, exec_function_internal _ _ _ _ _ _
             (Val.has_argtype_list_lessdef _ _ _ htypes hargs) halloc', ?_⟩
-          exact match_states_succ cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes
+          exact match_states_succ complete cfg prog _ _ _ _ _ _ _ _ _ _ hlink hframes
             (init_regs_lessdef _ _ _ hargs) hmem'
       | exec_function_external _ external _ value events _ after hcall =>
           obtain ⟨value', after', hcall', hvalue, hmem', hunchanged⟩ :=
             external_call_mem_extends_proof providers external _ _ _ _ _ _ _ _ hcall hmem hargs
           refine Or.inl ⟨0, _, exec_function_external _ _ _ _ _ _ _ ?_,
-            match_states_return cfg prog _ _ _ _ _ _ hframes hvalue hmem' hframes⟩
+            match_states_return complete cfg prog _ _ _ _ _ _ hframes hvalue hmem' hframes⟩
           exact external_call_symbols_preserved_proof providers external _ _ _ _ _ _ _
-            (senv_preserved cfg prog tprog hprog) hcall'
+            (senv_preserved complete cfg prog tprog hprog) hcall'
   | match_states_return frames value memory frames' value' memory' hframes hvalue hmem hframes' =>
       cases hstep
       cases hframes
@@ -2422,10 +2419,10 @@ private theorem constprop_step_simulation
       cases hframe
       rename_i regs' cunit hlink hregs
       refine Or.inl ⟨0, _, exec_return _ _ _ _ _ _ _ _, ?_⟩
-      exact match_states_succ cfg prog _ _ _ _ _ _ _ _ _ _ hlink hrest
+      exact match_states_succ complete cfg prog _ _ _ _ _ _ _ _ _ _ hlink hrest
         (set_reg_lessdef destination value value' regs regs' hvalue hregs) hmem
 
-theorem transf_step_correct : ∀ cfg, transf_step_correctStatement cfg :=
+theorem transf_step_correct : ∀ (complete : Bool) (cfg : CompilerConfig), transf_step_correctStatement complete cfg :=
   constprop_step_simulation op_strength_reduction_correct
 
 end CompCert4Lean.Backend.Constpropproof
@@ -2436,27 +2433,27 @@ open CompCert4Lean.Backend.ValueAnalysis
 open CompCert4Lean.Common.Smallstep
 
 theorem transf_program_correct :
-    ∀ cfg, transf_program_correctStatement cfg := by
-  intro cfg providers prog tprog hprog
+    ∀ (complete : Bool) (cfg : CompilerConfig), transf_program_correctStatement complete cfg := by
+  intro complete cfg providers prog tprog hprog
   refine Forward_simulation Nat.lt
     (fun index source target => sound_state cfg prog source ∧
-      match_states cfg prog index source target) ?_
+      match_states complete cfg prog index source target) ?_
   refine ⟨Nat.lt_wfRel.wf, ?_, ?_, ?_, ?_⟩
   · intro source hinitial
     obtain ⟨index, target, hinitial', hmatched⟩ :=
-      transf_initial_states cfg prog tprog hprog source hinitial
+      transf_initial_states complete cfg prog tprog hprog source hinitial
     exact ⟨index, target, hinitial', sound_initial cfg prog source hinitial, hmatched⟩
   · intro index source target result hmatched hfinal
-    exact transf_final_states cfg prog index source target result hmatched.2 hfinal
+    exact transf_final_states complete cfg prog index source target result hmatched.2 hfinal
   · intro source events source' hstep index target hmatched
     have hsound' := sound_step cfg prog providers source events source' hstep hmatched.1
-    rcases transf_step_correct cfg providers prog tprog hprog source events source'
+    rcases transf_step_correct complete cfg providers prog tprog hprog source events source'
         hstep index target hmatched.1 hmatched.2 with hprogress | hskip
     · obtain ⟨index', target', hstep', hmatched'⟩ := hprogress
       exact ⟨index', target', Or.inl (plus_one _ _ _ _ _ _ _ hstep'), hsound', hmatched'⟩
     · obtain ⟨index', hdecreases, hsilent, hmatched'⟩ := hskip
       subst events
       exact ⟨index', target, Or.inr ⟨star_refl _ _ _, hdecreases⟩, hsound', hmatched'⟩
-  · exact (senv_preserved cfg prog tprog hprog).2.1
+  · exact (senv_preserved complete cfg prog tprog hprog).2.1
 
 end CompCert4Lean.Backend.Constpropproof

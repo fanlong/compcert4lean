@@ -126,7 +126,7 @@ theorem linearize_blockB (v) :
 
 theorem linearize_okB (v) (service) (f : CompCert4Lean.Backend.LTL.function)
     (lf : CompCert4Lean.Backend.Linear.function) (h : BlocksB v f.fn_code)
-    (hlf : CompCert4Lean.Backend.Linearize.transf_function service f = .OK lf) :
+    (hlf : CompCert4Lean.Backend.Linearize.transf_function true service f = .OK lf) :
     lf.fn_sig = f.fn_sig ∧ AllB v lf.fn_code := by
   unfold CompCert4Lean.Backend.Linearize.transf_function at hlf
   split at hlf
@@ -315,8 +315,8 @@ theorem topB : OptB (some top) := by
   exact availB_nil
 
 theorem ana_functionB (lf : CompCert4Lean.Backend.Linear.function) (hc : AllB vb lf.fn_code)
-    (lm : labelmap) (h : ana_function cfg lf = some lm) : LmB lm := by
-  unfold ana_function at h
+    (lm : labelmap) (h : ana_function true cfg lf = some lm) : LmB lm := by
+  unfold ana_function ana_functionWF at h
   cases h
   have key : ∀ a, LmB a → LmB (Termination.iterate cfg lf.fn_code a) := by
     intro a
@@ -418,7 +418,7 @@ end
 
 theorem debugvarB (cfg : Cfg) (vb) (lf lf' : CompCert4Lean.Backend.Linear.function)
     (hc : AllB vb lf.fn_code)
-    (h : CompCert4Lean.Backend.Debugvar.transf_function cfg lf = .OK lf') :
+    (h : CompCert4Lean.Backend.Debugvar.transf_function true cfg lf = .OK lf') :
     lf'.fn_sig = lf.fn_sig ∧ AllB vb lf'.fn_code := by
   unfold CompCert4Lean.Backend.Debugvar.transf_function at h
   split at h
