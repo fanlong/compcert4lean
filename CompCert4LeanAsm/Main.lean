@@ -124,7 +124,14 @@ def decodeInput (csyntax asm : Json) : CodecResult Input := do
 /-- The CPU features of the library target. CompCert expands `__builtin_fmadd` and its family
 to FMA3 instructions whatever the CPU, so the feature `fma` is enabled; no other instruction
 CompCert emits needs an optional feature. Inline assembly may use these features and no
-others. -/
+others.
+
+`rdtscp` stays off. CompCert's x86-64 target has no CPU-model option (`-march`, `-mcpu`) and
+never emits `rdtscp` itself, and `RDTSCP` (CPUID.80000001H:EDX[27]) is in no x86-64 psABI
+micro-architecture level, so nothing about the target says the CPU has it; enabling it would
+let a template run an instruction that faults (`#UD`) on a conforming CPU. A template using it
+is refused (`rejected (.featureDisabled .rdtscp)`); `rdtsc`, `pause`, `lfence`,
+`sfence` and `cpuid`, which need no feature, are accepted. -/
 def features : Lib.FeatureSet := [.fma]
 
 /-- The library program for an input. -/
