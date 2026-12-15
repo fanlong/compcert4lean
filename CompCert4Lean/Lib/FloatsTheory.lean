@@ -10,52 +10,11 @@ propositions of `Lib/Floats.lean`, and the theorem names are CompCert's.
 import Lean.Elab.Tactic
 import CompCert4Lean.Lib.Floats
 
-/-! ## Facts about lean-hardware-float
-
-Items marked "Local copy of kim-em/lean-hardware-float#44" are general IEEE /
-x86 facts requested upstream; each sits between its marker and
-`### end of local copy`, to be deleted once upstream has it. -/
+/-! ## Facts about lean-hardware-float -/
 namespace CompCert4Lean.Lib.Floats.HW
 open IEEEFloat X86Float
 
 variable {f : Format} {rm : RoundingMode}
-
-/-! ### Local copy of kim-em/lean-hardware-float#44, item 2 -/
-
-/-- x86 `mul` commutes unless both operands are NaNs. -/
-theorem mul_comm_of_not_both {a b : Bits f} (h : a.isNaN = false ∨ b.isNaN = false) :
-    (Spec.mul f rm a b).1 = (Spec.mul f rm b a).1 := by
-  cases ha : a.isNaN <;> cases hb : b.isNaN
-  · rw [Spec.mul_comm_of_not_isNaN ha hb]
-  · rw [Spec.mul_nan_right ha hb, Spec.mul_nan_left a hb]
-  · rw [Spec.mul_nan_left b ha, Spec.mul_nan_right hb ha]
-  · simp_all
-
-/-! ### end of local copy -/
-
-/-! ### Local copy of kim-em/lean-hardware-float#44, item 1 -/
-
-/-- Division by `p` is multiplication by its exact reciprocal `q`. -/
-theorem div_eq_mul_of_recip {p q : Bits f} (hp : p.isFinite = true) (hq : q.isFinite = true)
-    (hp0 : p.isZero = false) (hq0 : q.isZero = false) (hs : p.sign = q.sign)
-    (hpq : (decode p).rat * (decode q).rat = 1) (a : Bits f) :
-    (Spec.div f rm a p).1 = (Spec.mul f rm a q).1 := by
-  have pn := Bits.isNaN_eq_false_of_isFinite hp
-  have qn := Bits.isNaN_eq_false_of_isFinite hq
-  have pi := Bits.isInf_eq_false_of_isFinite hp
-  have qi := Bits.isInf_eq_false_of_isFinite hq
-  rw [Spec.div_table, Spec.mul_table]
-  simp only [pn, qn, pi, qi, hp0, hq0, hs, Bool.false_eq_true, ite_false, Bool.and_false]
-  cases a.isNaN <;> simp only [ite_true, ite_false, Bool.false_eq_true]
-  cases a.isInf <;> simp only [ite_true, ite_false, Bool.false_eq_true]
-  have : (decode a).rat / (decode p).rat = (decode a).rat * (decode q).rat := by
-    have hp' : (decode p).rat ≠ 0 := by
-      intro h; rw [h, Rat.zero_mul] at hpq; exact absurd hpq (by decide)
-    rw [Rat.div_def, ← Rat.mul_one (decode p).rat⁻¹, ← hpq]
-    congr 1
-    rw [← Rat.mul_assoc, Rat.inv_mul_cancel _ hp', Rat.one_mul]
-  rw [this]
-/-! ### end of local copy -/
 
 open RatPow
 
@@ -84,9 +43,9 @@ theorem decode_pow2 (hf : f.WF) {s : Bool} {be : Nat} (h1 : 1 ≤ be) (h2 : be <
     rw [Rat.mul_assoc, ← RatPow.two_zpow_natCast, ← RatPow.two_zpow_add]
     congr 2; omega
 
+/-- `recipPow2? a = some z` makes `z` an exact reciprocal of `a`. -/
 theorem recipPow2?_spec (hf : f.WF) {a z : Bits f} (h : recipPow2? a = some z) :
-    a.isFinite = true ∧ z.isFinite = true ∧ a.isZero = false ∧ z.isZero = false ∧
-      a.sign = z.sign ∧ (decode a).rat * (decode z).rat = 1 := by
+    (decode a).rat * (decode z).rat = 1 := by
   unfold recipPow2? at h
   split at h
   · rename_i hc
@@ -97,93 +56,23 @@ theorem recipPow2?_spec (hf : f.WF) {a z : Bits f} (h : recipPow2? a = some z) :
     obtain ⟨da, ra⟩ := decode_pow2 hf (s := a.sign) h1 h2
     obtain ⟨dz, rz⟩ := decode_pow2 hf (s := a.sign) (be := 2 * f.bias - a.bexp) (by omega) (by omega)
     rw [ha] at da
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
-    · unfold Bits.isFinite; rw [da]; rfl
-    · unfold Bits.isFinite; rw [dz]; rfl
-    · unfold Bits.isZero; rw [da]; simp [Value.isZero, Value.cls]; omega
-    · unfold Bits.isZero; rw [dz]; simp [Value.isZero, Value.cls]; omega
-    · have hbe : 2 * f.bias - a.bexp < 2 ^ f.e := by
-        have := two_bias_succ hf
-        omega
-      rw [Bits.sign_ofFields hbe (Nat.two_pow_pos _)]
-    · rw [da, dz, ra, rz]
-      have e : (((2 * f.bias - a.bexp : Nat) : Int) - f.bias) = -((a.bexp : Int) - f.bias) := by omega
-      rw [e, Rat.mul_assoc, Rat.mul_comm (2 ^ _), Rat.mul_assoc, ← RatPow.two_zpow_add,
-        show -((a.bexp : Int) - f.bias) + ((a.bexp : Int) - f.bias) = 0 by omega,
-        ← Rat.mul_assoc, Value.signRat_mul_self]
-      simp
+    rw [da, dz, ra, rz]
+    have e : (((2 * f.bias - a.bexp : Nat) : Int) - f.bias) = -((a.bexp : Int) - f.bias) := by omega
+    rw [e, Rat.mul_assoc, Rat.mul_comm (2 ^ _), Rat.mul_assoc, ← RatPow.two_zpow_add,
+      show -((a.bexp : Int) - f.bias) + ((a.bexp : Int) - f.bias) = 0 by omega,
+      ← Rat.mul_assoc, Value.signRat_mul_self]
+    simp
   · cases h
-variable {g : Format}
-
-/-! ### Local copy of kim-em/lean-hardware-float#44, item 3 -/
-
-/-- Widening conversion does not change truncation. -/
-theorem toInt?_convert (hf : f.WF) (hg : g.WF) (hp : f.p ≤ g.p) (he : f.e ≤ g.e)
-    (rm : RoundingMode) (lo hi : Int) (x : Bits f) :
-    Spec.toInt? g lo hi (Spec.convert f g rm x).1 = Spec.toInt? f lo hi x := by
-  rcases Bits.trichotomy x with ⟨hn, -, -⟩ | ⟨-, hi', -⟩ | ⟨-, -, hfin⟩
-  · rw [Spec.convert_nan _ _ _ hn, Spec.toInt?_of_isNaN _ _ (NaN.convert_isNaN f g hg x),
-      Spec.toInt?_of_isNaN _ _ hn]
-  · rw [Spec.convert_table]
-    simp only [Bits.isNaN_eq_false_of_isInf hi', hi', Bool.false_eq_true, ↓reduceIte]
-    rw [Spec.toInt?_of_isInf _ _ (Spec.inf_isInf _), Spec.toInt?_of_isInf _ _ hi']
-  · obtain ⟨v, h1, h2, h3, h4, h5⟩ := X86Float.convert_finite hf hg hp he rm x hfin
-    rw [h1]
-    have hd : decode (encode v) = v := decode_encode h2
-    have hrat : (decode (encode v)).rat = (decode x).rat := by
-      rw [hd]; unfold Value.rat; rw [h5]
-    have htr : Spec.truncate g (decode (encode v)) = Spec.truncate f (decode x) := by
-      rw [hd]; exact (Consumer.truncate_congr (by rw [h4]) (by rw [← hrat, hd])).symm
-    have hfin' : (encode v).isFinite = true := by unfold Bits.isFinite; rw [hd]; exact h3
-    cases h : Spec.toInt? f lo hi x with
-    | some t =>
-      obtain ⟨-, ht, hl, hh⟩ := (Spec.toInt?_eq_some_iff _ _ _ _).mp h
-      exact (Spec.toInt?_eq_some_iff _ _ _ _).mpr ⟨hfin', by rw [htr, ht], hl, hh⟩
-    | none =>
-      rcases (Spec.toInt?_eq_none_iff _ _ _).mp h with h' | h' | ⟨-, h'⟩
-      · rw [Bits.isNaN_eq_false_of_isFinite hfin] at h'; cases h'
-      · rw [Bits.isInf_eq_false_of_isFinite hfin] at h'; cases h'
-      · exact (Spec.toInt?_eq_none_iff _ _ _).mpr (.inr (.inr ⟨hfin', by rw [htr]; exact h'⟩))
-
-/-! ### end of local copy -/
-
-/-! ### Local copy of kim-em/lean-hardware-float#44, item 4 -/
-
-/-- Rounding an exactly converted integer again rounds the integer once. -/
-theorem convert_of_exact_int (rm : RoundingMode) {a : Bits f} {k : Nat}
-    (hq : (decode a).toRat? = some (k : Rat)) (hs0 : k = 0 → a.sign = false) :
-    (Spec.convert f g rm a).1 = (Spec.ofInt g rm (k : Int)).1 := by
-  have hfin : a.isFinite = true := by
-    unfold Bits.isFinite; cases h : decode a <;> simp_all [Value.toRat?, Value.isFinite]
-  have hrat : (decode a).rat = (k : Rat) := by unfold Value.rat; rw [hq]; rfl
-  have hsign : a.sign = false := by
-    by_cases h0 : k = 0
-    · exact hs0 h0
-    · rw [← Ref.decode_sign]
-      have hk : (k : Rat) ≠ 0 := by intro h; apply h0; exact_mod_cast h
-      revert hq
-      cases decode a with
-      | finite s be m =>
-        intro hq
-        have := Value.sign_eq_of_toRat? hq hk
-        rw [← this]; simp only [Value.sign, decide_eq_false_iff_not]
-        exact Rat.not_lt.mpr (by exact_mod_cast Nat.zero_le k)
-      | inf => intro hq; simp [Value.toRat?] at hq
-      | nan => intro hq; simp [Value.toRat?] at hq
-  rw [Spec.convert_finite _ _ _ hfin, hrat, hsign]
-  rfl
-
-/-! ### end of local copy -/
 
 /-- For `uint32`: `float` of a `uint32` is `float` of its exact `double`. -/
 theorem f32_ofUInt32_via_f64 (n : BitVec 32) :
     F32.ofUInt32 n = F64.toF32 (F64.ofUInt32 n) := by
-  obtain ⟨-, hq⟩ := Consumer.u32ToF64With_exact .nearestEven n
-  rw [Consumer.u32ToF64With_eq] at hq
-  refine (convert_of_exact_int (f := F64.fmt) (g := F32.fmt) .nearestEven hq ?_).symm
-  intro h0
-  have : n = 0#32 := BitVec.eq_of_toNat_eq h0
-  subst this; decide +kernel
+  refine (Spec.convert_ofInt (f := F32.fmt) (g := F64.fmt) Format.binary64_wf (by decide)
+    .nearestEven .nearestEven (n := (n.toNat : Int)) ?_).symm
+  have := n.isLt
+  rw [Int.natAbs_natCast]
+  exact Nat.le_of_lt (Nat.lt_of_lt_of_le this (Nat.pow_le_pow_right (by decide) (by decide)))
+
 /-- Doubling is multiplication by an encoding of two. -/
 theorem add_self_eq_mul_two {p : Bits f} (hp : (decode p).toRat? = some ((2 : Rat) ^ (1 : Int)))
     (a : Bits f) : (Spec.add f rm a a).1 = (Spec.mul f rm a p).1 := by
@@ -387,7 +276,7 @@ theorem to_longu_spec (f : float) :
 theorem mul_commut : mul_commutStatement := by
   intro x y h
   rw [isNaN64_eq, isNaN64_eq] at h
-  exact congrArg float.mk (HW.mul_comm_of_not_both h)
+  exact congrArg (fun p => float.mk p.1) (X86Float.Spec.mul_comm h)
 
 theorem mul2_add :
     mul2_addStatement := by
@@ -411,8 +300,8 @@ theorem div_mul_inverse :
   | none => rw [hr] at h; cases h
   | some w =>
     rw [hr] at h; cases h
-    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := HW.recipPow2?_spec (by decide) hr
-    exact congrArg float.mk (HW.div_eq_mul_of_recip h1 h2 h3 h4 h5 h6 x.bits)
+    exact congrArg float.mk (X86Float.Spec.div_eq_mul_of_mul_eq_one
+      (f := X86Float.F64.fmt) (a := x.bits) (HW.recipPow2?_spec (by decide) hr))
 
 theorem cmp_swap : cmp_swapStatement := by
   intro c x y
@@ -569,7 +458,7 @@ theorem to_longu_spec (f : float32) :
 theorem mul_commut : mul_commutStatement := by
   intro x y h
   rw [isNaN32_eq, isNaN32_eq] at h
-  exact congrArg float32.mk (HW.mul_comm_of_not_both h)
+  exact congrArg (fun p => float32.mk p.1) (X86Float.Spec.mul_comm h)
 
 theorem mul2_add :
     mul2_addStatement := by
@@ -593,8 +482,8 @@ theorem div_mul_inverse :
   | none => rw [hr] at h; cases h
   | some w =>
     rw [hr] at h; cases h
-    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := HW.recipPow2?_spec (by decide) hr
-    exact congrArg float32.mk (HW.div_eq_mul_of_recip h1 h2 h3 h4 h5 h6 x.bits)
+    exact congrArg float32.mk (X86Float.Spec.div_eq_mul_of_mul_eq_one
+      (f := X86Float.F32.fmt) (a := x.bits) (HW.recipPow2?_spec (by decide) hr))
 
 theorem cmp_swap : cmp_swapStatement := by
   intro c x y
@@ -627,7 +516,7 @@ theorem of_intu_double :
 private theorem toInt?_toF64 (lo hi : _root_.Int) (f : float32) :
     IEEEFloat.Spec.toInt? X86Float.F64.fmt lo hi (to_double f).bits =
       IEEEFloat.Spec.toInt? X86Float.F32.fmt lo hi f.bits :=
-  HW.toInt?_convert (f := X86Float.F32.fmt) (g := X86Float.F64.fmt) (by decide) (by decide)
+  X86Float.Spec.toInt?_convert (f := X86Float.F32.fmt) (g := X86Float.F64.fmt) (by decide) (by decide)
     (by decide) (by decide) .nearestEven lo hi f.bits
 
 theorem to_intu_double : to_intu_doubleStatement := by
