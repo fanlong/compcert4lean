@@ -167,7 +167,10 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   hash, in tests/small-tests/provenance.json. Their default is GPL-2.0-or-later,
   subject to individual notices, including those in spass/. See the corpus
   README.md and LICENSE. Our SUITE.md, manifest.json and provenance.json are
-  MIT. Our other test harnesses and original checks are also MIT. If a check
+  MIT. Our other test harnesses and original checks are also MIT, as is
+  tests/prototype/fixtures/pressure.c; the .csyntax.json files beside it are
+  that program as converted by the pinned CompCert frontend
+  (scripts/compile_c.py --keep-temps -S, file csyntax.json). If a check
   reproduces part of a ported implementation, that portion retains its source
   terms (for example, allocator reference routines in tests/allocator/Main.lean
   and tests/optimization/).

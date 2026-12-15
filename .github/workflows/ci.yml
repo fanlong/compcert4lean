@@ -37,6 +37,42 @@ jobs:
           lake build allocatorTests
           .lake/build/bin/allocatorTests
 
+      - name: Allocator tests (completeness allocator)
+        run: |
+          lake build allocatorTestsComplete
+          .lake/build/bin/allocatorTestsComplete
+
+      # Both pipelines on a fixed program (tests/prototype/fixtures/pressure.c,
+      # converted by the pinned CompCert frontend): compilation, --diagnose and
+      # --server agree, the default needs no flag, and the allocation validator
+      # rejects a corrupted proposal in each.
+      - name: Pipeline smoke test (default and --allocator=complete)
+        shell: bash
+        run: |
+          set -euo pipefail
+          lean=.lake/build/bin/leanCompiler
+          out="$RUNNER_TEMP/pipelines"
+          rm -rf "$out"; mkdir -p "$out"
+          for o in O0 O2; do
+            src=tests/prototype/fixtures/pressure-$o.csyntax.json
+            "$lean" "$src" "$out/$o.json"
+            for m in default complete; do
+              "$lean" --allocator=$m "$src" "$out/$o-$m.json"
+              "$lean" --allocator=$m --diagnose "$src" "$out/$o-$m-diagnose.json" "$out/$o-$m-passes" 2> /dev/null
+              cmp "$out/$o-$m.json" "$out/$o-$m-diagnose.json"
+              printf '{"input": "%s", "output": "%s"}\n' "$src" "$out/$o-$m-server.json" |
+                "$lean" --allocator=$m --server | grep -q '"ok":true'
+              cmp "$out/$o-$m.json" "$out/$o-$m-server.json"
+              if "$lean" --allocator=$m --test-invalid-allocation "$src" 2> "$out/$o-$m.err"; then
+                echo "$o $m: corrupt allocation accepted"; exit 1
+              fi
+              grep -q "invalid register allocation" "$out/$o-$m.err"
+            done
+            cmp "$out/$o.json" "$out/$o-default.json"
+          done
+          if "$lean" --allocator=other --version 2> /dev/null; then echo "unknown --allocator accepted"; exit 1; fi
+          echo "pipeline smoke test: PASS"
+
       - name: Float differential test (Lib/Floats against lean-hardware-float)
         run: |
           lake build floatDiff
