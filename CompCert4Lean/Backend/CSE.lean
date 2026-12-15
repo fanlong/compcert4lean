@@ -68,18 +68,7 @@ private abbrev defmap := CompCert4Lean.Backend.RTL.defmap
 private abbrev program := CompCert4Lean.Backend.RTL.program
 private abbrev romem := CompCert4Lean.Backend.ValueDomain.romem
 private abbrev CompilerConfig := CompCert4Lean.Config.CompilerConfig
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
-/- Public names for the two fixed certificate domains make the exact generated
-   solver theorem telescopes addressable by inventory probes without exposing
-   the file-local representation aliases above. -/
-abbrev Binary64NormalizeCertificate :=
-  BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)
-
-abbrev Binary32NormalizeCertificate :=
-  BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)
 private abbrev Res := CompCert4Lean.Common.Errors.res
 private abbrev RocqString :=
   CompCert4Lean.Foundation.RocqString.Rocq.Coq.Strings.String.string
@@ -356,140 +345,84 @@ end REDUCE
 namespace Numbering
 
 def ge
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (n1 n2 : numbering) : Prop :=
   ∀ (valu : valuation) (genv : CompCert4Lean.Backend.RTL.genv)
     (sp : val) (rs : regset) (m : mem),
     numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu genv sp rs m n2 →
       numbering_holds
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         valu genv sp rs m n1
 
 end Numbering
 
-private def numberingSolver
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : OrderedTop :=
+private def numberingSolver : OrderedTop :=
   { t := numbering
     ge := Numbering.ge
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
     top := empty_numbering }
 
 /-! Generated surface for `Kildall.BBlock_solver(Numbering)`. -/
 namespace Solver
 
-def L
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : OrderedTop :=
+def L : OrderedTop :=
   numberingSolver
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
 
-def law_obligation
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def law_obligation : Prop :=
   OrderedTopLaws
-    (L
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate))
+    (L)
 
-def Solver
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Type 1 :=
+def Solver : Type 1 :=
   { solver : BBLOCK_SOLVER //
-      solver.L = L
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) ∧
-      law_obligation
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) }
+      solver.L = L ∧
+      law_obligation }
 
 def fixpoint
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     {A : Type} (code : PTree.t A)
     (successors : A -> List positive)
     (transf : positive ->
-      (L
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)).t ->
-      (L
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)).t)
+      (L).t ->
+      (L).t)
     (entrypoint : positive) : Option (PMap.t L.t) :=
   BBlock_solver.fixpoint
-    (L
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate))
+    (L)
     code successors transf entrypoint
 
 def fixpoint_solution
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    (_laws : law_obligation
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)) : Prop :=
+    (_laws : law_obligation) : Prop :=
   ∀ (A : Type) (code : PTree.t A)
     (successors : A -> List positive)
     (transf : positive -> L.t -> L.t)
     (entrypoint : positive) (res : PMap.t L.t)
     (n : positive) (instr : A) (s : positive),
     fixpoint
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       code successors transf entrypoint = some res ->
     PTree.get n code = some instr ->
     s ∈ successors instr ->
-    (L
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)).ge
+    (L).ge
       (PMap.get s res) (transf n (PMap.get n res))
 
 def fixpoint_entry
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    (_laws : law_obligation
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)) : Prop :=
+    (_laws : law_obligation) : Prop :=
   ∀ (A : Type) (code : PTree.t A)
     (successors : A -> List positive)
     (transf : positive -> L.t -> L.t)
     (entrypoint : positive) (res : PMap.t L.t),
     fixpoint
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       code successors transf entrypoint = some res ->
     PMap.get entrypoint res =
-      (L
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)).top
+      (L).top
 
 def fixpoint_invariant
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    (_laws : law_obligation
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)) : Prop :=
+    (_laws : law_obligation) : Prop :=
   ∀ (A : Type) (code : PTree.t A)
     (successors : A -> List positive)
     (transf : positive -> L.t -> L.t)
     (entrypoint : positive) (P : L.t -> Prop),
     P
-      (L
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)).top ->
+      (L).top ->
     (∀ pc instr x, PTree.get pc code = some instr ->
       P x -> P (transf pc x)) ->
     ∀ (res : PMap.t L.t) (pc : positive),
       fixpoint
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         code successors transf entrypoint = some res ->
       P (PMap.get pc res)
 
@@ -543,13 +476,9 @@ def transfer (cfg : CompilerConfig) (f : function) (dm : defmap)
       | .Ireturn _ => before
 
 def analyze
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (f : function) (dm : defmap)
     (approx : PMap.t VA.t) : Option (PMap.t numbering) :=
   Solver.fixpoint
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
     f.fn_code successors_instr
     (transfer cfg f dm approx) f.fn_entrypoint
 
@@ -608,24 +537,14 @@ def transf_code (dm : defmap) (approxs : PMap.t numbering)
     instrs
 
 def vanalyze
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) :=
-  ValueAnalysis.analyze
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) cfg
+  ValueAnalysis.analyze cfg
 
 def transf_function
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (dm : defmap) (rm : romem)
     (f : function) : Res function :=
-  let approx := vanalyze
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) cfg rm f
-  match analyze
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg f dm approx with
+  let approx := vanalyze cfg rm f
+  match analyze cfg f dm approx with
   | none => Error (msg cseFailureText)
   | some approxs =>
       OK { fn_sig := f.fn_sig
@@ -635,23 +554,15 @@ def transf_function
            fn_entrypoint := f.fn_entrypoint }
 
 def transf_fundef
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (dm : defmap) (rm : romem)
     (f : fundef) : Res fundef :=
   transf_partial_fundef
-    (transf_function
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg dm rm) f
+    (transf_function cfg dm rm) f
 
 def transf_program
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (p : program) : Res program :=
   transform_partial_program
     (transf_fundef
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       cfg (prog_defmap p) (romem_for cfg p)) p
 
 end CompCert4Lean.Backend.CSE
@@ -717,19 +628,11 @@ private theorem cse_bblock_fixpoint_entry {A : Type} (LAT : OrderedTop)
   · exact rfl
 
 theorem fixpoint_entry_proof
-    [binary64_certificate : CompCert4Lean.Backend.CSE.Binary64NormalizeCertificate]
-    [binary32_certificate : CompCert4Lean.Backend.CSE.Binary32NormalizeCertificate]
-    (laws : CompCert4Lean.Backend.CSE.Solver.law_obligation
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)) :
-    CompCert4Lean.Backend.CSE.Solver.fixpoint_entry
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) laws := by
+    (laws : CompCert4Lean.Backend.CSE.Solver.law_obligation) :
+    CompCert4Lean.Backend.CSE.Solver.fixpoint_entry laws := by
   intro A code successors transf entrypoint res hfix
   exact cse_bblock_fixpoint_entry
-    (L
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate))
+    (L)
     code successors transf entrypoint res hfix
 
 end CompCert4Lean.Backend.CSE.Solver
@@ -1104,36 +1007,22 @@ private theorem cse_bblock_fixpoint_solution {A : Type} (LAT : OrderedTop)
   · exact hstable instr s hcode hsucc
 
 theorem fixpoint_solution_proof
-    [binary64_certificate : CompCert4Lean.Backend.CSE.Binary64NormalizeCertificate]
-    [binary32_certificate : CompCert4Lean.Backend.CSE.Binary32NormalizeCertificate]
-    (laws : CompCert4Lean.Backend.CSE.Solver.law_obligation
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)) :
-    CompCert4Lean.Backend.CSE.Solver.fixpoint_solution
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) laws := by
+    (laws : CompCert4Lean.Backend.CSE.Solver.law_obligation) :
+    CompCert4Lean.Backend.CSE.Solver.fixpoint_solution laws := by
   intro A code successors transf entrypoint res n instr s hfix hcode hsucc
   exact cse_bblock_fixpoint_solution
-    (L
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)) laws
+    (L) laws
     code successors transf entrypoint res n instr s hfix hcode hsucc
 
 end CompCert4Lean.Backend.CSE.Solver
 
 namespace CompCert4Lean.Backend.CSE.Solver
 
-theorem law_obligation_proof
-    [binary64_certificate : CompCert4Lean.Backend.CSE.Binary64NormalizeCertificate]
-    [binary32_certificate : CompCert4Lean.Backend.CSE.Binary32NormalizeCertificate] :
-    CompCert4Lean.Backend.CSE.Solver.law_obligation
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) := by
+theorem law_obligation_proof :
+    CompCert4Lean.Backend.CSE.Solver.law_obligation := by
   constructor
   · intro x valu genv sp rs m hholds
     exact CompCert4Lean.Backend.CSEdomain.empty_numbering_holds
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       valu genv sp rs m
   · intro x valu genv sp rs m hholds
     exact hholds

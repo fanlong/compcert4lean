@@ -1,6 +1,7 @@
 import CompCert4Lean.Common.AST
 import CompCert4Lean.Common.Linking
 import CompCert4Lean.Common.Memory
+import CompCert4Lean.Lib.FloatsTheory
 
 /-!
 # Global environments

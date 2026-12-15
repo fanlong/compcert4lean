@@ -51,52 +51,24 @@ def builtin_function_sig : builtin_function → signature
   | BI_platform b => platform_builtin_sig b
 
 def builtin_function_sem
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (b : builtin_function) :
     builtin_sem (builtin_function_sig b).sig_res :=
   match b with
-  | BI_standard b => standard_builtin_sem
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) b
+  | BI_standard b => standard_builtin_sem b
   | BI_platform b => platform_builtin_sem b
 
-def builtin_function_sem_injectStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def builtin_function_sem_injectStatement : Prop :=
   ∀ b (vargs : List val) (vres : val) (f : Val.meminj) vargs',
-    builtin_function_sem
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) b vargs = some vres →
+    builtin_function_sem b vargs = some vres →
     Val.inject_list f vargs vargs' →
-    ∃ vres', builtin_function_sem
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) b vargs' = some vres' ∧
+    ∃ vres', builtin_function_sem b vargs' = some vres' ∧
       Val.inject f vres vres'
 
-def builtin_function_sem_lessdefStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def builtin_function_sem_lessdefStatement : Prop :=
   ∀ b (vargs : List val) (vres : val) vargs',
-    builtin_function_sem
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) b vargs = some vres →
+    builtin_function_sem b vargs = some vres →
     Val.lessdef_list vargs vargs' →
-    ∃ vres', builtin_function_sem
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) b vargs' = some vres' ∧
+    ∃ vres', builtin_function_sem b vargs' = some vres' ∧
       Val.lessdef vres vres'
 
 def lookup_builtin_function (name : RocqString) (sg : signature) :
@@ -120,24 +92,14 @@ open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Common.Builtins0
 open CompCert4Lean.Common.Values
 
-theorem builtin_function_sem_inject
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem builtin_function_sem_inject :
     builtin_function_sem_injectStatement := by
   intro b vargs vres f vargs' hsem hinj
   have hopt := builtin_sem.bs_inject
-    (builtin_function_sem
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) b)
+    (builtin_function_sem b)
     f vargs vargs' hinj
   rw [hsem] at hopt
-  cases htarget : builtin_function_sem
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) b vargs' with
+  cases htarget : builtin_function_sem b vargs' with
   | none =>
       rw [htarget] at hopt
       simp [val_opt_inject] at hopt
@@ -152,13 +114,7 @@ namespace CompCert4Lean.Common.Builtins
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Common.Values
 
-theorem builtin_function_sem_lessdef
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem builtin_function_sem_lessdef :
     builtin_function_sem_lessdefStatement := by
   intro b vargs vres vargs' hsem hless
   have lessdef_list_to_inject : ∀ (vl1 vl2 : List val),
@@ -172,8 +128,6 @@ theorem builtin_function_sem_lessdef
   have hinj : Val.inject_list inject_id vargs vargs' :=
     lessdef_list_to_inject vargs vargs' hless
   obtain ⟨vres', hsem', hinj'⟩ := builtin_function_sem_inject
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
     b vargs vres inject_id vargs' hsem hinj
   exact ⟨vres', hsem', (val_inject_id vres vres').mp hinj'⟩
 

@@ -75,12 +75,6 @@ private abbrev zAdd := ZArith.BinInt.Z.add
 private abbrev zLe := ZArith.BinInt.Z.le
 private abbrev zLt := ZArith.BinInt.Z.lt
 private abbrev zOfNat := ZArith.BinInt.Z.of_nat
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 /-! ## Program matching and memory agreement -/
 
@@ -89,8 +83,6 @@ def match_prog (cfg : CompilerConfig) (prog tprog : program) : Prop :=
     (Linker_fundef function) Linker_unit
     (fun cu f tf =>
       CompCert4Lean.Backend.Deadcode.transf_fundef
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg (prog_defmap cu) (romem_for cfg cu) f = .OK tf)
     (fun x y : Unit => x = y) prog tprog
 
@@ -115,8 +107,6 @@ export magree (ma_perm ma_perm_inv ma_memval ma_nextblock)
 
 def vanalyze (cfg : CompilerConfig) (cu : program) (f : function) : PMap.t VA.t :=
   ValueAnalysis.analyze
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
     cfg (romem_for cfg cu) f
 
 inductive match_stackframes (cfg : CompilerConfig) (prog : program) :
@@ -127,8 +117,6 @@ inductive match_stackframes (cfg : CompilerConfig) (prog : program) :
       (an : PMap.t NA.t)
       (hlink : linkorder cu prog)
       (hfun : CompCert4Lean.Backend.Deadcode.transf_function
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg (prog_defmap cu) (romem_for cfg cu) f = .OK tf)
       (han : CompCert4Lean.Backend.Deadcode.analyze
         cfg f (prog_defmap cu) (vanalyze cfg cu f) = some an)
@@ -152,8 +140,6 @@ inductive match_states (cfg : CompilerConfig) (prog : program) :
       (hstacks : list_forall2 (match_stackframes cfg prog) s ts)
       (hlink : linkorder cu prog)
       (hfun : CompCert4Lean.Backend.Deadcode.transf_function
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg (prog_defmap cu) (romem_for cfg cu) f = .OK tf)
       (han : CompCert4Lean.Backend.Deadcode.analyze
         cfg f (prog_defmap cu) (vanalyze cfg cu f) = some an)
@@ -174,8 +160,6 @@ inductive match_states (cfg : CompilerConfig) (prog : program) :
       (hstacks : list_forall2 (match_stackframes cfg prog) s ts)
       (hlink : linkorder cu prog)
       (hfun : CompCert4Lean.Backend.Deadcode.transf_fundef
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg (prog_defmap cu) (romem_for cfg cu) f = .OK tf)
       (hargs : Val.lessdef_list args targs)
       (hmem : Mem.extends m tm) :
@@ -199,9 +183,7 @@ export match_states (match_regular_states match_call_states match_return_states)
 def eventually (prog : program) (xi : ExternalCalls) (n : Nat)
     (s : state) (P : state → Prop) : Prop :=
   CompCert4Lean.Common.Smallstep.eventually
-    (fun ge => CompCert4Lean.Backend.RTL.step
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge)
+    (fun ge => CompCert4Lean.Backend.RTL.step xi ge)
     CompCert4Lean.Backend.RTL.final_state
     (Genv.globalenv prog) n s P
 
@@ -211,9 +193,7 @@ variable (cfg : CompilerConfig)
 
 def transf_program_matchStatement : Prop :=
   ∀ (p tp : program),
-    CompCert4Lean.Backend.Deadcode.transf_program
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg p = .OK tp →
+    CompCert4Lean.Backend.Deadcode.transf_program cfg p = .OK tp →
       match_prog cfg p tp
 
 def magree_monotoneStatement : Prop :=
@@ -334,8 +314,6 @@ def functions_translatedStatement : Prop :=
       ∃ cu tf,
         Genv.find_funct (Genv.globalenv tprog) v = some tf ∧
         CompCert4Lean.Backend.Deadcode.transf_fundef
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           cfg (prog_defmap cu) (romem_for cfg cu) f = .OK tf ∧
         linkorder cu prog
 
@@ -346,30 +324,22 @@ def function_ptr_translatedStatement : Prop :=
       ∃ cu tf,
         Genv.find_funct_ptr (Genv.globalenv tprog) b = some tf ∧
         CompCert4Lean.Backend.Deadcode.transf_fundef
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           cfg (prog_defmap cu) (romem_for cfg cu) f = .OK tf ∧
         linkorder cu prog
 
 def sig_function_translatedStatement : Prop :=
   ∀ dm rm f tf,
-    CompCert4Lean.Backend.Deadcode.transf_fundef
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg dm rm f = .OK tf →
+    CompCert4Lean.Backend.Deadcode.transf_fundef cfg dm rm f = .OK tf →
       RTL.funsig tf = RTL.funsig f
 
 def stacksize_translatedStatement : Prop :=
   ∀ dm rm f tf,
-    CompCert4Lean.Backend.Deadcode.transf_function
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg dm rm f = .OK tf →
+    CompCert4Lean.Backend.Deadcode.transf_function cfg dm rm f = .OK tf →
       tf.fn_stacksize = f.fn_stacksize
 
 def transf_function_atStatement : Prop :=
   ∀ cu f tf an pc instr,
     CompCert4Lean.Backend.Deadcode.transf_function
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       cfg (prog_defmap cu) (romem_for cfg cu) f = .OK tf →
     CompCert4Lean.Backend.Deadcode.analyze
       cfg f (prog_defmap cu) (vanalyze cfg cu f) = some an →
@@ -388,8 +358,6 @@ def find_function_translatedStatement : Prop :=
       ∃ cu tfd,
         RTL.find_function (Genv.globalenv tprog) ros trs = some tfd ∧
         CompCert4Lean.Backend.Deadcode.transf_fundef
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           cfg (prog_defmap cu) (romem_for cfg cu) fd = .OK tfd ∧
         linkorder cu prog
 def analyze_successorsStatement : Prop :=
@@ -406,8 +374,6 @@ def match_succ_statesStatement : Prop :=
     linkorder cu prog →
     list_forall2 (match_stackframes cfg prog) s ts →
     CompCert4Lean.Backend.Deadcode.transf_function
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       cfg (prog_defmap cu) (romem_for cfg cu) f = .OK tf →
     CompCert4Lean.Backend.Deadcode.analyze
       cfg f (prog_defmap cu) (vanalyze cfg cu f) = some an →
@@ -502,8 +468,6 @@ def transf_external_callStatement : Prop :=
     eval_builtin_args (Genv.to_senv (Genv.globalenv prog))
       (fun r => Regmap.get r e) (Vptr sp Ptrofs.zero) m args vargs →
     external_call
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ef (Genv.to_senv (Genv.globalenv prog)) vargs m t vres m' →
     transfer_builtin_args (kill_builtin_res res ne2, nmem_all) args =
       (ne1, nm1) →
@@ -515,8 +479,6 @@ def transf_external_callStatement : Prop :=
       eval_builtin_args (Genv.to_senv (Genv.globalenv tprog))
         (fun r => Regmap.get r te) (Vptr sp Ptrofs.zero) tm args tvargs ∧
       external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ef (Genv.to_senv (Genv.globalenv tprog))
         tvargs tm t tvres tm' ∧
       eagree (regmap_setres res vres e) (regmap_setres res tvres te) ne2 ∧
@@ -525,21 +487,15 @@ def step_simulationStatement : Prop :=
   ∀ (prog tprog : program), match_prog cfg prog tprog →
     ∀ (xi : ExternalCalls) S1 t S2,
     RTL.step
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) S1 t S2 →
     ∀ S1', match_states cfg prog S1 S1' →
       sound_state cfg prog S1 →
       (∃ S2',
         RTL.step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           xi (Genv.globalenv tprog) S1' t S2' ∧
           match_states cfg prog S2 S2') ∨
       (∃ S2' n,
-        plus (RTL.step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi)
+        plus (RTL.step xi)
           (Genv.globalenv tprog) S1' t S2' ∧
           eventually prog xi n S2 (fun S3 => match_states cfg prog S3 S2'))
 
@@ -557,12 +513,8 @@ def transf_program_correctStatement : Prop :=
   ∀ (prog tprog : program) (xi : ExternalCalls),
     match_prog cfg prog tprog →
     forward_simulation
-      (RTL.semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi prog)
-      (RTL.semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi tprog)
+      (RTL.semantics xi prog)
+      (RTL.semantics xi tprog)
 
 end CompCert4Lean.Backend.Deadcodeproof
 
@@ -801,9 +753,6 @@ end CompCert4Lean.Backend.Deadcodeproof
 
 namespace CompCert4Lean.Backend.Deadcodeproof
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem transf_program_match : ∀ cfg, transf_program_matchStatement cfg := by
   intro cfg p tp h
@@ -819,16 +768,12 @@ theorem transf_program_match : ∀ cfg, transf_program_matchStatement cfg := by
             CompCert4Lean.Backend.RTL.fundef Unit)),
         CompCert4Lean.Common.AST.transf_globdefs
             (fun _ f => CompCert4Lean.Backend.Deadcode.transf_fundef
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate)
               cfg (CompCert4Lean.Common.AST.prog_defmap p)
               (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg p) f)
             (fun _ v => .OK v) xs = .OK ys →
           CompCert4Lean.Lib.Coqlib.list_forall2
             (CompCert4Lean.Common.Linking.match_ident_globdef
               (fun q f tf => CompCert4Lean.Backend.Deadcode.transf_fundef
-                (binary64_certificate := binary64_certificate)
-                (binary32_certificate := binary32_certificate)
                 cfg (CompCert4Lean.Common.AST.prog_defmap q)
                 (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg q) f = .OK tf)
               (fun x y : Unit => x = y) p) xs ys := by
@@ -845,8 +790,6 @@ theorem transf_program_match : ∀ cfg, transf_program_matchStatement cfg := by
             cases gd with
             | Gfun f =>
                 cases hf : CompCert4Lean.Backend.Deadcode.transf_fundef
-                    (binary64_certificate := binary64_certificate)
-                    (binary32_certificate := binary32_certificate)
                     cfg (CompCert4Lean.Common.AST.prog_defmap p)
                     (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg p) f with
                 | Error msg =>
@@ -854,8 +797,6 @@ theorem transf_program_match : ∀ cfg, transf_program_matchStatement cfg := by
                 | OK tf =>
                     cases ht : CompCert4Lean.Common.AST.transf_globdefs
                         (fun _ f => CompCert4Lean.Backend.Deadcode.transf_fundef
-                          (binary64_certificate := binary64_certificate)
-                          (binary32_certificate := binary32_certificate)
                           cfg (CompCert4Lean.Common.AST.prog_defmap p)
                           (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg p) f)
                         (fun _ v => .OK v) tl with
@@ -875,8 +816,6 @@ theorem transf_program_match : ∀ cfg, transf_program_matchStatement cfg := by
             | Gvar v =>
                 cases ht : CompCert4Lean.Common.AST.transf_globdefs
                     (fun _ f => CompCert4Lean.Backend.Deadcode.transf_fundef
-                      (binary64_certificate := binary64_certificate)
-                      (binary32_certificate := binary32_certificate)
                       cfg (CompCert4Lean.Common.AST.prog_defmap p)
                       (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg p) f)
                     (fun _ v => .OK v) tl with
@@ -896,8 +835,6 @@ theorem transf_program_match : ∀ cfg, transf_program_matchStatement cfg := by
                     · exact ih ysTail ht
   cases hdefs : CompCert4Lean.Common.AST.transf_globdefs
       (fun _ f => CompCert4Lean.Backend.Deadcode.transf_fundef
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg (CompCert4Lean.Common.AST.prog_defmap p)
         (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg p) f)
       (fun _ v => .OK v) p.prog_defs with
@@ -1449,15 +1386,6 @@ open CompCert4Lean.Lib.Coqlib
 open CompCert4Lean.Lib.Maps
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 
-variable
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53)
-        (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24)
-        (ZArith.BinInt.Z.of_nat 128)]
 
 private theorem deadcode_symbol_add_global
     {A B V W : Type} (ge1 : Genv.t A V) (ge2 : Genv.t B W) (id : ident)
@@ -1591,8 +1519,6 @@ theorem senv_preserved : ∀ cfg, senv_preservedStatement cfg := by
   have hge := deadcode_globalenv_match
     (fun (cu : program) f tf =>
       CompCert4Lean.Backend.Deadcode.transf_fundef
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg (prog_defmap cu) (romem_for cfg cu) f = .OK tf)
     (fun x y : Unit => x = y) prog prog tprog hm
   unfold Senv.equiv
@@ -1628,9 +1554,7 @@ open CompCert4Lean.Backend.ValueAnalysis
 open CompCert4Lean.Lib.Integers
 open CompCert4Lean.Lib.Maps
 
-theorem functions_translated
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem functions_translated :
     ∀ cfg, functions_translatedStatement cfg := by
   intro cfg prog tprog hm v f hfind
   letI : Linker fundef := Linker_fundef function
@@ -1641,8 +1565,6 @@ theorem functions_translated
   have hge := deadcode_globalenv_match
     (fun (cu : program) f tf =>
       CompCert4Lean.Backend.Deadcode.transf_fundef
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg (prog_defmap cu) (romem_for cfg cu) f = .OK tf)
     (fun x y : Unit => x = y) prog prog tprog hm
   unfold Genv.find_funct at hfind ⊢
@@ -1689,9 +1611,7 @@ open CompCert4Lean.Backend.ValueAnalysis
 open CompCert4Lean.Lib.Integers
 open CompCert4Lean.Lib.Maps
 
-theorem function_ptr_translated
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem function_ptr_translated :
     ∀ cfg, function_ptr_translatedStatement cfg := by
   intro cfg prog tprog hm b f hfind
   letI : Linker fundef := Linker_fundef function
@@ -1702,8 +1622,6 @@ theorem function_ptr_translated
   have hge := deadcode_globalenv_match
     (fun (cu : program) f tf =>
       CompCert4Lean.Backend.Deadcode.transf_fundef
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg (prog_defmap cu) (romem_for cfg cu) f = .OK tf)
     (fun x y : Unit => x = y) prog prog tprog hm
   unfold Genv.find_funct_ptr Genv.find_def at hfind ⊢
@@ -1741,9 +1659,6 @@ end CompCert4Lean.Backend.Deadcodeproof
 
 namespace CompCert4Lean.Backend.Deadcodeproof
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem sig_function_translated : ∀ cfg, sig_function_translatedStatement cfg := by
   intro cfg dm rm f tf h
@@ -1772,9 +1687,6 @@ end CompCert4Lean.Backend.Deadcodeproof
 
 namespace CompCert4Lean.Backend.Deadcodeproof
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem stacksize_translated : ∀ cfg, stacksize_translatedStatement cfg := by
   intro cfg dm rm f tf h
@@ -1787,7 +1699,6 @@ theorem stacksize_translated : ∀ cfg, stacksize_translatedStatement cfg := by
       injection h with htf
       rw [← htf]
 
-omit binary64_certificate binary32_certificate in
 theorem is_int_zero_sound : is_int_zero_soundStatement := by
   intro nv h
   cases nv with
@@ -1805,9 +1716,6 @@ end CompCert4Lean.Backend.Deadcodeproof
 
 namespace CompCert4Lean.Backend.Deadcodeproof
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem transf_function_at : ∀ cfg, transf_function_atStatement cfg := by
   intro cfg cu f tf an pc instr htf han hcode
@@ -1846,9 +1754,6 @@ open CompCert4Lean.Backend.RTL
 open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Common.Values
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem find_function_translated : ∀ cfg, find_function_translatedStatement cfg := by
   intro cfg prog tprog hm ros rs fd trs ne hfind hagree
@@ -1891,9 +1796,6 @@ open CompCert4Lean.Common.Values
 open CompCert4Lean.Lib.Integers
 open CompCert4Lean.Lib.Maps
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem can_eval_builtin_arg : ∀ cfg, can_eval_builtin_argStatement cfg := by
   intro cfg prog tprog hm sp e m e' m' P hma
@@ -1965,9 +1867,6 @@ open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Common.Values
 open CompCert4Lean.Lib.Coqlib
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem can_eval_builtin_args : ∀ cfg, can_eval_builtin_argsStatement cfg := by
   intro cfg prog tprog hm sp e m e' m' P hma al vl hev
@@ -2031,9 +1930,6 @@ open CompCert4Lean.Lib.Integers
 open CompCert4Lean.Lib.Maps
 open Lean Elab Tactic Meta
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 private theorem deadcode_ptrofs_add_zero_l (x : Ptrofs.int) :
     Ptrofs.add Ptrofs.zero x = x := by
@@ -2110,8 +2006,6 @@ private theorem deadcode_initial_alloc_global
     (hgd : match_globdef
       (fun (cu : program) f tf =>
         CompCert4Lean.Backend.Deadcode.transf_fundef
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           cfg (prog_defmap cu) (romem_for cfg cu) f = .OK tf)
       (fun x y : Unit => x = y) prog gd tg)
     (m : mem) :
@@ -2140,8 +2034,6 @@ private theorem deadcode_initial_alloc_globals
       (match_ident_globdef
         (fun (cu : program) f tf =>
           CompCert4Lean.Backend.Deadcode.transf_fundef
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             cfg (prog_defmap cu) (romem_for cfg cu) f = .OK tf)
         (fun x y : Unit => x = y) prog) gl tgl) :
     ∀ (m m' : mem),
@@ -2220,8 +2112,6 @@ theorem transf_initial_states : ∀ cfg, transf_initial_statesStatement cfg := b
   have hge := deadcode_globalenv_match
     (fun (cu : program) f tf =>
       CompCert4Lean.Backend.Deadcode.transf_fundef
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg (prog_defmap cu) (romem_for cfg cu) f = .OK tf)
     (fun x y : Unit => x = y) prog prog tprog hmatch
   cases hinit with
@@ -2254,9 +2144,6 @@ end CompCert4Lean.Backend.Deadcodeproof
 
 namespace CompCert4Lean.Backend.Deadcodeproof
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem transf_final_states : ∀ cfg, transf_final_statesStatement cfg := by
   intro cfg prog st1 st2 r hmatch hfinal
@@ -2637,17 +2524,12 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Common.Linking
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem symbols_preserved : ∀ cfg, symbols_preservedStatement cfg := by
   intro cfg prog tprog hmatch id
   unfold match_prog at hmatch
   exact Genv.find_symbol_match RTL.program RTL.fundef Unit RTL.fundef Unit
     (fun q f tf => CompCert4Lean.Backend.Deadcode.transf_fundef
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       cfg (prog_defmap q) (romem_for cfg q) f = .OK tf)
     (fun x y : Unit => x = y) prog prog tprog hmatch id
 
@@ -2662,9 +2544,6 @@ open CompCert4Lean.Backend.RTL
 open CompCert4Lean.Common.AST
 open CompCert4Lean.Lib.Maps
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem analyze_successors : ∀ cfg, analyze_successorsStatement cfg := by
   intro cfg cu f an pc instr pc' hAnalyze hpc hs
@@ -2699,9 +2578,6 @@ open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Common.Linking
 open CompCert4Lean.Lib.Maps
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 private theorem deadcode_eagree_ge : ∀ e1 e2 ne ne',
     eagree e1 e2 ne → NE.ge ne ne' → eagree e1 e2 ne' := by
@@ -3266,8 +3142,6 @@ private theorem deadcode_lessdef_two {v w : val} {vs : List val}
     exact ⟨v2, w', rfl, hv, hl⟩
 
 private theorem deadcode_call_extends
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) (ge : Senv.t)
     (vargs : List val) (m1 : mem) (t : trace) (vres : val) (m2 m1' : mem)
     (vargs' : List val)
@@ -3389,8 +3263,6 @@ private theorem deadcode_call_extends
     exact ⟨Vundef, m1', extcall_debug_sem_intro vargs' m1', Val.lessdef_refl _, hext⟩
 
 private theorem deadcode_symbols
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ef : external_function) (ge1 ge2 : Senv.t)
     (args : List val) (m : mem) (t : trace) (v : val) (m' : mem)
     (heq : Senv.equiv ge1 ge2)
@@ -3471,9 +3343,6 @@ open CompCert4Lean.Common.Memory
 open CompCert4Lean.Common.Values
 open CompCert4Lean.Lib.Integers
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem transf_external_call : ∀ cfg, transf_external_callStatement cfg := by
   intro cfg prog tprog hmatch xi e sp m args vargs ef t vres m' res
@@ -3521,9 +3390,6 @@ open CompCert4Lean.Common.Smallstep CompCert4Lean.Common.Values
 open CompCert4Lean.Lib.Coqlib CompCert4Lean.Lib.Integers CompCert4Lean.Lib.Maps
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 private theorem deadcode_add_needs_all_eagree (args : List reg)
     (e te : regset) (ne : nenv) :
@@ -4413,9 +4279,6 @@ namespace CompCert4Lean.Backend.Deadcodeproof
 
 open CompCert4Lean.Backend.ValueAnalysis CompCert4Lean.Common.Smallstep
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem transf_program_correct : ∀ cfg, transf_program_correctStatement cfg := by
   intro cfg prog tprog xi hprog

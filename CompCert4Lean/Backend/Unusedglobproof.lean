@@ -35,9 +35,6 @@ private abbrev zAdd := ZArith.BinInt.Z.add
 private abbrev zLe := ZArith.BinInt.Z.le
 private abbrev zLt := ZArith.BinInt.Z.lt
 private abbrev zOfNat := ZArith.BinInt.Z.of_nat
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-
 /-! ## Selected generated finite-set facts surface -/
 
 namespace ISF
@@ -513,9 +510,7 @@ inductive match_states (p tp : program) (used : IS.t) : state → state → Prop
 
 export match_states (match_states_regular match_states_call match_states_return)
 
-def external_call_injectStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def external_call_injectStatement : Prop :=
   ∀ (xi : ExternalCalls) (p tp : program) (used : IS.t),
     valid_used_set p used → match_prog_1 used p tp →
       ∀ (ef : external_function) (vargs : List val) (m1 : mem)
@@ -523,15 +518,11 @@ def external_call_injectStatement
         (m1' : mem) (vargs' : List val),
         meminj_preserves_globals p tp used f →
           external_call
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             xi ef (Genv.to_senv (Genv.globalenv p))
             vargs m1 t vres m2 →
           Mem.inject f m1 m1' → Val.inject_list f vargs vargs' →
             ∃ f' vres' m2',
               external_call
-                (binary64_certificate := binary64_certificate)
-                (binary32_certificate := binary32_certificate)
                 xi ef (Genv.to_senv (Genv.globalenv tp))
                 vargs' m1' t vres' m2' ∧
               Val.inject f' vres vres' ∧
@@ -582,20 +573,14 @@ def eval_builtin_args_injectStatement : Prop :=
           (fun r => Regmap.get r rs') (Vptr sp' Ptrofs.zero) m' al vl' ∧
         Val.inject_list j vl vl'
 
-def step_simulationStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def step_simulationStatement : Prop :=
   ∀ (xi : ExternalCalls) (p tp : program) (used : IS.t),
     valid_used_set p used → match_prog_1 used p tp →
       ∀ (S1 : state) (t : trace) (S2 : state),
         step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           xi (Genv.globalenv p) S1 t S2 →
           ∀ S1', match_states p tp used S1 S1' →
             ∃ S2', step
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate)
               xi (Genv.globalenv tp) S1' t S2' ∧
               match_states p tp used S2 S2'
 
@@ -668,31 +653,19 @@ def transf_final_statesStatement : Prop :=
   ∀ (p tp : program) (used : IS.t) (S1 S2 : state) (r : int),
     match_states p tp used S1 S2 → final_state S1 r → final_state S2 r
 
-def transf_program_correct_1Statement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transf_program_correct_1Statement : Prop :=
   ∀ (xi : ExternalCalls) (p tp : program) (used : IS.t),
     valid_used_set p used → match_prog_1 used p tp →
       forward_simulation
-        (semantics
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi p)
-        (semantics
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi tp)
+        (semantics xi p)
+        (semantics xi tp)
 
-def transf_program_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transf_program_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (p tp : program),
     match_prog p tp →
       forward_simulation
-        (semantics
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi p)
-        (semantics
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi tp)
+        (semantics xi p)
+        (semantics xi tp)
 
 end CompCert4Lean.Backend.Unusedglobproof
 
@@ -5231,9 +5204,7 @@ end CompCert4Lean.Backend.Unusedglobproof
 
 namespace CompCert4Lean.Backend.Unusedglobproof
 
-theorem external_call_inject
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem external_call_inject :
     external_call_injectStatement := by
   intro providers source target used valid matched external args memory trace result
     memoryAfter injection targetMemory targetArgs globals called injected arguments
@@ -5281,8 +5252,6 @@ private theorem ug_step_fresh_bounds (injection extended : Val.meminj)
   omega
 
 private theorem ug_step_operation
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (source target : program) (used : IS.t) (injection : Val.meminj)
     (memory targetMemory : mem) (sourceSp targetSp : block)
     (registers targetRegisters : regset) (operation : operation)
@@ -5319,9 +5288,7 @@ private theorem ug_step_operation
     exact symbol_address_inject source target used injection identifier offset globals
       (references identifier referenced)
 
-theorem step_simulation
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem step_simulation :
     step_simulationStatement := by
   intro providers source target used valid matched initial trace final transition
     targetInitial states
@@ -5527,9 +5494,7 @@ end CompCert4Lean.Backend.Unusedglobproof
 
 namespace CompCert4Lean.Backend.Unusedglobproof
 
-theorem transf_program_correct_1
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transf_program_correct_1 :
     transf_program_correct_1Statement := by
   intro providers source target used valid matched
   exact CompCert4Lean.Common.Smallstep.forward_simulation_step
@@ -5545,9 +5510,7 @@ end CompCert4Lean.Backend.Unusedglobproof
 
 namespace CompCert4Lean.Backend.Unusedglobproof
 
-theorem transf_program_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transf_program_correct :
     transf_program_correctStatement := by
   intro providers source target matched
   obtain ⟨used, valid, programs⟩ := matched

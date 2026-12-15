@@ -64,15 +64,10 @@ private abbrev trace := CompCert4Lean.Common.Events.trace
 private abbrev block := CompCert4Lean.Common.Values.block
 private abbrev ptrofs := CompCert4Lean.Lib.Integers.ptrofs
 private abbrev ident := CompCert4Lean.Common.AST.ident
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 private abbrev Included {A : Type} (xs ys : List A) : Prop :=
   CompCert4Lean.Foundation.Logic.Rocq.Coq.Lists.List.incl xs ys
 
 def match_prog
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (p : cprogram) (tp : tprogram) : Prop :=
   (list_forall2
       (fun idg tidg =>
@@ -80,7 +75,7 @@ def match_prog
           match idg.2, tidg.2 with
           | .Gfun f, .Gfun tf =>
               ∃ cu, Ctypes.linkorder_program cu p ∧
-                @tr_fundef binary64_certificate binary32_certificate cu f tf
+                @tr_fundef cu f tf
           | .Gvar v, .Gvar tv =>
               v.gvar_info = tv.gvar_info ∧
                 v.gvar_init = tv.gvar_init ∧
@@ -138,8 +133,6 @@ def measure : cstate → Nat
 
 mutual
   inductive match_cont
-      [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
       (prog : cprogram) (tprog : tprogram) :
       composite_env → ccont → tcont → Prop where
     | match_Kstop (ce : composite_env) :
@@ -190,8 +183,6 @@ mutual
           (.Kcall optid tf e le (Kseqlist sl tk))
 
   inductive match_cont_exp
-      [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
       (prog : cprogram) (tprog : tprogram) :
       composite_env → destination → Clight.expr → ccont → tcont → Prop where
     | match_Kdo (ce : composite_env) (k : ccont) (a : Clight.expr) (tk : tcont)
@@ -243,8 +234,6 @@ mutual
 end
 
 inductive match_states
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (prog : cprogram) (tprog : tprogram) :
     cstate → tstate → Prop where
   | match_exprstates (f : cfunction) (r : cexpr) (k : ccont) (e : cenv)
@@ -284,75 +273,53 @@ export match_states (match_exprstates)
 
 /-! Exact descriptors for later proof migration. -/
 
-def transf_program_matchStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transf_program_matchStatement : Prop :=
   ∀ ctx p tp, SimplExpr.transl_program ctx p = .OK tp → match_prog p tp
 
-def comp_env_preservedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def comp_env_preservedStatement : Prop :=
   ∀ p tp, match_prog p tp →
     (Clight.globalenv tp).genv_cenv = (Csem.globalenv p).genv_cenv
 
-def symbols_preservedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def symbols_preservedStatement : Prop :=
   ∀ p tp, match_prog p tp → ∀ s,
     Genv.find_symbol (Clight.globalenv tp).genv_genv s =
       Genv.find_symbol (Csem.globalenv p).genv_genv s
 
-def senv_preservedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def senv_preservedStatement : Prop :=
   ∀ p tp, match_prog p tp →
     Senv.equiv (Genv.to_senv (Csem.globalenv p).genv_genv)
       (Genv.to_senv (Clight.globalenv tp).genv_genv)
 
-def function_ptr_translatedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def function_ptr_translatedStatement : Prop :=
   ∀ p tp, match_prog p tp → ∀ b f,
     Genv.find_funct_ptr (Csem.globalenv p).genv_genv b = some f →
       ∃ cu tf,
         Genv.find_funct_ptr (Clight.globalenv tp).genv_genv b = some tf ∧
           tr_fundef cu f tf ∧ Ctypes.linkorder_program cu p
 
-def functions_translatedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def functions_translatedStatement : Prop :=
   ∀ p tp, match_prog p tp → ∀ v f,
     Genv.find_funct (Csem.globalenv p).genv_genv v = some f →
       ∃ cu tf,
         Genv.find_funct (Clight.globalenv tp).genv_genv v = some tf ∧
           tr_fundef cu f tf ∧ Ctypes.linkorder_program cu p
-def type_of_fundef_preservedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def type_of_fundef_preservedStatement : Prop :=
   ∀ cu f tf, tr_fundef cu f tf → Clight.type_of_fundef tf = Csyntax.type_of_fundef f
-def function_return_preservedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def function_return_preservedStatement : Prop :=
   ∀ ce f tf, tr_function ce f tf → tf.fn_return = f.fn_return
-def eval_Ederef'Statement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_Ederef'Statement : Prop :=
   ∀ (tge : tgenv) e le m a t l ofs,
     Clight.eval_expr tge e le m a (.Vptr l ofs) →
       Clight.eval_lvalue tge e le m (Ederef' a t) l ofs .Full
 def typeof_Ederef'Statement : Prop :=
   ∀ a t, Clight.typeof (Ederef' a t) = t
-def eval_Eaddrof'Statement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_Eaddrof'Statement : Prop :=
   ∀ (tge : tgenv) e le m a t l ofs,
     Clight.eval_lvalue tge e le m a l ofs .Full →
       Clight.eval_expr tge e le m (Eaddrof' a t) (.Vptr l ofs)
 def typeof_Eaddrof'Statement : Prop :=
   ∀ a t, Clight.typeof (Eaddrof' a t) = t
-def eval_make_normalizeStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_make_normalizeStatement : Prop :=
   ∀ (tge : tgenv) e le m a n sz sg sg1 attr (width : Z),
     ZArith.BinInt.Z.lt .Z0 width →
     ZArith.BinInt.Z.le width (bitsize_intsize sz) →
@@ -362,34 +329,26 @@ def eval_make_normalizeStatement
       (make_normalize sz sg width a)
       (.Vint (bitfield_normalize sz sg width n))
 
-def eval_simpl_expr_soundStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_simpl_expr_soundStatement : Prop :=
   ∀ tp e le m a v,
     Clight.eval_expr (Clight.globalenv tp) e le m a v →
       match SimplExpr.eval_simpl_expr a with
       | some v' => v' = v
       | none => True
 
-def tr_simple_nilStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def tr_simple_nilStatement : Prop :=
   ∀ cunit : cprogram,
   (∀ le dst r sl a tmps, tr_expr cunit.prog_comp_env le dst r sl a tmps →
       (dst = .For_val ∨ dst = .For_effects) → Cstrategy.simple r = true → sl = []) ∧
   (∀ le rl sl al tmps, tr_exprlist cunit.prog_comp_env le rl sl al tmps →
       Cstrategy.simplelist rl = true → sl = [])
 
-def tr_simple_expr_nilStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def tr_simple_expr_nilStatement : Prop :=
   ∀ (cunit : cprogram) le dst r sl a tmps,
     tr_expr cunit.prog_comp_env le dst r sl a tmps →
     (dst = .For_val ∨ dst = .For_effects) → Cstrategy.simple r = true → sl = []
 
-def deref_loc_translatedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def deref_loc_translatedStatement : Prop :=
   ∀ p tp, match_prog p tp →
     ∀ ty m b ofs bf t v,
     Csem.deref_loc (Csem.globalenv p) ty m b ofs bf t v →
@@ -399,9 +358,7 @@ def deref_loc_translatedStatement
           volatile_load (Genv.to_senv (Clight.globalenv tp).genv_genv)
             chunk m b ofs t v
 
-def assign_loc_translatedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def assign_loc_translatedStatement : Prop :=
   ∀ p tp, match_prog p tp →
     ∀ ty m b ofs bf v t m' v',
     Csem.assign_loc (Csem.globalenv p) ty m b ofs bf v t m' v' →
@@ -412,18 +369,14 @@ def assign_loc_translatedStatement
           volatile_store (Genv.to_senv (Clight.globalenv tp).genv_genv)
             chunk m b ofs v t m'
 
-def is_bitfield_access_soundStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def is_bitfield_access_soundStatement : Prop :=
   ∀ p tp, match_prog p tp →
     ∀ cunit : cprogram, Ctypes.linkorder_program cunit p →
     ∀ e le m a b ofs bf bf',
     Clight.eval_lvalue (Clight.globalenv tp) e le m a b ofs bf →
     tr_is_bitfield_access cunit.prog_comp_env a bf' → bf' = bf
 
-def make_assign_value_soundStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_assign_value_soundStatement : Prop :=
   ∀ p ty m b ofs bf v t m' v',
     Csem.assign_loc (Csem.globalenv p) ty m b ofs bf v t m' v' →
     ∀ (tge : tgenv) e le m'' r, Clight.typeof r = ty →
@@ -432,9 +385,7 @@ def make_assign_value_soundStatement
         (make_assign_value bf r) v'
 def typeof_make_assign_valueStatement : Prop :=
   ∀ bf r, Clight.typeof (make_assign_value bf r) = Clight.typeof r
-def tr_simpleStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def tr_simpleStatement : Prop :=
   ∀ p tp, match_prog p tp →
     ∀ (cunit : cprogram) e m,
     (∀ r v, Cstrategy.eval_simple_rvalue (Csem.globalenv p) e m r v →
@@ -452,9 +403,7 @@ def tr_simpleStatement
         sl = [] ∧ Csyntax.typeof l = Clight.typeof a ∧
           Clight.eval_lvalue (Clight.globalenv tp) e le m a b ofs bf)
 
-def tr_simple_rvalueStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def tr_simple_rvalueStatement : Prop :=
   ∀ p tp, match_prog p tp →
     ∀ (cunit : cprogram) e m r v,
     Cstrategy.eval_simple_rvalue (Csem.globalenv p) e m r v →
@@ -467,9 +416,7 @@ def tr_simple_rvalueStatement
           Csyntax.typeof r = Clight.typeof b ∧
           Clight.eval_expr (Clight.globalenv tp) e le m b v
 
-def tr_simple_lvalueStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def tr_simple_lvalueStatement : Prop :=
   ∀ p tp, match_prog p tp →
     ∀ (cunit : cprogram) e m l b ofs bf,
     Cstrategy.eval_simple_lvalue (Csem.globalenv p) e m l b ofs bf →
@@ -477,9 +424,7 @@ def tr_simple_lvalueStatement
       sl = [] ∧ Csyntax.typeof l = Clight.typeof a ∧
         Clight.eval_lvalue (Clight.globalenv tp) e le m a b ofs bf
 
-def tr_simple_exprlistStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def tr_simple_exprlistStatement : Prop :=
   ∀ p tp, match_prog p tp →
     ∀ (cunit : cprogram) le rl sl al tmps,
     tr_exprlist cunit.prog_comp_env le rl sl al tmps →
@@ -492,9 +437,7 @@ def typeof_contextStatement : Prop :=
     ∀ e1 e2, Csyntax.typeof e1 = Csyntax.typeof e2 →
       Csyntax.typeof (C e1) = Csyntax.typeof (C e2)
 
-def tr_expr_leftcontext_recStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def tr_expr_leftcontext_recStatement : Prop :=
   ∀ cunit : cprogram,
   (∀ kfrom kto C, leftcontext kfrom kto C →
     ∀ le e dst sl a tmps, tr_expr cunit.prog_comp_env le dst (C e) sl a tmps →
@@ -517,9 +460,7 @@ def tr_expr_leftcontext_recStatement
           Csyntax.typeof e' = Csyntax.typeof e →
           tr_exprlist cunit.prog_comp_env le' (C e') (sl3 ++ sl2) a tmps))
 
-def tr_expr_leftcontextStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def tr_expr_leftcontextStatement : Prop :=
   ∀ (cunit : cprogram) C le r dst sl a tmps, leftcontext .RV .RV C →
     tr_expr cunit.prog_comp_env le dst (C r) sl a tmps →
       ∃ dst' sl1 sl2 a' tmp',
@@ -531,9 +472,7 @@ def tr_expr_leftcontextStatement
           Csyntax.typeof r' = Csyntax.typeof r →
           tr_expr cunit.prog_comp_env le' dst (C r') (sl3 ++ sl2) a tmps)
 
-def tr_top_leftcontextStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def tr_top_leftcontextStatement : Prop :=
   ∀ (tprog : tprogram) (cunit : cprogram) e le m dst rtop sl a tmps,
     tr_top cunit.prog_comp_env (Clight.globalenv tprog) e le m dst rtop sl a tmps →
     ∀ r C, rtop = C r → leftcontext .RV .RV C →
@@ -548,18 +487,14 @@ def tr_top_leftcontextStatement
           tr_top cunit.prog_comp_env (Clight.globalenv tprog)
             e le' m' dst (C r') (sl3 ++ sl2) a tmps)
 
-def sem_cast_deterministicStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def sem_cast_deterministicStatement : Prop :=
   ∀ v ty ty' m1 v1 m2 v2,
     sem_cast v ty ty' m1 = some v1 → sem_cast v ty ty' m2 = some v2 → v1 = v2
 
 def static_bool_val_soundStatement : Prop :=
   ∀ v t m b, bool_val v t Mem.empty = some b → bool_val v t m = some b
 
-def step_makeifStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def step_makeifStatement : Prop :=
   ∀ (xi : ExternalCalls) tp f a s1 s2 k e le m v1 b,
     Clight.eval_expr (Clight.globalenv tp) e le m a v1 →
     bool_val v1 (Clight.typeof a) m = some b →
@@ -567,9 +502,7 @@ def step_makeifStatement
       (Clight.State f (makeif a s1 s2) k e le m) E0
       (Clight.State f (if b then s1 else s2) k e le m)
 
-def step_make_setStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def step_make_setStatement : Prop :=
   ∀ (xi : ExternalCalls) p tp, match_prog p tp →
     ∀ id a ty m b ofs bf t v e le f k,
     Csem.deref_loc (Csem.globalenv p) ty m b ofs bf t v →
@@ -579,9 +512,7 @@ def step_make_setStatement
       (Clight.globalenv tp) (Clight.State f (make_set bf id a) k e le m)
       t (Clight.State f .Sskip k e (PTree.set id v le) m)
 
-def step_make_assignStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def step_make_assignStatement : Prop :=
   ∀ (xi : ExternalCalls) p tp, match_prog p tp →
     ∀ a1 a2 ty m b ofs bf t v m' v' v2 e le f k,
     Csem.assign_loc (Csem.globalenv p) ty m b ofs bf v t m' v' →
@@ -595,17 +526,13 @@ def step_make_assignStatement
 def Kseqlist_appStatement : Prop :=
   ∀ sl1 sl2 k, Kseqlist (sl1 ++ sl2) k = Kseqlist sl1 (Kseqlist sl2 k)
 
-def push_seqStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def push_seqStatement : Prop :=
   ∀ (xi : ExternalCalls) (tp : tprogram) f sl k e le m,
     star (Clight.step1 xi) (Clight.globalenv tp)
       (.State f (SimplExpr.makeseq sl) k e le m) E0
       (.State f .Sskip (Kseqlist sl k) e le m)
 
-def step_tr_rvalofStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def step_tr_rvalofStatement : Prop :=
   ∀ (xi : ExternalCalls) (p : cprogram) (tp : tprogram),
     match_prog p tp →
     ∀ (cu : cprogram), Ctypes.linkorder_program cu p →
@@ -622,36 +549,26 @@ def step_tr_rvalofStatement
         Clight.typeof a' = Clight.typeof a ∧
         ∀ x, x ∉ tmp → PTree.get x le' = PTree.get x le
 
-def match_cont_call_contStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def match_cont_call_contStatement : Prop :=
   ∀ (p : cprogram) (tp : tprogram) ce k tk,
     match_cont p tp ce k tk →
     ∀ ce', match_cont p tp ce' (Csem.call_cont k) (Clight.call_cont tk)
 
-def match_cont_is_call_contStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def match_cont_is_call_contStatement : Prop :=
   ∀ (p : cprogram) (tp : tprogram) ce k tk,
     match_cont p tp ce k tk → Csem.is_call_cont k →
     ∀ ce', match_cont p tp ce' k tk
 
-def tr_select_switchStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def tr_select_switchStatement : Prop :=
   ∀ ce n ls tls, tr_lblstmts ce ls tls →
     tr_lblstmts ce (Csem.select_switch n ls) (Clight.select_switch n tls)
 
-def tr_seq_of_labeled_statementStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def tr_seq_of_labeled_statementStatement : Prop :=
   ∀ ce ls tls, tr_lblstmts ce ls tls →
     tr_stmt ce (Csem.seq_of_labeled_statement ls)
       (Clight.seq_of_labeled_statement tls)
 
-def tr_find_labelStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def tr_find_labelStatement : Prop :=
   ∀ (p : cprogram) (tp : tprogram) ce lbl s k ts tk,
     tr_stmt ce s ts → match_cont p tp ce k tk →
     match Csem.find_label lbl s k with
@@ -664,9 +581,7 @@ def leftcontext_sizeStatement : Prop :=
   ∀ kfrom kto C, leftcontext kfrom kto C →
     ∀ e1 e2, esize e1 < esize e2 → esize (C e1) < esize (C e2)
 
-def tr_val_genStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def tr_val_genStatement : Prop :=
   ∀ ce le dst v ty a tmp,
     Clight.typeof a = ty →
     (∀ tge e le' m,
@@ -674,9 +589,7 @@ def tr_val_genStatement
       Clight.eval_expr tge e le' m a v) →
     tr_expr ce le dst (.Eval v ty) (SimplExprspec.final dst a) a tmp
 
-def estep_simulationStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def estep_simulationStatement : Prop :=
   ∀ (xi : ExternalCalls) (p : cprogram) (tp : tprogram),
     match_prog p tp →
     ∀ S1 t S2, Cstrategy.estep xi (Csem.globalenv p) S1 t S2 →
@@ -687,40 +600,30 @@ def estep_simulationStatement
             measure S2 < measure S1)) ∧
         match_states p tp S2 S2'
 
-def tr_top_val_for_val_invStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def tr_top_val_for_val_invStatement : Prop :=
   ∀ (tp : tprogram) ce e le m v ty sl a tmps,
     tr_top ce (Clight.globalenv tp) e le m .For_val (.Eval v ty) sl a tmps →
     sl = [] ∧ Clight.typeof a = ty ∧
       Clight.eval_expr (Clight.globalenv tp) e le m a v
 
-def alloc_variables_preservedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def alloc_variables_preservedStatement : Prop :=
   ∀ (p : cprogram) (tp : tprogram), match_prog p tp →
     ∀ e m params e' m',
       Csem.alloc_variables (Csem.globalenv p) e m params e' m' →
       Clight.alloc_variables (Clight.globalenv tp) e m params e' m'
 
-def bind_parameters_preservedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def bind_parameters_preservedStatement : Prop :=
   ∀ (p : cprogram) (tp : tprogram), match_prog p tp →
     ∀ e m params args m',
       Csem.bind_parameters (Csem.globalenv p) e m params args m' →
       Clight.bind_parameters (Clight.globalenv tp) e m params args m'
 
-def blocks_of_env_preservedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def blocks_of_env_preservedStatement : Prop :=
   ∀ (p : cprogram) (tp : tprogram), match_prog p tp →
     ∀ e, Clight.blocks_of_env (Clight.globalenv tp) e =
       Csem.blocks_of_env (Csem.globalenv p) e
 
-def sstep_simulationStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def sstep_simulationStatement : Prop :=
   ∀ (xi : ExternalCalls) (p : cprogram) (tp : tprogram),
     match_prog p tp →
     ∀ S1 t S2, Csem.sstep xi (Csem.globalenv p) S1 t S2 →
@@ -731,9 +634,7 @@ def sstep_simulationStatement
             measure S2 < measure S1)) ∧
         match_states p tp S2 S2'
 
-def simulationStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def simulationStatement : Prop :=
   ∀ (xi : ExternalCalls) (p : cprogram) (tp : tprogram),
     match_prog p tp →
     ∀ S1 t S2, Cstrategy.step xi (Csem.globalenv p) S1 t S2 →
@@ -744,29 +645,21 @@ def simulationStatement
             measure S2 < measure S1)) ∧
         match_states p tp S2 S2'
 
-def transl_initial_statesStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_initial_statesStatement : Prop :=
   ∀ (p : cprogram) (tp : tprogram), match_prog p tp →
     ∀ S, Csem.initial_state p S →
       ∃ S', Clight.initial_state tp S' ∧ match_states p tp S S'
 
-def transl_final_statesStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_final_statesStatement : Prop :=
   ∀ (p : cprogram) (tp : tprogram) S S' r,
     match_states p tp S S' → Csem.final_state S r → Clight.final_state S' r
 
-def transl_program_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_program_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (p : cprogram) (tp : tprogram),
     match_prog p tp →
     forward_simulation (Cstrategy.semantics xi p) (Clight.semantics1 xi tp)
 
 def TransfSimplExprLinkStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (csyntaxLinkerCertificate : Ctypes.Linker_program_obligations)
     (clightLinkerCertificate : Ctypes.Linker_program_obligations) : Prop :=
   @CompCert4Lean.Common.Linking.TransfLink cprogram tprogram
@@ -808,10 +701,7 @@ open CompCert4Lean.Lib.Coqlib
 open CompCert4Lean.Lib.Maps
 
 theorem comp_env_preserved :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      comp_env_preservedStatement := by
-  intro binary64_certificate binary32_certificate
+    comp_env_preservedStatement := by
   intro p tp hmatch
   have htypes : tp.prog_types = p.prog_types := hmatch.2
   change tp.prog_comp_env = p.prog_comp_env
@@ -887,13 +777,11 @@ private theorem simplexpr_match_genvs_add_globals
       exact simplexpr_match_genvs_add_global R ge1 ge2 aid ag bg hm hab
 
 private theorem simplexpr_globalenv_match
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (p : cprogram) (tp : tprogram) (hmatch : match_prog p tp) :
     Genv.match_genvs
       (fun gd1 gd2 => match gd1, gd2 with
         | .Gfun f, .Gfun tf => ∃ cu, Ctypes.linkorder_program cu p ∧
-            @tr_fundef binary64_certificate binary32_certificate cu f tf
+            @tr_fundef cu f tf
         | .Gvar v, .Gvar tv =>
             v.gvar_info = tv.gvar_info ∧ v.gvar_init = tv.gvar_init ∧
               v.gvar_readonly = tv.gvar_readonly ∧ v.gvar_volatile = tv.gvar_volatile
@@ -903,7 +791,7 @@ private theorem simplexpr_globalenv_match
   let R : globdef cfundef type → globdef tfundef type → Prop :=
     fun gd1 gd2 => match gd1, gd2 with
       | .Gfun f, .Gfun tf => ∃ cu, Ctypes.linkorder_program cu p ∧
-          @tr_fundef binary64_certificate binary32_certificate cu f tf
+          @tr_fundef cu f tf
       | .Gvar v, .Gvar tv =>
           v.gvar_info = tv.gvar_info ∧ v.gvar_init = tv.gvar_init ∧
             v.gvar_readonly = tv.gvar_readonly ∧ v.gvar_volatile = tv.gvar_volatile
@@ -923,7 +811,7 @@ private theorem simplexpr_globalenv_match
     change list_forall2 (fun a b => a.1 = b.1 ∧
       (match a.2, b.2 with
         | .Gfun f, .Gfun tf => ∃ cu, Ctypes.linkorder_program cu p ∧
-            @tr_fundef binary64_certificate binary32_certificate cu f tf
+            @tr_fundef cu f tf
         | .Gvar v, .Gvar tv =>
             v.gvar_info = tv.gvar_info ∧ v.gvar_init = tv.gvar_init ∧
               v.gvar_readonly = tv.gvar_readonly ∧ v.gvar_volatile = tv.gvar_volatile
@@ -945,17 +833,13 @@ private theorem simplexpr_add_globals_public
       simpa [Genv.add_globals, Genv.add_global] using ih (Genv.add_global ge idg)
 
 theorem symbols_preserved :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      symbols_preservedStatement := by
-  intro binary64_certificate binary32_certificate p tp hmatch s
+    symbols_preservedStatement := by
+  intro p tp hmatch s
   exact (simplexpr_globalenv_match p tp hmatch).mge_symb s
 
 theorem senv_preserved :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      senv_preservedStatement := by
-  intro binary64_certificate binary32_certificate p tp hmatch
+    senv_preservedStatement := by
+  intro p tp hmatch
   have hg := simplexpr_globalenv_match p tp hmatch
   unfold Senv.equiv
   constructor
@@ -1022,10 +906,8 @@ open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Lib.Coqlib
 
 theorem function_ptr_translated :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      function_ptr_translatedStatement := by
-  intro binary64_certificate binary32_certificate p tp hmatch b f hfind
+    function_ptr_translatedStatement := by
+  intro p tp hmatch b f hfind
   have hg := simplexpr_globalenv_match p tp hmatch
   have hsrc : Genv.find_def (Genv.globalenv (Ctypes.program_of_program p)) b =
       some (.Gfun f) :=
@@ -1065,10 +947,8 @@ namespace CompCert4Lean.Cfrontend.SimplExprproof
 open CompCert4Lean.Common.Globalenvs
 
 theorem functions_translated :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      functions_translatedStatement := by
-  intro binary64_certificate binary32_certificate p tp hmatch v f hfind
+    functions_translatedStatement := by
+  intro p tp hmatch v f hfind
   cases v with
   | Vptr b ofs =>
       simp only [Genv.find_funct] at hfind ⊢
@@ -1090,10 +970,8 @@ end CompCert4Lean.Cfrontend.SimplExprproof
 namespace CompCert4Lean.Cfrontend.SimplExprproof
 
 theorem function_return_preserved :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      function_return_preservedStatement := by
-  intro binary64_certificate binary32_certificate ce f tf h
+    function_return_preservedStatement := by
+  intro ce f tf h
   cases h with
   | tr_function_intro _ hreturn _ _ _ => exact hreturn
 
@@ -1104,10 +982,8 @@ namespace CompCert4Lean.Cfrontend.SimplExprproof
 open CompCert4Lean.Cfrontend.SimplExpr
 
 theorem eval_Ederef' :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      eval_Ederef'Statement := by
-  intro binary64_certificate binary32_certificate ge e le m a t l ofs h
+    eval_Ederef'Statement := by
+  intro ge e le m a t l ofs h
   unfold Ederef'
   cases a with
   | Eaddrof a' ty' =>
@@ -1126,10 +1002,8 @@ theorem eval_Ederef' :
   | _ => exact Clight.eval_lvalue.eval_Ederef _ _ _ _ h
 
 theorem eval_Eaddrof' :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      eval_Eaddrof'Statement := by
-  intro binary64_certificate binary32_certificate ge e le m a t l ofs h
+    eval_Eaddrof'Statement := by
+  intro ge e le m a t l ofs h
   unfold Eaddrof'
   cases a with
   | Ederef a' ty' =>
@@ -1199,10 +1073,8 @@ namespace CompCert4Lean.Cfrontend.SimplExprproof
 open CompCert4Lean.Cfrontend.SimplExpr
 
 theorem tr_simple_nil :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      tr_simple_nilStatement := by
-  intro binary64_certificate binary32_certificate cunit
+    tr_simple_nilStatement := by
+  intro cunit
   constructor
   · intro le dst r sl a tmps h
     let P1 := fun (dst : destination) (r : cexpr) (sl : List Clight.statement)
@@ -1253,12 +1125,9 @@ end CompCert4Lean.Cfrontend.SimplExprproof
 namespace CompCert4Lean.Cfrontend.SimplExprproof
 
 theorem tr_simple_expr_nil :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      tr_simple_expr_nilStatement := by
-  intro binary64_certificate binary32_certificate cunit le dst r sl a tmps h hdst hsimple
-  exact (tr_simple_nil (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) cunit).1
+    tr_simple_expr_nilStatement := by
+  intro cunit le dst r sl a tmps h hdst hsimple
+  exact (tr_simple_nil cunit).1
     le dst r sl a tmps h hdst hsimple
 
 end CompCert4Lean.Cfrontend.SimplExprproof
@@ -1291,10 +1160,8 @@ private theorem simplexpr_volatile_store_preserved
       · exact store
 
 theorem assign_loc_translated :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      assign_loc_translatedStatement := by
-  intro binary64_certificate binary32_certificate p tp hmatch ty m b ofs bf v t m' v' h
+    assign_loc_translatedStatement := by
+  intro p tp hmatch ty m b ofs bf v t m' v' h
   cases h with
   | value hmode hvol hstore =>
       simp [chunk_for_volatile_type, hvol, hmode]
@@ -1302,13 +1169,11 @@ theorem assign_loc_translated :
   | volatile hmode hvol hstore =>
       simp [chunk_for_volatile_type, hvol, hmode]
       exact simplexpr_volatile_store_preserved _ _ _ _ _ _ _ _ _
-        (senv_preserved (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) p tp hmatch)
+        (senv_preserved p tp hmatch)
         hstore
   | copy hmode halignSource halignTarget hseparated hload hstore =>
       have henv : (Clight.globalenv tp).genv_cenv = (Csem.globalenv p).genv_cenv := by
-        exact comp_env_preserved (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) p tp hmatch
+        exact comp_env_preserved p tp hmatch
       simp [chunk_for_volatile_type, Ctypes.type_is_volatile, hmode]
       rw [henv]
       apply Clight.assign_loc_copy _ _ _ _ hmode
@@ -1335,10 +1200,8 @@ namespace CompCert4Lean.Cfrontend.SimplExprproof
 open CompCert4Lean.Cfrontend.SimplExpr
 
 theorem deref_loc_translated :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      deref_loc_translatedStatement := by
-  intro binary64_certificate binary32_certificate p tp hmatch ty m b ofs bf t v h
+    deref_loc_translatedStatement := by
+  intro p tp hmatch ty m b ofs bf t v h
   cases h with
   | value hmode hvol hload =>
       simp [chunk_for_volatile_type, hvol, hmode]
@@ -1349,8 +1212,7 @@ theorem deref_loc_translated :
         (ge1 := CompCert4Lean.Common.Globalenvs.Genv.to_senv (Csem.globalenv p).genv_genv)
         (ge2 := CompCert4Lean.Common.Globalenvs.Genv.to_senv (Clight.globalenv tp).genv_genv)
         (chunk := _) (m := m) (b := b) (ofs := ofs) (t := t) (v := v)
-        (senv_preserved (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) p tp hmatch)
+        (senv_preserved p tp hmatch)
         hload
   | reference hmode =>
       simp [chunk_for_volatile_type, hmode]
@@ -1469,8 +1331,6 @@ private theorem simplexpr_cenv_consistent
     cunit.prog_comp_env cunit.prog_comp_env_eq hempty
 
 private theorem simplexpr_cenv_inclusion_for_bitfield
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (p : cprogram) (tp : tprogram) (cunit : cprogram)
     (hmatch : match_prog p tp)
     (hlink : Ctypes.linkorder_program cunit p) :
@@ -1480,8 +1340,7 @@ private theorem simplexpr_cenv_inclusion_for_bitfield
   have hp := hlink.2 id co hget
   have henv : (Clight.globalenv tp).genv_cenv =
       (Csem.globalenv p).genv_cenv :=
-    comp_env_preserved (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) p tp hmatch
+    comp_env_preserved p tp hmatch
   rw [henv]
   exact hp
 
@@ -1502,13 +1361,9 @@ private theorem simplexpr_bitfield_composite_lookup
   exact ⟨heq, hco.co_consistent_complete⟩
 
 theorem is_bitfield_access_sound :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      is_bitfield_access_soundStatement := by
-  intro binary64_certificate binary32_certificate p tp hmatch cunit hlink
-  have hinc := simplexpr_cenv_inclusion_for_bitfield
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) p tp cunit hmatch hlink
+    is_bitfield_access_soundStatement := by
+  intro p tp hmatch cunit hlink
+  have hinc := simplexpr_cenv_inclusion_for_bitfield p tp cunit hmatch hlink
   intro e le m a b ofs bf bf' hEval htr
   cases hEval with
   | eval_Evar_local id loc ty hfind =>
@@ -1561,10 +1416,8 @@ open CompCert4Lean.Common.Events
 open CompCert4Lean.Cfrontend.Cop
 
 theorem tr_simple_rvalue :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      tr_simple_rvalueStatement := by
-  intro binary64_certificate binary32_certificate p tp hmatch cunit e m r v hEval
+    tr_simple_rvalueStatement := by
+  intro p tp hmatch cunit e m r v hEval
   let P1 := fun (l : cexpr) (b : block) (ofs : ptrofs) (bf : bitfield)
       (_ : Cstrategy.eval_simple_lvalue (Csem.globalenv p) e m l b ofs bf) =>
       ∀ le sl a tmps, tr_expr cunit.prog_comp_env le .For_val l sl a tmps →
@@ -1603,9 +1456,7 @@ theorem tr_simple_rvalue :
         | tr_var =>
             simp [SimplExprspec.final, Csyntax.typeof, Clight.typeof]
             apply Clight.eval_lvalue.eval_Evar_global _ _ _ hlocal
-            have hs := symbols_preserved
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate) p tp hmatch
+            have hs := symbols_preserved p tp hmatch
               (show CompCert4Lean.Common.AST.ident from x)
             rw [hs]
             exact hglobal)
@@ -1640,9 +1491,7 @@ theorem tr_simple_rvalue :
           · simp
           · constructor
             · rfl
-            · have henv := comp_env_preserved
-                (binary64_certificate := binary64_certificate)
-                (binary32_certificate := binary32_certificate) p tp hmatch
+            · have henv := comp_env_preserved p tp hmatch
               have htype' : Clight.typeof _ = .Tstruct id att :=
                 hty.symm.trans htype
               have hcomp' : PTree.get id (Clight.globalenv tp).genv_cenv = some co := by
@@ -1671,9 +1520,7 @@ theorem tr_simple_rvalue :
           · simp
           · constructor
             · rfl
-            · have henv := comp_env_preserved
-                (binary64_certificate := binary64_certificate)
-                (binary32_certificate := binary32_certificate) p tp hmatch
+            · have henv := comp_env_preserved p tp hmatch
               have htype' : Clight.typeof _ = .Tunion id att :=
                 hty.symm.trans htype
               have hcomp' : PTree.get id (Clight.globalenv tp).genv_cenv = some co := by
@@ -1718,9 +1565,7 @@ theorem tr_simple_rvalue :
           | tr_rvalof_nonvol =>
             have hi := ih le sl1 a tmp1 h1
             rcases hi with ⟨hsl, htype, hlval⟩
-            have hd := deref_loc_translated
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate) p tp hmatch
+            have hd := deref_loc_translated p tp hmatch
               ty m b ofs bf CompCert4Lean.Common.Events.E0 v hderef
             simp [chunk_for_volatile_type, hvol] at hd
             cases dst
@@ -1812,9 +1657,7 @@ theorem tr_simple_rvalue :
           have hi2 := ih2 le .For_val sl2 a2 tmp2 h2
           rcases hi1 with ⟨hsl1, htype1, hev1⟩
           rcases hi2 with ⟨hsl2, htype2, hev2⟩
-          have henv := comp_env_preserved
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) p tp hmatch
+          have henv := comp_env_preserved p tp hmatch
           have hsem' : sem_binary_operation (Clight.globalenv tp).genv_cenv
               op v1 (Clight.typeof a1) v2 (Clight.typeof a2) m = some v := by
             rw [henv, ← htype1, ← htype2]
@@ -1878,9 +1721,7 @@ theorem tr_simple_rvalue :
         intro le dst sl a tmps htr
         cases htr
         case tr_sizeof =>
-          have henv := comp_env_preserved
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) p tp hmatch
+          have henv := comp_env_preserved p tp hmatch
           cases dst
           · simp only [SimplExprspec.final]
             constructor
@@ -1889,8 +1730,6 @@ theorem tr_simple_rvalue :
               · rfl
               · simpa only [henv] using
                   (Clight.eval_expr.sizeof_type
-                    (binary64_certificate := binary64_certificate)
-                    (binary32_certificate := binary32_certificate)
                     (ge := Clight.globalenv tp)
                     (e := (show Clight.env from e)) (le := le) (m := m) ty1 ty)
           · simp only [SimplExprspec.final]
@@ -1899,8 +1738,6 @@ theorem tr_simple_rvalue :
             · rfl
             · simpa only [henv] using
                 (Clight.eval_expr.sizeof_type
-                  (binary64_certificate := binary64_certificate)
-                  (binary32_certificate := binary32_certificate)
                   (ge := Clight.globalenv tp)
                   (e := (show Clight.env from e)) (le := le) (m := m) ty1 ty))
       (esr_alignof := by
@@ -1909,9 +1746,7 @@ theorem tr_simple_rvalue :
         intro le dst sl a tmps htr
         cases htr
         case tr_alignof =>
-          have henv := comp_env_preserved
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) p tp hmatch
+          have henv := comp_env_preserved p tp hmatch
           cases dst
           · simp only [SimplExprspec.final]
             constructor
@@ -1920,8 +1755,6 @@ theorem tr_simple_rvalue :
               · rfl
               · simpa only [henv] using
                   (Clight.eval_expr.alignof_type
-                    (binary64_certificate := binary64_certificate)
-                    (binary32_certificate := binary32_certificate)
                     (ge := Clight.globalenv tp)
                     (e := (show Clight.env from e)) (le := le) (m := m) ty1 ty)
           · simp only [SimplExprspec.final]
@@ -1930,8 +1763,6 @@ theorem tr_simple_rvalue :
             · rfl
             · simpa only [henv] using
                 (Clight.eval_expr.alignof_type
-                  (binary64_certificate := binary64_certificate)
-                  (binary32_certificate := binary32_certificate)
                   (ge := Clight.globalenv tp)
                   (e := (show Clight.env from e)) (le := le) (m := m) ty1 ty))
       hEval
@@ -1948,10 +1779,8 @@ open CompCert4Lean.Cfrontend.Ctypes
 open CompCert4Lean.Lib.Maps
 
 theorem tr_simple_lvalue :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      tr_simple_lvalueStatement := by
-  intro binary64_certificate binary32_certificate p tp hmatch cunit e m l b ofs bf hEval
+    tr_simple_lvalueStatement := by
+  intro p tp hmatch cunit e m l b ofs bf hEval
   intro le sl a tmps htr
   cases hEval with
   | esl_loc =>
@@ -1966,18 +1795,14 @@ theorem tr_simple_lvalue :
       | tr_var =>
           simp [SimplExprspec.final, Csyntax.typeof, Clight.typeof]
           apply Clight.eval_lvalue.eval_Evar_global _ _ _ hlocal
-          have hs := symbols_preserved
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) p tp hmatch
+          have hs := symbols_preserved p tp hmatch
             (show CompCert4Lean.Common.AST.ident from x)
           rw [hs]
           exact hglobal
   | esl_deref heval =>
       cases htr with
       | tr_deref le dst ty' sl1 a1 tmp h1 =>
-          have hi := (tr_simple_rvalue
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) p tp hmatch
+          have hi := (tr_simple_rvalue p tp hmatch
             cunit e m _ _ heval) le .For_val sl1 a1 tmps h1
           rcases hi with ⟨hsl, htype, hev⟩
           rw [hsl]
@@ -1992,9 +1817,7 @@ theorem tr_simple_lvalue :
   | esl_field_struct heval htype hcomp hoffset =>
       cases htr with
       | tr_field le dst f ty' sl1 a1 tmp h1 =>
-          have hi := (tr_simple_rvalue
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) p tp hmatch
+          have hi := (tr_simple_rvalue p tp hmatch
             cunit e m _ _ heval) le .For_val sl1 a1 tmps h1
           rcases hi with ⟨hsl, hty, hev⟩
           rw [hsl]
@@ -2003,9 +1826,7 @@ theorem tr_simple_lvalue :
           · simp
           · constructor
             · rfl
-            · have henv := comp_env_preserved
-                (binary64_certificate := binary64_certificate)
-                (binary32_certificate := binary32_certificate) p tp hmatch
+            · have henv := comp_env_preserved p tp hmatch
               have htype' : Clight.typeof a1 = .Tstruct _ _ :=
                 hty.symm.trans htype
               apply Clight.eval_lvalue.eval_Efield_struct
@@ -2018,9 +1839,7 @@ theorem tr_simple_lvalue :
   | esl_field_union heval htype hoffset hcomp =>
       cases htr with
       | tr_field le dst f ty' sl1 a1 tmp h1 =>
-          have hi := (tr_simple_rvalue
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) p tp hmatch
+          have hi := (tr_simple_rvalue p tp hmatch
             cunit e m _ _ heval) le .For_val sl1 a1 tmps h1
           rcases hi with ⟨hsl, hty, hev⟩
           rw [hsl]
@@ -2029,9 +1848,7 @@ theorem tr_simple_lvalue :
           · simp
           · constructor
             · rfl
-            · have henv := comp_env_preserved
-                (binary64_certificate := binary64_certificate)
-                (binary32_certificate := binary32_certificate) p tp hmatch
+            · have henv := comp_env_preserved p tp hmatch
               have htype' : Clight.typeof a1 = .Tunion _ _ :=
                 hty.symm.trans htype
               apply Clight.eval_lvalue.eval_Efield_union
@@ -2052,10 +1869,8 @@ open CompCert4Lean.Cfrontend.Ctypes
 open CompCert4Lean.Lib.Maps
 
 theorem tr_simple_exprlist :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      tr_simple_exprlistStatement := by
-  intro binary64_certificate binary32_certificate p tp hmatch cunit le rl sl al tmps htr
+    tr_simple_exprlistStatement := by
+  intro p tp hmatch cunit le rl sl al tmps htr
   intro e m tyl vl hEval
   induction hEval generalizing sl al tmps with
   | esrl_nil =>
@@ -2066,9 +1881,7 @@ theorem tr_simple_exprlist :
   | @esrl_cons r rl ty tyl v vl v' hr hcast hrest ih =>
       cases htr with
       | tr_cons x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 =>
-          have hi1 := (tr_simple_rvalue
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) p tp hmatch
+          have hi1 := (tr_simple_rvalue p tp hmatch
             cunit e m r v' hr) le .For_val x3 x4 x5 x10
           have hi2 := ih x6 x7 x8 x11
           rcases hi1 with ⟨hs1, htype1, hev1⟩
@@ -2087,9 +1900,7 @@ namespace CompCert4Lean.Cfrontend.SimplExprproof
 
 open CompCert4Lean.Cfrontend.Cop
 
-theorem sem_cast_deterministic
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem sem_cast_deterministic :
     sem_cast_deterministicStatement := by
   intro v ty ty' m1 v1 m2 v2 h1 h2
   unfold sem_cast at h1 h2
@@ -2118,10 +1929,8 @@ open CompCert4Lean.Cfrontend.Clight
 open CompCert4Lean.Common.Memory
 
 theorem eval_simpl_expr_sound :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      eval_simpl_expr_soundStatement := by
-  intro binary64_certificate binary32_certificate tp e le m a v hEval
+    eval_simpl_expr_soundStatement := by
+  intro tp e le m a v hEval
   let P : Clight.expr → val → Prop := fun a v =>
     match eval_simpl_expr a with
     | some v' => v' = v
@@ -2220,14 +2029,10 @@ namespace CompCert4Lean.Cfrontend.SimplExprproof
 open CompCert4Lean.Cfrontend.SimplExpr
 
 theorem step_make_set :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      step_make_setStatement := by
-  intro binary64_certificate binary32_certificate xi p tp hmatch
+    step_make_setStatement := by
+  intro xi p tp hmatch
   intro id a ty m b ofs bf t v e le f k hd hl hty
-  have hd' := deref_loc_translated
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) p tp hmatch ty m b ofs bf t v hd
+  have hd' := deref_loc_translated p tp hmatch ty m b ofs bf t v hd
   unfold make_set
   cases hchunk : chunk_for_volatile_type (Clight.typeof a) bf with
   | none =>
@@ -2238,9 +2043,7 @@ theorem step_make_set :
       have hde : Clight.deref_loc (Clight.typeof a) m b ofs bf v := by
         simpa [hty] using hnone.2
       rw [hnone.1]
-      change Clight.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi
+      change Clight.step xi
         (Clight.globalenv tp) (Clight.function_entry1 (Clight.globalenv tp)) _ _ _
       apply Clight.step_set
       exact Clight.eval_Elvalue a b ofs bf v hl hde
@@ -2253,9 +2056,7 @@ theorem step_make_set :
             chunk m b ofs t v := by
         simpa [← hty, hchunk] using hd'
       rcases hsome with ⟨rfl, hload⟩
-      change Clight.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi
+      change Clight.step xi
         (Clight.globalenv tp) (Clight.function_entry1 (Clight.globalenv tp)) _ _ _
       apply Clight.step_builtin
       · refine Clight.eval_exprlist.cons
@@ -2278,14 +2079,10 @@ namespace CompCert4Lean.Cfrontend.SimplExprproof
 open CompCert4Lean.Cfrontend.SimplExpr
 
 theorem step_make_assign :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      step_make_assignStatement := by
-  intro binary64_certificate binary32_certificate xi p tp hmatch
+    step_make_assignStatement := by
+  intro xi p tp hmatch
   intro a1 a2 ty m b ofs bf t v m' v' v2 e le f k hassign hlvalue hrvalue hcast htype
-  have hassign' := assign_loc_translated
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) p tp hmatch ty m b ofs bf v t m' v' hassign
+  have hassign' := assign_loc_translated p tp hmatch ty m b ofs bf v t m' v' hassign
   unfold make_assign
   cases hchunk : chunk_for_volatile_type (Clight.typeof a1) bf with
   | none =>
@@ -2295,9 +2092,7 @@ theorem step_make_assign :
         simpa [← htype, hchunk] using hassign'
       rcases hnone with ⟨ht, hass⟩
       rw [ht]
-      change Clight.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi
+      change Clight.step xi
         (Clight.globalenv tp) (Clight.function_entry1 (Clight.globalenv tp)) _ _ _
       apply Clight.step_assign
       · exact hlvalue
@@ -2313,9 +2108,7 @@ theorem step_make_assign :
             chunk m b ofs v t m' := by
         simpa [← htype, hchunk] using hassign'
       rcases hsome with ⟨rfl, hstore⟩
-      change Clight.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi
+      change Clight.step xi
         (Clight.globalenv tp) (Clight.function_entry1 (Clight.globalenv tp)) _ _ _
       apply Clight.step_builtin
       · refine Clight.eval_exprlist.cons
@@ -2346,10 +2139,7 @@ open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Common.Events
 
 theorem push_seq :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      push_seqStatement := by
-  intro binary64_certificate binary32_certificate
+    push_seqStatement := by
   intro xi tp f sl k e le m
   have aux :
       ∀ (seed : Clight.statement) (sl : List Clight.statement) (k : Clight.cont),
@@ -2381,16 +2171,12 @@ open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Lib.Maps
 
 theorem step_tr_rvalof :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      step_tr_rvalofStatement := by
-  intro binary64_certificate binary32_certificate xi p tp hmatch
+    step_tr_rvalofStatement := by
+  intro xi p tp hmatch
   intro cu hlink ty m b ofs bf t v e le a sl a' tmp f k hderef hlvalue htr htype
   cases htr with
   | tr_rvalof_nonvol _ hvolatile =>
       have hderef_translated := deref_loc_translated
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         p tp hmatch ty m b ofs bf t v hderef
       have hnonvol : t = CompCert4Lean.Common.Events.E0 ∧
           Clight.deref_loc ty m b ofs bf v := by
@@ -2404,8 +2190,6 @@ theorem step_tr_rvalof :
         rfl
   | tr_rvalof_vol id bf' _ hvolatile htmp haccess =>
       have hbf : bf' = bf := is_bitfield_access_sound
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         p tp hmatch cu hlink e le m a b ofs bf bf' hlvalue haccess
       subst bf'
       refine ⟨PTree.set id v le, ?_, ?_, htype.symm, ?_⟩
@@ -2413,8 +2197,6 @@ theorem step_tr_rvalof :
         apply star_two
         · exact Clight.step_skip_seq f (make_set bf id a) k e le m
         · exact step_make_set
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             xi p tp hmatch id a ty m b ofs bf t v e le f k hderef hlvalue htype
         · rfl
       · exact Clight.eval_expr.eval_Etempvar id ty v (PTree.gss id v le)
@@ -2429,10 +2211,7 @@ end CompCert4Lean.Cfrontend.SimplExprproof
 namespace CompCert4Lean.Cfrontend.SimplExprproof
 
 theorem match_cont_is_call_cont :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      match_cont_is_call_contStatement := by
-  intro binary64_certificate binary32_certificate
+    match_cont_is_call_contStatement := by
   intro p tp ce k tk hmatch hcall ce'
   cases hmatch <;> simp [Csem.is_call_cont] at hcall ⊢ <;>
     try contradiction
@@ -2444,10 +2223,7 @@ end CompCert4Lean.Cfrontend.SimplExprproof
 namespace CompCert4Lean.Cfrontend.SimplExprproof
 
 theorem match_cont_call_cont :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      match_cont_call_contStatement := by
-  intro binary64_certificate binary32_certificate
+    match_cont_call_contStatement := by
   intro p tp ce k tk hmatch
   induction hmatch using match_cont.rec
       (motive_2 := fun _ _ _ _ _ _ => True) with
@@ -2495,10 +2271,8 @@ namespace CompCert4Lean.Cfrontend.SimplExprproof
 open CompCert4Lean.Cfrontend.SimplExprspec
 
 theorem tr_select_switch :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      tr_select_switchStatement := by
-  intro binary64_certificate binary32_certificate ce
+    tr_select_switchStatement := by
+  intro ce
   have hdefault : ∀ ls tls,
       tr_lblstmts ce ls tls →
       tr_lblstmts ce (Csem.select_switch_default ls)
@@ -2551,10 +2325,8 @@ namespace CompCert4Lean.Cfrontend.SimplExprproof
 open CompCert4Lean.Cfrontend.SimplExprspec
 
 theorem tr_seq_of_labeled_statement :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      tr_seq_of_labeled_statementStatement := by
-  intro binary64_certificate binary32_certificate ce ls tls htr
+    tr_seq_of_labeled_statementStatement := by
+  intro ce ls tls htr
   induction htr using tr_lblstmts.rec
       (motive_1 := fun _ _ _ => True) <;> try trivial
   case tr_ls_nil => exact tr_stmt.tr_skip
@@ -2592,8 +2364,7 @@ private theorem pgNoLabel_ifthenelse {a : Clight.expr}
   exact h2 lbl k
 
 private theorem pgNoLabel_makeif
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] {a : Clight.expr}
+ {a : Clight.expr}
     {s1 s2 : Clight.statement} (h1 : pgNoLabel s1) (h2 : pgNoLabel s2) :
     pgNoLabel (SimplExpr.makeif a s1 s2) := by
   cases heval : SimplExpr.eval_simpl_expr a with
@@ -2739,8 +2510,6 @@ private theorem pgNoLabelList_append (sl1 sl2 : List Clight.statement) :
     · exact h2 s hs
 
 private theorem pgTrExprNoLabel
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     {ce : composite_env} {le : Clight.temp_env} {dst : SimplExpr.destination}
     {r : cexpr} {sl : List Clight.statement} {a : Clight.expr}
     {tmps : List ident} (h : SimplExprspec.tr_expr ce le dst r sl a tmps) :
@@ -2769,8 +2538,6 @@ private theorem pgTrExprNoLabel
     assumption
 
 private theorem pgTrExprListNoLabel
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     {ce : composite_env} {le : Clight.temp_env} {rl : cexprlist}
     {sl : List Clight.statement} {al : List Clight.expr} {tmps : List ident}
     (h : SimplExprspec.tr_exprlist ce le rl sl al tmps) :
@@ -2806,8 +2573,6 @@ open CompCert4Lean.Cfrontend.SimplExpr
 open CompCert4Lean.Cfrontend.SimplExprspec
 
 private theorem pgTrTopNoLabel
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     {ce : composite_env} {ge : Clight.genv} {e : Clight.env}
     {le : Clight.temp_env} {m : mem} {dst : SimplExpr.destination}
     {r : cexpr} {sl : List Clight.statement} {a : Clight.expr}
@@ -2818,8 +2583,6 @@ private theorem pgTrTopNoLabel
   | tr_top_base _ _ _ _ _ htr => exact pgTrExprNoLabel htr
 
 private theorem pgTrExpressionNoLabel
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (tp : tprogram) {ce : composite_env} {r : cexpr}
     {s : Clight.statement} {a : Clight.expr}
     (h : SimplExprspec.tr_expression ce r s a) : pgNoLabel s := by
@@ -2832,8 +2595,6 @@ private theorem pgTrExpressionNoLabel
         CompCert4Lean.Common.Memory.Mem.empty
 
 private theorem pgTrExprStmtNoLabel
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (tp : tprogram) {ce : composite_env} {r : cexpr}
     {s : Clight.statement} (h : SimplExprspec.tr_expr_stmt ce r s) :
     pgNoLabel s := by
@@ -2846,8 +2607,6 @@ private theorem pgTrExprStmtNoLabel
         CompCert4Lean.Common.Memory.Mem.empty
 
 private theorem pgTrIfNoLabel
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (tp : tprogram) {ce : composite_env} {r : cexpr}
     {s1 s2 ts : Clight.statement} (h : SimplExprspec.tr_if ce r s1 s2 ts)
     (h1 : pgNoLabel s1) (h2 : pgNoLabel s2) : pgNoLabel ts := by
@@ -2870,10 +2629,8 @@ namespace CompCert4Lean.Cfrontend.SimplExprproof
 open CompCert4Lean.Cfrontend.SimplExprspec
 
 theorem tr_find_label :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      tr_find_labelStatement := by
-  intro binary64_certificate binary32_certificate p tp ce lbl s k ts tk htr hmc
+    tr_find_labelStatement := by
+  intro p tp ce lbl s k ts tk htr hmc
   let P1 := fun (s : cstatement)
       (ts : Clight.statement) (_ : tr_stmt ce s ts) =>
       ∀ lbl k tk, match_cont p tp ce k tk →
@@ -3116,10 +2873,7 @@ end CompCert4Lean.Cfrontend.SimplExprproof
 namespace CompCert4Lean.Cfrontend.SimplExprproof
 
 theorem tr_val_gen :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      tr_val_genStatement := by
-  intro binary64_certificate binary32_certificate
+    tr_val_genStatement := by
   intro ce le dst v ty a tmp htype heval
   cases dst with
   | For_val =>
@@ -3134,18 +2888,14 @@ end CompCert4Lean.Cfrontend.SimplExprproof
 namespace CompCert4Lean.Cfrontend.SimplExprproof
 
 theorem alloc_variables_preserved :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      alloc_variables_preservedStatement := by
-  intro binary64_certificate binary32_certificate
+    alloc_variables_preservedStatement := by
   intro p tp hmatch e m params e' m' halloc
   induction halloc with
   | nil e m =>
       exact Clight.alloc_variables.nil e m
   | cons halloc hrest ih =>
       refine Clight.alloc_variables.cons (hrest := ih) (halloc := ?_)
-      rw [comp_env_preserved (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) p tp hmatch]
+      rw [comp_env_preserved p tp hmatch]
       exact halloc
 
 end CompCert4Lean.Cfrontend.SimplExprproof
@@ -3153,10 +2903,7 @@ end CompCert4Lean.Cfrontend.SimplExprproof
 namespace CompCert4Lean.Cfrontend.SimplExprproof
 
 theorem bind_parameters_preserved :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      bind_parameters_preservedStatement := by
-  intro binary64_certificate binary32_certificate
+    bind_parameters_preservedStatement := by
   intro p tp hmatch e m params args m' hbind
   induction hbind with
   | nil m =>
@@ -3170,8 +2917,7 @@ theorem bind_parameters_preserved :
         | copy hmode hsrcAlign htgtAlign hseparated hload hstore =>
             have henv : (Clight.globalenv tp).genv_cenv =
                 (Csem.globalenv p).genv_cenv :=
-              comp_env_preserved (binary64_certificate := binary64_certificate)
-                (binary32_certificate := binary32_certificate) p tp hmatch
+              comp_env_preserved p tp hmatch
             rw [henv]
             apply Clight.assign_loc_copy _ _ _ _ hmode
             · intro _
@@ -3192,10 +2938,7 @@ end CompCert4Lean.Cfrontend.SimplExprproof
 namespace CompCert4Lean.Cfrontend.SimplExprproof
 
 theorem tr_top_val_for_val_inv :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      tr_top_val_for_val_invStatement := by
-  intro binary64_certificate binary32_certificate
+    tr_top_val_for_val_invStatement := by
   intro tp ce e le m v ty sl a tmps h
   cases h with
   | tr_top_val_val v ty a tmps htype heval =>
@@ -3210,25 +2953,18 @@ end CompCert4Lean.Cfrontend.SimplExprproof
 namespace CompCert4Lean.Cfrontend.SimplExprproof
 
 theorem blocks_of_env_preserved :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      blocks_of_env_preservedStatement := by
-  intro binary64_certificate binary32_certificate
+    blocks_of_env_preservedStatement := by
   intro p tp hmatch e
   unfold Clight.blocks_of_env Csem.blocks_of_env
   unfold Clight.block_of_binding Csem.block_of_binding
-  rw [comp_env_preserved (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) p tp hmatch]
+  rw [comp_env_preserved p tp hmatch]
 
 end CompCert4Lean.Cfrontend.SimplExprproof
 
 namespace CompCert4Lean.Cfrontend.SimplExprproof
 
 theorem transl_final_states :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      transl_final_statesStatement := by
-  intro binary64_certificate binary32_certificate
+    transl_final_statesStatement := by
   intro p tp S S' r hmatch hfinal
   cases hfinal with
   | intro r m =>
@@ -3445,8 +3181,6 @@ open CompCert4Lean.Cfrontend.SimplExprspec
 open CompCert4Lean.Lib.Coqlib
 
 private theorem pg3898_link_fundef
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (c1 c2 : cprogram) (f1 : cfundef) (tf1 : tfundef) (f2 : cfundef) (tf2 : tfundef)
     (f : cfundef) (hl : Ctypes.link_fundef f1 f2 = some f)
     (h1 : tr_fundef c1 f1 tf1) (h2 : tr_fundef c2 f2 tf2) :
@@ -3495,8 +3229,6 @@ private theorem pg3898_list_map {A B : Type} (R S : A → B → Prop)
   | cons a b hab htail ih => exact .cons a b (h a b hab) ih
 
 private theorem pg3898_match_iff
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cert : Ctypes.Linker_program_obligations) (p : cprogram) (tp : tprogram) :
     match_prog p tp ↔
       (@match_program_gen cprogram cfundef ctype tfundef ctype
@@ -3552,11 +3284,10 @@ open CompCert4Lean.Common.Linking
 open CompCert4Lean.Cfrontend.SimplExprspec
 
 theorem TransfSimplExprLink :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
+    ∀
       (csyntaxLinkerCertificate clightLinkerCertificate : Ctypes.Linker_program_obligations),
       TransfSimplExprLinkStatement csyntaxLinkerCertificate clightLinkerCertificate := by
-  intro binary64_certificate binary32_certificate cs ct
+  intro cs ct
   letI : Linker cprogram := Ctypes.Linker_program cfunction cs
   letI : Linker tprogram := Ctypes.Linker_program tfunction ct
   unfold TransfSimplExprLinkStatement
@@ -3601,10 +3332,7 @@ end CompCert4Lean.Cfrontend.SimplExprproof
 namespace CompCert4Lean.Cfrontend.SimplExprproof
 
 theorem type_of_fundef_preserved :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      type_of_fundef_preservedStatement := by
-  intro binary64_certificate binary32_certificate
+    type_of_fundef_preservedStatement := by
   intro cu f tf h
   cases h with
   | tr_internal f tf htr =>
@@ -3656,10 +3384,7 @@ private theorem pg4057_shift_bound (width : Z)
   exact CompCert4Lean.Lib.Coqlib.zlt_true Bool _ _ true false hlt
 
 theorem eval_make_normalize :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      eval_make_normalizeStatement := by
-  intro binary64_certificate binary32_certificate
+    eval_make_normalizeStatement := by
   intro ge e le m a n sz sg sg1 attr width hpos hwidth hty heval
   have hle : ZArith.BinInt.Z.le width Int.zwordsize := by
     change intOfZ width ≤ 32
@@ -3711,10 +3436,8 @@ end CompCert4Lean.Cfrontend.SimplExprproof
 namespace CompCert4Lean.Cfrontend.SimplExprproof
 
 theorem make_assign_value_sound :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      make_assign_value_soundStatement := by
-  intro binary64_certificate binary32_certificate p ty m b ofs bf v t m' v' hassign
+    make_assign_value_soundStatement := by
+  intro p ty m b ofs bf v t m' v' hassign
   cases hassign with
   | value hmode hvol hstore =>
       intro tge e le m'' r hty heval
@@ -3744,20 +3467,14 @@ open CompCert4Lean.Cfrontend.Ctypes
 open CompCert4Lean.Lib.Maps
 
 theorem tr_simple :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      tr_simpleStatement := by
-  intro binary64_certificate binary32_certificate p tp hmatch cunit e m
+    tr_simpleStatement := by
+  intro p tp hmatch cunit e m
   constructor
   · intro r v hEval
     exact tr_simple_rvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       p tp hmatch cunit e m r v hEval
   · intro l b ofs bf hEval
     exact tr_simple_lvalue
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       p tp hmatch cunit e m l b ofs bf hEval
 
 end CompCert4Lean.Cfrontend.SimplExprproof
@@ -3770,8 +3487,6 @@ open CompCert4Lean.Cfrontend.SimplExprspec
 open CompCert4Lean.Lib.Maps
 
 section
-variable [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-  [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 private def pg4222Decomposition (ce : composite_env) (le : ttemp_env) (e : cexpr)
     (sl : List Clight.statement) (tmps : List ident)
@@ -4318,14 +4033,9 @@ end CompCert4Lean.Cfrontend.SimplExprproof
 namespace CompCert4Lean.Cfrontend.SimplExprproof
 
 theorem tr_expr_leftcontext :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      tr_expr_leftcontextStatement := by
-  intro binary64_certificate binary32_certificate
+    tr_expr_leftcontextStatement := by
   intro cunit C le r dst sl a tmps hctx htr
   have hrec := tr_expr_leftcontext_rec
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
     cunit
   exact hrec.1 .RV .RV C hctx le r dst sl a tmps htr
 
@@ -4337,10 +4047,7 @@ open CompCert4Lean.Cfrontend.SimplExpr
 open CompCert4Lean.Cfrontend.SimplExprspec
 
  theorem tr_top_leftcontext :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      tr_top_leftcontextStatement := by
-  intro binary64_certificate binary32_certificate
+    tr_top_leftcontextStatement := by
   intro tprog cunit e le m dst rtop sl a tmps htop
   intro r C hrtop hctx
   cases htop with
@@ -4360,8 +4067,6 @@ open CompCert4Lean.Cfrontend.SimplExprspec
   | tr_top_base _ _ _ _ _ htr =>
       rw [hrtop] at htr
       have h := tr_expr_leftcontext
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cunit C le r dst sl a tmps hctx htr
       rcases h with ⟨dst', sl1, sl2, a', tmp', htr', hsl, hincl, hrec⟩
       refine ⟨dst', sl1, sl2, a', tmp', ?_, hsl, hincl, ?_⟩
@@ -4383,10 +4088,7 @@ open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Common.Memory
 
  theorem step_makeif :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      step_makeifStatement := by
-  intro binary64_certificate binary32_certificate
+    step_makeifStatement := by
   intro xi tp f a s1 s2 k e le m v1 b heval hbool
   unfold makeif
   cases hev : eval_simpl_expr a with
@@ -4397,8 +4099,6 @@ open CompCert4Lean.Common.Memory
       have hv : v = v1 := by
         simpa [hev] using
           (eval_simpl_expr_sound
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             tp e le m a v1 heval)
       subst v
       cases hb : bool_val v1 (Clight.typeof a)
@@ -4436,8 +4136,6 @@ open CompCert4Lean.Cfrontend.Ctypes
 open CompCert4Lean.Lib.Maps
 
 section
-variable [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-  [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 private def pg4376Local (xi : ExternalCalls) (p : cprogram) (tp : tprogram)
     (e : cenv) (m : mem) (r : cexpr) (t : trace) (m' : mem) (r' : cexpr) : Prop :=
@@ -5346,10 +5044,7 @@ open CompCert4Lean.Common.Linking
 open CompCert4Lean.Cfrontend.SimplExprspec
 
 theorem transl_initial_states :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      transl_initial_statesStatement := by
-  intro binary64_certificate binary32_certificate
+    transl_initial_statesStatement := by
   letI : Linker cprogram :=
     Ctypes.Linker_program cfunction Ctypes.linker_program_certificate_proof
   intro p tp hmatch S hinit
@@ -5391,9 +5086,7 @@ open CompCert4Lean.Common.Linking
 open CompCert4Lean.Common.AST
 open CompCert4Lean.Cfrontend.SimplExprspec
 
-theorem transf_program_match
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transf_program_match :
     transf_program_matchStatement := by
   intro context source target success
   let certificate := Ctypes.linker_program_certificate_proof
@@ -5434,8 +5127,6 @@ open CompCert4Lean.Lib.Maps
 
 section
 
-variable [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-  [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 set_option maxHeartbeats 8000000 in
 theorem sstep_simulation : sstep_simulationStatement := by
@@ -5928,9 +5619,7 @@ end CompCert4Lean.Cfrontend.SimplExprproof
 
 namespace CompCert4Lean.Cfrontend.SimplExprproof
 
-theorem simulation
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem simulation :
     simulationStatement := by
   intro external source target programs before events after stepped translated matched
   rcases stepped with expressionStep | statementStep
@@ -5941,9 +5630,7 @@ end CompCert4Lean.Cfrontend.SimplExprproof
 
 namespace CompCert4Lean.Cfrontend.SimplExprproof
 
-theorem transl_program_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_program_correct :
     transl_program_correctStatement := by
   intro external source target programs
   exact CompCert4Lean.Common.Smallstep.forward_simulation_star_wf

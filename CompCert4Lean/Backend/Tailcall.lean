@@ -48,7 +48,8 @@ def transf_instr (cfg : CompilerConfig) (f : function) (_pc : node)
   | Icall sig ros args res s =>
       if is_return niter f s res &&
           CompCert4Lean.Backend.Conventions.tailcall_is_possible cfg sig &&
-          decide (sig.sig_res = f.fn_sig.sig_res) then
+          decide (sig.sig_res = f.fn_sig.sig_res) &&
+          decide (sig.sig_cc.cc_structret = f.fn_sig.sig_cc.cc_structret) then
         Itailcall sig ros args
       else
         instr

@@ -7,6 +7,7 @@ import CompCert4Lean.Common.Memory
 import CompCert4Lean.Common.Values
 import CompCert4Lean.Lib.Floats
 import CompCert4Lean.Lib.Integers
+import CompCert4Lean.Lib.FloatsTheory
 
 /-!
 # Correctness surface for x86 constant-propagation strength reduction
@@ -51,8 +52,6 @@ private abbrev ptrofs := CompCert4Lean.Lib.Integers.ptrofs
 private abbrev float := CompCert4Lean.Lib.Floats.float
 private abbrev float32 := CompCert4Lean.Lib.Floats.float32
 private abbrev Z := CompCert4Lean.Foundation.Numbers.Rocq.Coq.Z
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
 private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 private abbrev CompilerConfig := CompCert4Lean.Config.CompilerConfig
 private abbrev RelocationContext := CompCert4Lean.X86.SelectOp.RelocationContext
@@ -60,16 +59,12 @@ private abbrev RelocationContext := CompCert4Lean.X86.SelectOp.RelocationContext
 private def reg_values (e : regset) (args : List reg) : List val :=
   args.map (fun r => Regmap.get r e)
 
-def eval_Olea_ptrStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_Olea_ptrStatement : Prop :=
   ∀ (ge : genv) (sp : block) (m : mem) (a : addressing) (el : List val),
-    eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) (ConstpropOp.Olea_ptr a) el m =
+    eval_operation ge (.Vptr sp Ptrofs.zero) (ConstpropOp.Olea_ptr a) el m =
       eval_addressing ge (.Vptr sp Ptrofs.zero) a el
 
-def const_for_result_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def const_for_result_correctStatement : Prop :=
   ∀ (cfg : CompilerConfig) (bc : block_classification) (ge : genv),
     genv_match bc ge →
     ∀ (sp : block), bc sp = BCstack →
@@ -77,7 +72,7 @@ def const_for_result_correctStatement
       const_for_result cfg ctx a = some op →
       vmatch bc v a →
       ∃ v',
-        eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op [] m = some v' ∧
+        eval_operation ge (.Vptr sp Ptrofs.zero) op [] m = some v' ∧
         Val.lessdef v v'
 
 def cond_strength_reduction_correctStatement : Prop :=
@@ -155,9 +150,7 @@ def addr_strength_reduction_correctStatement : Prop :=
         eval_addressing ge (.Vptr sp Ptrofs.zero) addr' (reg_values e args') = some res' ∧
         Val.lessdef res res'
 
-def make_cmp_base_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_cmp_base_correctStatement : Prop :=
   ∀ (bc : block_classification) (ge : genv) (sp : block) (ae : AE.t)
     (e : regset) (m : mem),
     ematch bc e ae →
@@ -165,12 +158,10 @@ def make_cmp_base_correctStatement
       vl = args.map (fun r => AE.get r ae) →
       let (op', args') := make_cmp_base c args vl
       ∃ v,
-        eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op' (reg_values e args') m = some v ∧
+        eval_operation ge (.Vptr sp Ptrofs.zero) op' (reg_values e args') m = some v ∧
         Val.lessdef (Val.of_optbool (eval_condition c (reg_values e args) m)) v
 
-def make_cmp_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_cmp_correctStatement : Prop :=
   ∀ (bc : block_classification) (ge : genv) (sp : block) (ae : AE.t)
     (e : regset) (m : mem),
     ematch bc e ae →
@@ -178,12 +169,10 @@ def make_cmp_correctStatement
       vl = args.map (fun r => AE.get r ae) →
       let (op', args') := make_cmp c args vl
       ∃ v,
-        eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op' (reg_values e args') m = some v ∧
+        eval_operation ge (.Vptr sp Ptrofs.zero) op' (reg_values e args') m = some v ∧
         Val.lessdef (Val.of_optbool (eval_condition c (reg_values e args) m)) v
 
-def make_select_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_select_correctStatement : Prop :=
   ∀ (cfg : CompilerConfig) (bc : block_classification) (ge : genv)
     (sp : block) (ae : AE.t)
     (e : regset) (m : mem),
@@ -192,332 +181,270 @@ def make_select_correctStatement
       vl = args.map (fun r => AE.get r ae) →
       let (op', args') := make_select cfg c ty r1 r2 args vl
       ∃ v,
-        eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op' (reg_values e args') m = some v ∧
+        eval_operation ge (.Vptr sp Ptrofs.zero) op' (reg_values e args') m = some v ∧
         Val.lessdef (Val.select (eval_condition c (reg_values e args) m)
           (Regmap.get r1 e) (Regmap.get r2 e) ty) v
 
-def make_addimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_addimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int) (r : reg),
     let (op, args) := make_addimm n r
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.add (Regmap.get r e) (.Vint n)) v
 
-def make_shlimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_shlimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int)
     (r1 r2 : reg),
     Regmap.get r2 e = .Vint n →
     let (op, args) := make_shlimm n r1 r2
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.shl (Regmap.get r1 e) (.Vint n)) v
 
-def make_shrimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_shrimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int)
     (r1 r2 : reg),
     Regmap.get r2 e = .Vint n →
     let (op, args) := make_shrimm n r1 r2
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.shr (Regmap.get r1 e) (.Vint n)) v
 
-def make_shruimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_shruimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int)
     (r1 r2 : reg),
     Regmap.get r2 e = .Vint n →
     let (op, args) := make_shruimm n r1 r2
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.shru (Regmap.get r1 e) (.Vint n)) v
 
-def make_mulimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_mulimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int) (r1 : reg),
     let (op, args) := make_mulimm n r1
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.mul (Regmap.get r1 e) (.Vint n)) v
 
-def make_divimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_divimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int)
     (r1 r2 : reg) (v : val),
     Val.divs (Regmap.get r1 e) (Regmap.get r2 e) = some v →
     Regmap.get r2 e = .Vint n →
     let (op, args) := make_divimm n r1 r2
     ∃ w,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some w ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some w ∧
       Val.lessdef v w
 
-def make_divuimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_divuimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int)
     (r1 r2 : reg) (v : val),
     Val.divu (Regmap.get r1 e) (Regmap.get r2 e) = some v →
     Regmap.get r2 e = .Vint n →
     let (op, args) := make_divuimm n r1 r2
     ∃ w,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some w ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some w ∧
       Val.lessdef v w
 
-def make_moduimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_moduimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int)
     (r1 r2 : reg) (v : val),
     Val.modu (Regmap.get r1 e) (Regmap.get r2 e) = some v →
     Regmap.get r2 e = .Vint n →
     let (op, args) := make_moduimm n r1 r2
     ∃ w,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some w ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some w ∧
       Val.lessdef v w
 
-def make_andimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_andimm_correctStatement : Prop :=
   ∀ (bc : block_classification) (ge : genv) (sp : block) (e : regset)
     (m : mem) (n : int) (r : reg) (x : aval),
     vmatch bc (Regmap.get r e) x →
     let (op, args) := make_andimm n r x
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.and (Regmap.get r e) (.Vint n)) v
 
-def make_orimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_orimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int) (r : reg),
     let (op, args) := make_orimm n r
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.or (Regmap.get r e) (.Vint n)) v
 
-def make_xorimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_xorimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int) (r : reg),
     let (op, args) := make_xorimm n r
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.xor (Regmap.get r e) (.Vint n)) v
 
-def make_addlimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_addlimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int64) (r : reg),
     let (op, args) := make_addlimm n r
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.addl (Regmap.get r e) (.Vlong n)) v
 
-def make_shllimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_shllimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int)
     (r1 r2 : reg),
     Regmap.get r2 e = .Vint n →
     let (op, args) := make_shllimm n r1 r2
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.shll (Regmap.get r1 e) (.Vint n)) v
 
-def make_shrlimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_shrlimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int)
     (r1 r2 : reg),
     Regmap.get r2 e = .Vint n →
     let (op, args) := make_shrlimm n r1 r2
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.shrl (Regmap.get r1 e) (.Vint n)) v
 
-def make_shrluimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_shrluimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int)
     (r1 r2 : reg),
     Regmap.get r2 e = .Vint n →
     let (op, args) := make_shrluimm n r1 r2
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.shrlu (Regmap.get r1 e) (.Vint n)) v
 
-def make_mullimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_mullimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int64) (r1 : reg),
     let (op, args) := make_mullimm n r1
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.mull (Regmap.get r1 e) (.Vlong n)) v
 
-def make_divlimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_divlimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int64)
     (r1 r2 : reg) (v : val),
     Val.divls (Regmap.get r1 e) (Regmap.get r2 e) = some v →
     Regmap.get r2 e = .Vlong n →
     let (op, args) := make_divlimm n r1 r2
     ∃ w,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some w ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some w ∧
       Val.lessdef v w
 
-def make_divluimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_divluimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int64)
     (r1 r2 : reg) (v : val),
     Val.divlu (Regmap.get r1 e) (Regmap.get r2 e) = some v →
     Regmap.get r2 e = .Vlong n →
     let (op, args) := make_divluimm n r1 r2
     ∃ w,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some w ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some w ∧
       Val.lessdef v w
 
-def make_modluimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_modluimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int64)
     (r1 r2 : reg) (v : val),
     Val.modlu (Regmap.get r1 e) (Regmap.get r2 e) = some v →
     Regmap.get r2 e = .Vlong n →
     let (op, args) := make_modluimm n r1 r2
     ∃ w,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some w ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some w ∧
       Val.lessdef v w
 
-def make_andlimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_andlimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int64)
     (r : reg) (x : aval),
     let (op, args) := make_andlimm n r x
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.andl (Regmap.get r e) (.Vlong n)) v
 
-def make_orlimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_orlimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int64) (r : reg),
     let (op, args) := make_orlimm n r
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.orl (Regmap.get r e) (.Vlong n)) v
 
-def make_xorlimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_xorlimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : int64) (r : reg),
     let (op, args) := make_xorlimm n r
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.xorl (Regmap.get r e) (.Vlong n)) v
 
-def make_mulfimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_mulfimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : float)
     (r1 r2 : reg),
     Regmap.get r2 e = .Vfloat n →
     let (op, args) := make_mulfimm n r1 r1 r2
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.mulf (Regmap.get r1 e) (Regmap.get r2 e)) v
 
-def make_mulfimm_correct_2Statement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_mulfimm_correct_2Statement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : float)
     (r1 : reg) (r2 : reg),
     Regmap.get r1 e = .Vfloat n →
     let (op, args) := make_mulfimm n r2 r1 r2
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.mulf (Regmap.get r1 e) (Regmap.get r2 e)) v
 
-def make_mulfsimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_mulfsimm_correctStatement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : float32)
     (r1 r2 : reg),
     Regmap.get r2 e = .Vsingle n →
     let (op, args) := make_mulfsimm n r1 r1 r2
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.mulfs (Regmap.get r1 e) (Regmap.get r2 e)) v
 
-def make_mulfsimm_correct_2Statement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_mulfsimm_correct_2Statement : Prop :=
   ∀ (ge : genv) (sp : block) (e : regset) (m : mem) (n : float32)
     (r1 : reg) (r2 : reg),
     Regmap.get r1 e = .Vsingle n →
     let (op, args) := make_mulfsimm n r2 r1 r2
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.mulfs (Regmap.get r1 e) (Regmap.get r2 e)) v
 
-def make_cast8signed_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_cast8signed_correctStatement : Prop :=
   ∀ (bc : block_classification) (ge : genv) (sp : block) (e : regset)
     (m : mem) (r : reg) (x : aval),
     vmatch bc (Regmap.get r e) x →
     let (op, args) := make_cast8signed r x
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.sign_ext (ZArith.BinInt.Z.of_nat 8) (Regmap.get r e)) v
 
-def make_cast8unsigned_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_cast8unsigned_correctStatement : Prop :=
   ∀ (bc : block_classification) (ge : genv) (sp : block) (e : regset)
     (m : mem) (r : reg) (x : aval),
     vmatch bc (Regmap.get r e) x →
     let (op, args) := make_cast8unsigned r x
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.zero_ext (ZArith.BinInt.Z.of_nat 8) (Regmap.get r e)) v
 
-def make_cast16signed_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_cast16signed_correctStatement : Prop :=
   ∀ (bc : block_classification) (ge : genv) (sp : block) (e : regset)
     (m : mem) (r : reg) (x : aval),
     vmatch bc (Regmap.get r e) x →
     let (op, args) := make_cast16signed r x
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.sign_ext (ZArith.BinInt.Z.of_nat 16) (Regmap.get r e)) v
 
-def make_cast16unsigned_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_cast16unsigned_correctStatement : Prop :=
   ∀ (bc : block_classification) (ge : genv) (sp : block) (e : regset)
     (m : mem) (r : reg) (x : aval),
     vmatch bc (Regmap.get r e) x →
     let (op, args) := make_cast16unsigned r x
     ∃ v,
-      eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
+      eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v ∧
       Val.lessdef (Val.zero_ext (ZArith.BinInt.Z.of_nat 16) (Regmap.get r e)) v
 
-def op_strength_reduction_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def op_strength_reduction_correctStatement : Prop :=
   ∀ (cfg : CompilerConfig) (bc : block_classification) (ge : genv),
     genv_match bc ge →
     ∀ (sp : block), bc sp = BCstack →
@@ -525,20 +452,18 @@ def op_strength_reduction_correctStatement
       ematch bc e ae →
       ∀ (op : operation) (args : List reg) (vl : List aval) (v : val),
         vl = args.map (fun r => AE.get r ae) →
-        eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v →
+        eval_operation ge (.Vptr sp Ptrofs.zero) op (reg_values e args) m = some v →
         let (op', args') := op_strength_reduction cfg op args vl
         ∃ w,
-          eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge (.Vptr sp Ptrofs.zero) op' (reg_values e args') m = some w ∧
+          eval_operation ge (.Vptr sp Ptrofs.zero) op' (reg_values e args') m = some w ∧
           Val.lessdef v w
 
 end CompCert4Lean.X86.ConstpropOpproof
 
 namespace CompCert4Lean.X86.ConstpropOpproof
 
-theorem eval_Olea_ptr
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @eval_Olea_ptrStatement binary64_certificate binary32_certificate := by
+theorem eval_Olea_ptr :
+    @eval_Olea_ptrStatement := by
   intro ge sp m a el
   rfl
 
@@ -672,10 +597,8 @@ private theorem cp_val_not_xor (x : CompCert4Lean.Common.Values.val) :
   | Vsingle _ => rfl
   | Vptr _ _ => rfl
 
-theorem make_orimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_orimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_orimm_correct :
+    @make_orimm_correctStatement := by
   intro ge sp e m n r
   dsimp [make_orimm]
   split <;> rename_i h
@@ -693,10 +616,8 @@ theorem make_orimm_correct
           CompCert4Lean.Common.Values.Val.lessdef_refl _⟩
       rfl
 
-theorem make_xorimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_xorimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_xorimm_correct :
+    @make_xorimm_correctStatement := by
   intro ge sp e m n r
   dsimp [make_xorimm]
   split <;> rename_i h
@@ -842,10 +763,8 @@ private theorem cp_int64_repr_signed (x : CompCert4Lean.Lib.Integers.Int64.int) 
       _ = x.val := by simp
 
 set_option maxHeartbeats 1000000 in
-theorem make_addlimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_addlimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_addlimm_correct :
+    @make_addlimm_correctStatement := by
   intro ge sp e m n r
   dsimp [make_addlimm]
   split <;> rename_i h
@@ -960,10 +879,8 @@ private theorem cp_int64_shl'_zero
   simp
 
 set_option maxHeartbeats 1000000 in
-theorem make_shllimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_shllimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_shllimm_correct :
+    @make_shllimm_correctStatement := by
   intro ge sp e m n r1 r2 h
   dsimp [CompCert4Lean.X86.ConstpropOp.make_shllimm]
   split <;> rename_i hzero
@@ -1064,10 +981,8 @@ private theorem cp_int64_shr'_zero
   exact cp_int64_repr_signed x
 
 set_option maxHeartbeats 1000000 in
-theorem make_shrlimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_shrlimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_shrlimm_correct :
+    @make_shrlimm_correctStatement := by
   intro ge sp e m n r1 r2 h
   dsimp [CompCert4Lean.X86.ConstpropOp.make_shrlimm]
   split <;> rename_i hzero
@@ -1210,10 +1125,8 @@ private theorem worker_int64_shru_zero
   exact worker_int64_repr_unsigned x
 
 set_option maxHeartbeats 1000000 in
-theorem make_shrluimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_shrluimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_shrluimm_correct :
+    @make_shrluimm_correctStatement := by
   intro ge sp e m n r1 r2 h
   dsimp [CompCert4Lean.X86.ConstpropOp.make_shrluimm]
   split <;> rename_i hzero
@@ -1504,10 +1417,8 @@ private theorem worker_int64_mul_one (x : CompCert4Lean.Lib.Integers.Int64.int) 
   exact worker_int64_repr_unsigned x
 
 set_option maxHeartbeats 1000000 in
-theorem make_mullimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_mullimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_mullimm_correct :
+    @make_mullimm_correctStatement := by
   intro ge sp e m n r1
   dsimp [CompCert4Lean.X86.ConstpropOp.make_mullimm]
   split <;> rename_i hzero
@@ -1669,10 +1580,8 @@ private theorem worker_val_divls_pow2
   | Vsingle f => simp [CompCert4Lean.Common.Values.Val.divls] at hdiv
   | Vptr b ofs => simp [CompCert4Lean.Common.Values.Val.divls] at hdiv
 
-theorem make_divlimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_divlimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_divlimm_correct :
+    @make_divlimm_correctStatement := by
   intro ge sp e m n r1 r2 v hdiv hr2
   have hdivn : CompCert4Lean.Common.Values.Val.divls
       (CompCert4Lean.Backend.Registers.Regmap.get r1 e) (.Vlong n) = some v := by
@@ -1802,10 +1711,8 @@ private theorem worker_int64_or_mone
   rw [← worker_int64_mone_val, worker_int64_zOfNat_val]
   exact worker_int64_repr_unsigned CompCert4Lean.Lib.Integers.Int64.mone
 
-theorem make_andlimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_andlimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_andlimm_correct :
+    @make_andlimm_correctStatement := by
   intro ge sp e m n r x
   dsimp [CompCert4Lean.X86.ConstpropOp.make_andlimm]
   split <;> rename_i hzero
@@ -1842,10 +1749,8 @@ theorem make_andlimm_correct
           CompCert4Lean.Common.Values.Val.lessdef_refl _⟩
       rfl
 
-theorem make_orlimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_orlimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_orlimm_correct :
+    @make_orlimm_correctStatement := by
   intro ge sp e m n r
   dsimp [CompCert4Lean.X86.ConstpropOp.make_orlimm]
   split <;> rename_i hzero
@@ -1979,10 +1884,8 @@ private theorem worker_val_divlu_pow2
   | Vsingle f => simp [CompCert4Lean.Common.Values.Val.divlu] at hdiv
   | Vptr b ofs => simp [CompCert4Lean.Common.Values.Val.divlu] at hdiv
 
-theorem make_divluimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_divluimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_divluimm_correct :
+    @make_divluimm_correctStatement := by
   intro ge sp e m n r1 r2 v hdiv hr2
   have hdivn : CompCert4Lean.Common.Values.Val.divlu
       (CompCert4Lean.Backend.Registers.Regmap.get r1 e) (.Vlong n) = some v := by
@@ -2195,10 +2098,8 @@ private theorem worker_val_modlu_pow2
   | Vsingle f => simp [CompCert4Lean.Common.Values.Val.modlu] at hmod
   | Vptr b ofs => simp [CompCert4Lean.Common.Values.Val.modlu] at hmod
 
-theorem make_modluimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_modluimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_modluimm_correct :
+    @make_modluimm_correctStatement := by
   intro ge sp e m n r1 r2 v hmod hr2
   have hmodn : CompCert4Lean.Common.Values.Val.modlu
       (CompCert4Lean.Backend.Registers.Regmap.get r1 e) (.Vlong n) = some v := by
@@ -2248,10 +2149,8 @@ private theorem worker_int64_xor_zero
   rw [worker_int64_zOfNat_val]
   exact worker_int64_repr_unsigned x
 
-theorem make_xorlimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_xorlimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_xorlimm_correct :
+    @make_xorlimm_correctStatement := by
   intro ge sp e m n r
   dsimp [CompCert4Lean.X86.ConstpropOp.make_xorlimm]
   split <;> rename_i hzero
@@ -2294,10 +2193,8 @@ open CompCert4Lean.Lib.Integers
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.ConstpropOp
 
-theorem make_mulfsimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_mulfsimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_mulfsimm_correct :
+    @make_mulfsimm_correctStatement := by
   intro ge sp e m n r1 r2 hr2
   dsimp [CompCert4Lean.X86.ConstpropOp.make_mulfsimm]
   split <;> rename_i htwo
@@ -2327,307 +2224,18 @@ namespace CompCert4Lean.X86.ConstpropOpproof
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Lib.Floats
 
-private theorem worker_float64_of_int_two_bits
-    [certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)] :
+private theorem worker_float64_of_int_two_bits :
     Float.of_int (CompCert4Lean.Lib.Integers.Int.repr (zOfNat 2)) =
       ⟨BitVec.ofNat 64 4611686018427387904⟩ := by
-  rfl
-
-private theorem worker_float64_unpack_two_bits :
-    _root_.Float.Model.UnpackedFloat.unpack _root_.Float.Model.Format.binary64
-        (BitVec.ofNat 64 4611686018427387904) =
-      .finite .positive 4503599627370496 (-51) (by decide) := by
-  rfl
-
-end CompCert4Lean.X86.ConstpropOpproof
-
-namespace CompCert4Lean.X86.ConstpropOpproof
-
-private theorem worker_extendedMantissa_shift_pow (m k : Nat) :
-    (_root_.Float.Model.UnpackedFloat.ExtendedMantissa.ofMantissaAndAccuracy
-        (m * 2 ^ k) _root_.Float.Model.UnpackedFloat.Accuracy.exact >>> k) =
-      _root_.Float.Model.UnpackedFloat.ExtendedMantissa.ofMantissaAndAccuracy
-        m _root_.Float.Model.UnpackedFloat.Accuracy.exact := by
-  change Nat.repeat
-      _root_.Float.Model.UnpackedFloat.ExtendedMantissa.shiftRightOne k
-        (_root_.Float.Model.UnpackedFloat.ExtendedMantissa.ofMantissaAndAccuracy
-          (m * 2 ^ k) _root_.Float.Model.UnpackedFloat.Accuracy.exact) = _
-  induction k generalizing m with
-  | zero => simp [Nat.repeat]
-  | succ k ih =>
-      rw [show m * 2 ^ (k + 1) = (m * 2) * 2 ^ k by
-        simp [Nat.pow_succ, Nat.mul_assoc, Nat.mul_comm]]
-      simp only [Nat.repeat]
-      rw [ih]
-      simp [_root_.Float.Model.UnpackedFloat.ExtendedMantissa.shiftRightOne,
-        _root_.Float.Model.UnpackedFloat.ExtendedMantissa.ofMantissaAndAccuracy]
-
-private theorem worker_extendedMantissa_shift_zero
-    (x : _root_.Float.Model.UnpackedFloat.ExtendedMantissa) : x >>> 0 = x := by
-  change Nat.repeat
-    _root_.Float.Model.UnpackedFloat.ExtendedMantissa.shiftRightOne 0 x = x
-  unfold Nat.repeat
-  rfl
-
-private theorem worker_extendedMantissa_shift_pow_add (m k q : Nat) :
-    (_root_.Float.Model.UnpackedFloat.ExtendedMantissa.ofMantissaAndAccuracy
-        (m * 2 ^ k) _root_.Float.Model.UnpackedFloat.Accuracy.exact >>> (k + q)) =
-      (_root_.Float.Model.UnpackedFloat.ExtendedMantissa.ofMantissaAndAccuracy
-        m _root_.Float.Model.UnpackedFloat.Accuracy.exact >>> q) := by
-  induction q with
-  | zero =>
-      rw [worker_extendedMantissa_shift_zero]
-      exact worker_extendedMantissa_shift_pow m k
-  | succ q ih =>
-      change
-        _root_.Float.Model.UnpackedFloat.ExtendedMantissa.shiftRightOne
-            ((_root_.Float.Model.UnpackedFloat.ExtendedMantissa.ofMantissaAndAccuracy
-              (m * 2 ^ k) _root_.Float.Model.UnpackedFloat.Accuracy.exact) >>> (k + q)) =
-          _root_.Float.Model.UnpackedFloat.ExtendedMantissa.shiftRightOne
-            ((_root_.Float.Model.UnpackedFloat.ExtendedMantissa.ofMantissaAndAccuracy
-              m _root_.Float.Model.UnpackedFloat.Accuracy.exact) >>> q)
-      exact congrArg _ ih
-
-private theorem worker_log2_mul_pow (m k : Nat) (hm : m ≠ 0) :
-    (m * 2 ^ k).log2 = m.log2 + k := by
-  induction k with
-  | zero => simp
-  | succ k ih =>
-      rw [Nat.pow_succ]
-      rw [show m * (2 ^ k * 2) = 2 * (m * 2 ^ k) by
-        simp [Nat.mul_assoc, Nat.mul_comm, Nat.mul_left_comm]]
-      rw [Nat.log2_two_mul
-        (Nat.mul_ne_zero hm (Nat.ne_of_gt (Nat.two_pow_pos k))), ih]
-      omega
-
-private theorem worker_shiftToTargetExponent_scale64
-    (m k : Nat) (e : Int) (hm : m ≠ 0)
-    (hle : e ≤ _root_.Float.Model.Format.binary64.targetExponent
-      (_root_.Float.Model.totalExponent m e)) :
-    _root_.Float.Model.UnpackedFloat.shiftToTargetExponent
-        _root_.Float.Model.Format.binary64 (m * 2 ^ k) (e - (k : Int))
-        _root_.Float.Model.UnpackedFloat.Accuracy.exact =
-      _root_.Float.Model.UnpackedFloat.shiftToTargetExponent
-        _root_.Float.Model.Format.binary64 m e
-        _root_.Float.Model.UnpackedFloat.Accuracy.exact := by
-  have htotal :
-      _root_.Float.Model.totalExponent (m * 2 ^ k) (e - (k : Int)) =
-        _root_.Float.Model.totalExponent m e := by
-    unfold _root_.Float.Model.totalExponent
-    rw [worker_log2_mul_pow m k hm]
-    omega
-  unfold _root_.Float.Model.UnpackedFloat.shiftToTargetExponent
-  rw [htotal]
-  unfold _root_.Float.Model.UnpackedFloat.shiftToExponent
-  let t := _root_.Float.Model.Format.binary64.targetExponent
-    (_root_.Float.Model.totalExponent m e)
-  have hnonneg : 0 ≤ t - e := by omega
-  have hdiff : t - (e - (k : Int)) = (k : Int) + (t - e) := by omega
-  change
-    ((_root_.Float.Model.UnpackedFloat.ExtendedMantissa.ofMantissaAndAccuracy
-        (m * 2 ^ k) _root_.Float.Model.UnpackedFloat.Accuracy.exact >>>
-          (t - (e - (k : Int))).toNat),
-        e - (k : Int) + (t - (e - (k : Int))).toNat) =
-      ((_root_.Float.Model.UnpackedFloat.ExtendedMantissa.ofMantissaAndAccuracy
-        m _root_.Float.Model.UnpackedFloat.Accuracy.exact >>> (t - e).toNat),
-        e + (t - e).toNat)
-  rw [hdiff, Int.toNat_add (Int.ofNat_nonneg k) hnonneg]
-  apply Prod.ext
-  · exact worker_extendedMantissa_shift_pow_add m k (t - e).toNat
-  · simp only [Int.toNat_natCast]
-    have hcast : ((t - e).toNat : Int) = t - e := Int.toNat_of_nonneg hnonneg
-    omega
-
-end CompCert4Lean.X86.ConstpropOpproof
-
-namespace CompCert4Lean.X86.ConstpropOpproof
-
-private theorem worker_round_double64
-    (s : _root_.Float.Model.UnpackedFloat.Sign) (m : Nat) (e : Int)
-    (hm : 0 < m) :
-    _root_.Float.Model.UnpackedFloat.round _root_.Float.Model.Format.binary64
-        s (m + m) e =
-      _root_.Float.Model.UnpackedFloat.roundWithAccuracy
-        _root_.Float.Model.Format.binary64 s (m * 4503599627370496) (e - 51)
-        _root_.Float.Model.UnpackedFloat.Accuracy.exact := by
-  let a := m + m
-  let t := _root_.Float.Model.Format.binary64.targetExponent
-    (_root_.Float.Model.totalExponent a e)
-  let d := (e - t).toNat
-  have ha : a ≠ 0 := by simp [a, Nat.ne_of_gt hm]
-  have hloga : a.log2 = m.log2 + 1 := by
-    rw [show a = 2 * m by omega, Nat.log2_two_mul (Nat.ne_of_gt hm)]
-  have ht_lower : e - 51 ≤ t := by
-    dsimp [t]
-    change e - 51 ≤ max ((a.log2 : Int) + 1 + e - 53) (-1074)
-    rw [hloga]
-    omega
-  have hdle : d ≤ 51 := by
-    dsimp [d]
-    omega
-  let c := a * 2 ^ d
-  let ec := e - (d : Int)
-  have hc : c ≠ 0 :=
-    Nat.mul_ne_zero ha (Nat.ne_of_gt (Nat.two_pow_pos d))
-  have htotalc :
-      _root_.Float.Model.totalExponent c ec =
-        _root_.Float.Model.totalExponent a e := by
-    dsimp [c, ec]
-    unfold _root_.Float.Model.totalExponent
-    rw [worker_log2_mul_pow a d ha]
-    omega
-  have hlec : ec ≤ _root_.Float.Model.Format.binary64.targetExponent
-      (_root_.Float.Model.totalExponent c ec) := by
-    rw [htotalc]
-    change e - (d : Int) ≤ t
-    dsimp [d]
-    omega
-  have hscale := worker_shiftToTargetExponent_scale64 c (51 - d) ec hc hlec
-  have hmant : c * 2 ^ (51 - d) = m * 4503599627370496 := by
-    dsimp [c, a]
-    rw [Nat.mul_assoc, ← Nat.pow_add, Nat.add_sub_of_le hdle]
-    change (m + m) * 2251799813685248 = m * 4503599627370496
-    omega
-  have hexp : ec - ((51 - d : Nat) : Int) = e - 51 := by
-    dsimp [ec]
-    omega
-  rw [hmant, hexp] at hscale
-  unfold _root_.Float.Model.UnpackedFloat.round
-    _root_.Float.Model.UnpackedFloat.decreaseExponent
-  dsimp only
-  change
-    _root_.Float.Model.UnpackedFloat.roundWithAccuracy
-        _root_.Float.Model.Format.binary64 s (a <<< d) ec
-        _root_.Float.Model.UnpackedFloat.Accuracy.exact = _
-  rw [Nat.shiftLeft_eq]
-  change
-    _root_.Float.Model.UnpackedFloat.roundWithAccuracy
-        _root_.Float.Model.Format.binary64 s c ec
-        _root_.Float.Model.UnpackedFloat.Accuracy.exact = _
-  unfold _root_.Float.Model.UnpackedFloat.roundWithAccuracy
-  rw [← hscale]
-
-end CompCert4Lean.X86.ConstpropOpproof
-
-namespace CompCert4Lean.X86.ConstpropOpproof
-
-private theorem worker_unpacked_add_self_mul_two64
-    (a : _root_.Float.Model.UnpackedFloat) :
-    _root_.Float.Model.UnpackedFloat.add _root_.Float.Model.Format.binary64 a a =
-      _root_.Float.Model.UnpackedFloat.mul _root_.Float.Model.Format.binary64 a
-        (.finite .positive 4503599627370496 (-51) (by decide)) := by
-  cases a with
-  | notANumber => rfl
-  | infinity s => cases s <;> rfl
-  | zero s => cases s <;> rfl
-  | finite s m e hm =>
-      have hmI : (0 : Int) < (m : Int) := by omega
-      cases s with
-      | negative =>
-        simp only [_root_.Float.Model.UnpackedFloat.add,
-          _root_.Float.Model.UnpackedFloat.mul,
-          _root_.Float.Model.UnpackedFloat.decreaseExponent,
-          _root_.Float.Model.UnpackedFloat.Sign.apply,
-          _root_.Float.Model.UnpackedFloat.normalize, Int.min_self, Int.sub_self,
-          Int.toNat_zero, Nat.shiftLeft_zero]
-        have hc : compare (-(m : Int) + -(m : Int)) 0 = .lt :=
-          Int.compare_eq_lt.mpr (by omega)
-        rw [hc]
-        have hnat : (-(-(m : Int) + -(m : Int))).toNat = m + m := by omega
-        rw [hnat]
-        change
-          _root_.Float.Model.UnpackedFloat.round _root_.Float.Model.Format.binary64
-              .negative (m + m) e =
-            _root_.Float.Model.UnpackedFloat.roundWithAccuracy
-              _root_.Float.Model.Format.binary64 .negative
-              (m * 4503599627370496) (e - 51)
-              _root_.Float.Model.UnpackedFloat.Accuracy.exact
-        exact worker_round_double64 .negative m e hm
-      | positive =>
-        simp only [_root_.Float.Model.UnpackedFloat.add,
-          _root_.Float.Model.UnpackedFloat.mul,
-          _root_.Float.Model.UnpackedFloat.decreaseExponent,
-          _root_.Float.Model.UnpackedFloat.Sign.apply,
-          _root_.Float.Model.UnpackedFloat.normalize, Int.min_self, Int.sub_self,
-          Int.toNat_zero, Nat.shiftLeft_zero]
-        have hc : compare ((m : Int) + (m : Int)) 0 = .gt :=
-          Int.compare_eq_gt.mpr (by omega)
-        rw [hc]
-        have hnat : ((m : Int) + (m : Int)).toNat = m + m := by omega
-        rw [hnat]
-        change
-          _root_.Float.Model.UnpackedFloat.round _root_.Float.Model.Format.binary64
-              .positive (m + m) e =
-            _root_.Float.Model.UnpackedFloat.roundWithAccuracy
-              _root_.Float.Model.Format.binary64 .positive
-              (m * 4503599627370496) (e - 51)
-              _root_.Float.Model.UnpackedFloat.Accuracy.exact
-        exact worker_round_double64 .positive m e hm
-
-end CompCert4Lean.X86.ConstpropOpproof
-
-namespace CompCert4Lean.X86.ConstpropOpproof
-
-open CompCert4Lean.Foundation.Numbers.Rocq.Coq
-open CompCert4Lean.Lib.Floats
-
-private def worker_float64_sign (x : float) : Bool :=
-  x.bits.toNat / (2 ^ 63) % 2 == 1
-
-private def worker_float64_fraction (x : float) : Nat :=
-  x.bits.toNat % (2 ^ 52)
+  show (⟨X86Float.F64.ofInt32 (BitVec.ofFin (CompCert4Lean.Lib.Integers.Int.toFin
+    (CompCert4Lean.Lib.Integers.Int.repr (zOfNat 2))))⟩ : float) = _
+  decide +kernel
 
 private def worker_float64_isNaN (x : float) : Bool :=
   (x.bits.toNat / (2 ^ 52) % (2 ^ 11) == (2 ^ 11 - 1)) &&
-    worker_float64_fraction x != 0
+    x.bits.toNat % (2 ^ 52) != 0
 
-private def worker_float64_payload (x : float) : positive :=
-  PArith.BinPos.Pos.of_nat (worker_float64_fraction x)
-
-private def worker_float64_cons_pl
-    (x : float) (l : List (Bool × positive)) : List (Bool × positive) :=
-  if worker_float64_isNaN x then
-    (worker_float64_sign x, worker_float64_payload x) :: l
-  else l
-
-private def worker_float64_binop_nan (x y : float) : float :=
-  CompCert4Lean.Lib.Floats.quiet_nan_64
-    (CompCert4Lean.X86_64.Archi.choose_nan_64
-      (worker_float64_cons_pl x (worker_float64_cons_pl y [])))
-
-private def worker_modelBinary64
-    (op : _root_.Float.Model.UnpackedFloat →
-      _root_.Float.Model.UnpackedFloat → _root_.Float.Model.UnpackedFloat)
-    (x y : float) : float :=
-  ⟨_root_.Float.Model.UnpackedFloat.pack _root_.Float.Model.Format.binary64
-    (op
-      (_root_.Float.Model.UnpackedFloat.unpack _root_.Float.Model.Format.binary64
-        x.bits)
-      (_root_.Float.Model.UnpackedFloat.unpack _root_.Float.Model.Format.binary64
-        y.bits))⟩
-
-private def worker_finishBinary64 (x y r : float) : float :=
-  if worker_float64_isNaN x || worker_float64_isNaN y then
-    worker_float64_binop_nan x y
-  else if worker_float64_isNaN r then
-    CompCert4Lean.Lib.Floats.default_nan_64 else r
-
-private theorem worker_model_add_self_mul_two64
-    [certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    (f : float) :
-    worker_modelBinary64
-        (_root_.Float.Model.UnpackedFloat.add _root_.Float.Model.Format.binary64)
-        f f =
-      worker_modelBinary64
-        (_root_.Float.Model.UnpackedFloat.mul _root_.Float.Model.Format.binary64)
-        f (CompCert4Lean.Lib.Floats.Float.of_int
-          (CompCert4Lean.Lib.Integers.Int.repr (zOfNat 2))) := by
-  rw [worker_float64_of_int_two_bits]
-  unfold worker_modelBinary64
-  rw [worker_float64_unpack_two_bits, worker_unpacked_add_self_mul_two64]
-
-private theorem worker_float64_two_not_nan
-    [certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)] :
+private theorem worker_float64_two_not_nan :
     worker_float64_isNaN
         (CompCert4Lean.Lib.Floats.Float.of_int
           (CompCert4Lean.Lib.Integers.Int.repr (zOfNat 2))) = false := by
@@ -2635,33 +2243,12 @@ private theorem worker_float64_two_not_nan
   rfl
 
 private theorem worker_float64_mul2_add
-    [certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
     (f : float) :
     CompCert4Lean.Lib.Floats.Float.add f f =
       CompCert4Lean.Lib.Floats.Float.mul f
         (CompCert4Lean.Lib.Floats.Float.of_int
-          (CompCert4Lean.Lib.Integers.Int.repr (zOfNat 2))) := by
-  unfold CompCert4Lean.Lib.Floats.Float.add CompCert4Lean.Lib.Floats.Float.mul
-  change
-    worker_finishBinary64 f f
-        (worker_modelBinary64
-          (_root_.Float.Model.UnpackedFloat.add _root_.Float.Model.Format.binary64)
-          f f) =
-      worker_finishBinary64 f
-        (CompCert4Lean.Lib.Floats.Float.of_int
-          (CompCert4Lean.Lib.Integers.Int.repr (zOfNat 2)))
-        (worker_modelBinary64
-          (_root_.Float.Model.UnpackedFloat.mul _root_.Float.Model.Format.binary64)
-          f (CompCert4Lean.Lib.Floats.Float.of_int
-            (CompCert4Lean.Lib.Integers.Int.repr (zOfNat 2))))
-  rw [worker_model_add_self_mul_two64]
-  have htwo := worker_float64_two_not_nan
-  by_cases hf : worker_float64_isNaN f = true
-  · simp only [worker_finishBinary64, worker_float64_binop_nan,
-      worker_float64_cons_pl, hf, htwo, Bool.true_or, Bool.false_eq_true,
-      ↓reduceIte]
-    rw [CompCert4Lean.X86_64.Archi.choose_nan_64_idem]
-  · simp [worker_finishBinary64, hf, htwo]
+          (CompCert4Lean.Lib.Integers.Int.repr (zOfNat 2))) :=
+  CompCert4Lean.Lib.Floats.Float.mul2_add f
 
 end CompCert4Lean.X86.ConstpropOpproof
 
@@ -2675,10 +2262,8 @@ open CompCert4Lean.Lib.Integers
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.ConstpropOp
 
-theorem make_mulfimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_mulfimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_mulfimm_correct :
+    @make_mulfimm_correctStatement := by
   intro ge sp e m n r1 r2 hr2
   dsimp [CompCert4Lean.X86.ConstpropOp.make_mulfimm]
   split <;> rename_i htwo
@@ -2701,10 +2286,8 @@ theorem make_mulfimm_correct
         (CompCert4Lean.Backend.Registers.Regmap.get r2 e), rfl,
         CompCert4Lean.Common.Values.Val.lessdef_refl _⟩
 
-theorem make_mulfimm_correct_2
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_mulfimm_correct_2Statement binary64_certificate binary32_certificate := by
+theorem make_mulfimm_correct_2 :
+    @make_mulfimm_correct_2Statement := by
   intro ge sp e m n r1 r2 hr1
   dsimp [CompCert4Lean.X86.ConstpropOp.make_mulfimm]
   split <;> rename_i htwo
@@ -2870,10 +2453,8 @@ private theorem worker_is_sgn_sign_ext_16
       have hjbit := h j (by exact hj) hkn
       exact h15.trans hjbit.symm
 
-theorem make_cast16signed_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_cast16signed_correctStatement binary64_certificate binary32_certificate := by
+theorem make_cast16signed_correct :
+    @make_cast16signed_correctStatement := by
   intro bc ge sp e m r x hmatch
   dsimp [CompCert4Lean.X86.ConstpropOp.make_cast16signed]
   by_cases hincl : vincl x (Sgn Ptop (zOfNat 16)) = true
@@ -3067,10 +2648,8 @@ private theorem worker_is_uns_zero_ext_16
   change Nat.land i.val 65535 = i.val
   exact Nat.and_two_pow_sub_one_of_lt_two_pow hval
 
-theorem make_cast16unsigned_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_cast16unsigned_correctStatement binary64_certificate binary32_certificate := by
+theorem make_cast16unsigned_correct :
+    @make_cast16unsigned_correctStatement := by
   intro bc ge sp e m r x hmatch
   dsimp [CompCert4Lean.X86.ConstpropOp.make_cast16unsigned]
   by_cases hincl : vincl x (Uns Ptop (zOfNat 16)) = true
@@ -3158,10 +2737,8 @@ private theorem cp_ptrofs_eq_of_eq_true {x y : Ptrofs.int}
   apply WordCore.ext
   exact of_decide_eq_true h
 
-theorem const_for_result_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @const_for_result_correctStatement binary64_certificate binary32_certificate := by
+theorem const_for_result_correct :
+    @const_for_result_correctStatement := by
   intro cfg bc ge hgenv sp hstack m ctx a op v hconst hvm
   cases a with
   | Vbot => simp [CompCert4Lean.X86.ConstpropOp.const_for_result] at hconst
@@ -3852,10 +3429,8 @@ open CompCert4Lean.Common.Values
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.ConstpropOp
 
-theorem make_cmp_base_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_cmp_base_correctStatement binary64_certificate binary32_certificate := by
+theorem make_cmp_base_correct :
+    @make_cmp_base_correctStatement := by
   intro bc ge sp ae e m hem c args vl hvl
   unfold make_cmp_base
   cases hred : cond_strength_reduction c args vl with
@@ -3904,10 +3479,8 @@ private theorem make_addimm_repr_unsigned_local
       (2 ^ CompCert4Lean.Lib.Integers.Int.wordsize : _root_.Int) at hn
     omega
 
-theorem make_addimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_addimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_addimm_correct :
+    @make_addimm_correctStatement := by
   intro ge sp e m n r
   unfold make_addimm
   cases heq : CompCert4Lean.Lib.Integers.Int.eq n CompCert4Lean.Lib.Integers.Int.zero with
@@ -3961,10 +3534,8 @@ open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.ConstpropOp
 
 set_option maxHeartbeats 1000000 in
-theorem make_shlimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_shlimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_shlimm_correct :
+    @make_shlimm_correctStatement := by
   intro ge sp e m n r1 r2 h
   dsimp [CompCert4Lean.X86.ConstpropOp.make_shlimm]
   split <;> rename_i hzero
@@ -4026,10 +3597,8 @@ open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.ConstpropOp
 
 set_option maxHeartbeats 1000000 in
-theorem make_shruimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_shruimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_shruimm_correct :
+    @make_shruimm_correctStatement := by
   intro ge sp e m n r1 r2 h
   dsimp [CompCert4Lean.X86.ConstpropOp.make_shruimm]
   split <;> rename_i hzero
@@ -4091,10 +3660,8 @@ open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.ConstpropOp
 
 set_option maxHeartbeats 1000000 in
-theorem make_mulimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_mulimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_mulimm_correct :
+    @make_mulimm_correctStatement := by
   intro ge sp e m n r
   unfold make_mulimm
   cases hzero : CompCert4Lean.Lib.Integers.Int.eq n
@@ -4171,10 +3738,8 @@ open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.ConstpropOp
 
 set_option maxHeartbeats 1000000 in
-theorem make_divimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_divimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_divimm_correct :
+    @make_divimm_correctStatement := by
   intro ge sp e m n r1 r2 v hdiv hn
   unfold make_divimm
   cases hEq : CompCert4Lean.Lib.Integers.Int.eq n
@@ -4248,10 +3813,8 @@ private theorem worker_val_divu_pow2
   exact CompCert4Lean.Common.Values.Val.divu_pow2 x n logn y hpow hdiv
 
 set_option maxHeartbeats 1000000 in
-theorem make_divuimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_divuimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_divuimm_correct :
+    @make_divuimm_correctStatement := by
   intro ge sp e m n r1 r2 v hdiv hr2
   unfold CompCert4Lean.X86.ConstpropOp.make_divuimm
   cases hEq : CompCert4Lean.Lib.Integers.Int.eq n
@@ -4315,10 +3878,8 @@ private theorem worker_val_modu_pow2
         CompCert4Lean.Lib.Integers.Int.one)) = y := by
   exact CompCert4Lean.Common.Values.Val.modu_pow2 x n logn y hpow hmod
 
-theorem make_moduimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_moduimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_moduimm_correct :
+    @make_moduimm_correctStatement := by
   intro ge sp e m n r1 r2 v hmod hr2
   have hmodn : CompCert4Lean.Common.Values.Val.modu
       (CompCert4Lean.Backend.Registers.Regmap.get r1 e) (.Vint n) = some v := by
@@ -4509,10 +4070,8 @@ open CompCert4Lean.Common.Values
 open CompCert4Lean.X86.Op
 open CompCert4Lean.Lib.Integers
 
- theorem make_cmp_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_cmp_correctStatement binary64_certificate binary32_certificate := by
+ theorem make_cmp_correct :
+    @make_cmp_correctStatement := by
   intro bc ge sp ae e m hem c args vl hvl
   unfold make_cmp
   cases hmatch : make_cmp_match c args vl with
@@ -4623,10 +4182,8 @@ open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.ConstpropOp
 
 set_option maxHeartbeats 1000000 in
-theorem make_shrimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_shrimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_shrimm_correct :
+    @make_shrimm_correctStatement := by
   intro ge sp e m n r1 r2 h
   dsimp [CompCert4Lean.X86.ConstpropOp.make_shrimm]
   split <;> rename_i hzero
@@ -4782,10 +4339,8 @@ open CompCert4Lean.X86.Op
 open CompCert4Lean.Lib.Integers
 
 set_option maxHeartbeats 1000000 in
-theorem make_andimm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_andimm_correctStatement binary64_certificate binary32_certificate := by
+theorem make_andimm_correct :
+    @make_andimm_correctStatement := by
   intro bc ge sp e m n r x hmatch
   dsimp [CompCert4Lean.X86.ConstpropOp.make_andimm]
   split <;> rename_i hzero
@@ -4867,10 +4422,8 @@ open CompCert4Lean.Common.Values
 open CompCert4Lean.Lib.Integers
 open CompCert4Lean.X86.ConstpropOp
 
-theorem make_cast8signed_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_cast8signed_correctStatement binary64_certificate binary32_certificate := by
+theorem make_cast8signed_correct :
+    @make_cast8signed_correctStatement := by
   intro classification globals stack env memory register abstract hmatch
   dsimp [make_cast8signed]
   split
@@ -4898,10 +4451,8 @@ open CompCert4Lean.Common.Values
 open CompCert4Lean.Lib.Integers
 open CompCert4Lean.X86.ConstpropOp
 
-theorem make_cast8unsigned_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_cast8unsigned_correctStatement binary64_certificate binary32_certificate := by
+theorem make_cast8unsigned_correct :
+    @make_cast8unsigned_correctStatement := by
   intro classification globals stack env memory register abstract hmatch
   dsimp [make_cast8unsigned]
   split
@@ -4931,10 +4482,8 @@ open CompCert4Lean.Lib.Floats
 open CompCert4Lean.Lib.Integers
 open CompCert4Lean.X86.ConstpropOp
 
-theorem make_mulfsimm_correct_2
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_mulfsimm_correct_2Statement binary64_certificate binary32_certificate := by
+theorem make_mulfsimm_correct_2 :
+    @make_mulfsimm_correct_2Statement := by
   intro globals stack env memory number left right hleft
   dsimp [make_mulfsimm]
   split
@@ -4950,7 +4499,10 @@ theorem make_mulfsimm_correct_2
           (.Vsingle (CompCert4Lean.Lib.Floats.Float32.add operand operand))
         have hbits : CompCert4Lean.Lib.Floats.Float32.of_int
             (CompCert4Lean.Lib.Integers.Int.repr (zOfNat 2)) =
-              ⟨BitVec.ofNat 32 1073741824⟩ := by rfl
+              ⟨BitVec.ofNat 32 1073741824⟩ := by
+          show (⟨X86Float.F32.ofInt32 (BitVec.ofFin (CompCert4Lean.Lib.Integers.Int.toFin
+            (CompCert4Lean.Lib.Integers.Int.repr (zOfNat 2))))⟩ : CompCert4Lean.Lib.Floats.float32) = _
+          decide +kernel
         rw [CompCert4Lean.Lib.Floats.Float32.mul_commut _ operand (Or.inl (by
           rw [hbits]
           rfl)),
@@ -4971,10 +4523,8 @@ open CompCert4Lean.Lib.Coqlib
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.ConstpropOp
 
-theorem make_select_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @make_select_correctStatement binary64_certificate binary32_certificate := by
+theorem make_select_correct :
+    @make_select_correctStatement := by
   intro configuration classification globals stack abstracts env memory hmatch
     condition resultType left right args values hvalues
   subst values
@@ -5024,10 +4574,8 @@ open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.ConstpropOp
 
 set_option maxHeartbeats 1000000 in
-theorem op_strength_reduction_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @op_strength_reduction_correctStatement binary64_certificate binary32_certificate := by
+theorem op_strength_reduction_correct :
+    @op_strength_reduction_correctStatement := by
   intro configuration classification globals hglobals stack hstack abstracts env memory
     hmatch operator args values result hvalues heval
   have matchRegister (register : reg) (abstract : aval)
