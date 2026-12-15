@@ -76,8 +76,10 @@ Known differences that the corpus does not show, or shows only as above
   declared type (four bytes).
 - A cast to a structure or union type that is the operand's own, which GCC
   accepts and CompCert rejects, is rejected by the translator too, with
-  CompCert's diagnostic; so is an explicit register variable (`register
-  long r10 __asm__("r10")`), a syntax error for CompCert.
+  CompCert's diagnostic; so is every `asm` label on a declaration (an
+  explicit register variable, `register long r10 __asm__("r10")`, or a
+  symbol name, `extern int x __asm__("y")`, at file or block scope), a
+  syntax error for CompCert.
 - StructPassing temporaries for structure-returning calls inside the
   initialisers of compound literals are allocated in the translator's
   traversal order, which may number them differently from CompCert.

@@ -1,9 +1,12 @@
 /* Extended asm that CompCert's ExtendedAsm rejects (CASE 1-10) and the Lean frontend's
-   translator rejects with the same diagnostic, two that both accept (11, 12), and an explicit
-   register variable (13), a syntax error for CompCert's parser, which has no asm labels on
-   declarations, and rejected by the translator:
+   translator rejects with the same diagnostic, two that both accept (11, 12), and asm labels on
+   declarations, a syntax error for CompCert's parser, which has none, and rejected by the
+   translator: (13) an explicit register variable; at file scope, (14) an extern object, (15) a
+   defined object, (16) a static object, (17) a function declaration before its definition,
+   (18) a label equal to the C name, (19) a second name for an existing symbol, (20) an unused
+   declaration; at block scope, (21) an extern object, (22) an extern function declaration:
 
-     for n in $(seq 1 13); do
+     for n in $(seq 1 22); do
        python3 scripts/compare_frontends.py tests/inline-asm/rejected.c --flag=-finline-asm --flag=-DCASE=$n
      done
 
@@ -12,6 +15,27 @@
    register-pair modifier on x86-64, (9) an operand number out of range (the frontend's own
    diagnostic), (10) an early clobber; (11) "=rm" and "im" (CompCert's register and memory
    readings), (12) "%%0" and an unused constant. */
+#if CASE == 14
+extern int lx __asm__("ly");
+int use(void) { return lx; }
+#elif CASE == 15
+int lx __asm__("ly") = 1;
+#elif CASE == 16
+static int lx __asm__("ly");
+int *use(void) { return &lx; }
+#elif CASE == 17
+int lf(int) __asm__("lg");
+int lf(int v) { return v; }
+#elif CASE == 18
+int lx __asm__("lx");
+int use(void) { return lx; }
+#elif CASE == 19
+int la;
+extern int lb __asm__("la");
+int use(void) { return lb; }
+#elif CASE == 20
+extern double lunused __asm__("lother");
+#endif
 int x, y;
 void f(int a) {
 #if CASE == 1
@@ -41,5 +65,11 @@ void f(int a) {
 #elif CASE == 13
   register int r10 asm("r10") = a;
   asm("op %0" : : "r"(r10));
+#elif CASE == 21
+  extern int lx __asm__("ly");
+  x = lx;
+#elif CASE == 22
+  extern int lg(int) __asm__("lh");
+  x = lg(a);
 #endif
 }
