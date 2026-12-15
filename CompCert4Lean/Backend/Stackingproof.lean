@@ -48,8 +48,6 @@ open CompCert4Lean.X86.Stacklayout
 
 private abbrev CompilerConfig := CompCert4Lean.Config.CompilerConfig
 private abbrev Z := CompCert4Lean.Foundation.Numbers.Rocq.Coq.Z
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
 private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 private abbrev meminj := CompCert4Lean.Common.Values.Val.meminj
 private abbrev locset := CompCert4Lean.Backend.Linear.locset
@@ -1087,9 +1085,7 @@ def frame_undef_regsStatement : Prop :=
       _bound_local_pos _bound_outgoing_pos _bound_stack_data_pos
       _used_callee_save_norepet _used_callee_save_prop j sp
       (LTL.undef_regs rl ls) ls0 parent retaddr) P).m_pred m
-def function_epilogue_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def function_epilogue_correctStatement : Prop :=
   ∀ cfg xi (return_address_offset : Mach.function → Mach.code → ptrofs → Prop)
     (tprog : Mach.program) (f : Linear.function)
     (_bound_local_pos : bound_local_pos cfg (function_bounds cfg f))
@@ -1115,8 +1111,6 @@ def function_epilogue_correctStatement
       Mach.load_stack m' (Vptr sp' Ptrofs.zero) Tptr tf.fn_retaddr_ofs = some ra ∧
       Mem.free m' sp' z0 tf.fn_stacksize = some m1' ∧
       star (Mach.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg xi return_address_offset) (Genv.globalenv tprog)
         (Mach.State cs fb (Vptr sp' Ptrofs.zero)
           (restore_callee_save (make_env cfg (function_bounds cfg f)) k) rs m')
@@ -1125,9 +1119,7 @@ def function_epilogue_correctStatement
       agree_callee_save cfg (LTL.return_regs cfg ls0 ls) ls0 ∧
       (sepconj (minjection j m1) P).m_pred m1'
 
-def function_prologue_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def function_prologue_correctStatement : Prop :=
   ∀ cfg xi (return_address_offset : Mach.function → Mach.code → ptrofs → Prop)
     (prog : Linear.program) (tprog : Mach.program)
     (f : Linear.function)
@@ -1156,8 +1148,6 @@ def function_prologue_correctStatement
       Mach.store_stack m3' (Vptr sp' Ptrofs.zero) Tptr tf.fn_retaddr_ofs ra =
         some m4' ∧
       star (Mach.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg xi return_address_offset) (Genv.globalenv tprog)
         (Mach.State cs fb (Vptr sp' Ptrofs.zero)
           (save_callee_save (make_env cfg (function_bounds cfg f)) k) rs1 m4')
@@ -1299,9 +1289,7 @@ def match_stacks_type_spStatement : Prop :=
     match_stacks cfg tprog j _bound_local_pos _bound_outgoing_pos
       _bound_stack_data_pos _used_callee_save_norepet _used_callee_save_prop cs cs' sg →
     Val.has_type (Mach.parent_sp cs') Tptr
-def restore_callee_save_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def restore_callee_save_correctStatement : Prop :=
   ∀ cfg xi (return_address_offset : Mach.function → Mach.code → ptrofs → Prop)
     (tprog : Mach.program) (f : Linear.function)
     (_bound_local_pos : bound_local_pos cfg (function_bounds cfg f))
@@ -1318,8 +1306,6 @@ def restore_callee_save_correctStatement
       _used_callee_save_norepet _used_callee_save_prop j ls0 rs →
     ∃ rs',
       star (Mach.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg xi return_address_offset) (Genv.globalenv tprog)
         (Mach.State cs fb (Vptr sp Ptrofs.zero)
           (restore_callee_save (make_env cfg (function_bounds cfg f)) k) rs m)
@@ -1327,9 +1313,7 @@ def restore_callee_save_correctStatement
       (∀ r, is_callee_save cfg r = true → Val.inject j (ls0 (R r)) (rs' r)) ∧
       (∀ r, is_callee_save cfg r = false → rs' r = rs r)
 
-def restore_callee_save_rec_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def restore_callee_save_rec_correctStatement : Prop :=
   ∀ cfg xi (return_address_offset : Mach.function → Mach.code → ptrofs → Prop)
     (tprog : Mach.program) (f : Linear.function)
     (_bound_local_pos : bound_local_pos cfg (function_bounds cfg f))
@@ -1344,8 +1328,6 @@ def restore_callee_save_rec_correctStatement
     (∀ r, r ∈ l → mreg_within_bounds cfg (function_bounds cfg f) r) →
     ∃ rs',
       star (Mach.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg xi return_address_offset) (Genv.globalenv tprog)
         (Mach.State cs fb (Vptr sp Ptrofs.zero)
           (restore_callee_save_rec l ofs k) rs m)
@@ -1355,9 +1337,7 @@ def restore_callee_save_rec_correctStatement
       agree_unused cfg f _bound_local_pos _bound_outgoing_pos _bound_stack_data_pos
         _used_callee_save_norepet _used_callee_save_prop j ls0 rs'
 
-def save_callee_save_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def save_callee_save_correctStatement : Prop :=
   ∀ cfg xi (return_address_offset : Mach.function → Mach.code → ptrofs → Prop)
     (tprog : Mach.program) (f : Linear.function)
     (_bound_local_pos : bound_local_pos cfg (function_bounds cfg f))
@@ -1376,8 +1356,6 @@ def save_callee_save_correctStatement
     let rs1 := Mach.undef_regs destroyed_at_function_entry rs
     ∃ rs' m',
       star (Mach.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg xi return_address_offset) (Genv.globalenv tprog)
         (Mach.State cs fb (Vptr sp Ptrofs.zero)
           (save_callee_save (make_env cfg (function_bounds cfg f)) k) rs1 m)
@@ -1388,9 +1366,7 @@ def save_callee_save_correctStatement
       (∀ ofs k p, Mem.perm m sp ofs k p → Mem.perm m' sp ofs k p) ∧
       agree_regs j ls1 rs'
 
-def save_callee_save_rec_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def save_callee_save_rec_correctStatement : Prop :=
   ∀ cfg xi (return_address_offset : Mach.function → Mach.code → ptrofs → Prop)
     (tprog : Mach.program) j cs fb sp ls,
     (∀ ty r, r ∈ destroyed_by_setstack ty → ls (R r) = Vundef) →
@@ -1401,8 +1377,6 @@ def save_callee_save_rec_correctStatement
     agree_regs j ls rs →
     ∃ rs' m',
       star (Mach.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg xi return_address_offset) (Genv.globalenv tprog)
         (Mach.State cs fb (Vptr sp Ptrofs.zero)
           (save_callee_save_rec l pos k) rs m)
@@ -1526,9 +1500,7 @@ def transf_initial_statesStatement : Prop :=
         _bound_local_pos _bound_outgoing_pos _bound_stack_data_pos
         _used_callee_save_norepet _used_callee_save_prop st1 st2
 
-def transf_program_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transf_program_correctStatement : Prop :=
   ∀ cfg xi (return_address_offset : Mach.function → Mach.code → ptrofs → Prop),
     (∀ f sg ros c, is_tail (.Mcall sg ros :: c) f.fn_code →
       ∃ ofs, return_address_offset f c ofs) →
@@ -1547,14 +1519,10 @@ def transf_program_correctStatement
     forward_simulation
       (Linear.semantics cfg xi prog)
       (Mach.semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg xi return_address_offset tprog)
 def transf_program_matchStatement : Prop :=
   ∀ cfg p tp, transf_program cfg p = .OK tp → match_prog cfg p tp
-def transf_step_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transf_step_correctStatement : Prop :=
   ∀ cfg xi (return_address_offset : Mach.function → Mach.code → ptrofs → Prop),
     (∀ f sg ros c, is_tail (.Mcall sg ros :: c) f.fn_code →
       ∃ ofs, return_address_offset f c ofs) →
@@ -1577,8 +1545,6 @@ def transf_step_correctStatement
       _used_callee_save_norepet _used_callee_save_prop s1 s1' →
     ∃ s2',
       plus (Mach.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg xi return_address_offset) (Genv.globalenv tprog) s1' t s2' ∧
       match_states cfg return_address_offset prog tprog
         _bound_local_pos _bound_outgoing_pos _bound_stack_data_pos
@@ -4718,9 +4684,7 @@ private theorem stackingproof_contains_set_stack
   intro b ofs' hfoot hPfoot
   exact hdisj b ofs' hfoot hPfoot
 
-theorem save_callee_save_rec_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem save_callee_save_rec_correct :
     save_callee_save_rec_correctStatement := by
   intro cfg xi return_address_offset
     tprog j cs fb sp ls hls_temp_undef wt_ls k l pos rs m P hcallee hsep hagree
@@ -4880,9 +4844,7 @@ open CompCert4Lean.X86.Conventions1
 open CompCert4Lean.X86.Machregs
 open CompCert4Lean.X86.Stacklayout
 
-theorem save_callee_save_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem save_callee_save_correct :
     save_callee_save_correctStatement := by
   intro cfg xi return_address_offset tprog f
     bound_local_pos bound_outgoing_pos bound_stack_data_pos
@@ -4906,8 +4868,6 @@ theorem save_callee_save_correct
     intro r hr
     exact used_callee_save_prop r hr
   have hrec := save_callee_save_rec_correct
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
     cfg xi return_address_offset tprog j cs fb sp ls1
     htemp htype
     k (function_bounds cfg f).used_callee_save
@@ -4975,9 +4935,7 @@ open CompCert4Lean.X86.Conventions1
 open CompCert4Lean.X86.Machregs
 open CompCert4Lean.X86.Stacklayout
 
-theorem restore_callee_save_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem restore_callee_save_correct :
     restore_callee_save_correctStatement := by
   intro cfg xi return_address_offset tprog f
     bound_local_pos bound_outgoing_pos bound_stack_data_pos
@@ -4990,8 +4948,6 @@ theorem restore_callee_save_correct
       (∀ r, r ∈ l → mreg_within_bounds cfg (function_bounds cfg f) r) →
       ∃ rs',
         star (Mach.step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           cfg xi return_address_offset) (Genv.globalenv tprog)
           (Mach.State cs fb (Vptr sp Ptrofs.zero)
             (restore_callee_save_rec l ofs k) rs m)
@@ -5007,8 +4963,6 @@ theorem restore_callee_save_correct
         refine ⟨rs, ?_, ?_, ?_, hagree⟩
         · simpa [restore_callee_save_rec] using
             (star_refl (Mach.step
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate)
               cfg xi return_address_offset)
               (Genv.globalenv tprog)
               (Mach.State cs fb (Vptr sp Ptrofs.zero) k rs m))
@@ -5124,8 +5078,7 @@ open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Lib.Integers
 
- theorem function_epilogue_correct [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : function_epilogue_correctStatement := by
+ theorem function_epilogue_correct : function_epilogue_correctStatement := by
   intro cfg xi return_address_offset tprog f bound_local_pos bound_outgoing_pos
     bound_stack_data_pos used_callee_save_norepet used_callee_save_prop tf htrans
     m' j sp' ls ls0 pa ra P m rs sp m1 k cs fb hframe hagree hloc hjsp hfree
@@ -5165,8 +5118,6 @@ open CompCert4Lean.Lib.Integers
     rw [← heq]
     exact hagree r
   have hrestore := restore_callee_save_correct
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
     cfg xi return_address_offset tprog f bound_local_pos bound_outgoing_pos
     bound_stack_data_pos used_callee_save_norepet used_callee_save_prop
     m' j sp' ls ls0 pa ra (sepconj (minjection j m) P) rs k cs fb hframeOrig hagree_unused
@@ -5908,9 +5859,7 @@ private theorem functionPrologueReassoc5 {A B C D E U : massert} {m : mem}
                 | inr hE' =>
                     exact h.2.1.2.1.2.1.2.1.2.2 b o hE' hU'
 
-theorem function_prologue_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem function_prologue_correct :
     function_prologue_correctStatement := by
   intro cfg xi return_address_offset prog tprog f
     bound_local_pos bound_outgoing_pos bound_stack_data_pos
@@ -6006,8 +5955,6 @@ theorem function_prologue_correct
       exact (sep_swap5 localR outR linkC retC calleeR P0).1.1 m4' hframe_after_retaddr
     have hagree_j' : agree_regs j' ls rs := agree_regs_inject_incr j ls rs j' hagree hjinc
     have hsave := save_callee_save_correct
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       cfg xi return_address_offset tprog f
       bound_local_pos bound_outgoing_pos bound_stack_data_pos
       used_callee_save_norepet used_callee_save_prop j' ls ls0 rs sp' cs fb k m4' Psave
@@ -6211,9 +6158,7 @@ open CompCert4Lean.X86.Stacklayout
 
 open CompCert4Lean.Backend.Bounds
 
-theorem restore_callee_save_rec_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem restore_callee_save_rec_correct :
     restore_callee_save_rec_correctStatement := by
   intro cfg xi return_address_offset tprog function
     bound_local_pos bound_outgoing_pos bound_stack_data_pos
@@ -6224,8 +6169,6 @@ theorem restore_callee_save_rec_correct
       refine ⟨rs, ?_, ?_, ?_, hagree⟩
       · simpa [restore_callee_save_rec] using
           (star_refl (Mach.step
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             cfg xi return_address_offset)
             (Genv.globalenv tprog)
             (Mach.State cs fb (Vptr sp Ptrofs.zero) continuation rs memory))
@@ -6390,11 +6333,7 @@ private theorem stacking_sep_right (first second third : massert)
   intro block offset hfoot
   exact hfoot.elim Or.inl (fun hthird => Or.inr (himp.2 _ _ hthird))
 
-theorem transf_step_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem transf_step_correct :
     transf_step_correctStatement := by
   intro cfg xi return_address_offset hreturn prog tprog hlocal houtgoing hstack
     hnorep hcallee hprog source trace successor hstep htyped target hmatch
@@ -6908,11 +6847,7 @@ open CompCert4Lean.Backend.Lineartyping
 open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 
-theorem transf_program_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem transf_program_correct :
     transf_program_correctStatement := by
   intro cfg xi return_address_offset hreturn prog tprog hlocal houtgoing hstack
     hnorep hcallee hprog

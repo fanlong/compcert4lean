@@ -66,18 +66,11 @@ private abbrev Operation := CompCert4Lean.X86.Op.operation
 private abbrev Extcond := CompCert4Lean.X86.Asmgen.extcond
 private abbrev CompilerConfig := CompCert4Lean.Config.CompilerConfig
 private abbrev ExternalCalls := CompCert4Lean.Common.ExternalCalls.ExternalCalls
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
 private def asmStep
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (xi : ExternalCalls) :
     AsmGenv → AsmState → trace → AsmState → Prop :=
-  CompCert4Lean.X86.Asm.step
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) cfg xi
+  CompCert4Lean.X86.Asm.step cfg xi
 
 /-! ## Program matching -/
 
@@ -175,9 +168,7 @@ def transf_function_no_overflowStatement : Prop :=
     CompCert4Lean.X86.Asmgen.transf_function f = .OK tf →
     ZArith.BinInt.Z.le (list_length_z tf.fn_code) Ptrofs.max_unsigned
 
-def exec_straight_execStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def exec_straight_execStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls)
     (prog : MachProgram) (tprog : AsmProgram), match_prog prog tprog →
     ∀ (fb : Block) (f : MachFunction) (c : MachCode) (ep : Bool)
@@ -185,18 +176,12 @@ def exec_straight_execStatement
       (rs' : AsmRegset) (m' : Mem),
       transl_code_at_pc (Genv.globalenv prog) (rs .PC) fb f c ep tf tc →
       exec_straight
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         (Genv.globalenv tprog) tf tc rs m c' rs' m' →
       plus (asmStep
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg xi) (Genv.globalenv tprog)
         (.State rs m) E0 (.State rs' m')
 
-def exec_straight_atStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def exec_straight_atStatement : Prop :=
   ∀ (prog : MachProgram) (tprog : AsmProgram), match_prog prog tprog →
     ∀ (fb : Block) (f : MachFunction) (c : MachCode) (ep : Bool)
       (tf : AsmFunction) (tc : AsmCode) (c' : MachCode) (ep' : Bool)
@@ -204,8 +189,6 @@ def exec_straight_atStatement
       transl_code_at_pc (Genv.globalenv prog) (rs .PC) fb f c ep tf tc →
       CompCert4Lean.X86.Asmgen.transl_code f c' ep' = .OK tc' →
       exec_straight
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         (Genv.globalenv tprog) tf tc rs m tc' rs' m' →
       transl_code_at_pc (Genv.globalenv prog) (rs' .PC) fb f c' ep' tf tc'
 
@@ -307,9 +290,7 @@ def return_address_existsStatement : Prop :=
     is_tail (.Mcall sg ros :: c) f.fn_code →
     ∃ ra, CompCert4Lean.Backend.Asmgenproof0.return_address_offset f c ra
 
-def exec_straight_stepsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def exec_straight_stepsStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls)
     (prog : MachProgram) (tprog : AsmProgram), match_prog prog tprog →
     ∀ (s : List MachStackframe) (fb : Block) (f : MachFunction)
@@ -323,22 +304,16 @@ def exec_straight_stepsStatement
       (∀ (k c' : AsmCode), CompCert4Lean.X86.Asmgen.transl_instr f i ep k = .OK c' →
         ∃ rs2,
           exec_straight
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             (Genv.globalenv tprog) tf c' rs1 m1' k rs2 m2' ∧
           CompCert4Lean.Backend.Asmgenproof0.agree ms2 sp rs2 ∧
           (CompCert4Lean.X86.Asmgen.it1_is_parent ep i = true →
             rs2 (.IR .RAX) = parent_sp s)) →
       ∃ st',
         plus (asmStep
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           cfg xi) (Genv.globalenv tprog) (.State rs1 m1') E0 st' ∧
         match_states prog (.State s fb sp c ms2 m2) st'
 
-def exec_straight_steps_gotoStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def exec_straight_steps_gotoStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls)
     (prog : MachProgram) (tprog : AsmProgram), match_prog prog tprog →
     ∀ (s : List MachStackframe) (fb : Block) (f : MachFunction)
@@ -354,38 +329,26 @@ def exec_straight_steps_gotoStatement
       (∀ (k c'' : AsmCode), CompCert4Lean.X86.Asmgen.transl_instr f i ep k = .OK c'' →
         ∃ jmp k' rs2,
           exec_straight
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             (Genv.globalenv tprog) tf c'' rs1 m1' (jmp :: k') rs2 m2' ∧
           CompCert4Lean.Backend.Asmgenproof0.agree ms2 sp rs2 ∧
           CompCert4Lean.X86.Asm.exec_instr
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             (Genv.globalenv tprog) tf jmp rs2 m2' =
             CompCert4Lean.X86.Asm.goto_label tf lbl rs2 m2') →
       ∃ st',
         plus (asmStep
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           cfg xi) (Genv.globalenv tprog) (.State rs1 m1') E0 st' ∧
         match_states prog (.State s fb sp c' ms2 m2) st'
 
-def step_simulationStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def step_simulationStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls)
     (prog : MachProgram) (tprog : AsmProgram), match_prog prog tprog →
     ∀ (S1 : MachState) (t : trace) (S2 : MachState),
-      CompCert4Lean.Backend.Mach.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg xi
+      CompCert4Lean.Backend.Mach.step cfg xi
         CompCert4Lean.Backend.Asmgenproof0.return_address_offset
         (Genv.globalenv prog) S1 t S2 →
       ∀ S1', match_states prog S1 S1' →
         (∃ S2',
           plus (asmStep
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             cfg xi) (Genv.globalenv tprog) S1' t S2' ∧
             match_states prog S2 S2') ∨
         (measure S2 < measure S1 ∧ t = E0 ∧
@@ -404,19 +367,13 @@ def transf_final_statesStatement : Prop :=
     CompCert4Lean.Backend.Mach.final_state st1 r →
       CompCert4Lean.X86.Asm.final_state st2 r
 
-def transf_program_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transf_program_correctStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls)
     (prog : MachProgram) (tprog : AsmProgram), match_prog prog tprog →
     forward_simulation
       (CompCert4Lean.Backend.Mach.semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg xi CompCert4Lean.Backend.Asmgenproof0.return_address_offset prog)
-      (CompCert4Lean.X86.Asm.semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg xi tprog)
+      (CompCert4Lean.X86.Asm.semantics cfg xi tprog)
 
 end CompCert4Lean.X86.Asmgenproof
 
@@ -1368,9 +1325,7 @@ end CompCert4Lean.X86.Asmgenproof
 
 namespace CompCert4Lean.X86.Asmgenproof
 
-private theorem asmgenproof_exec_straight_exec_local
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+private theorem asmgenproof_exec_straight_exec_local :
     exec_straight_execStatement := by
   intro cfg xi prog tprog hmatch
   intro fb f c ep tf tc c' rs m rs' m' hatpc hexec
@@ -1392,9 +1347,7 @@ end CompCert4Lean.X86.Asmgenproof
 
 namespace CompCert4Lean.X86.Asmgenproof
 
-private theorem asmgenproof_exec_straight_at_local
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+private theorem asmgenproof_exec_straight_at_local :
     exec_straight_atStatement := by
   intro prog tprog hmatch
   intro fb f c ep tf tc c' ep' tc' rs m rs' m' hatpc hcode' hexec
@@ -1408,8 +1361,6 @@ private theorem asmgenproof_exec_straight_at_local
         functions_transl prog tprog hmatch fb f tf hfind htrans
       obtain ⟨ofs', hpc', htail'⟩ :=
         CompCert4Lean.Backend.Asmgenproof0.exec_straight_steps_2
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           (ge := CompCert4Lean.Common.Globalenvs.Genv.globalenv tprog)
           (fn := tf) (c := tc) (rs := rs) (m := m)
           (c' := tc') (rs' := rs') (m' := m')
@@ -1424,9 +1375,7 @@ end CompCert4Lean.X86.Asmgenproof
 
 namespace CompCert4Lean.X86.Asmgenproof
 
-theorem exec_straight_steps
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem exec_straight_steps :
     exec_straight_stepsStatement := by
   intro cfg xi prog tprog hmatch
   intro s fb f rs1 i ctail ep tf tc m1' m2 m2' sp ms2
@@ -1453,14 +1402,10 @@ theorem exec_straight_steps
           fb ofs f (i :: ctail) ep tf tc hfind0 htrans hcode_full htail
       have hplus :=
         asmgenproof_exec_straight_exec_local
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           cfg xi prog tprog hmatch fb f (i :: ctail) ep tf tc k rs1 m1' rs2 m2'
           hatpc0 hexec_straight
       have hatpc_tail :=
         asmgenproof_exec_straight_at_local
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           prog tprog hmatch fb f (i :: ctail) ep tf tc ctail
           (CompCert4Lean.X86.Asmgen.it1_is_parent ep i) k rs1 m1' rs2 m2'
           hatpc0 htailcode hexec_straight
@@ -1792,9 +1737,7 @@ end CompCert4Lean.X86.Asmgenproof
 
 namespace CompCert4Lean.X86.Asmgenproof
 
-theorem exec_straight_exec
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem exec_straight_exec :
     exec_straight_execStatement := by
   exact asmgenproof_exec_straight_exec_local
 
@@ -1802,9 +1745,7 @@ end CompCert4Lean.X86.Asmgenproof
 
 namespace CompCert4Lean.X86.Asmgenproof
 
-theorem exec_straight_at
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem exec_straight_at :
     exec_straight_atStatement := by
   exact asmgenproof_exec_straight_at_local
 
@@ -2258,9 +2199,7 @@ open CompCert4Lean.Lib.Integers
 open CompCert4Lean.X86.Asm
 open CompCert4Lean.X86.Asmgen
 
-theorem exec_straight_steps_goto
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem exec_straight_steps_goto :
     exec_straight_steps_gotoStatement := by
   intro cfg xi prog tprog hmatch
   intro s fb f rs1 i c ep tf tc m1' m2 m2' sp ms2 lbl c'
@@ -2292,8 +2231,6 @@ theorem exec_straight_steps_goto
       have hlen := transf_function_no_overflow f tf htrans
       obtain ⟨ofs', hpc', htail'⟩ :=
         CompCert4Lean.Backend.Asmgenproof0.exec_straight_steps_2
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           (ge := CompCert4Lean.Common.Globalenvs.Genv.globalenv tprog)
           (fn := tf) (c := tc) (rs := rs1) (m := m1')
           (c' := jmp :: k') (rs' := rs2) (m' := m2')
@@ -2317,8 +2254,6 @@ theorem exec_straight_steps_goto
               htail'
           · calc
               CompCert4Lean.X86.Asm.exec_instr
-                  (binary64_certificate := binary64_certificate)
-                  (binary32_certificate := binary32_certificate)
                   (CompCert4Lean.Common.Globalenvs.Genv.globalenv tprog)
                   tf jmp rs2 m2' =
                 CompCert4Lean.X86.Asm.goto_label tf lbl rs2 m2' := hgoto
@@ -2358,10 +2293,6 @@ open CompCert4Lean.X86.Asm
 open CompCert4Lean.X86.Asmgen
 
 
-variable [binary64_certificate : BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [binary32_certificate : BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
 private theorem simulation_label_case
     (cfg : CompCert4Lean.Config.CompilerConfig)
@@ -2392,7 +2323,6 @@ private theorem simulation_label_case
     · intro impossible
       cases impossible
 
-omit binary64_certificate binary32_certificate in
 private theorem simulation_return_case
     (prog : CompCert4Lean.Backend.Mach.program)
     (stack : List CompCert4Lean.Backend.Mach.stackframe) (fb : block)
@@ -2702,7 +2632,6 @@ private theorem simulation_external_case
       · change targetRegs .RA = _
         exact hra
 
-omit binary64_certificate binary32_certificate in
 private theorem simulation_translation_cons
     (fn : CompCert4Lean.Backend.Mach.function)
     (instr : CompCert4Lean.Backend.Mach.instruction)
@@ -2721,7 +2650,6 @@ private theorem simulation_translation_cons
     exact ⟨continuation, rfl, by
       simpa only [htail, CompCert4Lean.Common.Errors.bind] using htrans⟩
 
-omit binary64_certificate binary32_certificate in
 private theorem simulation_pc_notin (regs : List CompCert4Lean.X86.Machregs.mreg) :
     preg_notin .PC regs := by
   apply (preg_notin_charact .PC regs).mpr
@@ -2888,7 +2816,6 @@ private theorem simulation_jumptable_case
           · intro impossible
             cases impossible
 
-omit binary64_certificate binary32_certificate in
 private theorem simulation_indirect_target
     (ge : CompCert4Lean.Backend.Mach.genv)
     (regs : CompCert4Lean.Backend.Mach.regset) (sp : val) (targetRegs : regset)
@@ -3197,7 +3124,6 @@ private theorem simulation_tailcall_case
       · exact match_states.match_states_call stack callee regs memory' resultMemory resultRegs
           hstack hext' (agree_set_other regs _ middleRegs .PC _ hagreeMiddle rfl) rfl rfl
 
-omit binary64_certificate binary32_certificate in
 private theorem simulation_function_code
     (fn : CompCert4Lean.Backend.Mach.function) (targetFn : function)
     (htrans : transf_function fn = .OK targetFn) :
@@ -3321,7 +3247,6 @@ private theorem simulation_internal_case
           change targetRegs (.IR .RSP) = _
           exact hagree.agree_sp
 
-omit binary64_certificate binary32_certificate in
 private theorem simulation_args_lessdef
     (regs : CompCert4Lean.Backend.Mach.regset) (sp : val) (targetRegs : regset)
     (hagree : agree regs sp targetRegs) (args : List CompCert4Lean.X86.Machregs.mreg) :
@@ -3765,11 +3690,7 @@ namespace CompCert4Lean.X86.Asmgenproof
 
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 
-theorem step_simulation
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem step_simulation :
     step_simulationStatement :=
   step_simulation_from_instruction_correctness
     CompCert4Lean.X86.Asmgenproof1.transl_op_correct
@@ -3783,11 +3704,7 @@ namespace CompCert4Lean.X86.Asmgenproof
 
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 
-theorem transf_program_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem transf_program_correct :
     transf_program_correctStatement := by
   intro cfg xi prog tprog matched
   exact CompCert4Lean.Common.Smallstep.forward_simulation_star _ _

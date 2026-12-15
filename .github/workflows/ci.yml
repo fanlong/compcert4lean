@@ -37,6 +37,11 @@ jobs:
           lake build allocatorTests
           .lake/build/bin/allocatorTests
 
+      - name: Float differential test (Lib/Floats against lean-hardware-float)
+        run: |
+          lake build floatDiff
+          .lake/build/bin/floatDiff 100  # 10% sample; run without an argument for the full 48M cases
+
       - name: Runtime helper, target header and codec checks
         run: |
           lake env lean --run tests/prototype/RuntimeHelpers.lean

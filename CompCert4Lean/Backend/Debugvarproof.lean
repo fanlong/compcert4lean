@@ -155,20 +155,12 @@ def can_eval_safe_argStatement : Prop :=
         ∃ v,
           eval_builtin_arg (Genv.to_senv (Genv.globalenv tprog)) rs sp m a v
 
-def eval_add_delta_rangesStatement
-  [binary64_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [binary32_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_add_delta_rangesStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (tprog : program),
     ∀ (s : List stackframe) (f : function) (sp : val) (c : code)
       (rs : locset) (m : mem) (before after : Option avail),
       star
-        (fun ge => Linear.step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg xi ge)
+        (fun ge => Linear.step cfg xi ge)
         (Genv.globalenv tprog)
         (State s f sp (add_delta_ranges before after c) rs m)
         E0 (State s f sp c rs m)
@@ -205,26 +197,16 @@ def parent_locset_matchStatement : Prop :=
     list_forall2 match_stackframes s ts →
       parent_locset ts = parent_locset s
 
-def transf_step_correctStatement
-  [binary64_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [binary32_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def transf_step_correctStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog tprog : program),
     match_prog cfg prog tprog →
       ∀ (s1 : state) (t : trace) (s2 : state),
         Linear.step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           cfg xi (Genv.globalenv prog) s1 t s2 →
           ∀ ts1, match_states cfg s1 ts1 →
             ∃ ts2,
               plus
-                (fun ge => Linear.step
-                  (binary64_certificate := binary64_certificate)
-                  (binary32_certificate := binary32_certificate) cfg xi ge)
+                (fun ge => Linear.step cfg xi ge)
                 (Genv.globalenv tprog) ts1 t ts2 ∧
                 match_states cfg s2 ts2
 
@@ -238,22 +220,12 @@ def transf_final_statesStatement : Prop :=
   ∀ (cfg : CompilerConfig) (st1 st2 : state) (r : int),
     match_states cfg st1 st2 → final_state st1 r → final_state st2 r
 
-def transf_program_correctStatement
-  [binary64_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [binary32_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def transf_program_correctStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog tprog : program),
     match_prog cfg prog tprog →
       forward_simulation
-        (Linear.semantics
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg xi prog)
-        (Linear.semantics
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg xi tprog)
+        (Linear.semantics cfg xi prog)
+        (Linear.semantics cfg xi tprog)
 
 end CompCert4Lean.Backend.Debugvarproof
 
@@ -954,13 +926,7 @@ open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Common.Values
 open CompCert4Lean.Lib.Coqlib
 
-theorem eval_add_delta_ranges
-  [binary64_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [binary32_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem eval_add_delta_ranges :
     eval_add_delta_rangesStatement := by
   intro cfg xi tprog s f sp c rs m before after
   unfold add_delta_ranges
@@ -968,9 +934,7 @@ theorem eval_add_delta_ranges
   | mk killed born =>
       have hborn : ∀ (xs : avail) (c : code),
           star
-            (fun ge => Linear.step
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate) cfg xi ge)
+            (fun ge => Linear.step cfg xi ge)
             (Genv.globalenv tprog)
             (State s f sp (xs.foldr add_start_range c) rs m)
             E0 (State s f sp c rs m) := by
@@ -980,9 +944,7 @@ theorem eval_add_delta_ranges
             intro c
             simpa using
               (star_refl
-                (fun ge => Linear.step
-                  (binary64_certificate := binary64_certificate)
-                  (binary32_certificate := binary32_certificate) cfg xi ge)
+                (fun ge => Linear.step cfg xi ge)
                 (Genv.globalenv tprog) (State s f sp c rs m))
         | cons vi xs ih =>
             intro c
@@ -990,9 +952,7 @@ theorem eval_add_delta_ranges
             | mk v i =>
                 rcases can_eval_safe_arg tprog rs sp m i.1 i.2 with ⟨v', hv⟩
                 change star
-                  (fun ge => Linear.step
-                    (binary64_certificate := binary64_certificate)
-                    (binary32_certificate := binary32_certificate) cfg xi ge)
+                  (fun ge => Linear.step cfg xi ge)
                   (Genv.globalenv tprog)
                   (State s f sp
                     (Lbuiltin (EF_debug (PArith.BinPos.Pos.of_nat 3) v [])
@@ -1008,9 +968,7 @@ theorem eval_add_delta_ranges
                 · rfl
       have hkill : ∀ (xs : avail) (c : code),
           star
-            (fun ge => Linear.step
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate) cfg xi ge)
+            (fun ge => Linear.step cfg xi ge)
             (Genv.globalenv tprog)
             (State s f sp (xs.foldr add_end_range c) rs m)
             E0 (State s f sp c rs m) := by
@@ -1020,16 +978,12 @@ theorem eval_add_delta_ranges
             intro c
             simpa using
               (star_refl
-                (fun ge => Linear.step
-                  (binary64_certificate := binary64_certificate)
-                  (binary32_certificate := binary32_certificate) cfg xi ge)
+                (fun ge => Linear.step cfg xi ge)
                 (Genv.globalenv tprog) (State s f sp c rs m))
         | cons vi xs ih =>
             intro c
             change star
-              (fun ge => Linear.step
-                (binary64_certificate := binary64_certificate)
-                (binary32_certificate := binary32_certificate) cfg xi ge)
+              (fun ge => Linear.step cfg xi ge)
               (Genv.globalenv tprog)
               (State s f sp
                 (Lbuiltin (EF_debug (PArith.BinPos.Pos.of_nat 4) vi.1 [])
@@ -1043,9 +997,7 @@ theorem eval_add_delta_ranges
             · exact ih _
             · rfl
       change star
-        (fun ge => Linear.step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg xi ge)
+        (fun ge => Linear.step cfg xi ge)
         (Genv.globalenv tprog)
         (State s f sp
           (killed.foldr add_end_range (born.foldr add_start_range c)) rs m)
@@ -1280,13 +1232,6 @@ open CompCert4Lean.X86.Op
 
 section
 
-variable
-  [binary64_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [binary32_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
 private theorem debugvar_correct_step : transf_step_correctStatement := by
   intro cfg xi prog tprog hp s1 t s2 hs ts1 hm
@@ -1525,13 +1470,7 @@ namespace CompCert4Lean.Backend.Debugvarproof
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Common.Smallstep
 
-theorem transf_program_correct
-  [binary64_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [binary32_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem transf_program_correct :
     transf_program_correctStatement := by
   intro cfg xi prog tprog hm
   apply forward_simulation_plus
@@ -1546,15 +1485,7 @@ end CompCert4Lean.Backend.Debugvarproof
 
 namespace CompCert4Lean.Backend.Debugvarproof
 
-theorem transf_step_correct
-  [binary64_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53)
-      (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-  [binary32_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24)
-      (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)] :
+theorem transf_step_correct :
     transf_step_correctStatement := by
   exact debugvar_correct_step
 

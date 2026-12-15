@@ -9,6 +9,7 @@ import CompCert4Lean.Lib.Coqlib
 import CompCert4Lean.Lib.Floats
 import CompCert4Lean.Lib.Integers
 import CompCert4Lean.X86.SelectLongproof
+import CompCert4Lean.Lib.FloatsTheory
 
 /-!
 # Correctness surface for integer and floating-point division selection
@@ -40,10 +41,6 @@ private abbrev CCInt := CompCert4Lean.Lib.Integers.int
 private abbrev CCInt64 := CompCert4Lean.Lib.Integers.int64
 private abbrev CCFloat := CompCert4Lean.Lib.Floats.float
 private abbrev CCFloat32 := CompCert4Lean.Lib.Floats.float32
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev BexactInverseCertificate :=
-  CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
 private abbrev CCZ := CompCert4Lean.Foundation.Numbers.Rocq.Coq.Z
 private abbrev env := CompCert4Lean.Backend.Cminor.env
 private abbrev zLe := CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.le
@@ -263,389 +260,254 @@ def divlu_mul_shiftStatement : Prop :=
     (zLe z0 p ∧ zLt p z64) ∧
       int64Divu x y = int64Shru' (int64Mulhu x (int64Repr m)) (intRepr p)
 
-def is_intconst_soundStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def is_intconst_soundStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : program) (sp : val) (e : env) (m : mem),
     ∀ (v : val) (a : expr) (n : CCInt) (le : letenv),
       CompCert4Lean.Backend.SelectDiv.is_intconst a = some n →
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le a v →
       v = .Vint n
 
-def eval_divu_mulStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_divu_mulStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : program) (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (x y : CCInt) (p M : CCZ),
       divu_mul_params (intUnsigned y) = some (p, M) →
       nth_error le 0 = some (.Vint x) →
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le (divu_mul p M)
         (.Vint (intDivu x y))
 
-def eval_divuimmStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_divuimmStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog : program)
     (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (e1 : expr) (x : val) (n2 : CCInt) (z : val),
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le e1 x →
       Val.divu x (.Vint n2) = some z →
-      ∃ v, eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      ∃ v, eval_expr
         xi (Genv.globalenv prog) sp e m le (divuimm cfg e1 n2) v ∧
         Val.lessdef z v
 
-def eval_divuStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_divuStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog : program)
     (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (a b : expr) (x y z : val),
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le a x →
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le b y →
       Val.divu x y = some z →
-      ∃ v, eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      ∃ v, eval_expr
         xi (Genv.globalenv prog) sp e m le (divu cfg a b) v ∧
         Val.lessdef z v
 
-def eval_mod_from_divStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_mod_from_divStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : program) (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (a : expr) (n : CCInt) (x y : CCInt),
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le a (.Vint y) →
       nth_error le 0 = some (.Vint x) →
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le (mod_from_div a n)
         (.Vint (intSub x (intMul y n)))
 
-def eval_moduimmStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_moduimmStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog : program)
     (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (e1 : expr) (x : val) (n2 : CCInt) (z : val),
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le e1 x →
       Val.modu x (.Vint n2) = some z →
-      ∃ v, eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      ∃ v, eval_expr
         xi (Genv.globalenv prog) sp e m le (moduimm cfg e1 n2) v ∧
         Val.lessdef z v
 
-def eval_moduStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_moduStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog : program)
     (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (a b : expr) (x y z : val),
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le a x →
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le b y →
       Val.modu x y = some z →
-      ∃ v, eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      ∃ v, eval_expr
         xi (Genv.globalenv prog) sp e m le (modu cfg a b) v ∧
         Val.lessdef z v
 
-def eval_divs_mulStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_divs_mulStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : program) (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (x y : CCInt) (p M : CCZ),
       divs_mul_params (intSigned y) = some (p, M) →
       nth_error le 0 = some (.Vint x) →
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le (divs_mul p M)
         (.Vint (intDivs x y))
 
-def eval_divsimmStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_divsimmStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog : program)
     (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (e1 : expr) (x : val) (n2 : CCInt) (z : val),
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le e1 x →
       Val.divs x (.Vint n2) = some z →
-      ∃ v, eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      ∃ v, eval_expr
         xi (Genv.globalenv prog) sp e m le (divsimm cfg e1 n2) v ∧
         Val.lessdef z v
 
-def eval_divsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_divsStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog : program)
     (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (a b : expr) (x y z : val),
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le a x →
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le b y →
       Val.divs x y = some z →
-      ∃ v, eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      ∃ v, eval_expr
         xi (Genv.globalenv prog) sp e m le (divs cfg a b) v ∧
         Val.lessdef z v
 
-def eval_modsimmStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_modsimmStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog : program)
     (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (e1 : expr) (x : val) (n2 : CCInt) (z : val),
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le e1 x →
       Val.mods x (.Vint n2) = some z →
-      ∃ v, eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      ∃ v, eval_expr
         xi (Genv.globalenv prog) sp e m le (modsimm cfg e1 n2) v ∧
         Val.lessdef z v
 
-def eval_modsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_modsStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog : program)
     (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (a b : expr) (x y z : val),
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le a x →
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le b y →
       Val.mods x y = some z →
-      ∃ v, eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      ∃ v, eval_expr
         xi (Genv.globalenv prog) sp e m le (mods cfg a b) v ∧
         Val.lessdef z v
 
-def eval_modl_from_divlStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_modl_from_divlStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : program) (hf : helper_functions),
     CompCert4Lean.Backend.SplitLongproof.helper_functions_declared prog hf →
     ∀ (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (a : expr) (n : CCInt64) (x y : CCInt64),
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le a (.Vlong y) →
       nth_error le 0 = some (.Vlong x) →
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le (modl_from_divl (hf := hf) a n)
         (.Vlong (int64Sub x (int64Mul y n)))
 
-def eval_divlu_mullStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_divlu_mullStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : program) (hf : helper_functions),
     CompCert4Lean.Backend.SplitLongproof.helper_functions_declared prog hf →
     ∀ (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (x y : CCInt64) (p M : CCZ),
       divlu_mul_params (int64Unsigned y) = some (p, M) →
       nth_error le 0 = some (.Vlong x) →
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le (divlu_mull (hf := hf) p M)
         (.Vlong (int64Divu x y))
 
-def eval_divluStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_divluStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog : program)
     (hf : helper_functions),
     CompCert4Lean.Backend.SplitLongproof.helper_functions_declared prog hf →
     ∀ (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (a b : expr) (x y z : val),
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le a x →
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le b y →
       Val.divlu x y = some z →
-      ∃ v, eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      ∃ v, eval_expr
         xi (Genv.globalenv prog) sp e m le (divlu (hf := hf) cfg a b) v ∧
         Val.lessdef z v
 
-def eval_modluStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_modluStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog : program)
     (hf : helper_functions),
     CompCert4Lean.Backend.SplitLongproof.helper_functions_declared prog hf →
     ∀ (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (a b : expr) (x y z : val),
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le a x →
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le b y →
       Val.modlu x y = some z →
-      ∃ v, eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      ∃ v, eval_expr
         xi (Genv.globalenv prog) sp e m le (modlu (hf := hf) cfg a b) v ∧
         Val.lessdef z v
 
-def eval_divls_mullStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_divls_mullStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : program) (hf : helper_functions),
     CompCert4Lean.Backend.SplitLongproof.helper_functions_declared prog hf →
     ∀ (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (x y : CCInt64) (p M : CCZ),
       divls_mul_params (int64Signed y) = some (p, M) →
       nth_error le 0 = some (.Vlong x) →
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le (divls_mull (hf := hf) p M)
         (.Vlong (int64Divs x y))
 
-def eval_divlsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_divlsStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog : program)
     (hf : helper_functions),
     CompCert4Lean.Backend.SplitLongproof.helper_functions_declared prog hf →
     ∀ (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (a b : expr) (x y z : val),
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le a x →
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le b y →
       Val.divls x y = some z →
-      ∃ v, eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      ∃ v, eval_expr
         xi (Genv.globalenv prog) sp e m le (divls (hf := hf) cfg a b) v ∧
         Val.lessdef z v
 
-def eval_modlsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_modlsStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog : program)
     (hf : helper_functions),
     CompCert4Lean.Backend.SplitLongproof.helper_functions_declared prog hf →
     ∀ (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (a b : expr) (x y z : val),
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le a x →
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le b y →
       Val.modls x y = some z →
-      ∃ v, eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      ∃ v, eval_expr
         xi (Genv.globalenv prog) sp e m le (modls (hf := hf) cfg a b) v ∧
         Val.lessdef z v
 
-def eval_divfStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)]
-    [certificate : BexactInverseCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)] : Prop :=
+def eval_divfStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : program) (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (a b : expr) (x y : val),
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le a x →
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le b y →
-      ∃ v, eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      ∃ v, eval_expr
         xi (Genv.globalenv prog) sp e m le
-        (divf (certificate := certificate) a b) v ∧
+        (divf a b) v ∧
         Val.lessdef (Val.divf x y) v
 
-def eval_divfsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)]
-    [certificate : BexactInverseCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def eval_divfsStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : program) (sp : val) (e : env) (m : mem),
     ∀ (le : letenv) (a b : expr) (x y : val),
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le a x →
-      eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      eval_expr
         xi (Genv.globalenv prog) sp e m le b y →
-      ∃ v, eval_expr (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      ∃ v, eval_expr
         xi (Genv.globalenv prog) sp e m le
-        (divfs (certificate := certificate) a b) v ∧
+        (divfs a b) v ∧
         Val.lessdef (Val.divfs x y) v
 
 end CompCert4Lean.Backend.SelectDivproof
@@ -1737,11 +1599,7 @@ namespace CompCert4Lean.Backend.SelectDivproof
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Backend.CminorSel
 
-theorem is_intconst_sound
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] :
+theorem is_intconst_sound :
     is_intconst_soundStatement := by
   intro xi prog sp e m v a n le hconst hev
   unfold CompCert4Lean.Backend.SelectDiv.is_intconst at hconst
@@ -1992,10 +1850,6 @@ open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectLong
 
 private theorem eval_longconst_local
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (le : letenv) (n : CCInt64) :
     eval_expr xi ge sp e m le (longconst n) (.Vlong n) := by
@@ -2003,10 +1857,6 @@ private theorem eval_longconst_local
     (eval_exprlist.nil le) rfl
 
 private theorem is_longconst_sound_local
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (le : letenv) (a : expr) (x : val) (n : CCInt64)
     (hc : is_longconst a = some n) (he : eval_expr xi ge sp e m le a x) :
@@ -2032,10 +1882,6 @@ private theorem is_longconst_sound_local
       rfl
 
 private theorem eval_binary_op_local
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (le : letenv) (op : operation) (a b : expr) (x y z : val)
     (ha : eval_expr xi ge sp e m le a x)
@@ -2047,10 +1893,6 @@ private theorem eval_binary_op_local
       (eval_exprlist.cons le b Enil y [] hb (eval_exprlist.nil le))) hop
 
 private theorem eval_unary_op_local
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (le : letenv) (op : operation) (a : expr) (x z : val)
     (ha : eval_expr xi ge sp e m le a x)
@@ -2060,10 +1902,6 @@ private theorem eval_unary_op_local
     (eval_exprlist.cons le a Enil x [] ha (eval_exprlist.nil le)) hop
 
 private theorem eval_intconst_local
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (le : letenv) (n : CCInt) :
     eval_expr xi ge sp e m le (Eop (Ointconst n) Enil) (.Vint n) := by
@@ -2071,10 +1909,6 @@ private theorem eval_intconst_local
     (eval_exprlist.nil le) rfl
 
 private theorem eval_divlu_base_local
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (le : letenv) (a b : expr) (x y z : val)
     (ha : eval_expr xi ge sp e m le a x)
@@ -2084,10 +1918,6 @@ private theorem eval_divlu_base_local
   exact eval_binary_op_local xi ge sp e m le Odivlu a b x y z ha hb hz
 
 private theorem eval_modlu_base_local
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (le : letenv) (a b : expr) (x y z : val)
     (ha : eval_expr xi ge sp e m le a x)
@@ -2097,10 +1927,6 @@ private theorem eval_modlu_base_local
   exact eval_binary_op_local xi ge sp e m le Omodlu a b x y z ha hb hz
 
 private theorem eval_divls_base_local
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (le : letenv) (a b : expr) (x y z : val)
     (ha : eval_expr xi ge sp e m le a x)
@@ -2280,10 +2106,6 @@ private theorem int64_shru'_shru'_local (x : CCInt64) (y z : CCInt)
   rw [two_p_add_local (intUnsigned y) (intUnsigned z) hy0 hz0]
 
 private theorem eval_shrluimm_local
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (le : letenv) (a : expr) (x : val) (n : CCInt)
     (ha : eval_expr xi ge sp e m le a x) :
@@ -2457,10 +2279,6 @@ private theorem int64_mulhu_eq_local (x y : CCInt64) :
   rfl
 
 private theorem eval_divlu_mull_local
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (hf : CompCert4Lean.Backend.SplitLong.helper_functions)
     (le : letenv) (x y : CCInt64) (p M : CCZ)
@@ -2573,11 +2391,7 @@ private theorem int64_is_power2'_range_local (n : CCInt64) (logn : CCInt)
             (by rw [hbits]; simp)
       | cons j rest => simp at hpow
 
-theorem eval_divlu
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : eval_divluStatement := by
+theorem eval_divlu : eval_divluStatement := by
   intro cfg xi prog hf hhelpers sp e m le a b x y z ha hb hz
   cases hbconst : is_longconst b with
   | none =>
@@ -2895,11 +2709,7 @@ open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_divu_mul
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] :
+theorem eval_divu_mul :
     eval_divu_mulStatement := by
   intro xi prog sp e m le x y p M hparams hnth
   obtain ⟨hp, hshift⟩ := divu_mul_shift x y M p hparams
@@ -2963,11 +2773,7 @@ open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_divuimm
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] :
+theorem eval_divuimm :
     eval_divuimmStatement := by
   intro cfg xi prog sp e m le e1 x n2 z ha hz
   unfold divuimm
@@ -2976,8 +2782,6 @@ theorem eval_divuimm
       simp only [hpow]
       have hdiv := CompCert4Lean.Common.Values.Val.divu_pow2 x n2 l z hpow hz
       have hsh := CompCert4Lean.X86.SelectOpproof.eval_shruimm
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi (Genv.globalenv prog) sp e m l le e1 x ha
       rcases hsh with ⟨v, hv, hd⟩
       refine ⟨v, ?_, ?_⟩
@@ -2987,16 +2791,12 @@ theorem eval_divuimm
       simp only [hpow]
       split
       · exact CompCert4Lean.X86.SelectOpproof.eval_divu_base
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           xi (Genv.globalenv prog) sp e m le e1
           (Eop (Ointconst n2) Enil) x (.Vint n2) z ha
           (eval_intconst_local xi (Genv.globalenv prog) sp e m le n2) hz
       · cases hparams : divu_mul_params (intUnsigned n2) with
         | none =>
             exact CompCert4Lean.X86.SelectOpproof.eval_divu_base
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate)
               xi (Genv.globalenv prog) sp e m le e1
               (Eop (Ointconst n2) Enil) x (.Vint n2) z ha
               (eval_intconst_local xi (Genv.globalenv prog) sp e m le n2) hz
@@ -3034,44 +2834,30 @@ open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
- theorem eval_divu
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] :
+ theorem eval_divu :
     eval_divuStatement := by
   intro cfg xi prog sp e m le a b x y z ha hb hdiv
   unfold divu
   cases hB : CompCert4Lean.Backend.SelectDiv.is_intconst b with
   | none =>
       exact CompCert4Lean.X86.SelectOpproof.eval_divu_base
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi (Genv.globalenv prog) sp e m le a b x y z ha hb hdiv
   | some n2 =>
       have hy := is_intconst_sound
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi prog sp e m y b n2 le hB hb
       subst y
       cases hA : CompCert4Lean.Backend.SelectDiv.is_intconst a with
       | none =>
           exact eval_divuimm
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             cfg xi prog sp e m le a x n2 z ha hdiv
       | some n1 =>
           have hx := is_intconst_sound
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             xi prog sp e m x a n1 le hA ha
           subst x
           by_cases hz : CompCert4Lean.Lib.Integers.Int.eq n2
               CompCert4Lean.Lib.Integers.Int.zero = true
           · simp only [hB, hA, if_pos hz]
             exact CompCert4Lean.X86.SelectOpproof.eval_divu_base
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate)
               xi (Genv.globalenv prog) sp e m le a b
               (.Vint n1) (.Vint n2) z ha hb hdiv
           · simp only [hB, hA, if_neg hz]
@@ -3097,17 +2883,11 @@ open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_mod_from_div
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] :
+theorem eval_mod_from_div :
     eval_mod_from_divStatement := by
   intro xi prog sp e m le a n x y ha hx
   unfold mod_from_div
   obtain ⟨v, hv, hd⟩ := CompCert4Lean.X86.SelectOpproof.eval_mulimm
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
     xi (Genv.globalenv prog) sp e m n le a (.Vint y) ha
   cases hd
   exact eval_expr.eval_Eop le Osub _
@@ -3130,11 +2910,7 @@ open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
- theorem eval_moduimm
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] :
+ theorem eval_moduimm :
     eval_moduimmStatement := by
   intro cfg xi prog sp e m le e1 x n2 z ha hz
   unfold moduimm
@@ -3143,8 +2919,6 @@ open CompCert4Lean.X86.SelectOp
       simp only [hpow]
       have hmod := CompCert4Lean.Common.Values.Val.modu_pow2 x n2 l z hpow hz
       have hand := CompCert4Lean.X86.SelectOpproof.eval_andimm
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi (Genv.globalenv prog) sp e m (intSub n2 CompCert4Lean.Lib.Integers.Int.one)
         le e1 x ha
       rcases hand with ⟨v, hv, hd⟩
@@ -3155,16 +2929,12 @@ open CompCert4Lean.X86.SelectOp
       simp only [hpow]
       split
       · exact CompCert4Lean.X86.SelectOpproof.eval_modu_base
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           xi (Genv.globalenv prog) sp e m le e1
           (Eop (Ointconst n2) Enil) x (.Vint n2) z ha
           (eval_intconst_local xi (Genv.globalenv prog) sp e m le n2) hz
       · cases hparams : divu_mul_params (intUnsigned n2) with
         | none =>
             exact CompCert4Lean.X86.SelectOpproof.eval_modu_base
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate)
               xi (Genv.globalenv prog) sp e m le e1
               (Eop (Ointconst n2) Enil) x (.Vint n2) z ha
               (eval_intconst_local xi (Genv.globalenv prog) sp e m le n2) hz
@@ -3179,8 +2949,6 @@ open CompCert4Lean.X86.SelectOp
                     simp [Val.modu, hzero] at hz
                     cases hz
                     have hbody := eval_divu_mul
-                      (binary64_certificate := binary64_certificate)
-                      (binary32_certificate := binary32_certificate)
                       xi prog sp e m (le := (.Vint x1 :: le))
                       (x := x1) (y := n2) (p := p) (M := M) hparams rfl
                     refine ⟨.Vint (intSub x1 (intMul (intDivu x1 n2) n2)), ?_, ?_⟩
@@ -3190,8 +2958,6 @@ open CompCert4Lean.X86.SelectOp
                         (.Vint (intSub x1 (intMul (intDivu x1 n2) n2))) ha
                         (by
                           exact eval_mod_from_div
-                            (binary64_certificate := binary64_certificate)
-                            (binary32_certificate := binary32_certificate)
                             xi prog sp e m (.Vint x1 :: le) (divu_mul p M) n2 x1
                             (intDivu x1 n2) hbody rfl)
                     · have hnzero : n2 ≠ CompCert4Lean.Lib.Integers.Int.zero := by
@@ -3225,44 +2991,30 @@ open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_modu
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] :
+theorem eval_modu :
     eval_moduStatement := by
   intro cfg xi prog sp e m le a b x y z ha hb hmod
   unfold modu
   cases hB : CompCert4Lean.Backend.SelectDiv.is_intconst b with
   | none =>
       exact CompCert4Lean.X86.SelectOpproof.eval_modu_base
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi (Genv.globalenv prog) sp e m le a b x y z ha hb hmod
   | some n2 =>
       have hy := is_intconst_sound
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi prog sp e m y b n2 le hB hb
       subst y
       cases hA : CompCert4Lean.Backend.SelectDiv.is_intconst a with
       | none =>
           exact eval_moduimm
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             cfg xi prog sp e m le a x n2 z ha hmod
       | some n1 =>
           have hx := is_intconst_sound
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             xi prog sp e m x a n1 le hA ha
           subst x
           by_cases hz : CompCert4Lean.Lib.Integers.Int.eq n2
               CompCert4Lean.Lib.Integers.Int.zero = true
           · simp only [hB, hA, if_pos hz]
             exact CompCert4Lean.X86.SelectOpproof.eval_modu_base
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate)
               xi (Genv.globalenv prog) sp e m le a b
               (.Vint n1) (.Vint n2) z ha hb hmod
           · simp only [hB, hA, if_neg hz]
@@ -3287,11 +3039,7 @@ open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_divs_mul
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] :
+theorem eval_divs_mul :
     eval_divs_mulStatement := by
   intro xi prog sp e m le x y p M hparams hnth
   have hp : zLe z0 p ∧ zLt p z32 := by
@@ -3334,8 +3082,6 @@ theorem eval_divs_mul
       (.Vint (CompCert4Lean.Lib.Integers.Int.shr
         (CompCert4Lean.Lib.Integers.Int.mulhs x (intRepr M)) (intRepr p))) := by
     obtain ⟨v, hv, hd⟩ := CompCert4Lean.X86.SelectOpproof.eval_shrimm
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m (intRepr p) le
       (mulhs (Eletvar 0) (Eop (Ointconst (intRepr M)) Enil))
       (.Vint (CompCert4Lean.Lib.Integers.Int.mulhs x (intRepr M))) hmul
@@ -3351,8 +3097,6 @@ theorem eval_divs_mul
       (.Vint (CompCert4Lean.Lib.Integers.Int.shru x
         (intRepr (zSub CompCert4Lean.Lib.Integers.Int.zwordsize z1)))) := by
     obtain ⟨v, hv, hd⟩ := CompCert4Lean.X86.SelectOpproof.eval_shruimm
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m
       (intRepr (zSub CompCert4Lean.Lib.Integers.Int.zwordsize z1)) le
       (Eletvar 0) (.Vint x) hlet
@@ -3422,8 +3166,6 @@ theorem eval_divs_mul
         cases hd
         exact hv
       obtain ⟨v1, hv1, hd1⟩ := CompCert4Lean.X86.SelectOpproof.eval_shrimm
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi (Genv.globalenv prog) sp e m (intRepr p) le
         (add (mulhs (Eletvar 0) (Eop (Ointconst (intRepr M)) Enil)) (Eletvar 0))
         (.Vint (CompCert4Lean.Lib.Integers.Int.add
@@ -3468,11 +3210,7 @@ open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_divsimm
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] :
+theorem eval_divsimm :
     eval_divsimmStatement := by
   intro cfg xi prog sp e m le e1 x n2 z ha hz
   unfold divsimm
@@ -3482,12 +3220,8 @@ theorem eval_divsimm
       split
       · have hdiv := CompCert4Lean.Common.Values.Val.divs_pow2 x n2 l z hpow ‹_› hz
         exact CompCert4Lean.X86.SelectOpproof.eval_shrximm
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           xi (Genv.globalenv prog) sp e m le e1 l x z ha hdiv
       · exact CompCert4Lean.X86.SelectOpproof.eval_divs_base
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           xi (Genv.globalenv prog) sp e m le e1
           (Eop (Ointconst n2) Enil) x (.Vint n2) z ha
           (eval_intconst_local xi (Genv.globalenv prog) sp e m le n2) hz
@@ -3495,16 +3229,12 @@ theorem eval_divsimm
       simp only [hpow]
       split
       · exact CompCert4Lean.X86.SelectOpproof.eval_divs_base
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           xi (Genv.globalenv prog) sp e m le e1
           (Eop (Ointconst n2) Enil) x (.Vint n2) z ha
           (eval_intconst_local xi (Genv.globalenv prog) sp e m le n2) hz
       · cases hparams : divs_mul_params (intSigned n2) with
         | none =>
             exact CompCert4Lean.X86.SelectOpproof.eval_divs_base
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate)
               xi (Genv.globalenv prog) sp e m le e1
               (Eop (Ointconst n2) Enil) x (.Vint n2) z ha
               (eval_intconst_local xi (Genv.globalenv prog) sp e m le n2) hz
@@ -3523,8 +3253,6 @@ theorem eval_divsimm
                         simp [Val.divs, hzero, hmin] at hz
                         cases hz
                         have hbody := eval_divs_mul
-                          (binary64_certificate := binary64_certificate)
-                          (binary32_certificate := binary32_certificate)
                           xi prog sp e m (le := (.Vint x1 :: le))
                           (x := x1) (y := n2) (p := p) (M := M) hparams rfl
                         refine ⟨.Vint (CompCert4Lean.Lib.Integers.Int.divs x1 n2), ?_,
@@ -3539,8 +3267,6 @@ theorem eval_divsimm
                             simp [Val.divs, hzero, hmin, hmone] at hz
                             cases hz
                             have hbody := eval_divs_mul
-                              (binary64_certificate := binary64_certificate)
-                              (binary32_certificate := binary32_certificate)
                               xi prog sp e m (le := (.Vint x1 :: le))
                               (x := x1) (y := n2) (p := p) (M := M) hparams rfl
                             refine ⟨.Vint (CompCert4Lean.Lib.Integers.Int.divs x1 n2), ?_,
@@ -3565,44 +3291,30 @@ open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_divs
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] :
+theorem eval_divs :
     eval_divsStatement := by
   intro cfg xi prog sp e m le a b x y z ha hb hdiv
   unfold divs
   cases hB : CompCert4Lean.Backend.SelectDiv.is_intconst b with
   | none =>
       exact CompCert4Lean.X86.SelectOpproof.eval_divs_base
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi (Genv.globalenv prog) sp e m le a b x y z ha hb hdiv
   | some n2 =>
       have hy := is_intconst_sound
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi prog sp e m y b n2 le hB hb
       subst y
       cases hA : CompCert4Lean.Backend.SelectDiv.is_intconst a with
       | none =>
           exact eval_divsimm
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             cfg xi prog sp e m le a x n2 z ha hdiv
       | some n1 =>
           have hx := is_intconst_sound
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             xi prog sp e m x a n1 le hA ha
           subst x
           by_cases hz : CompCert4Lean.Lib.Integers.Int.eq n2
               CompCert4Lean.Lib.Integers.Int.zero = true
           · simp only [hB, hA, if_pos hz]
             exact CompCert4Lean.X86.SelectOpproof.eval_divs_base
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate)
               xi (Genv.globalenv prog) sp e m le a b
               (.Vint n1) (.Vint n2) z ha hb hdiv
           · simp only [hB, hA, if_neg hz]
@@ -3627,11 +3339,7 @@ open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_modsimm
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] :
+theorem eval_modsimm :
     eval_modsimmStatement := by
   intro cfg xi prog sp e m le e1 x n2 z ha hz
   obtain ⟨y, hdiv, hmod⟩ := CompCert4Lean.Common.Values.Val.mods_divs x (.Vint n2) z hz
@@ -3651,16 +3359,12 @@ theorem eval_modsimm
                 (.Vint x1) n2 l (.Vint (CompCert4Lean.Lib.Integers.Int.divs x1 n2))
                 hpow ‹_› (by simp [CompCert4Lean.Common.Values.Val.divs, hcond])
               obtain ⟨v1, hv1, hd1⟩ := CompCert4Lean.X86.SelectOpproof.eval_shrximm
-                (binary64_certificate := binary64_certificate)
-                (binary32_certificate := binary32_certificate)
                 xi (Genv.globalenv prog) sp e m (.Vint x1 :: le)
                 (.Eletvar 0) l (.Vint x1)
                 (.Vint (CompCert4Lean.Lib.Integers.Int.divs x1 n2))
                 (eval_expr.eval_Eletvar (.Vint x1 :: le) 0 (.Vint x1) rfl) hpowdiv
               cases hd1
               have hbody := eval_mod_from_div
-                (binary64_certificate := binary64_certificate)
-                (binary32_certificate := binary32_certificate)
                 xi prog sp e m (.Vint x1 :: le)
                 (shrximm (.Eletvar 0) l) n2 x1
                 (CompCert4Lean.Lib.Integers.Int.divs x1 n2) hv1 rfl
@@ -3676,8 +3380,6 @@ theorem eval_modsimm
               · subst z
                 exact Val.lessdef_refl _
             · exact CompCert4Lean.X86.SelectOpproof.eval_mods_base
-                (binary64_certificate := binary64_certificate)
-                (binary32_certificate := binary32_certificate)
                 xi (Genv.globalenv prog) sp e m le e1
                 (Eop (Ointconst n2) Enil) (.Vint x1) (.Vint n2) z ha
                 (eval_intconst_local xi (Genv.globalenv prog) sp e m le n2) hz
@@ -3685,29 +3387,21 @@ theorem eval_modsimm
             simp only [hpow]
             split
             · exact CompCert4Lean.X86.SelectOpproof.eval_mods_base
-                (binary64_certificate := binary64_certificate)
-                (binary32_certificate := binary32_certificate)
                 xi (Genv.globalenv prog) sp e m le e1
                 (Eop (Ointconst n2) Enil) (.Vint x1) (.Vint n2) z ha
                 (eval_intconst_local xi (Genv.globalenv prog) sp e m le n2) hz
             · cases hparams : divs_mul_params (intSigned n2) with
               | none =>
                   exact CompCert4Lean.X86.SelectOpproof.eval_mods_base
-                    (binary64_certificate := binary64_certificate)
-                    (binary32_certificate := binary32_certificate)
                     xi (Genv.globalenv prog) sp e m le e1
                     (Eop (Ointconst n2) Enil) (.Vint x1) (.Vint n2) z ha
                     (eval_intconst_local xi (Genv.globalenv prog) sp e m le n2) hz
               | some pm =>
                   rcases pm with ⟨p, M⟩
                   have hbody := eval_divs_mul
-                    (binary64_certificate := binary64_certificate)
-                    (binary32_certificate := binary32_certificate)
                     xi prog sp e m (le := (.Vint x1 :: le))
                     (x := x1) (y := n2) (p := p) (M := M) hparams rfl
                   have hmodbody := eval_mod_from_div
-                    (binary64_certificate := binary64_certificate)
-                    (binary32_certificate := binary32_certificate)
                     xi prog sp e m (.Vint x1 :: le)
                     (divs_mul p M) n2 x1
                     (CompCert4Lean.Lib.Integers.Int.divs x1 n2) hbody rfl
@@ -3745,44 +3439,30 @@ open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_mods
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] :
+theorem eval_mods :
     eval_modsStatement := by
   intro cfg xi prog sp e m le a b x y z ha hb hmod
   unfold mods
   cases hB : CompCert4Lean.Backend.SelectDiv.is_intconst b with
   | none =>
       exact CompCert4Lean.X86.SelectOpproof.eval_mods_base
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi (Genv.globalenv prog) sp e m le a b x y z ha hb hmod
   | some n2 =>
       have hy := is_intconst_sound
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi prog sp e m y b n2 le hB hb
       subst y
       cases hA : CompCert4Lean.Backend.SelectDiv.is_intconst a with
       | none =>
           exact eval_modsimm
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             cfg xi prog sp e m le a x n2 z ha hmod
       | some n1 =>
           have hx := is_intconst_sound
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             xi prog sp e m x a n1 le hA ha
           subst x
           by_cases hz : CompCert4Lean.Lib.Integers.Int.eq n2
               CompCert4Lean.Lib.Integers.Int.zero = true
           · simp only [hB, hA, if_pos hz]
             exact CompCert4Lean.X86.SelectOpproof.eval_mods_base
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate)
               xi (Genv.globalenv prog) sp e m le a b
               (.Vint n1) (.Vint n2) z ha hb hmod
           · simp only [hB, hA, if_neg hz]
@@ -3801,11 +3481,7 @@ namespace CompCert4Lean.Backend.SelectDivproof
 open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 
-theorem eval_divlu_mull
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : eval_divlu_mullStatement := by
+theorem eval_divlu_mull : eval_divlu_mullStatement := by
   intro xi prog hf _ sp e m le x y p M hparams hnth
   exact eval_divlu_mull_local xi (Genv.globalenv prog) sp e m hf le x y p M hparams hnth
 
@@ -4185,11 +3861,7 @@ open CompCert4Lean.Backend.SelectDiv
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectLong
 
-theorem eval_modl_from_divl
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : eval_modl_from_divlStatement := by
+theorem eval_modl_from_divl : eval_modl_from_divlStatement := by
   intro xi prog hf hhelpers sp env memory lets quotient divisor dividend result
     hquotient hdividend
   have hconstant := eval_longconst_local xi (Genv.globalenv prog) sp env memory
@@ -4225,11 +3897,7 @@ private theorem signed_high_mul_equiv (dividend multiplier : CCInt64) :
   rw [zshiftr_div_two_p_local _ _ (by change (0 : Int) ≤ 64; omega)]
   rfl
 
-theorem eval_divls_mull
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : eval_divls_mullStatement := by
+theorem eval_divls_mull : eval_divls_mullStatement := by
   intro xi prog hf hhelpers sp env memory lets dividend divisor shift multiplier
     hparams hdividend
   obtain ⟨_, hshiftRange, _⟩ := divls_mul_params_sound
@@ -4300,11 +3968,7 @@ theorem eval_divls_mull
   rw [hidentity]
   exact hquotient
 
-theorem eval_divls
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : eval_divlsStatement := by
+theorem eval_divls : eval_divlsStatement := by
   intro cfg xi prog hf hhelpers sp env memory lets numerator denominator first second
     result hfirst hsecond hdivision
   cases first <;> cases second <;> try { solve | simp [Val.divls] at hdivision }
@@ -4362,11 +4026,7 @@ theorem eval_divls
                       exact ⟨_, eval_expr.eval_Elet lets numerator _ (.Vlong dividend)
                         (.Vlong (int64Divs dividend divisor)) hfirst hbody, Val.lessdef_refl _⟩
 
-theorem eval_modls
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : eval_modlsStatement := by
+theorem eval_modls : eval_modlsStatement := by
   intro cfg xi prog hf hhelpers sp env memory lets numerator denominator first second
     result hfirst hsecond hmodulus
   cases first <;> cases second <;> try { solve | simp [Val.modls] at hmodulus }
@@ -4446,11 +4106,7 @@ theorem eval_modls
                       exact ⟨_, eval_expr.eval_Elet lets numerator _ (.Vlong dividend)
                         _ hfirst hbody, Val.lessdef_refl _⟩
 
-theorem eval_modlu
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : eval_modluStatement := by
+theorem eval_modlu : eval_modluStatement := by
   intro cfg xi prog hf hhelpers sp env memory lets numerator denominator first second
     result hfirst hsecond hmodulus
   cases first <;> cases second <;> try { solve | simp [Val.modlu] at hmodulus }
@@ -4521,13 +4177,7 @@ theorem eval_modlu
                       exact ⟨_, eval_expr.eval_Elet lets numerator _ (.Vlong dividend)
                         _ hfirst hbody, Val.lessdef_refl _⟩
 
-theorem eval_divf
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)]
-    [certificate : BexactInverseCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)] : eval_divfStatement := by
+theorem eval_divf : eval_divfStatement := by
   intro xi prog sp env memory lets numerator denominator first second hfirst hsecond
   unfold divf
   cases hmatch : divf_match denominator with
@@ -4568,13 +4218,7 @@ theorem eval_divf
             rw [CompCert4Lean.Lib.Floats.Float.div_mul_inverse dividend divisor inverse hinverse]
             exact Val.lessdef_refl _
 
-theorem eval_divfs
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)]
-    [certificate : BexactInverseCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : eval_divfsStatement := by
+theorem eval_divfs : eval_divfsStatement := by
   intro xi prog sp env memory lets numerator denominator first second hfirst hsecond
   unfold divfs
   cases hmatch : divfs_match denominator with

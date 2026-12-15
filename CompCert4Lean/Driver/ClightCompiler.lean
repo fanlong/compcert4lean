@@ -29,18 +29,6 @@ open CompCert4Lean.X86
 /-- The pipeline from Cshmgen onward is a forward simulation from
 `Clight.semantics2` to Asm. -/
 theorem transf_clight2_program_forward
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-    [binary64_inverse_certificate :
-      CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_inverse_certificate :
-      CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (cfg : CompCert4Lean.Config.CompilerConfig)
     (selectionOracle : Selection.SelectionOracle)
     (inlineCfg : Inlining.InliningConfig)
@@ -59,18 +47,6 @@ theorem transf_clight2_program_forward
 /-- The pipeline from Cshmgen onward is a backward simulation from
 `Clight.semantics2` to Asm. -/
 theorem transf_clight2_program_correct
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-    [binary64_inverse_certificate :
-      CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_inverse_certificate :
-      CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (cfg : CompCert4Lean.Config.CompilerConfig)
     (selectionOracle : Selection.SelectionOracle)
     (inlineCfg : Inlining.InliningConfig)
@@ -90,18 +66,6 @@ theorem transf_clight2_program_correct
 /-- Semantic preservation from the Clight program produced by `SimplLocals`
 to the Asm program produced by `transf_c_program`. -/
 theorem transf_c_program_clight_correct
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-    [binary64_inverse_certificate :
-      CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_inverse_certificate :
-      CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (cfg : CompCert4Lean.Config.CompilerConfig)
     (selectionOracle : Selection.SelectionOracle)
     (inlineCfg : Inlining.InliningConfig)
@@ -112,9 +76,7 @@ theorem transf_c_program_clight_correct
     (p : Csyntax.program) (c1 c2 : Clight.program) (tp : Asm.program)
     (compiled : transf_c_program cfg selectionOracle inlineCfg regallocOracle
       enumerationService ctx p = .OK tp)
-    (h1 : SimplExpr.transl_program
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) ctx p = .OK c1)
+    (h1 : SimplExpr.transl_program ctx p = .OK c1)
     (h2 : SimplLocals.transf_program cfg c1 = .OK c2) :
     backward_simulation (Clight.semantics2 xi c2) (Asm.semantics cfg xi tp) := by
   rw [transf_c_program_eq_clight2 cfg selectionOracle inlineCfg regallocOracle

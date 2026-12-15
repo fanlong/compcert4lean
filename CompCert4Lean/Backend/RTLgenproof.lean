@@ -36,8 +36,6 @@ open CompCert4Lean.Common.Values
 open CompCert4Lean.Lib.Coqlib
 open CompCert4Lean.Lib.Maps
 
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
 private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
 /-! ## Compilation-environment matching -/
@@ -72,8 +70,6 @@ def match_prog (p : CminorSel.program) (tp : RTL.program) : Prop :=
 /-! ## Expression and exit simulation predicates -/
 
 def transl_expr_prop
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (tprog : RTL.program) (sp : val)
     (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv) (a : expr) (v : val) : Prop :=
@@ -84,9 +80,7 @@ def transl_expr_prop
     match_env map e le rs →
     Mem.extends m tm →
     ∃ rs' tm',
-      star (RTL.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi)
+      star (RTL.step xi)
         tge (RTL.State cs f sp ns rs tm) E0
           (RTL.State cs f sp nd rs' tm') ∧
       match_env map (CompCert4Lean.Backend.Cminor.set_optvar dst v e) le rs' ∧
@@ -95,8 +89,6 @@ def transl_expr_prop
       Mem.extends m tm'
 
 def transl_exprlist_prop
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (tprog : RTL.program) (sp : val)
     (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv) (al : exprlist) (vl : List val) : Prop :=
@@ -107,9 +99,7 @@ def transl_exprlist_prop
     match_env map e le rs →
     Mem.extends m tm →
     ∃ rs' tm',
-      star (RTL.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi)
+      star (RTL.step xi)
         tge (RTL.State cs f sp ns rs tm) E0
           (RTL.State cs f sp nd rs' tm') ∧
       match_env map e le rs' ∧
@@ -118,8 +108,6 @@ def transl_exprlist_prop
       Mem.extends m tm'
 
 def transl_condexpr_prop
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (tprog : RTL.program) (sp : val)
     (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv) (a : condexpr) (v : Bool) : Prop :=
@@ -130,9 +118,7 @@ def transl_condexpr_prop
     match_env map e le rs →
     Mem.extends m tm →
     ∃ rs' tm',
-      plus (RTL.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi)
+      plus (RTL.step xi)
         tge (RTL.State cs f sp ns rs tm) E0
           (RTL.State cs f sp (if v then ntrue else nfalse) rs' tm') ∧
       match_env map e le rs' ∧
@@ -140,8 +126,6 @@ def transl_condexpr_prop
       Mem.extends m tm'
 
 def transl_exitexpr_prop
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (tprog : RTL.program) (sp : val)
     (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv) (a : exitexpr) (x : Nat) : Prop :=
@@ -152,9 +136,7 @@ def transl_exitexpr_prop
     match_env map e le rs →
     Mem.extends m tm →
     ∃ nd rs' tm',
-      star (RTL.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi)
+      star (RTL.step xi)
         tge (RTL.State cs f sp ns rs tm) E0
           (RTL.State cs f sp nd rs' tm') ∧
       nth_error nexits x = some nd ∧
@@ -333,23 +315,15 @@ def eval_builtin_args_trivialStatement : Prop :=
     eval_builtin_args (Genv.to_senv ge) (fun r => Regmap.get r rs) sp m (rl.map (.BA ·))
       (rl.map (fun r => Regmap.get r rs))
 
-def eval_exprlist_appendStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_exprlist_appendStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorSel.program) (sp : val)
     (e : CompCert4Lean.Backend.Cminor.env) (m : mem) (le : letenv)
     (al1 : List expr) (vl1 : List val) (al2 : List expr) (vl2 : List val),
-    CminorSel.eval_exprlist
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi (Genv.globalenv prog) sp e m le
+    CminorSel.eval_exprlist xi (Genv.globalenv prog) sp e m le
       (RTLgen.exprlist_of_expr_list al1) vl1 →
-    CminorSel.eval_exprlist
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi (Genv.globalenv prog) sp e m le
+    CminorSel.eval_exprlist xi (Genv.globalenv prog) sp e m le
       (RTLgen.exprlist_of_expr_list al2) vl2 →
-    CminorSel.eval_exprlist
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi (Genv.globalenv prog) sp e m le
+    CminorSel.eval_exprlist xi (Genv.globalenv prog) sp e m le
       (RTLgen.exprlist_of_expr_list (al1 ++ al2)) (vl1 ++ vl2)
 
 def function_ptr_translatedStatement : Prop :=
@@ -366,18 +340,12 @@ def functions_translatedStatement : Prop :=
 
 def init_mapping_wfStatement : Prop := map_wf RTLgen.init_mapping
 
-def invert_eval_builtin_argStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def invert_eval_builtin_argStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorSel.program) (sp : val)
     (e : CompCert4Lean.Backend.Cminor.env) (m : mem) (a : builtin_arg expr) (v : val),
-    CminorSel.eval_builtin_arg
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi (Genv.globalenv prog) sp e m a v →
+    CminorSel.eval_builtin_arg xi (Genv.globalenv prog) sp e m a v →
     ∃ vl,
-      CminorSel.eval_exprlist
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv prog) sp e m []
+      CminorSel.eval_exprlist xi (Genv.globalenv prog) sp e m []
         (RTLgen.exprlist_of_expr_list (params_of_builtin_arg a)) vl ∧
       eval_builtin_arg (Genv.to_senv (Genv.globalenv prog)) (fun v => v) sp m
           (convert_builtin_arg a vl).1 v ∧
@@ -385,19 +353,13 @@ def invert_eval_builtin_argStatement
         convert_builtin_arg a (vl ++ vl') =
           ((convert_builtin_arg a vl).1, vl'))
 
-def invert_eval_builtin_argsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def invert_eval_builtin_argsStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorSel.program) (sp : val)
     (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (al : List (builtin_arg expr)) (vl : List val),
-    list_forall2 (CminorSel.eval_builtin_arg
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi (Genv.globalenv prog) sp e m) al vl →
+    list_forall2 (CminorSel.eval_builtin_arg xi (Genv.globalenv prog) sp e m) al vl →
     ∃ vl',
-      CminorSel.eval_exprlist
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv prog) sp e m []
+      CminorSel.eval_exprlist xi (Genv.globalenv prog) sp e m []
         (RTLgen.exprlist_of_expr_list (params_of_builtin_args al)) vl' ∧
       eval_builtin_args (Genv.to_senv (Genv.globalenv prog)) (fun v => v) sp m
         (convert_builtin_args al vl') vl
@@ -546,128 +508,80 @@ def tr_find_labelStatement : Prop :=
         tr_stmt c map s' ns2 nd2 nexits2 ngoto nret rret ∧
         tr_cont c map k' nd2 nexits2 ngoto nret rret cs
 
-def tr_move_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def tr_move_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (tprog : RTL.program) (r1 : reg) (ns : node)
     (r2 : reg) (nd : node) (cs : List RTL.stackframe)
     (f : RTL.function) (sp : val) (rs : regset) (m : mem),
     tr_move f.fn_code ns r1 nd r2 →
     ∃ rs',
-      star (RTL.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi)
+      star (RTL.step xi)
         (Genv.globalenv tprog)
         (RTL.State cs f sp ns rs m) E0
         (RTL.State cs f sp nd rs' m) ∧
       Regmap.get r2 rs' = Regmap.get r1 rs ∧
       (∀ r, r ≠ r2 → Regmap.get r rs' = Regmap.get r rs)
 
-def transf_program_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transf_program_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorSel.program) (tprog : RTL.program),
     match_prog prog tprog →
     forward_simulation
-      (CminorSel.semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi prog)
-      (RTL.semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi tprog)
+      (CminorSel.semantics xi prog)
+      (RTL.semantics xi tprog)
 
 def transf_program_matchStatement : Prop :=
   ∀ (p : CminorSel.program) (tp : RTL.program),
     RTLgen.transl_program p = .OK tp → match_prog p tp
-def transl_condexpr_CEcond_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_condexpr_CEcond_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorSel.program) (tprog : RTL.program)
     (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv) (cond : condition) (al : exprlist) (vl : List val)
     (vb : Bool),
     eval_exprlist
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m le al vl →
     transl_exprlist_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le al vl →
     eval_condition cond vl m = some vb →
     transl_condexpr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le (.CEcond cond al) vb
 
-def transl_condexpr_CEcondition_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_condexpr_CEcondition_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorSel.program) (tprog : RTL.program)
     (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv) (a b c : condexpr) (va : Bool) (v : Bool),
     eval_condexpr
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m le a va →
     transl_condexpr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le a va →
     eval_condexpr
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m le (if va then b else c) v →
     transl_condexpr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le (if va then b else c) v →
     transl_condexpr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le (.CEcondition a b c) v
 
-def transl_condexpr_CElet_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_condexpr_CElet_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorSel.program) (tprog : RTL.program)
     (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv) (a : expr) (b : condexpr) (v1 : val) (v2 : Bool),
     eval_expr
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m le a v1 →
     transl_expr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le a v1 →
     eval_condexpr
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m (v1 :: le) b v2 →
     transl_condexpr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m (v1 :: le) b v2 →
     transl_condexpr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le (.CElet a b) v2
 
-def transl_condexpr_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_condexpr_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorSel.program) (tprog : RTL.program),
     match_prog prog tprog →
     ∀ (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv) (a : condexpr) (v : Bool),
     eval_condexpr
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m le a v →
     transl_condexpr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le a v
 
 def transl_eval_builtin_argStatement : Prop :=
@@ -696,78 +610,48 @@ def transl_eval_builtin_argsStatement : Prop :=
         (fun r => Regmap.get r rs) sp m (convert_builtin_args al rl) vl' ∧
       Val.lessdef_list vl vl'
 
-def transl_exitexpr_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_exitexpr_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorSel.program) (tprog : RTL.program),
     match_prog prog tprog →
     ∀ (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv) (a : exitexpr) (x : Nat),
     eval_exitexpr
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m le a x →
     transl_exitexpr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le a x
 
-def transl_expr_Ebuiltin_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_expr_Ebuiltin_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorSel.program) (tprog : RTL.program),
     match_prog prog tprog →
     ∀ (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv) (ef : external_function) (al : exprlist)
     (vl : List val) (v : val),
     eval_exprlist
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m le al vl →
     transl_exprlist_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le al vl →
     external_call
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ef (Genv.to_senv (Genv.globalenv prog)) vl m E0 v m →
     transl_expr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le (.Ebuiltin ef al) v
 
-def transl_expr_Econdition_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_expr_Econdition_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorSel.program) (tprog : RTL.program)
     (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv) (a : condexpr) (ifso ifnot : expr)
     (va : Bool) (v : val),
     eval_condexpr
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m le a va →
     transl_condexpr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le a va →
     eval_expr
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m le (if va then ifso else ifnot) v →
     transl_expr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le (if va then ifso else ifnot) v →
     transl_expr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le (.Econdition a ifso ifnot) v
 
-def transl_expr_Eexternal_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_expr_Eexternal_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorSel.program) (tprog : RTL.program),
     match_prog prog tprog →
     ∀ (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
@@ -777,190 +661,116 @@ def transl_expr_Eexternal_correctStatement
     Genv.find_funct_ptr (Genv.globalenv prog) b = some (.External ef) →
     ef_sig ef = sg →
     eval_exprlist
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m le al vl →
     transl_exprlist_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le al vl →
     external_call
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi ef (Genv.to_senv (Genv.globalenv prog)) vl m E0 v m →
     transl_expr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le (.Eexternal id sg al) v
 
-def transl_expr_Elet_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_expr_Elet_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorSel.program) (tprog : RTL.program)
     (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv) (a1 a2 : expr) (v1 v2 : val),
     eval_expr
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m le a1 v1 →
     transl_expr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le a1 v1 →
     eval_expr
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m (v1 :: le) a2 v2 →
     transl_expr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m (v1 :: le) a2 v2 →
     transl_expr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le (.Elet a1 a2) v2
 
-def transl_expr_Eletvar_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_expr_Eletvar_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (tprog : RTL.program)
     (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : List val) (n : Nat) (v : val),
     nth_error le n = some v →
     transl_expr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le (.Eletvar n) v
 
-def transl_expr_Eload_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_expr_Eload_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorSel.program) (tprog : RTL.program),
     match_prog prog tprog →
     ∀ (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv) (chunk : memory_chunk) (addr : addressing)
     (args : exprlist) (vargs : List val) (vaddr v : val),
     eval_exprlist
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m le args vargs →
     transl_exprlist_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le args vargs →
     eval_addressing (Genv.globalenv prog) sp addr vargs = some vaddr →
     Mem.loadv chunk m vaddr = some v →
     transl_expr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le (.Eload chunk addr args) v
 
-def transl_expr_Eop_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_expr_Eop_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorSel.program) (tprog : RTL.program),
     match_prog prog tprog →
     ∀ (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv) (op : operation) (args : exprlist)
     (vargs : List val) (v : val),
     eval_exprlist
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m le args vargs →
     transl_exprlist_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le args vargs →
     eval_operation
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       (Genv.globalenv prog) sp op vargs m = some v →
     transl_expr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le (.Eop op args) v
 
-def transl_expr_Evar_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_expr_Evar_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (tprog : RTL.program)
     (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv) (id : ident) (v : val),
     PTree.get id e = some v →
     transl_expr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le (.Evar id) v
 
-def transl_expr_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_expr_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorSel.program) (tprog : RTL.program),
     match_prog prog tprog →
     ∀ (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv) (a : expr) (v : val),
     eval_expr
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m le a v →
     transl_expr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le a v
 
-def transl_exprlist_Econs_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_exprlist_Econs_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorSel.program) (tprog : RTL.program)
     (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv) (a1 : expr) (al : exprlist) (v1 : val)
     (vl : List val),
     eval_expr
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m le a1 v1 →
     transl_expr_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le a1 v1 →
     eval_exprlist
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m le al vl →
     transl_exprlist_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le al vl →
     transl_exprlist_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le (.Econs a1 al) (v1 :: vl)
 
-def transl_exprlist_Enil_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_exprlist_Enil_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (tprog : RTL.program)
     (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv),
     transl_exprlist_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le .Enil []
 
-def transl_exprlist_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_exprlist_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorSel.program) (tprog : RTL.program),
     match_prog prog tprog →
     ∀ (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv) (al : exprlist) (vl : List val),
     eval_exprlist
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi (Genv.globalenv prog) sp e m le al vl →
     transl_exprlist_prop
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog sp e m le al vl
 
 def transl_final_statesStatement : Prop :=
@@ -976,25 +786,17 @@ def transl_initial_statesStatement : Prop :=
     ∀ S, CminorSel.initial_state prog S →
       ∃ R, RTL.initial_state tprog R ∧ match_states S R
 
-def transl_step_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_step_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorSel.program) (tprog : RTL.program),
     match_prog prog tprog →
     ∀ (S1 : CminorSel.state) (t : trace) (S2 : CminorSel.state),
       CminorSel.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi (Genv.globalenv prog) S1 t S2 →
       ∀ R1, match_states S1 R1 →
         ∃ R2,
-          (plus (RTL.step
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) xi)
+          (plus (RTL.step xi)
             (Genv.globalenv tprog) R1 t R2 ∨
-            (star (RTL.step
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate) xi)
+            (star (RTL.step xi)
               (Genv.globalenv tprog) R1 t R2 ∧
               lt_state S2 S1)) ∧
           match_states S2 R2
@@ -1932,9 +1734,7 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Common.Events
 open CompCert4Lean.Common.Smallstep
 
-theorem tr_move_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem tr_move_correct :
     tr_move_correctStatement := by
   intro xi tprog r1 ns r2 nd cs f sp rs m hmove
   cases hmove with
@@ -2011,9 +1811,7 @@ private theorem rtlgenproof_match_env_updated_move
   · rw [Regmap.gso_proof val r' rd tv rs hrd]
     exact hstable r' hrd
 
-theorem transl_expr_Evar_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_expr_Evar_correct :
     transl_expr_Evar_correctStatement := by
   intro xi tprog sp e m le id v henv
   unfold transl_expr_prop
@@ -2064,9 +1862,7 @@ open CompCert4Lean.Common.Events
 open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Common.Values
 
-theorem transl_expr_Econdition_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_expr_Econdition_correct :
     transl_expr_Econdition_correctStatement := by
   intro xi prog tprog sp e m le a ifso ifnot va v
     hevalcond htranscond hevalbranch htransbranch
@@ -2124,9 +1920,7 @@ open CompCert4Lean.Backend.CminorSel
 open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Common.Values
 
-theorem transl_expr_Eletvar_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_expr_Eletvar_correct :
     transl_expr_Eletvar_correctStatement := by
   intro xi tprog sp e m le n v hle
   unfold transl_expr_prop
@@ -2174,9 +1968,7 @@ open CompCert4Lean.Backend.CminorSel
 open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Common.Values
 
-theorem transl_expr_Elet_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_expr_Elet_correct :
     transl_expr_Elet_correctStatement := by
   intro xi prog tprog sp e m le a1 a2 v1 v2
     heval1 htrans1 heval2 htrans2
@@ -2214,9 +2006,7 @@ open CompCert4Lean.Backend.CminorSel
 open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Common.Values
 
-theorem transl_exprlist_Enil_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_exprlist_Enil_correct :
     transl_exprlist_Enil_correctStatement := by
   intro xi tprog sp e m le
   unfold transl_exprlist_prop
@@ -2241,9 +2031,7 @@ open CompCert4Lean.Backend.CminorSel
 open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Common.Values
 
-theorem transl_exprlist_Econs_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_exprlist_Econs_correct :
     transl_exprlist_Econs_correctStatement := by
   intro xi prog tprog sp e m le a1 al v1 vl
     heval1 htrans1 heval2 htrans2
@@ -2277,9 +2065,7 @@ namespace CompCert4Lean.Backend.RTLgenproof
 open CompCert4Lean.Backend.CminorSel
 open CompCert4Lean.Backend.RTLgen
 
-theorem eval_exprlist_append
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_exprlist_append :
     eval_exprlist_appendStatement := by
   intro xi prog sp e m le al1 vl1 al2 vl2 h1 h2
   induction al1 generalizing vl1 with
@@ -2331,9 +2117,7 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Common.Events
 open CompCert4Lean.Common.Values
 
-private theorem invert_eval_builtin_arg_aux
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+private theorem invert_eval_builtin_arg_aux :
     invert_eval_builtin_argStatement := by
   intro xi prog sp e m a v hev
   induction hev with
@@ -2416,9 +2200,7 @@ private theorem invert_eval_builtin_arg_aux
         simp [convert_builtin_arg, List.append_assoc,
           hconv1 vl2, hconv1 (vl2 ++ vl'), hconv2 vl']
 
-theorem invert_eval_builtin_args
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem invert_eval_builtin_args :
     invert_eval_builtin_argsStatement := by
   intro xi prog sp e m al vl hargs
   induction hargs with
@@ -3684,8 +3466,6 @@ private theorem eop_addressing64_aux {F V : Type} (ge : Genv.t F V)
 
 set_option maxHeartbeats 2000000 in
 private theorem eop_operation_aux
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     {F V : Type} (ge : Genv.t F V) (sp : val) (op : operation)
     (vl1 vl2 : List val) (v : val) (m1 m2 : mem)
     (hl : Val.lessdef_list vl1 vl2) (hext : Mem.extends m1 m2)
@@ -4747,7 +4527,7 @@ private theorem eop_operation_aux
           | lessdef_list_cons => have hn : (none : Option val) = some v := heval; cases hn
           | lessdef_list_nil =>
               refine ⟨v, ?_, Val.lessdef_refl _⟩
-              exact eop_unary_partial_aux (fun v1 => Val.floatofint (binary64_certificate := binary64_certificate) v1) rfl h1 heval
+              exact eop_unary_partial_aux (fun v1 => Val.floatofint v1) rfl h1 heval
   | Ointofsingle =>
       cases hl with
       | lessdef_list_nil => have hn : (none : Option val) = some v := heval; cases hn
@@ -4765,7 +4545,7 @@ private theorem eop_operation_aux
           | lessdef_list_cons => have hn : (none : Option val) = some v := heval; cases hn
           | lessdef_list_nil =>
               refine ⟨v, ?_, Val.lessdef_refl _⟩
-              exact eop_unary_partial_aux (fun v1 => Val.singleofint (binary32_certificate := binary32_certificate) v1) rfl h1 heval
+              exact eop_unary_partial_aux (fun v1 => Val.singleofint v1) rfl h1 heval
   | Olongoffloat =>
       cases hl with
       | lessdef_list_nil => have hn : (none : Option val) = some v := heval; cases hn
@@ -4783,7 +4563,7 @@ private theorem eop_operation_aux
           | lessdef_list_cons => have hn : (none : Option val) = some v := heval; cases hn
           | lessdef_list_nil =>
               refine ⟨v, ?_, Val.lessdef_refl _⟩
-              exact eop_unary_partial_aux (fun v1 => Val.floatoflong (binary64_certificate := binary64_certificate) v1) rfl h1 heval
+              exact eop_unary_partial_aux (fun v1 => Val.floatoflong v1) rfl h1 heval
   | Olongofsingle =>
       cases hl with
       | lessdef_list_nil => have hn : (none : Option val) = some v := heval; cases hn
@@ -4801,7 +4581,7 @@ private theorem eop_operation_aux
           | lessdef_list_cons => have hn : (none : Option val) = some v := heval; cases hn
           | lessdef_list_nil =>
               refine ⟨v, ?_, Val.lessdef_refl _⟩
-              exact eop_unary_partial_aux (fun v1 => Val.singleoflong (binary32_certificate := binary32_certificate) v1) rfl h1 heval
+              exact eop_unary_partial_aux (fun v1 => Val.singleoflong v1) rfl h1 heval
   | Ocmp c =>
       have hv : (Val.of_optbool (eval_condition c vl1 m1)) = v := Option.some.inj heval
       subst v
@@ -4828,9 +4608,7 @@ private theorem eop_operation_aux
                   · exact h2
                   · exact h1
 
-theorem transl_expr_Eop_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_expr_Eop_correct :
     transl_expr_Eop_correctStatement := by
   intro xi prog tprog hprog sp e m le op args vargs v hevalargs htransargs heval
   unfold transl_expr_prop
@@ -5025,9 +4803,7 @@ private theorem rtlgen_loadv_extends
             Mem.load_extends chunk m1 m2 b (Ptrofs.unsigned ofs) v1 hext hload
           exact ⟨v2, hload2, hless⟩
 
-theorem transl_expr_Eload_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_expr_Eload_correct :
     transl_expr_Eload_correctStatement := by
   intro xi prog tprog hprog sp e m le chunk addr args vargs vaddr v
     hevalargs htransargs haddr hload
@@ -5077,9 +4853,7 @@ open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Common.Values
 open CompCert4Lean.X86.Op
 
-theorem transl_condexpr_CEcond_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_condexpr_CEcond_correct :
     transl_condexpr_CEcond_correctStatement := by
   intro xi prog tprog sp e m le cond al vl vb
     hevalargs htransargs hevalcond
@@ -5115,9 +4889,7 @@ open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Common.Values
 open CompCert4Lean.X86.Op
 
-theorem transl_condexpr_CEcondition_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_condexpr_CEcondition_correct :
     transl_condexpr_CEcondition_correctStatement := by
   intro xi prog tprog sp e m le a b c va v
     heval_a htrans_a heval_branch htrans_branch
@@ -5154,9 +4926,7 @@ open CompCert4Lean.Backend.CminorSel
 open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Common.Values
 
-theorem transl_condexpr_CElet_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_condexpr_CElet_correct :
     transl_condexpr_CElet_correctStatement := by
   intro xi prog tprog sp e m le a b v1 v2
     heval1 htrans1 heval2 htrans2
@@ -5351,8 +5121,6 @@ private theorem rtlgen_expr_call_lessdef_two {v w : val} {vs : List val}
     exact ⟨v2, w', rfl, hv, hl⟩
 
 private theorem rtlgen_expr_call_call_extends
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) (ge : Senv.t)
     (vargs : List val) (m1 : mem) (t : trace) (vres : val) (m2 m1' : mem)
     (vargs' : List val)
@@ -5486,8 +5254,6 @@ open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Lib.Integers
 
 private theorem rtlgen_expr_call_symbols
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ef : external_function) (ge1 ge2 : Senv.t)
     (args : List val) (m : mem) (t : trace) (v : val) (m' : mem)
     (heq : Senv.equiv ge1 ge2)
@@ -5567,9 +5333,7 @@ open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Common.Values
 
-private theorem rtlgen_expr_builtin_case
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+private theorem rtlgen_expr_builtin_case :
     transl_expr_Ebuiltin_correctStatement := by
   intro xi prog tprog hprog sp e m le ef al vl v heval htrans hcall
   unfold transl_expr_prop
@@ -5599,9 +5363,7 @@ private theorem rtlgen_expr_builtin_case
         rw [Regmap.gso_proof val r rd v' rs1 hne]
         exact hstable r hr
 
-private theorem rtlgen_expr_external_case
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+private theorem rtlgen_expr_external_case :
     transl_expr_Eexternal_correctStatement := by
   intro xi prog tprog hprog sp e m le id sg al b ef vl v
     hsymbol hfunction hsig heval htrans hcall
@@ -5656,9 +5418,7 @@ namespace CompCert4Lean.Backend.RTLgenproof
 open CompCert4Lean.Backend.CminorSel
 open CompCert4Lean.Common.Globalenvs
 
-theorem transl_expr_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_expr_correct :
     transl_expr_correctStatement := by
   intro xi prog tprog hprog sp e m
   exact CminorSel.eval_expr_ind3 xi (Genv.globalenv prog) sp e m
@@ -5686,9 +5446,7 @@ namespace CompCert4Lean.Backend.RTLgenproof
 open CompCert4Lean.Backend.CminorSel
 open CompCert4Lean.Common.Globalenvs
 
- theorem transl_exprlist_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+ theorem transl_exprlist_correct :
     transl_exprlist_correctStatement := by
   intro xi prog tprog hprog sp e m
   refine eval_exprlist_ind3 (xi := xi) (ge := Genv.globalenv prog) (sp := sp)
@@ -5737,9 +5495,7 @@ namespace CompCert4Lean.Backend.RTLgenproof
 open CompCert4Lean.Backend.CminorSel
 open CompCert4Lean.Common.Globalenvs
 
-theorem transl_condexpr_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_condexpr_correct :
     transl_condexpr_correctStatement := by
   intro xi prog tprog hprog sp e m
   exact CminorSel.eval_condexpr_ind3 xi (Genv.globalenv prog) sp e m
@@ -5783,9 +5539,7 @@ private theorem rtlgen_val_lessdef_vint {n : CompCert4Lean.Lib.Integers.Int.int}
   cases h with
   | lessdef_refl => rfl
 
-theorem transl_exitexpr_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_exitexpr_correct :
     transl_exitexpr_correctStatement := by
   intro xi prog tprog hprog sp e m
   intro le a x heval
@@ -5855,9 +5609,7 @@ end CompCert4Lean.Backend.RTLgenproof
 
 namespace CompCert4Lean.Backend.RTLgenproof
 
-theorem invert_eval_builtin_arg
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem invert_eval_builtin_arg :
     invert_eval_builtin_argStatement := by
   exact invert_eval_builtin_arg_aux
 
@@ -5865,9 +5617,7 @@ end CompCert4Lean.Backend.RTLgenproof
 
 namespace CompCert4Lean.Backend.RTLgenproof
 
-theorem transl_expr_Ebuiltin_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_expr_Ebuiltin_correct :
     transl_expr_Ebuiltin_correctStatement := by
   exact rtlgen_expr_builtin_case
 
@@ -5893,9 +5643,7 @@ open CompCert4Lean.X86.Op
 open CompCert4Lean.Foundation.Logic.Rocq.Coq.Lists.List
 
 set_option maxHeartbeats 800000 in
-theorem transl_step_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_step_correct :
     transl_step_correctStatement := by
   intro xi prog tprog hprog S1 t S2 hstep R1 hmatch
   cases hmatch with
@@ -6187,18 +5935,12 @@ namespace CompCert4Lean.Backend.RTLgenproof
 
 open CompCert4Lean.Common.Smallstep
 
- theorem transf_program_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+ theorem transf_program_correct :
     transf_program_correctStatement := by
   intro xi prog tprog hprog
   exact CompCert4Lean.Common.Smallstep.forward_simulation_star_wf
-    (CminorSel.semantics
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi prog)
-    (RTL.semantics
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi tprog)
+    (CminorSel.semantics xi prog)
+    (RTL.semantics xi tprog)
     (senv_preserved prog tprog hprog).2.1
     match_states
     (transl_initial_states prog tprog hprog)
@@ -6211,9 +5953,7 @@ end CompCert4Lean.Backend.RTLgenproof
 
 namespace CompCert4Lean.Backend.RTLgenproof
 
-theorem transl_expr_Eexternal_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_expr_Eexternal_correct :
     transl_expr_Eexternal_correctStatement :=
   rtlgen_expr_external_case
 
