@@ -67,6 +67,15 @@ Known differences that the corpus does not show, or shows only as above
 - An `asm` clobber written with a leading `%` (`"%rax"`), which CompCert
   rejects, is taken as `"rax"`: the frontend's `AsmInfo.clobbers` drop the
   `%`.
+- A UTF-8 character of more than one byte in a plain character constant
+  (`'é'`, or `'éè'`), or outside the BMP in a `u` constant (`u'🍌'`), is
+  its code point for CompCert, truncated to the constant's type; for the
+  frontend, as for GCC, a plain constant is a multi-character constant of
+  the character's bytes and a `u` constant its last UTF-16 unit
+  (regression/charlit.c, `tests/permissive/cases.c`).
+- `x += p`, for an integer `x` and a pointer `p`, which GCC and CompCert
+  accept with the pointer-to-integer warning, is rejected by the frontend,
+  even with `-fpermissive` (C11 6.5.16.2p1).
 - StructPassing temporaries for structure-returning calls inside the
   initialisers of compound literals are allocated in the translator's
   traversal order, which may number them differently from CompCert.

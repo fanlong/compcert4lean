@@ -104,7 +104,13 @@ def renderDiagnostics (ds : Array Diagnostic) : String :=
   makes warnings (implicit `int`, implicit function declarations,
   integer/pointer conversions without a cast, incompatible pointer
   assignments, a character array initialised from a longer string, which
-  it truncates), and so does the frontend then. CompCert has no option
+  it truncates, and an escape sequence out of range for a character
+  constant, whose low byte it keeps), and so does the frontend then. The
+  frontend's AST has the `pointerToInt` conversion of an integer from a
+  pointer without a cast; it is implicit, and the translator, as C2C, leaves
+  it to the assignment, initialisation, return or call. The frontend also
+  accepts out-of-range escapes in string literals and multi-character
+  constants, which CompCert rejects. CompCert has no option
   that makes them errors, other than `-Werror`, which the driver does not
   pass here.
 - No `annex-f` profile class: CompCert's preprocessor (GCC's, with glibc's
