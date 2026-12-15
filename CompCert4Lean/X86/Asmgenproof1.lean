@@ -3,6 +3,7 @@ import CompCert4Lean.Common.Memory
 import CompCert4Lean.Common.Values
 import CompCert4Lean.X86.Asmgen
 import CompCert4Lean.X86.Op
+import CompCert4Lean.Lib.FloatsTheory
 
 /-!
 # Auxiliary correctness surface for x86-64 generation
@@ -36,8 +37,6 @@ private abbrev Mem := CompCert4Lean.Common.Memory.mem
 private abbrev AsmGenv := CompCert4Lean.X86.Asm.genv
 private abbrev AsmFunction := CompCert4Lean.X86.Asm.function
 private abbrev AsmCode := CompCert4Lean.X86.Asm.code
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
 private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
 def eval_extcond (xc : extcond) (rs : regset) : Option Bool :=
@@ -161,44 +160,32 @@ def divls_modls_existsStatement : Prop :=
       CompCert4Lean.Lib.Integers.Int64.divmods2 nh nl d = some (q, r) ∧
       Val.divls v1 v2 = some (.Vlong q) ∧ Val.modls v1 v2 = some (.Vlong r)
 
-def mk_shrximm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def mk_shrximm_correctStatement : Prop :=
   ∀ (ge : AsmGenv) (fn : AsmFunction) (n : Int32) (k c : AsmCode)
     (rs1 : regset) (v : Val) (m : Mem),
     mk_shrximm n k = .OK c →
     Val.shrx (rs1 (.IR .RAX)) (.Vint n) = some v →
     ∃ rs2, exec_straight
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge fn c rs1 m k rs2 m ∧
       rs2 (.IR .RAX) = v ∧
       (∀ r, data_preg r = true → r ≠ .IR .RAX → r ≠ .IR .RCX → rs2 r = rs1 r)
 
-def mk_shrxlimm_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def mk_shrxlimm_correctStatement : Prop :=
   ∀ (ge : AsmGenv) (fn : AsmFunction) (n : Int32) (k c : AsmCode)
     (rs1 : regset) (v : Val) (m : Mem),
     mk_shrxlimm n k = .OK c →
     Val.shrxl (rs1 (.IR .RAX)) (.Vint n) = some v →
     ∃ rs2, exec_straight
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge fn c rs1 m k rs2 m ∧
       rs2 (.IR .RAX) = v ∧
       (∀ r, data_preg r = true → r ≠ .IR .RAX → r ≠ .IR .RDX → rs2 r = rs1 r)
 
-def mk_storebyte_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def mk_storebyte_correctStatement : Prop :=
   ∀ (ge : AsmGenv) (fn : AsmFunction) (addr : addrmode) (r : Ireg)
     (k c : AsmCode) (rs1 : regset) (m1 m2 : Mem),
     mk_storebyte addr r k = .OK c →
     Mem.storev .Mint8unsigned m1 (eval_addrmode ge addr rs1) (rs1 (.IR r)) = some m2 →
     ∃ rs2, exec_straight
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge fn c rs1 m1 k rs2 m2 ∧
       (∀ r, data_preg r = true →
         preg_notin r (if CompCert4Lean.X86_64.Archi.ptr64 then [] else
@@ -230,9 +217,7 @@ def normalize_addrmode_64_correctStatement : Prop :=
       | (am', some delta) =>
           Val.addl (eval_addrmode64 ge am' rs) (.Vlong delta)
 
-def storeind_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def storeind_correctStatement : Prop :=
   ∀ (ge : AsmGenv) (fn : AsmFunction) (base : Ireg) (ofs : Ptrofs)
     (ty : typ) (src : Mreg) (k : AsmCode) (rs : regset) (c : AsmCode)
     (m m' : Mem),
@@ -240,8 +225,6 @@ def storeind_correctStatement
     Mem.storev (chunk_of_type ty) m (Val.offset_ptr (rs (.IR base)) ofs)
       (rs (preg_of src)) = some m' →
     ∃ rs', exec_straight
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge fn c rs m k rs' m' ∧
       (∀ r, data_preg r = true →
         preg_notin r (CompCert4Lean.X86.Machregs.destroyed_by_setstack ty) →
@@ -342,83 +325,59 @@ def eval_testcond_set_iregStatement : Prop :=
   ∀ (c : testcond) (rs : regset) (r : Ireg) (v : Val),
     eval_testcond c (Pregmap.set (.IR r) v rs) = eval_testcond c rs
 
-def loadind_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def loadind_correctStatement : Prop :=
   ∀ (ge : AsmGenv) (fn : AsmFunction) (base : Ireg) (ofs : Ptrofs)
     (ty : typ) (dst : Mreg) (k : AsmCode) (rs : regset) (c : AsmCode)
     (m : Mem) (v : Val),
     loadind base ofs ty dst k = .OK c →
     Mem.loadv (chunk_of_type ty) m (Val.offset_ptr (rs (.IR base)) ofs) = some v →
     ∃ rs', exec_straight
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge fn c rs m k rs' m ∧
       rs' (preg_of dst) = v ∧
       (∀ r, data_preg r = true → r ≠ preg_of dst → rs' r = rs r)
 
-def mk_intconv_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def mk_intconv_correctStatement : Prop :=
   ∀ (ge : AsmGenv) (fn : AsmFunction)
     (mk : Ireg → Ireg → instruction) (sem : Val → Val)
     (rd rs : Ireg) (k c : AsmCode) (rs1 : regset) (m : Mem),
     mk_intconv mk rd rs k = .OK c →
     (∀ (fn' : AsmFunction) (rd rs : Ireg) (r : regset) (m : Mem),
       exec_instr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         ge fn' (mk rd rs) r m = .Next (nextinstr
         (Pregmap.set (.IR rd) (sem (r (.IR rs))) r)) m) →
     ∃ rs2, exec_straight
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge fn c rs1 m k rs2 m ∧
       rs2 (.IR rd) = sem (rs1 (.IR rs)) ∧
       (∀ r, data_preg r = true → r ≠ .IR rd → r ≠ .IR .RAX → rs2 r = rs1 r)
 
-def mk_mov_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def mk_mov_correctStatement : Prop :=
   ∀ (ge : AsmGenv) (fn : AsmFunction) (rd rs : Preg) (k c : AsmCode)
     (rs1 : regset) (m : Mem),
     mk_mov rd rs k = .OK c →
     ∃ rs2, exec_straight
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge fn c rs1 m k rs2 m ∧
       rs2 rd = rs1 rs ∧
       (∀ r, data_preg r = true → r ≠ rd → rs2 r = rs1 r)
 
-def mk_setcc_base_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def mk_setcc_base_correctStatement : Prop :=
   ∀ (ge : AsmGenv) (fn : AsmFunction) (cond : extcond) (rd : Ireg)
     (k : AsmCode) (rs1 : regset) (m : Mem),
     ∃ rs2, exec_straight
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge fn (mk_setcc_base cond rd k) rs1 m k rs2 m ∧
       rs2 (.IR rd) = Val.of_optbool (eval_extcond cond rs1) ∧
       (∀ r, data_preg r = true → r ≠ .IR .RAX ∧ r ≠ .IR .RCX →
         r ≠ .IR rd → rs2 r = rs1 r)
 
-def mk_setcc_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def mk_setcc_correctStatement : Prop :=
   ∀ (ge : AsmGenv) (fn : AsmFunction) (cond : extcond) (rd : Ireg)
     (k : AsmCode) (rs1 : regset) (m : Mem),
     ∃ rs2, exec_straight
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge fn (mk_setcc cond rd k) rs1 m k rs2 m ∧
       rs2 (.IR rd) = Val.of_optbool (eval_extcond cond rs1) ∧
       (∀ r, data_preg r = true → r ≠ .IR .RAX ∧ r ≠ .IR .RCX →
         r ≠ .IR rd → rs2 r = rs1 r)
 
-def mk_sel_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def mk_sel_correctStatement : Prop :=
   ∀ (ge : AsmGenv) (fn : AsmFunction) (xc : extcond) (ty : typ)
     (rd r2 : Ireg) (k c : AsmCode) (ob : Option Bool) (rs : regset) (m : Mem),
     mk_sel xc rd r2 k = .OK c → rd ≠ r2 →
@@ -427,21 +386,15 @@ def mk_sel_correctStatement
         eval_extcond (negate_extcond xc) rs = some (!b)
     | none => True) →
     ∃ rs', exec_straight
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge fn c rs m k rs' m ∧
       Val.lessdef (Val.select ob (rs (.IR rd)) (rs (.IR r2)) ty) (rs' (.IR rd)) ∧
       (∀ r, data_preg r = true → r ≠ .IR rd → rs' r = rs r)
 
-def transl_cond_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_cond_correctStatement : Prop :=
   ∀ (ge : AsmGenv) (fn : AsmFunction) (cond : condition) (args : List Mreg)
     (k c : AsmCode) (rs : regset) (m : Mem),
     transl_cond cond args k = .OK c →
     ∃ rs', exec_straight
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge fn c rs m k rs' m ∧
       (match eval_condition cond (args.map (fun r => rs (preg_of r))) m with
       | none => True
@@ -449,43 +402,31 @@ def transl_cond_correctStatement
           eval_extcond (testcond_for_condition (negate_condition cond)) rs' = some (!b)) ∧
       (∀ r, data_preg r = true → rs' r = rs r)
 
-def transl_sel_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_sel_correctStatement : Prop :=
   ∀ (ge : AsmGenv) (fn : AsmFunction) (ty : typ) (cond : condition)
     (args : List Mreg) (rd r2 : Ireg) (k c : AsmCode) (rs : regset) (m : Mem),
     transl_sel cond args rd r2 k = .OK c →
     ∃ rs', exec_straight
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge fn c rs m k rs' m ∧
       Val.lessdef
         (Val.select (eval_condition cond (args.map (fun r => rs (preg_of r))) m)
           (rs (.IR rd)) (rs (.IR r2)) ty) (rs' (.IR rd)) ∧
       (∀ r, data_preg r = true → r ≠ .IR rd → rs' r = rs r)
 
-def transl_op_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_op_correctStatement : Prop :=
   ∀ (ge : AsmGenv) (fn : AsmFunction) (op : operation) (args : List Mreg)
     (res : Mreg) (k c : AsmCode) (rs : regset) (m : Mem) (v : Val),
     transl_op op args res k = .OK c →
     eval_operation
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge (rs (.IR .RSP)) op
       (args.map (fun r => rs (preg_of r))) m = some v →
     ∃ rs', exec_straight
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge fn c rs m k rs' m ∧
       Val.lessdef v (rs' (preg_of res)) ∧
       (∀ r, data_preg r = true → r ≠ preg_of res →
         preg_notin r (CompCert4Lean.X86.Machregs.destroyed_by_op op) → rs' r = rs r)
 
-def transl_load_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_load_correctStatement : Prop :=
   ∀ (ge : AsmGenv) (fn : AsmFunction) (chunk : memory_chunk)
     (addr : addressing) (args : List Mreg) (dest : Mreg) (k c : AsmCode)
     (rs : regset) (m : Mem) (a v : Val),
@@ -494,15 +435,11 @@ def transl_load_correctStatement
       (args.map (fun r => rs (preg_of r))) = some a →
     Mem.loadv chunk m a = some v →
     ∃ rs', exec_straight
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge fn c rs m k rs' m ∧
       rs' (preg_of dest) = v ∧
       (∀ r, data_preg r = true → r ≠ preg_of dest → rs' r = rs r)
 
-def transl_store_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_store_correctStatement : Prop :=
   ∀ (ge : AsmGenv) (fn : AsmFunction) (chunk : memory_chunk)
     (addr : addressing) (args : List Mreg) (src : Mreg) (k c : AsmCode)
     (rs : regset) (m : Mem) (a : Val) (m' : Mem),
@@ -511,8 +448,6 @@ def transl_store_correctStatement
       (args.map (fun r => rs (preg_of r))) = some a →
     Mem.storev chunk m a (rs (preg_of src)) = some m' →
     ∃ rs', exec_straight
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       ge fn c rs m k rs' m' ∧
       (∀ r, data_preg r = true →
         preg_notin r (CompCert4Lean.X86.Machregs.destroyed_by_store chunk addr) →
@@ -564,9 +499,7 @@ theorem agree_nextinstr_nf : agree_nextinstr_nfStatement := by
       (CompCert4Lean.Backend.Asmgenproof0.preg_of_data mr)]
     exact hm
 
-theorem mk_mov_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem mk_mov_correct :
     mk_mov_correctStatement := by
   intro ge fn rd rs k c rs1 m h
   cases rd <;> cases rs <;> simp [CompCert4Lean.X86.Asmgen.mk_mov] at h
@@ -1146,9 +1079,7 @@ namespace CompCert4Lean.X86.Asmgenproof1
 open CompCert4Lean.Backend.Asmgenproof0
 open CompCert4Lean.X86.Asm
 
-theorem mk_intconv_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem mk_intconv_correct :
     mk_intconv_correctStatement := by
   intro ge fn mk sem rd rs k c rs1 m hmk hstep
   unfold CompCert4Lean.X86.Asmgen.mk_intconv at hmk
@@ -1248,9 +1179,7 @@ open CompCert4Lean.Backend.Asmgenproof0
 open CompCert4Lean.Common.AST
 open CompCert4Lean.X86.Asm
 
-theorem mk_storebyte_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem mk_storebyte_correct :
     mk_storebyte_correctStatement := by
   intro ge fn addr r k c rs1 m1 m2 hmk hstore
   unfold CompCert4Lean.X86.Asmgen.mk_storebyte at hmk
@@ -1446,9 +1375,7 @@ private def asmgenproof1Destroyed
   | .Tsingle, .ST0 | .Tfloat, .ST0 => [.ST0]
   | _, _ => []
 
-theorem storeind_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem storeind_correct :
     storeind_correctStatement := by
   intro ge fn base ofs ty src k rs c m m' hmk hstore
   let addr : CompCert4Lean.X86.Asm.addrmode :=
@@ -2051,9 +1978,7 @@ private theorem mk_sel_lessdef_normalize (v : Val)
     simp [Val.normalize, CompCert4Lean.X86_64.Archi.ptr64] <;>
     first | exact Val.lessdef_refl _ | exact Val.lessdef_undef _
 
-theorem mk_sel_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem mk_sel_correct :
     mk_sel_correctStatement := by
   intro ge fn xc ty rd r2 k c ob rs m hmk hne hob
   cases xc with
@@ -2448,9 +2373,7 @@ private theorem shrximm_value (x n : int) (v : Val)
     simp [hs, Val.shr, hn32]
 
 
-theorem mk_shrximm_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem mk_shrximm_correct :
     mk_shrximm_correctStatement := by
   intro ge fn n k c rs1 v m hmk hv
   obtain ⟨x, hx⟩ : ∃ x, rs1 (.IR .RAX) = Vint x := by
@@ -2849,10 +2772,6 @@ private theorem shrxlimm_addl_zero (v w : val) :
 open CompCert4Lean.Backend.Asmgenproof0
 
 private theorem shrxlimm_trace
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (value_rule : Val.shrxl_shrl_2Statement) :
     mk_shrxlimm_correctStatement := by
   intro ge fn n k c rs1 v m hmk hv
@@ -2915,11 +2834,7 @@ private theorem shrxlimm_trace
       cases r <;> simp_all [rs5, rs4, rs3, rs2, nextinstr_nf, nextinstr,
         undef_regs, Pregmap.set, data_preg]
 
-theorem mk_shrxlimm_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem mk_shrxlimm_correct :
     mk_shrxlimm_correctStatement := shrxlimm_trace shrxlimm_value
 
 end CompCert4Lean.X86.Asmgenproof1
@@ -2935,9 +2850,7 @@ open CompCert4Lean.X86.Asmgen
 
 set_option maxHeartbeats 16000000
 
-theorem loadind_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem loadind_correct :
     loadind_correctStatement := by
   intro ge fn base ofs ty dst k rs c m v hmk hload
   let addr : addrmode := .Addrmode (some base) none
@@ -4716,11 +4629,7 @@ private theorem setcc_or_values (first second : Option Bool) :
     | none => cases first <;> rfl
     | some second => cases first <;> cases second <;> rfl
 
-theorem mk_setcc_base_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem mk_setcc_base_correct :
     mk_setcc_base_correctStatement := by
   intro environment function condition destination continuation registers memory
   cases condition with
@@ -4753,11 +4662,7 @@ namespace CompCert4Lean.X86.Asmgenproof1
 
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 
-theorem mk_setcc_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem mk_setcc_correct :
     mk_setcc_correctStatement := by
   exact mk_setcc_base_correct
 
@@ -4945,11 +4850,7 @@ open CompCert4Lean.Common.Memory
 open CompCert4Lean.Common.Errors
 open CompCert4Lean.Backend.Asmgenproof0
 
-theorem transl_load_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem transl_load_correct :
     transl_load_correctStatement := by
   intro environment function chunk addressing arguments destination continuation generated
     registers memory address value translated evaluated loaded
@@ -4991,11 +4892,7 @@ open CompCert4Lean.Common.Memory
 open CompCert4Lean.Common.Errors
 open CompCert4Lean.Backend.Asmgenproof0
 
-theorem transl_store_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem transl_store_correct :
     transl_store_correctStatement := by
   intro environment function chunk addressing arguments source continuation generated
     registers memory address final_memory translated evaluated stored
@@ -5171,11 +5068,7 @@ private theorem mask_condition (negative : Bool) (mask : CompCert4Lean.Lib.Integ
         exact equal
 
 set_option maxHeartbeats 2000000 in
-theorem transl_cond_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem transl_cond_correct :
     transl_cond_correctStatement := by
   intro environment function condition arguments continuation generated registers memory translated
   cases condition <;>
@@ -5258,11 +5151,7 @@ open CompCert4Lean.Common.Memory
 open CompCert4Lean.Common.Errors
 open CompCert4Lean.Backend.Asmgenproof0
 
-theorem transl_sel_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem transl_sel_correct :
     transl_sel_correctStatement := by
   intro environment function type condition arguments destination alternate continuation generated
     registers memory translated
@@ -5324,11 +5213,6 @@ open CompCert4Lean.Lib.Integers
 open CompCert4Lean.X86.Asm
 open CompCert4Lean.X86.Asmgenproof1
 
-variable
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
 theorem operation_signed32_execution
     (environment : genv) (function : Asm.function) (registers : regset) (memory : mem)
@@ -5494,7 +5378,6 @@ def operation_correct_case (operation : operation) : Prop :=
         preg_notin register (CompCert4Lean.X86.Machregs.destroyed_by_op operation) →
         result register = registers register)
 
-omit binary64_certificate binary32_certificate in
 private theorem operation_assertion {Result : Type}
     (source destination : CompCert4Lean.X86.Machregs.mreg) (continuation : res Result) (output : Result)
     (translated : (match CompCert4Lean.Backend.Mach.RegEq.eq source destination with
@@ -6735,10 +6618,6 @@ open CompCert4Lean.X86.Asm
 open CompCert4Lean.X86.Asmgen
 open CompCert4Lean.X86.Asmgenproof1
 
-variable [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-  (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-variable [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-  (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
 theorem operation_address64_execution (environment : genv) (function : function)
     (address : addrmode) (destination : ireg) (continuation : code)
@@ -6932,14 +6811,8 @@ elab "operation_translation" : tactic => withMainContext do
 
 set_option maxHeartbeats 2000000 in
 set_option synthInstance.maxHeartbeats 200000 in
-theorem transl_op_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
-    transl_op_correctStatement
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) := by
+theorem transl_op_correct :
+    transl_op_correctStatement := by
   intro environment function operation arguments destination continuation generated registers memory value
     translated evaluated
   have destination_data := preg_of_data destination

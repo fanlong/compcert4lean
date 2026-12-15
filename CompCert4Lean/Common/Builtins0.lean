@@ -832,12 +832,6 @@ private def unreachableBuiltin : builtin_sem Xvoid where
   bs_inject := by intro _ _ _ _; trivial
 
 def standard_builtin_sem
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (b : standard_builtin) :
     builtin_sem (standard_builtin_sig b).sig_res :=
   match b with

@@ -132,12 +132,6 @@ export state (State Callstate Returnstate)
 /-! ## Transition semantics -/
 
 inductive step
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (cfg : CompilerConfig) (xi : ExternalCalls) (ge : genv) :
     state → trace → state → Prop where
   | exec_Lgetstack
@@ -160,8 +154,6 @@ inductive step
       (args : List mreg) (res : mreg) (b : code) (rs : locset) (m : mem)
       (v : val) (rs' : locset)
       (heval : eval_operation
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         ge sp op (CompCert4Lean.Backend.LTL.reglist rs args) m = some v)
       (hrs : rs' = Locmap.set (R res) v
         (CompCert4Lean.Backend.LTL.undef_regs (destroyed_by_op op) rs)) :
@@ -216,8 +208,6 @@ inductive step
       (vargs : List val) (t : trace) (vres : val) (rs' : locset) (m' : mem)
       (hargs : eval_builtin_args (Genv.to_senv ge) rs sp m args vargs)
       (hcall : external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ef (Genv.to_senv ge) vargs m t vres m')
       (hrs : rs' = Locmap.setres res vres
         (CompCert4Lean.Backend.LTL.undef_regs (destroyed_by_builtin ef) rs)) :
@@ -287,8 +277,6 @@ inductive step
       (hargs : args = (locArguments cfg (ef_sig ef)).map
         (fun p => Locmap.getpair p rs1))
       (hcall : external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ef (Genv.to_senv ge) args m t res m')
       (hrs : rs2 = Locmap.setpair (locResult (ef_sig ef)) res
         (CompCert4Lean.Backend.LTL.undef_caller_save_regs cfg rs1)) :
@@ -322,17 +310,10 @@ inductive final_state : state → int → Prop where
       final_state (Returnstate [] rs m) retcode
 
 def semantics
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (cfg : CompilerConfig) (xi : ExternalCalls) (p : program) :
     CompCert4Lean.Common.Smallstep.semantics :=
   Semantics
-    (step (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg xi)
+    (step cfg xi)
     (initial_state p) final_state (Genv.globalenv p)
 
 end CompCert4Lean.Backend.Linear

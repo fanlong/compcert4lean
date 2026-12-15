@@ -41,9 +41,6 @@ private abbrev CCInt := CompCert4Lean.Lib.Integers.int
 private abbrev Ptrofs := CompCert4Lean.Lib.Integers.ptrofs
 private abbrev env := CompCert4Lean.Backend.Cminor.env
 private abbrev z0 : Z := .Z0
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
 /-! ## Abstract syntax -/
 
@@ -146,8 +143,6 @@ export state (State Callstate Returnstate)
 
 mutual
   inductive eval_expr
-      [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
       (xi : ExternalCalls) (ge : genv) (sp : val) (e : env)
       (m : mem) : letenv → expr → val → Prop where
     | var (le : letenv) (id : ident) (v : val)
@@ -156,9 +151,7 @@ mutual
     | eval_Eop (le : letenv) (op : operation) (al : exprlist)
         (vl : List val) (v : val)
         (hargs : eval_exprlist xi ge sp e m le al vl)
-        (hop : eval_operation
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge sp op vl m = some v) :
+        (hop : eval_operation ge sp op vl m = some v) :
         eval_expr xi ge sp e m le (.Eop op al) v
     | eval_Eload (le : letenv) (chunk : memory_chunk) (addr : addressing)
         (al : exprlist) (vl : List val) (vaddr v : val)
@@ -182,8 +175,6 @@ mutual
         (vl : List val) (v : val)
         (hargs : eval_exprlist xi ge sp e m le al vl)
         (hext : external_call
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           xi ef (Genv.to_senv ge) vl m E0 v m) :
         eval_expr xi ge sp e m le (.Ebuiltin ef al) v
     | external (le : letenv) (id : ident) (sg : signature)
@@ -194,14 +185,10 @@ mutual
         (hsig : ef_sig ef = sg)
         (hargs : eval_exprlist xi ge sp e m le al vl)
         (hext : external_call
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           xi ef (Genv.to_senv ge) vl m E0 v m) :
         eval_expr xi ge sp e m le (.Eexternal id sg al) v
 
   inductive eval_exprlist
-      [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
       (xi : ExternalCalls) (ge : genv) (sp : val)
       (e : env) (m : mem) : letenv → exprlist → List val → Prop where
     | nil (le : letenv) :
@@ -213,8 +200,6 @@ mutual
         eval_exprlist xi ge sp e m le (.Econs a1 al) (v1 :: vl)
 
   inductive eval_condexpr
-      [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
       (xi : ExternalCalls) (ge : genv) (sp : val)
       (e : env) (m : mem) : letenv → condexpr → Bool → Prop where
     | condition (le : letenv) (cond : condition) (al : exprlist)
@@ -237,8 +222,6 @@ export eval_expr (eval_Eop eval_Eload eval_Econdition eval_Elet eval_Eletvar)
 export eval_condexpr (eval_CEcondition eval_CElet)
 
 private structure EvalInductionResult
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv)
     (sp : val) (e : env) (m : mem)
     (P : letenv → expr → val → Prop)
@@ -249,8 +232,6 @@ private structure EvalInductionResult
   condCase : ∀ le a v, eval_condexpr xi ge sp e m le a v → PCond le a v
 
 private def evalInduction
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val)
     (e : env) (m : mem)
     (P : letenv → expr → val → Prop)
@@ -259,9 +240,7 @@ private def evalInduction
     (fVar : ∀ le id v, PTree.get id e = some v → P le (.Evar id) v)
     (fOp : ∀ le op al vl v,
       eval_exprlist xi ge sp e m le al vl → PList le al vl →
-      eval_operation
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) ge sp op vl m = some v →
+      eval_operation ge sp op vl m = some v →
       P le (.Eop op al) v)
     (fLoad : ∀ le chunk addr al vl vaddr v,
       eval_exprlist xi ge sp e m le al vl → PList le al vl →
@@ -279,8 +258,6 @@ private def evalInduction
     (fBuiltin : ∀ le ef al vl v,
       eval_exprlist xi ge sp e m le al vl → PList le al vl →
       external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ef (Genv.to_senv ge) vl m E0 v m →
       P le (.Ebuiltin ef al) v)
     (fExternal : ∀ le id sg al b ef vl v,
@@ -288,8 +265,6 @@ private def evalInduction
       Genv.find_funct_ptr ge b = some (.External ef) → ef_sig ef = sg →
       eval_exprlist xi ge sp e m le al vl → PList le al vl →
       external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ef (Genv.to_senv ge) vl m E0 v m →
       P le (.Eexternal id sg al) v)
     (fNil : ∀ le, PList le .Enil [])
@@ -308,9 +283,7 @@ private def evalInduction
       eval_expr xi ge sp e m le a v1 → P le a v1 →
       eval_condexpr xi ge sp e m (v1 :: le) b v2 → PCond (v1 :: le) b v2 →
       PCond le (.CElet a b) v2) :
-    EvalInductionResult
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge sp e m P PList PCond :=
+    EvalInductionResult xi ge sp e m P PList PCond :=
   let gOp := fun le op al vl v hargs hop ih =>
     fOp le op al vl v hargs ih hop
   let gLoad := fun le chunk addr al vl vaddr v hargs haddr hload ih =>
@@ -331,70 +304,50 @@ private def evalInduction
     fCEcondition le a b c va v hcond ihCond hbranch ihBranch
   let gCElet := fun le a b v1 v2 hbound hbody ihBound ihBody =>
     fCElet le a b v1 v2 hbound ihBound hbody ihBody
-  { exprCase := @eval_expr.rec
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge sp e m
+  { exprCase := @eval_expr.rec xi ge sp e m
       (fun le a v _ => P le a v)
       (fun le al vl _ => PList le al vl)
       (fun le a v _ => PCond le a v)
       fVar gOp gLoad gCondition gLet fLetVar gBuiltin gExternal fNil gCons
       gCEcond gCEcondition gCElet
-    listCase := @eval_exprlist.rec
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge sp e m
+    listCase := @eval_exprlist.rec xi ge sp e m
       (fun le a v _ => P le a v)
       (fun le al vl _ => PList le al vl)
       (fun le a v _ => PCond le a v)
       fVar gOp gLoad gCondition gLet fLetVar gBuiltin gExternal fNil gCons
       gCEcond gCEcondition gCElet
-    condCase := @eval_condexpr.rec
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge sp e m
+    condCase := @eval_condexpr.rec xi ge sp e m
       (fun le a v _ => P le a v)
       (fun le al vl _ => PList le al vl)
       (fun le a v _ => PCond le a v)
       fVar gOp gLoad gCondition gLet fLetVar gBuiltin gExternal fNil gCons
       gCEcond gCEcondition gCElet }
 
-def eval_expr_ind3
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :=
+def eval_expr_ind3 :=
   fun xi ge sp e m P PList PCond fVar fOp fLoad
     fCondition fLet fLetVar fBuiltin fExternal fNil fCons fCEcond fCEcondition
     fCElet =>
   (evalInduction
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
     xi ge sp e m P PList PCond fVar fOp fLoad fCondition fLet
     fLetVar fBuiltin fExternal fNil fCons fCEcond fCEcondition fCElet).exprCase
 
-def eval_exprlist_ind3
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :=
+def eval_exprlist_ind3 :=
   fun xi ge sp e m P PList PCond fVar fOp fLoad
     fCondition fLet fLetVar fBuiltin fExternal fNil fCons fCEcond fCEcondition
     fCElet =>
   (evalInduction
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
     xi ge sp e m P PList PCond fVar fOp fLoad fCondition fLet
     fLetVar fBuiltin fExternal fNil fCons fCEcond fCEcondition fCElet).listCase
 
-def eval_condexpr_ind3
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :=
+def eval_condexpr_ind3 :=
   fun xi ge sp e m P PList PCond fVar fOp fLoad
     fCondition fLet fLetVar fBuiltin fExternal fNil fCons fCEcond fCEcondition
     fCElet =>
   (evalInduction
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
     xi ge sp e m P PList PCond fVar fOp fLoad fCondition fLet
     fLetVar fBuiltin fExternal fNil fCons fCEcond fCEcondition fCElet).condCase
 
 inductive eval_exitexpr
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env)
     (m : mem) : letenv → exitexpr → Nat → Prop where
   | exit (le : letenv) (x : Nat) :
@@ -417,8 +370,6 @@ inductive eval_exitexpr
 export eval_exitexpr (eval_XEcondition)
 
 inductive eval_expr_or_symbol
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val)
     (e : env) (m : mem) : letenv → Sum expr ident → val → Prop where
   | eval_eos_e (le : letenv) (a : expr) (v : val)
@@ -431,8 +382,6 @@ inductive eval_expr_or_symbol
 export eval_expr_or_symbol (eval_eos_e eval_eos_s)
 
 inductive eval_builtin_arg
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val)
     (e : env) (m : mem) : builtin_arg expr → val → Prop where
   | argument (a : expr) (v : val)
@@ -503,8 +452,6 @@ def find_label (lbl : ident) : stmt → cont → Option (stmt × cont)
   | _, _ => none
 
 inductive step
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) : state → trace → state → Prop where
   | skipSequence (f : function) (s : stmt) (k : cont) (sp : val) (e : env)
       (m : mem) :
@@ -556,8 +503,6 @@ inductive step
       (vl : List val) (t : trace) (v : val) (m' : mem)
       (hargs : list_forall2 (eval_builtin_arg xi ge sp e m) al vl)
       (hext : external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ef (Genv.to_senv ge) vl m t v m') :
       step xi ge (.State f (.Sbuiltin res ef al) k sp e m) t
         (.State f .Sskip k sp (set_builtin_res res v e) m')
@@ -624,8 +569,6 @@ inductive step
   | externalFunction (ef : external_function) (vargs : List val) (k : cont)
       (m : mem) (t : trace) (v : val) (m' : mem)
       (hext : external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ef (Genv.to_senv ge) vargs m t v m') :
       step xi ge (.Callstate (.External ef) vargs k m) t
         (.Returnstate v k m')
@@ -650,13 +593,10 @@ inductive final_state : state → CCInt → Prop where
       final_state (.Returnstate (.Vint r) .Kstop m) r
 
 def semantics
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (p : program) :
     CompCert4Lean.Common.Smallstep.semantics :=
   Semantics
-    (step (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi)
+    (step xi)
     (initial_state p) final_state (Genv.globalenv p)
 
 /-! ## Lifting let-bound variables -/
@@ -707,18 +647,14 @@ def insert_lenv_lookup2Statement : Prop :=
       ∀ (n : Nat) (v : val), nth_error le n = some v → p ≤ n →
         nth_error le' (n + 1) = some v
 
-def eval_lift_exprStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_lift_exprStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (w : val) (le : letenv) (a : expr) (v : val),
     eval_expr xi ge sp e m le a v →
       ∀ (p : Nat) (le' : letenv), insert_lenv le p w le' →
         eval_expr xi ge sp e m le' (lift_expr p a) v
 
-def eval_liftStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_liftStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (le : letenv) (a : expr) (v w : val),
     eval_expr xi ge sp e m le a v →
@@ -762,15 +698,7 @@ end CompCert4Lean.Backend.CminorSel
 
 namespace CompCert4Lean.Backend.CminorSel
 
-theorem eval_lift_expr
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53)
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24)
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)] :
+theorem eval_lift_expr :
     eval_lift_exprStatement := by
   intro xi ge sp e m w le a v heval
   refine eval_expr_ind3 xi ge sp e m
@@ -829,15 +757,7 @@ end CompCert4Lean.Backend.CminorSel
 
 namespace CompCert4Lean.Backend.CminorSel
 
-theorem eval_lift
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53)
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24)
-        (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)] :
+theorem eval_lift :
     eval_liftStatement := by
   intro xi ge sp e m le a v w heval
   unfold lift

@@ -2,6 +2,7 @@ import CompCert4Lean.Common.Memdata
 import CompCert4Lean.Common.Memtype
 import CompCert4Lean.Lib.Intv
 import CompCert4Lean.Lib.Maps
+import CompCert4Lean.Lib.FloatsTheory
 
 /-!
 # Concrete memory states

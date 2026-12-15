@@ -2,6 +2,13 @@ name = "compcert4lean"
 version = "0.1.0"
 defaultTargets = ["CompCert4Lean", "leanCompiler"]
 
+# lean-hardware-float (Apache-2.0).  Lib/Floats.lean runs every float
+# operation on its X86Float library.
+[[require]]
+name = "hardwarefloat"
+git = "https://github.com/kim-em/lean-hardware-float"
+rev = "e25dfe2d76f8a1751da68a3436fb50ab37587782"
+
 [[lean_lib]]
 name = "CompCert4Lean"
 
@@ -27,6 +34,10 @@ rev = "f0c1af855fa26e72e94d6c488cdfd33696407acf"
 [[lean_exe]]
 name = "leanFrontend"
 root = "LeanFrontend"
+
+[[lean_exe]]
+name = "floatDiff"
+root = "tests.floats.Main"
 
 # The assembly library behind the opt-in `--printer=lean` path. Only the
 # `CompCert4LeanAsm` library and the `leanPrinter` executable import it; the

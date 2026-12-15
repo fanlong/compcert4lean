@@ -4,9 +4,10 @@ Run these commands from the repository root after the setup in
 [PROTOTYPE.md](../PROTOTYPE.md):
 
 ```sh
-lake build allocatorTests coreDiagnostics
+lake build allocatorTests coreDiagnostics floatDiff
 .lake/build/bin/allocatorTests
 .lake/build/bin/coreDiagnostics
+.lake/build/bin/floatDiff
 python3 tests/allocator/test_interchange.py
 python3 tests/prototype/test_framework.py
 python3 tests/prototype/test_batch.py
@@ -28,7 +29,9 @@ python3 scripts/benchmarks.py
 [small-tests/SUITE.md](small-tests/SUITE.md) describes the imported correctness
 corpus, expected outputs, exclusions, stage deadlines and reporting.
 [optimization/README.md](optimization/README.md) describes the compiler runtime
-regressions. `python3 tests/prototype/verify_o2.py` combines the focused O2,
+regressions. `floatDiff` ([floats/Main.lean](floats/Main.lean)) compares
+`Lib/Floats` with lean-hardware-float's `X86Float` on raw bits; `floatDiff N` runs N‰ of the full 48M-case sample (CI uses 100) and `floatDiff 0`
+runs only the edge values. `python3 tests/prototype/verify_o2.py` combines the focused O2,
 allocator, smoke, codec, build and transitive axiom checks.
 
 Generated artifacts stay under the ignored `.lake/` directory. Historical run
