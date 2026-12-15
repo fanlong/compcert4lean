@@ -20,6 +20,7 @@ library's printed program as from CompCert's:
 * symbols in the order CompCert's output first names them, with their declarations printed
   at their first use (`PrintOptions.declsAtUse`, `Library.print`), so that `as` creates them,
   and the section symbols between them, in the same order: the same ELF symbol table;
+* common symbols' `.comm` where CompCert prints it, in definition order (`Item.comm`);
 * alignment padded by the assembler (`AlignFill.assembler`), as CompCert's `.align` is.
 
 Two choices differ from CompCert's text without changing the object: direct calls and jumps to
@@ -934,8 +935,13 @@ def emitVariable (id : ident) (v : globvar Unit) : M (Option VarKind) := do
         for i in ← initItems d do item i
       return some (.atLabel (zi (init_data_list_size v.gvar_init)).toNat (log2 al))
   | .ok none =>
+      -- `print_comm_symb`: the `.comm` (after `.local` for a static symbol) where CompCert
+      -- prints it, in definition order and in whatever section is current, which `.comm` does
+      -- not depend on (`Item.comm`). Before any section, `as` is in `.text`.
       let [.Init_space sz] := v.gvar_init | fail "a common symbol must be uninitialised"
-      let _ ← symbol id
+      let n ← symbol id
+      if (← get).sections.isEmpty then startSection .text
+      item (.comm n)
       return some (.common (zi sz).toNat al)
 
 /-- `print_epilogue`: the masks of `Pnegd`, `Pabsd`, `Pnegs` and `Pabss`. -/
@@ -978,9 +984,13 @@ def emitProgram (p : program) : M Lib.Program := do
   -- which the library lets non-PIC code reach directly, through a copy relocation if a shared
   -- library defines them (`Symbol.copyable`, `Target.assumeCopyRelocs`). `as` gives an
   -- undefined symbol no type, and the library prints `.type` only for defined symbols, so the
-  -- object is the same. Functions defined elsewhere stay untyped: the library does not accept
-  -- a direct reference to their address (`leaq f(%rip)`, which needs a canonical PLT entry),
-  -- so non-PIC code taking one is refused (`preemptibleDirect`).
+  -- object is the same. Functions defined elsewhere stay untyped, as CompCert leaves them
+  -- (`STT_NOTYPE`). Non-PIC code takes their address with a PC-relative `leaq f(%rip)` alone,
+  -- which `ld` resolves to an ordinary, non-canonical PLT entry when a shared library defines
+  -- `f`; the library refuses it (`preemptibleDirect`). `Target.assumeCanonicalPlt` would not
+  -- accept it either (CompCert makes no absolute reference that forces a canonical entry), and
+  -- it needs the imports typed `function`, which it then prints `STT_FUNC` (`typedImports`):
+  -- a different object. So it stays off.
   let mut externData : Std.HashSet String := {}
   for (id, d) in p.prog_defs do
     match d with

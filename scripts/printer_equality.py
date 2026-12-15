@@ -8,22 +8,10 @@ else is a `mismatch`, described section by section (names and order, type, flags
 alignment, entry size, info; contents; relocations as offset, symbol name, type and addend;
 symbols as name, binding and type, visibility, section, value and size).
 
-`--allow-symbol-order` re-enables one normalisation, for the two cases where the library's
-printer cannot yet place a declaration where CompCert does, and `as` therefore creates some
-symbols in a different order (`equal_modulo_symbol_order`): the symbol table may be a
-permutation that keeps the relative order of every symbol except common symbols and
-`_GLOBAL_OFFSET_TABLE_`; the string table is then compared as a multiset of names, and the
-relocation sections by resolved symbol name rather than by symbol index. The two cases:
-
-* common symbols (with `-fcommon`, the uninitialised file-scope variables, `.local` if static):
-  CompCert prints `.comm` in definition order, the library prints it after the sections, and
-  its declarations (`.globl`, `.local`) before the first item that mentions the symbol;
-* `_GLOBAL_OFFSET_TABLE_`: `as` creates it at the first `@GOTPCREL`, before the symbol of that
-  operand. When that operand is the symbol's first mention, the library prints the symbol's
-  declarations (`.globl`) just before the instruction, so `as` creates the symbol first.
-
-No other normalisation remains: the alignment fills are `as`'s own (`.p2align` without fill) and
-every other declaration is printed at its first use, as CompCert prints it.
+There is no normalisation: the alignment fills are `as`'s own (`.p2align` without fill), every declaration
+is printed at its first use (after a reference, before a definition) and every `.comm` where
+CompCert prints it (`Item.comm`), as CompCert prints them, so `as` creates the symbols in the
+same order.
 
 Writes `census.json` and `census.md` in the artifact directory and prints the counts.
 """
@@ -104,19 +92,15 @@ def elf(path):
     return headers, symbols, relocations
 
 
-def compare_objects(reference, candidate, movable=None):
-    """The differences between two objects, as short descriptions, and whether the symbol table
-    was reordered. With a set of names `movable` (`--allow-symbol-order`), a permutation of the
-    symbol table that moves only these and `_GLOBAL_OFFSET_TABLE_` is not a difference (see the
-    module documentation)."""
+def compare_objects(reference, candidate):
+    """The differences between two objects, as short descriptions."""
     ref_headers, ref_symbols, ref_relocations = elf(reference)
     new_headers, new_symbols, new_relocations = elf(candidate)
     differences = []
     names = [h["name"] for h in ref_headers]
     if names != [h["name"] for h in new_headers]:
         differences.append(f"sections: {names} vs {[h['name'] for h in new_headers]}")
-        return differences, False
-    reordered = False
+        return differences
     if ref_symbols != new_symbols:
         ref_set = [(s["name"], s["info"], s["other"], s["section"], s["value"], s["size"]) for s in ref_symbols]
         new_set = [(s["name"], s["info"], s["other"], s["section"], s["value"], s["size"]) for s in new_symbols]
@@ -124,29 +108,17 @@ def compare_objects(reference, candidate, movable=None):
             missing = [s for s in ref_set if s not in new_set][:3]
             extra = [s for s in new_set if s not in ref_set][:3]
             differences.append(f"symtab: missing {missing} extra {extra}")
-        elif movable is None:
+        else:
             first = next(i for i, (a, b) in enumerate(zip(ref_set, new_set)) if a != b)
             differences.append(f"symtab: order differs at {first}: {ref_set[first][0]} vs {new_set[first][0]}")
-        else:
-            # The common symbols and `_GLOBAL_OFFSET_TABLE_` may move.
-            def placed(symbols):
-                return [s for s in symbols if s[0] not in movable and s[0] != "_GLOBAL_OFFSET_TABLE_"]
-            if placed(ref_set) == placed(new_set):
-                reordered = True
-            else:
-                differences.append("symtab: order differs beyond common symbols and _GLOBAL_OFFSET_TABLE_")
     for ref, new in zip(ref_headers, new_headers):
         for field in ("type", "flags", "size", "align", "entsize", "info"):
             if ref[field] != new[field]:
                 differences.append(f"{ref['name']}: {field} {ref[field]} vs {new[field]}")
         if ref["type"] in (2, 4):
             # The symbol table and relocations are compared, by name, below.
-            if ref["type"] == 4 and not reordered and ref["data"] != new["data"]:
+            if ref["type"] == 4 and ref["data"] != new["data"]:
                 differences.append(f"{ref['name']}: contents differ")
-            continue
-        if ref["name"] == ".strtab" and reordered:
-            if sorted(ref["data"].split(b"\0")) != sorted(new["data"].split(b"\0")):
-                differences.append(".strtab: names differ")
             continue
         if ref["data"] != new["data"]:
             first = next((i for i, (a, b) in enumerate(zip(ref["data"], new["data"])) if a != b),
@@ -158,10 +130,10 @@ def compare_objects(reference, candidate, movable=None):
             first = next((i for i, (a, b) in enumerate(zip(ref, new)) if a != b), min(len(ref), len(new)))
             differences.append(f"{name}: relocation {first}: "
                                f"{ref[first] if first < len(ref) else None} vs {new[first] if first < len(new) else None}")
-    if not differences and not reordered:
+    if not differences:
         # The sections, symbols and relocations agree, but the bytes do not (e.g. the headers).
         differences.append("objects differ outside the compared sections")
-    return differences, reordered
+    return differences
 
 
 def refusal_kinds(message):
@@ -202,17 +174,10 @@ def run_unit(unit, variant, folder, options):
     if (work / "ocaml.o").read_bytes() == (work / "lean.o").read_bytes():
         result["status"] = "identical"
         return result
-    # The common symbols: `.comm` in the Lean program (a local one is in `.bss`, not SHN_COMMON).
-    movable = (set(re.findall(r"^\t\.comm ([^,]+),", (work / "lean.s").read_text(), re.MULTILINE))
-               if options.allow_symbol_order else None)
-    differences, reordered = compare_objects(work / "ocaml.o", work / "lean.o", movable)
-    if differences:
-        result.update(status="mismatch", differences=differences)
-        for name in ("ocaml", "lean"):
-            dump = subprocess.run(["objdump", "-dr", work / f"{name}.o"], capture_output=True, text=True)
-            (work / f"{name}.objdump").write_text(dump.stdout.split("\n", 2)[-1])
-    else:
-        result["status"] = "equal_modulo_symbol_order"
+    result.update(status="mismatch", differences=compare_objects(work / "ocaml.o", work / "lean.o"))
+    for name in ("ocaml", "lean"):
+        dump = subprocess.run(["objdump", "-dr", work / f"{name}.o"], capture_output=True, text=True)
+        (work / f"{name}.objdump").write_text(dump.stdout.split("\n", 2)[-1])
     return result
 
 
@@ -229,7 +194,7 @@ def report(folder, results):
              "## Refusals", "", *(f"* {v} x {k}" for k, v in refusals.most_common()), "",
              "## Differences", "", *(f"* {v} x {k}" for k, v in differences.most_common()), ""]
     for r in sorted(results, key=lambda r: (r["status"], r["unit"])):
-        if not r["status"].startswith(("identical", "equal")):
+        if r["status"] != "identical":
             detail = r.get("differences") or r.get("kinds") or [r.get("error", "")]
             lines.append(f"* {r['status']}: {r['unit']} {r['optimization']} {' '.join(r['flags'])}: "
                          + "; ".join(map(str, detail))[:400])
@@ -247,9 +212,6 @@ def main():
     parser.add_argument("--compile-timeout", type=float, default=300)
     parser.add_argument("--compcert-root", type=Path, default=REPO.parent / "CompCert")
     parser.add_argument("--artifacts", type=Path)
-    parser.add_argument("--allow-symbol-order", action="store_true",
-                        help="accept symbol tables that differ only in where common symbols and "
-                             "_GLOBAL_OFFSET_TABLE_ are (see the module documentation)")
     options = parser.parse_args()
     if not 1 <= options.jobs <= 32:
         parser.error("--jobs must be between 1 and 32")
@@ -267,7 +229,7 @@ def main():
         results = list(executor.map(lambda item: run_unit(*item, folder, options), work))
     counts, refusals = report(folder, results)
     print(json.dumps({"counts": counts, "refusals": refusals}, sort_keys=True))
-    return 0 if all(k.startswith(("identical", "equal", "not_compiled")) for k in counts) else 1
+    return 0 if all(k in ("identical", "not_compiled") for k in counts) else 1
 
 
 if __name__ == "__main__":

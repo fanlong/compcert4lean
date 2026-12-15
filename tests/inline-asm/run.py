@@ -77,8 +77,7 @@ def main():
     print(f"Artifacts: {folder}", flush=True)
     prepare(root, printer="lean")
     unit = ("inline-asm:templates.c", HERE / "templates.c", ["-finline-asm"])
-    unit_options = SimpleNamespace(compcert_root=root, compile_timeout=options.compile_timeout,
-                                   allow_symbol_order=False)
+    unit_options = SimpleNamespace(compcert_root=root, compile_timeout=options.compile_timeout)
     failures = []
     with ThreadPoolExecutor(max_workers=options.jobs) as executor:
         results = list(executor.map(lambda v: run_unit(unit, v, folder, unit_options), VARIANTS))
