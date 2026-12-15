@@ -4,9 +4,11 @@
    translator: (13) an explicit register variable; at file scope, (14) an extern object, (15) a
    defined object, (16) a static object, (17) a function declaration before its definition,
    (18) a label equal to the C name, (19) a second name for an existing symbol, (20) an unused
-   declaration; at block scope, (21) an extern object, (22) an extern function declaration:
+   declaration; at block scope, (21) an extern object, (22) an extern function declaration;
+   clobbers written with the `%` GCC accepts, which CompCert rejects: (23) "%rax", (24) "%xmm1"
+   after clobbers CompCert accepts:
 
-     for n in $(seq 1 22); do
+     for n in $(seq 1 24); do
        python3 scripts/compare_frontends.py tests/inline-asm/rejected.c --flag=-finline-asm --flag=-DCASE=$n
      done
 
@@ -71,5 +73,9 @@ void f(int a) {
 #elif CASE == 22
   extern int lg(int) __asm__("lh");
   x = lg(a);
+#elif CASE == 23
+  asm("op" : : : "%rax");
+#elif CASE == 24
+  asm("op %0" : : "r"(a) : "rbx", "memory", "cc", "%xmm1");
 #endif
 }

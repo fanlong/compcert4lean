@@ -23,6 +23,7 @@ python3 tests/inline-asm/run.py --frontend=lean
 python3 scripts/compare_frontends.py tests/inline-asm/operands.c --flag=-finline-asm
 python3 tests/long-double/run.py
 python3 tests/permissive/run.py
+python3 tests/source-facts/run.py
 python3 scripts/benchmarks.py
 ```
 

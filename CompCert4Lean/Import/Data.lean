@@ -94,7 +94,7 @@ partial def staticAddress (e : AExpr) : M SVal := do
       match ← staticAddress x with
       | .addr s o => return .addr s (o + m.offset)
       | _ => fail "initializer element is not a compile-time constant"
-  | .deref p => staticValue p
+  | .deref p _ => staticValue p
   | .conv .lvalue _ _ => unsupported "the value of a constant object in an initializer (not a compile-time constant for CompCert)"
   | _ => staticValue e
 end

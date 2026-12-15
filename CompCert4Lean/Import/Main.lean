@@ -107,11 +107,7 @@ def run (args : List String) : IO UInt32 := do
   let elabd ← match ← elaborate req with
     | .ok e => pure e
     | .error msg => IO.eprintln msg; return 1
-  let pragmas := elabd.tokens.filterMap fun t => match t.kind with
-    | .pragma text => some (t.pos.offset, text)
-    | _ => none
-  let facts := { parseFacts elabd.tree with pragmas }
-  match (translate elabd.program facts o.flags).run {} with
+  match (translate elabd.program elabd.asmLabels o.flags).run {} with
   | .error msg => IO.eprintln s!"{o.source}: error: {msg}"; return 1
   | .ok (out, _) =>
       match outputJson o.config out with

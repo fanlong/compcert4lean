@@ -149,7 +149,7 @@ partial def unblockStmt (s : AStmt) : M IStmt := do
   | .ite c t e => return .ite c (← unblockStmt t) (← unblockStmt e)
   | .while c b => return .while_ c (← unblockStmt b)
   | .doWhile b c => return .doWhile (← unblockStmt b) c
-  | .for c st b =>
+  | .for c st b _ =>
       let body ← unblockStmt b
       return .for_ .skip c (stepStmt st) body
   | .switch e b => normalizeSwitch e (← unblockStmt b)
@@ -166,18 +166,20 @@ partial def unblockStmt (s : AStmt) : M IStmt := do
   | .vmDecl _ => return .skip
   | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vlaExit .. | .vmStatic .. => excluded "variable length arrays"
   | .asm info outs ins => return .asm info outs ins
+  | .pragma _ => return .skip
 
 /-- `Unblock.unblock_block`, which also puts a `for` loop's initialising
-expression back in the loop. -/
+expression back in the loop. Elab keeps an expression clause in the loop,
+`Sfor (Sdo e)`, and a declaration clause before it, in a block of the
+declarations and the loop, `Sfor Sskip`, whose initialisations Unblock
+makes the assignments before it; the frontend has the clause's statements
+before the loop in both cases, and `ForInit` says which. -/
 partial def unblockBlock : List AStmt → M IStmt
   | [] => return .skip
-  | .expr e :: .for c st b :: rest => do
-      if (← get).forInits.contains (offsetOf e) then
-        let body ← unblockStmt b
-        let loop : IStmt := .for_ (.do_ (.src e)) c (stepStmt st) body
-        return sseq loop (← unblockBlock rest)
-      else
-        return sseq (.do_ (.src e)) (← unblockBlock (.for c st b :: rest))
+  | .expr e :: .for c st b .expr :: rest => do
+      let body ← unblockStmt b
+      let loop : IStmt := .for_ (.do_ (.src e)) c (stepStmt st) body
+      return sseq loop (← unblockBlock rest)
   | .init name steps :: rest => do
       -- `Unblock.process_decl`: the initialisation precedes the rest of
       -- the block in one sequence.
@@ -196,7 +198,7 @@ function arguments right to left, so operands are visited last first. -/
 partial def spExpr (e : AExpr) : StateM (Array (Nat × QualType)) Unit := do
   let go := spExpr
   match e.node with
-  | .conv _ x _ | .unary _ _ x | .logNot x | .deref x | .addrOf x | .member x .. | .bitField x ..
+  | .conv _ x _ | .unary _ _ x | .logNot x | .deref x _ | .addrOf x | .member x .. | .bitField x ..
   | .incDec _ _ x _ _ | .ptrIncDec _ _ x _ | .vaArg x => go x
   | .arith _ _ a b | .cmp _ _ a b | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ | .intPtrAddAssign a b _ _ => go b; go a
@@ -288,11 +290,11 @@ def convAsm (info : CFrontend.Ast.AsmInfo) (outs ins : Array AExpr) : M expr := 
   unless (← get).flags.inlineAsm do
     unsupported "inline 'asm' statement (consider adding option [-finline-asm])"
   let (txt, output, inputs) ← asmTransf info outs ins
-  -- `Cutil.eaddrof`: the address of `*p` is `p`.
-  let derefs := (← get).derefs
+  -- `Cutil.eaddrof`: the address of `*p` is `p`; that of `p[i]`, which
+  -- CompCert's C has as `Oindex`, not `Oderef`, stays an address.
   let inputs := inputs.map fun
     | .address lv => match lv.node with
-        | .deref p => if derefs.contains (offsetOf lv) then AsmArg.value p else .address lv
+        | .deref p false => AsmArg.value p
         | _ => .address lv
     | a => a
   let clobbers := info.clobbers.toList.map String.toUpper
@@ -411,7 +413,7 @@ partial def compoundGroups : AStmt → List (Option String × List String)
   | .ite c t e => (none, compoundsOf c) :: compoundGroups t ++ compoundGroups e
   | .while c b => (none, compoundsOf c) :: compoundGroups b
   | .doWhile b c => compoundGroups b ++ [(none, compoundsOf c)]
-  | .for c st b => (none, (c.map compoundsOf).getD []) :: (none, (st.map compoundsOf).getD []) ::
+  | .for c st b _ => (none, (c.map compoundsOf).getD []) :: (none, (st.map compoundsOf).getD []) ::
       compoundGroups b
   | .switch e b => (none, compoundsOf e) :: compoundGroups b
   | .case _ _ s | .default s | .label _ s => compoundGroups s
@@ -507,7 +509,8 @@ def convFunction (f : CFrontend.Ast.FunctionDecl) (body : CFrontend.Ast.Function
     -- CompCert's parser has no `asm` labels on declarations: a GCC
     -- explicit register variable (`register long r10 __asm__("r10")`) is a
     -- syntax error for it. `Program.translate` rejects every label first
-    -- (`Facts.asmLabels`); this is the AST's own record of it.
+    -- (`Facts.asmLabels`, WORKAROUND for kim-em/lean-c-frontend#102); this
+    -- is the AST's own record of it.
     if let some r := v.asmRegister then
       fail s!"unsupported feature: explicit register variable '{v.source}' (asm label \"{r}\"; CompCert's parser does not accept asm labels on declarations)"
     let (t, alignas) ← objectType v.type v.explicitAlign

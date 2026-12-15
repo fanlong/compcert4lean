@@ -17,8 +17,9 @@ CompCert's partial emulation of GCC's extended `asm` (`cparser/ExtendedAsm.ml`),
 
 A kind is the constraint as written: the frontend keeps its places in order
 (`CFrontend.AsmConstraint.renderOutput`/`renderInput` give the text back), and CompCert's
-tests apply to that text. `%`-prefixed clobbers are the one thing the frontend does not keep
-(it drops the `%`), so `"%rax"`, which CompCert rejects, is taken as `"rax"`.
+tests apply to that text. A clobber's spelling is `AsmInfo.clobbers` with the `%` that
+`AsmInfo.percentClobbers` records put back, so `"%rax"`, which GCC accepts, is rejected as
+CompCert rejects it.
 -/
 
 namespace CompCert4Lean.Import
@@ -107,6 +108,11 @@ def asmRegisterNames : List String :=
    "EBP", "R8", "R9", "R10", "R11", "R12", "R13", "R14", "R15"] ++
   (List.range 16).map (s!"XMM{·}") ++ ["ST0"]
 
+/-- The clobbers as written: `%` before those `percentClobbers` lists. -/
+def asmClobberSpellings (info : AsmInfo) : List String :=
+  (info.clobbers.toList.zipIdx).map fun (c, i) =>
+    if info.percentClobbers.contains i then "%" ++ c else c
+
 /-- `ExtendedAsm.check_clobbers` (x86 has no scratch registers). -/
 def asmCheckClobbers (clobbers : List String) : M Unit := do
   for c in clobbers do
@@ -158,7 +164,7 @@ def asmTransf (info : AsmInfo) (outs ins : Array AExpr) :
     M (String × Option AExpr × List AsmArg) := do
   let (output, inputs1, subst1, pos) ← asmTransfOutputs info outs
   let (inputs, subst) ← asmTransfInputs info ins pos subst1
-  asmCheckClobbers info.clobbers.toList
+  asmCheckClobbers (asmClobberSpellings info)
   return (← asmRename info.template subst, output, inputs1 ++ inputs)
 
 end CompCert4Lean.Import
