@@ -142,13 +142,13 @@ conversion and decay: under them, to the first cast or lvalue conversion or
 decay. -/
 partial def stripImplicit (e : AExpr) : AExpr :=
   match e.node with
-  | .conv k x fromCast => if isLvalueKind k || fromCast then e else stripImplicit x
+  | .conv k x fromCast _ => if isLvalueKind k || fromCast then e else stripImplicit x
   | _ => e
 
 /-- The name of a function called directly. -/
 def calleeName? (fn : AExpr) : Option String :=
   match fn.node with
-  | .conv .functionDecay f _ => match f.node with
+  | .conv .functionDecay f _ _ => match f.node with
       | .var (.global sym) => some sym
       | _ => none
   | _ => none
@@ -315,15 +315,15 @@ def isStructCall (e : AExpr) : Bool :=
 /-- The operands of an expression, in source order. -/
 partial def exprChildren (e : AExpr) : List AExpr :=
   match e.node with
-  | .conv _ x _ | .unary _ _ x | .logNot x | .deref x _ | .addrOf x | .member x .. | .bitField x ..
-  | .complexPart _ x | .incDec _ _ x _ _ | .ptrIncDec _ _ x _ | .vaArg x | .atomicLoad x _ => [x]
-  | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
-  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _
+  | .conv _ x _ _ | .unary _ _ x | .logNot x | .deref x _ | .addrOf x | .member x .. | .bitField x ..
+  | .complexPart _ x | .incDec _ _ x _ _ _ | .ptrIncDec _ _ x _ | .vaArg x | .atomicLoad x _ => [x]
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
   | .intPtrAddAssign a b _ _
   | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ => [a, b]
   | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .cond a b c | .atomicCompareExchange a b c .. => [a, b, c]
   | .call f args _ => f :: args.toList
-  | .builtin _ args _ => args.toList
+  | .builtin _ args _ _ => args.toList
   | .vlaSizeof _ size => [size]
   | .compoundLit _ steps => steps.toList.filterMap fun
       | .store _ v => some v
@@ -336,7 +336,7 @@ compared with a pointer or opposite one in a conditional
 null-pointer conversion of it to the other operand's type. -/
 def nullConst? (e : AExpr) : M (Option expr) := do
   match e.node with
-  | .conv .nullToPointer x false =>
+  | .conv .nullToPointer x false _ =>
       if x.node matches .intConst 0 then
         return some (.Ecast (.Eval (.Vint (mkInt 0)) (.Tint .I32 .Signed noattr)) (.Tpointer .Tvoid noattr))
       return none
@@ -347,7 +347,7 @@ mutual
 /-- An rvalue (`C2C.convertExpr`). -/
 partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
   match e.node with
-  | .conv k x fromCast =>
+  | .conv k x fromCast _ =>
       -- A cast as written (an identity one included) is an `Ecast`; the
       -- other conversions disappear, but for lvalue conversion and decay.
       if fromCast then
@@ -369,11 +369,11 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
       let r ← convRV .val x
       eunop (match op with | .neg => .Oneg | .bitNot => .Onotint) r
   | .logNot x => eunop .Onotbool (← convRV .val x)
-  | .arith op _ a b =>
+  | .arith op _ a b _ =>
       let r2 ← convRV .val b
       let r1 ← convRV .val a
       ebinop (arithOp op) r1 r2
-  | .cmp op _ a b =>
+  | .cmp op _ a b _ =>
       let r2 ← match ← nullConst? b with | some n => pure n | none => convRV .val b
       let r1 ← match ← nullConst? a with | some n => pure n | none => convRV .val a
       ebinop (cmpOp op) r1 r2
@@ -416,7 +416,7 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
           let l' ← convLV l
           let r' ← convRV .val r
           eassign l' r'
-  | .compoundAssign op _ l r _ _ _ =>
+  | .compoundAssign op _ l r _ _ _ _ =>
       let l' ← convLV l
       let r' ← convRV .val r
       eassignop (arithOp op) l' r'
@@ -430,12 +430,12 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
       let l' ← convLV l
       let r' ← convRV .val p
       eassignop .Oadd l' r'
-  | .incDec pre inc l _ _ | .ptrIncDec pre inc l _ =>
+  | .incDec pre inc l _ _ _ | .ptrIncDec pre inc l _ =>
       let l' ← convLV l
       let id : incr_or_decr := if inc then .Incr else .Decr
       if pre then epreincr id l' else epostincr id l'
   | .call fn args _ => convCall ctx none fn args e
-  | .builtin b args name => convBuiltin b args name e
+  | .builtin b args name _ => convBuiltin b args name e
   | .sizeofType t _ => return esizeof (← convType t)
   | .alignofType t _ => return ealignof (← convType t)
   | .vlaSizeof .. => excluded "variable length arrays"
@@ -471,7 +471,7 @@ partial def convLV (e : AExpr) : M expr := do
       -- `*f` for a function designator `f` is `f` (`Elab`, unary `*` on a
       -- function).
       match e.ty.ty, x.node with
-      | .function _, .conv .functionDecay z _ => convLV z
+      | .function _, .conv .functionDecay z _ _ => convLV z
       | _, _ => ederef (← convRV .val x)
   | .member x comp idx | .bitField x comp idx =>
       let r ← if x.cat == .lvalue then evalof (← convLV x) else convRV .val x
@@ -485,7 +485,7 @@ partial def convLV (e : AExpr) : M expr := do
       -- Its initialisation is done at the enclosing `expandExpr` boundary.
       modify fun s => { s with compoundPending := s.compoundPending.push (offsetOf e, name, steps) }
       return .Evar (← intern info.name) info.type
-  | .conv k x _ =>
+  | .conv k x _ _ =>
       -- An lvalue under a conversion node: only through stacked lvalues.
       if isLvalueKind k then convLV x else fail "illegal lvalue"
   | _ => fail "illegal lvalue"
@@ -640,7 +640,7 @@ partial def annotArgType (a : AExpr) : M type := do
 /-- The text of a string literal argument. -/
 partial def literalText (a : AExpr) : M String := do
   match a.node with
-  | .conv _ x _ => literalText x
+  | .conv _ x _ _ => literalText x
   | .stringLit sym =>
       let some sd := (← get).program.strings.find? (·.symbol == sym) | fail "internal error: string"
       let bytes := (sd.units.toList.dropLast).map fun u => UInt8.ofNat u
