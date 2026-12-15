@@ -42,7 +42,8 @@ frontend makes only with `-g` (whose line annotations this back end refuses).
 Inline assembly (`EF_inline_asm`, `-finline-asm`) is not printed as text. Its template is
 substituted as `PrintAsmaux.print_inline_asm` does, then parsed by the library
 (`Lib.parseTemplate`) into checked instructions, whose writes are checked against the
-block's output register and declared clobbers (`Lib.checkClobbers`). A template the library
+block's output register and declared clobbers, the status flags being implicitly clobbered as
+in GCC (`Lib.checkClobbers`, see `inlineAsm`). A template the library
 refuses, or whose writes fall outside the declared ones, is refused with the library's
 diagnostic (`inlineAsm`).
 -/
@@ -553,7 +554,25 @@ def inlineAsm (txt : List UInt8) (sg : signature) (clob : List Expand.RocqString
   let items ← match Lib.parseTemplate source clobbers (← read).features with
     | .ok items => pure items
     | .error e => refuse (toString e)
-  match Lib.checkClobbers items (asmOutputs res) clobbers with
+  -- `implicitCc := true`: the status flags are taken as clobbered whether or not `"cc"` is
+  -- declared, as GCC does on x86. This is sound because CompCert keeps no flags live across an
+  -- inline-asm statement:
+  -- * the flags (`CR ZF`, `CF`, `PF`, `SF`, `OF`) are Asm pseudo-registers with no Mach
+  --   counterpart (`preg_of` never yields a `CR`), so the register allocator cannot keep a value
+  --   in them;
+  -- * `Asmgen` translates every Mach instruction on its own, and Asmgenproof's invariant between
+  --   two Mach instructions (`agree`) constrains only the Mach registers and `SP`, never a flag:
+  --   the code of every Mach instruction is correct whatever the flags on entry, so a flag read
+  --   (`jcc`, `setcc`, `cmov` from `Mcond`, `Mop` of a comparison or `Osel`) is of one set by the
+  --   same instruction's code. `EF_inline_asm` is a single `Mbuiltin`, so nothing after it reads
+  --   flags set before it;
+  -- * the Asm semantics of `Pbuiltin` (`exec_step_builtin`) ends with `nextinstr_nf`, which
+  --   undefines all five flags for every builtin, inline asm included, whatever
+  --   `destroyed_by_builtin` (here `destroyed_by_clobber`, which ignores `"cc"`: it is not a
+  --   register name) says; `ExtendedAsm.check_clobbers` accepts `"cc"` and gives it no effect.
+  -- The direction flag is not covered: the library checks it separately in either mode. In
+  -- either mode a block that reads flags it did not set itself is refused (`flagsInput`).
+  match Lib.checkClobbers items (asmOutputs res) clobbers (implicitCc := true) with
   | .ok () => pure ()
   | .error e => refuse (toString e)
   item (.comment "begin inline assembly")
