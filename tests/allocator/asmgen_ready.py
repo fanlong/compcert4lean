@@ -16,7 +16,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from compile_c import parse_args
-from prototype import BUILD, COMPCERT_ROOT, LEAN, REPO, compile_source, execute, prepare
+from prototype import BUILD, COMPCERT_ROOT, LEAN, lean_prefix, REPO, compile_source, execute, prepare
 
 
 def measure(source, level, root, folder):
@@ -33,7 +33,7 @@ def measure(source, level, root, folder):
     if not csyntax.exists():
         return {"source": str(source), "level": level, "frontend": error}
     try:
-        execute([LEAN, "--allocator-report", csyntax, case / "report.json"], timeout=600)
+        execute([*lean_prefix(), "--allocator-report", csyntax, case / "report.json"], timeout=600)
         functions = json.loads((case / "report.json").read_text())
     except Exception as exception:
         return {"source": str(source), "level": level, "compile": error, "report": str(exception)[-300:]}

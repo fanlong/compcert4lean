@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import compile_batch
 import prototype
 from compile_c import parse_args
-from prototype import BUILD, LEAN, CompileError, LeanSession, compile_source, execute, prepare
+from prototype import BUILD, LEAN, lean_prefix, CompileError, LeanSession, compile_source, execute, prepare
 
 
 class BatchTests(unittest.TestCase):
@@ -23,7 +23,7 @@ class BatchTests(unittest.TestCase):
         session = LeanSession(folder)
         try:
             prepare(root)
-            expected = execute([LEAN, "--version"]).decode().strip()
+            expected = execute([*lean_prefix(), "--version"]).decode().strip()
             self.assertEqual(session.version(deadline=time.monotonic() + 30), expected)
             previous = session.process
             versions = prepare(root, lean_session=session)
@@ -65,7 +65,7 @@ class BatchTests(unittest.TestCase):
             session.close()
         requests = [{"operation": "version"}, {"operation": "version", "input": "unused"},
                     {"operation": "version"}]
-        responses = execute([LEAN, "--server"], stdin=("\n".join(map(json.dumps, requests)) + "\n").encode(), timeout=30)
+        responses = execute([*lean_prefix(), "--server"], stdin=("\n".join(map(json.dumps, requests)) + "\n").encode(), timeout=30)
         decoded = list(map(json.loads, responses.splitlines()))
         self.assertEqual([response["ok"] for response in decoded], [True, False, True])
         self.assertEqual([decoded[index]["version"] for index in [0, 2]], [expected, expected])
@@ -95,7 +95,7 @@ class BatchTests(unittest.TestCase):
         original_execute = prototype.execute
 
         def changed_version(command, **kwargs):
-            if list(map(str, command)) == [str(LEAN), "--version"]:
+            if list(map(str, command)) == [*map(str, lean_prefix()), "--version"]:
                 return b"Lean (version incompatible)\n"
             return original_execute(command, **kwargs)
 
@@ -189,7 +189,7 @@ class BatchTests(unittest.TestCase):
         finally:
             session.close()
         requests = ["not-json", json.dumps({"input": str(inputs[0] / "csyntax.json"), "output": str(target)})]
-        responses = execute([LEAN, "--server"], stdin=("\n".join(requests) + "\n").encode(), timeout=30)
+        responses = execute([*lean_prefix(), "--server"], stdin=("\n".join(requests) + "\n").encode(), timeout=30)
         self.assertEqual([json.loads(line)["ok"] for line in responses.splitlines()], [False, True])
         self.assertEqual(target.read_bytes(), (inputs[0] / "asm.json").read_bytes())
 

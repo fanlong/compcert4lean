@@ -5,7 +5,7 @@ import argparse
 from pathlib import Path
 import sys
 
-from prototype import COMPCERT_ROOT, CompileError, REPO, compile_source
+from prototype import ALLOCATOR_PIPELINES, COMPCERT_ROOT, CompileError, REPO, compile_source, select_allocator
 
 
 class PreprocessorOption(argparse.Action):
@@ -53,6 +53,8 @@ def parse_args(argv=None):
         parser.add_argument("-f" + option, dest="language", action="append_const", const="-f" + option)
     parser.add_argument("--compcert-root", type=Path, default=COMPCERT_ROOT)
     parser.add_argument("--keep-temps", action="store_true")
+    parser.add_argument("--allocator", choices=ALLOCATOR_PIPELINES,
+                        help="Lean pipeline (default: COMPCERT4LEAN_ALLOCATOR or default)")
     parser.add_argument("--compile-timeout", type=float, default=300)
     parser.add_argument("--link-timeout", type=float, default=300)
     normalized = []
@@ -67,7 +69,7 @@ def parse_args(argv=None):
         elif argument.startswith("-"):
             normalized.append(argument)
             if argument in {"-o", "-I", "-D", "-U", "-L", "-l", "-std", "--compcert-root",
-                            "--compile-timeout", "--link-timeout"}:
+                            "--compile-timeout", "--link-timeout", "--allocator"}:
                 value = next(arguments, None)
                 if value is None:
                     parser.error(f"{argument} requires a value")
@@ -94,6 +96,7 @@ def parse_args(argv=None):
 def main():
     try:
         options = parse_args()
+        select_allocator(options.allocator)
         folder = compile_source(options)
         if options.keep_temps:
             print(f"Artifacts: {folder}")
