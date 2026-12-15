@@ -3,6 +3,8 @@ import CompCert4Lean.Prototype.Services
 import CompCert4Lean.Prototype.AllocationReport
 import CompCert4Lean.Driver.Diagnostics
 import CompCert4Lean.Prototype.AllocationTrace
+import CompCert4Lean.Prototype.AllocationReportComplete
+import CompCert4Lean.Prototype.AllocationTraceComplete
 
 namespace CompCert4Lean.Prototype
 
@@ -304,7 +306,7 @@ def run (args : List String) : IO UInt32 := do
       let result := do
         let input ← Json.parse text
         let (source, fresh) ← decodeSource input
-        demandReport (← decodeConfiguration input) (← decodeInlining input)
+        Complete.demandReport (← decodeConfiguration input) (← decodeInlining input)
           (← decodeAllocationContext input) source fresh
       match result with
       | .error message => (← IO.getStderr).putStrLn message; return 1

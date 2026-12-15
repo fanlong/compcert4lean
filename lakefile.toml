@@ -21,6 +21,10 @@ name = "allocatorTests"
 root = "tests.allocator.Main"
 
 [[lean_exe]]
+name = "allocatorTestsComplete"
+root = "tests.allocator.Complete"
+
+[[lean_exe]]
 name = "coreDiagnostics"
 root = "tests.prototype.CSEReproducer"
 

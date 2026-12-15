@@ -1,13 +1,14 @@
 import CompCert4Lean.Prototype.Services
 import CompCert4Lean.Prototype.Main
-import CompCert4Lean.Allocator.ShapeWebs
-import CompCert4Lean.Allocator.SlotSeparation
+import CompCert4Lean.Allocator.Complete.ShapeWebs
+import CompCert4Lean.Allocator.Complete.SlotSeparation
 
 
 /-! Corpus driver for `Probe.lean`'s `checkKeys`: append
 `#eval runCorpus ["path/to/csyntax.json", ...]` and run with `lake env lean`. -/
 
-open CompCert4Lean CompCert4Lean.Allocator Common.AST Backend Backend.Registers Backend.Locations
+open CompCert4Lean CompCert4Lean.Allocator.Complete Common.AST Backend Backend.Registers Backend.Locations
+open CompCert4Lean.Allocator (IndexSet IndexMap AllocationContext AllocationStats regEqual locEqual locDisjoint typeEqual registerClass machineClass integerPreferred integerRemaining floatRegisters available preferredRegisters remainingRegisters registerPool reservedWellFormed operationConstraints stringEqual builtinConstraints twoAddress machineIndex setOfList setUnion setRemove IndexSetCache)
 open Foundation.Numbers.Rocq.Coq Lib.Maps X86.Machregs BudgetAnnotation
 instance : Inhabited XInstruction := ⟨.ret []⟩
 instance : Inhabited XBlock := ⟨{source := PArith.BinPos.Pos.of_nat 1, instructions := []}⟩
@@ -377,7 +378,7 @@ def corpusFile (path : String) : IO (Nat × Nat × List String) := do
     let cfg ← CompCert4Lean.Prototype.decodeConfiguration input
     let inl ← CompCert4Lean.Prototype.decodeInlining input
     let ctx ← CompCert4Lean.Prototype.decodeAllocationContext input
-    let rtl ← CompCert4Lean.Prototype.reportRTL cfg inl source fresh
+    let rtl ← CompCert4Lean.Prototype.Complete.reportRTL cfg inl source fresh
     let mut fns := 0
     let mut bad := 0
     let mut msgs := []

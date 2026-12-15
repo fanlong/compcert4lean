@@ -1,6 +1,6 @@
 import CompCert4Lean.Prototype.FrontendSuccess
 import CompCert4Lean.Backend.SelectionReady
-import CompCert4Lean.Allocator.AsmgenComplete
+import CompCert4Lean.Allocator.Complete.AsmgenComplete
 import CompCert4Lean.Cfrontend.CminorgenReady
 import CompCert4Lean.Cfrontend.SimplExprReady
 
@@ -78,7 +78,7 @@ theorem frontend_inputs (cfg : Config.CompilerConfig)
   exact ⟨p0, p1, p2, p3, p4, src, e0, e1, e2, e3, e4, e5,
     Cfrontend.FrontendHelpers.selectionPremises_of_source_prototype cfg hn hu e0 e1 e2 e3⟩
 
-open Allocator Allocator.AsmgenComplete Allocator.RegallocComplete Allocator.Colorability
+open Allocator.Complete Allocator.Complete.AsmgenComplete Allocator.Complete.RegallocComplete Allocator.Complete.Colorability
 open Driver.Compiler Driver.CompilerTyping
 
 /-- **End-to-end completeness from the source checks.** The frontend reaches an RTL
@@ -86,7 +86,7 @@ program `src`, and whenever the RTL passes before allocation succeed on it (`q`)
 the RTL and allocation premises hold, `transf_c_program` succeeds and the bridge
 accepts its output. -/
 theorem pipeline_complete_source (cfg : Config.CompilerConfig)
-    (inlineCfg : Backend.Inlining.InliningConfig) (context : AllocationContext)
+    (inlineCfg : Backend.Inlining.InliningConfig) (context : Allocator.AllocationContext)
     (service : Backend.Linearize.EnumerationService)
     (ctx : Cfrontend.SimplExpr.FreshIdentContext) {p : Cfrontend.Csyntax.program}
     (hok : Cfrontend.CsyntaxOk.programOk p = true) (hty : Cfrontend.CsyntaxTy.programTy p = true)
@@ -99,14 +99,14 @@ theorem pipeline_complete_source (cfg : Config.CompilerConfig)
     (hready : BuiltinShapesSimplExpr.CsyntaxReadyProgram p) :
     ∃ src : Backend.RTL.program, ∀ q, rtlPrefix cfg inlineCfg src = .OK q →
       BuiltinShapesInlining.VariadicNoinline inlineCfg src →
-      (∀ f env, CompCert4Lean.Allocator.AsmgenReady.InternalIn q f → Backend.RTLtyping.type_function cfg f = .OK env →
+      (∀ f env, CompCert4Lean.Allocator.Complete.AsmgenReady.InternalIn q f → Backend.RTLtyping.type_function cfg f = .OK env →
         BuiltinReadiness.basesReadyB f env = true) →
       X86_64.Archi.win64 cfg = false → reservedAdmissible context →
-      (∀ f, CompCert4Lean.Allocator.AsmgenReady.InternalIn q f →
+      (∀ f, CompCert4Lean.Allocator.Complete.AsmgenReady.InternalIn q f →
         ∀ env, Backend.RTLtyping.type_function cfg f = .OK env →
           BuiltinFitsPipeline.inlineAsmFits context env f = true) →
-      (∀ f, CompCert4Lean.Allocator.AsmgenReady.InternalIn q f → Obligations cfg context f) →
-      (∀ f tf, CompCert4Lean.Allocator.AsmgenReady.InternalIn q f → regalloc cfg context f = .OK tf →
+      (∀ f, CompCert4Lean.Allocator.Complete.AsmgenReady.InternalIn q f → Obligations cfg context f) →
+      (∀ f tf, CompCert4Lean.Allocator.Complete.AsmgenReady.InternalIn q f → regalloc cfg context f = .OK tf →
         FunctionPremises cfg service tf) →
       ∃ asm, transf_c_program cfg (selectionFor cfg) inlineCfg (regalloc cfg context) service ctx
           p = .OK asm ∧ BridgeCompat.asmProgramCompatible asm = true := by

@@ -1,6 +1,6 @@
-import CompCert4Lean.Allocator.KeyTraceProof
-import CompCert4Lean.Allocator.MoveBlockProof
-import CompCert4Lean.Allocator.CallKeysProof
+import CompCert4Lean.Allocator.Complete.KeyTraceProof
+import CompCert4Lean.Allocator.Complete.MoveBlockProof
+import CompCert4Lean.Allocator.Complete.CallKeysProof
 import CompCert4Lean.Backend.Allocation
 import CompCert4Lean.Prototype.Services
 import CompCert4Lean.Prototype.Main
@@ -10,7 +10,8 @@ import CompCert4Lean.Prototype.Main
 Run with `lake exe keysProbe path/to/csyntax.json ...` (or append `#eval runCorpus [...]` and use
 `lake env lean`, which is much slower). -/
 
-open CompCert4Lean CompCert4Lean.Allocator Common.AST Backend Backend.Registers Backend.Locations
+open CompCert4Lean CompCert4Lean.Allocator.Complete Common.AST Backend Backend.Registers Backend.Locations
+open CompCert4Lean.Allocator (IndexSet IndexMap AllocationContext AllocationStats regEqual locEqual locDisjoint typeEqual registerClass machineClass integerPreferred integerRemaining floatRegisters available preferredRegisters remainingRegisters registerPool reservedWellFormed operationConstraints stringEqual builtinConstraints twoAddress machineIndex setOfList setUnion setRemove IndexSetCache)
 open Foundation.Numbers.Rocq.Coq Lib.Maps X86.Machregs BudgetAnnotation ShapeKeys KeyTraceProof
 
 instance : Inhabited XInstruction := ⟨.ret []⟩
@@ -262,7 +263,7 @@ def corpusFile (path : String) : IO (Nat × Nat × List String) := do
     let cfg ← CompCert4Lean.Prototype.decodeConfiguration input
     let inl ← CompCert4Lean.Prototype.decodeInlining input
     let ctx ← CompCert4Lean.Prototype.decodeAllocationContext input
-    let rtl ← CompCert4Lean.Prototype.reportRTL cfg inl source fresh
+    let rtl ← CompCert4Lean.Prototype.Complete.reportRTL cfg inl source fresh
     let mut fns := 0
     let mut bad := 0
     let mut msgs := []
@@ -392,7 +393,7 @@ def finalDceFile (path : String) (initial : Bool) : IO (Nat × Nat × Nat) := do
     let cfg ← CompCert4Lean.Prototype.decodeConfiguration input
     let inl ← CompCert4Lean.Prototype.decodeInlining input
     let ctx ← CompCert4Lean.Prototype.decodeAllocationContext input
-    let rtl ← CompCert4Lean.Prototype.reportRTL cfg inl source fresh
+    let rtl ← CompCert4Lean.Prototype.Complete.reportRTL cfg inl source fresh
     let mut fns := 0
     let mut changed := 0
     let mut total := 0

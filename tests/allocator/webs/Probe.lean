@@ -1,6 +1,6 @@
 import CompCert4Lean.Prototype.Services
-import CompCert4Lean.Allocator.ShapeWebs
-import CompCert4Lean.Allocator.SlotSeparation
+import CompCert4Lean.Allocator.Complete.ShapeWebs
+import CompCert4Lean.Allocator.Complete.SlotSeparation
 
 
 /-!
@@ -19,7 +19,8 @@ Run from the repository root: `lake env lean tests/allocator/webs/Probe.lean`.
 `Corpus.lean` runs `checkKeys` over `csyntax.json` artifacts (list paths in its final `#eval`).
 -/
 
-open CompCert4Lean CompCert4Lean.Allocator Common.AST Backend Backend.Registers Backend.Locations
+open CompCert4Lean CompCert4Lean.Allocator.Complete Common.AST Backend Backend.Registers Backend.Locations
+open CompCert4Lean.Allocator (IndexSet IndexMap AllocationContext AllocationStats regEqual locEqual locDisjoint typeEqual registerClass machineClass integerPreferred integerRemaining floatRegisters available preferredRegisters remainingRegisters registerPool reservedWellFormed operationConstraints stringEqual builtinConstraints twoAddress machineIndex setOfList setUnion setRemove IndexSetCache)
 open Foundation.Numbers.Rocq.Coq Lib.Maps X86.Machregs BudgetAnnotation
 instance : Inhabited XInstruction := ⟨.ret []⟩
 instance : Inhabited XBlock := ⟨{source := PArith.BinPos.Pos.of_nat 1, instructions := []}⟩

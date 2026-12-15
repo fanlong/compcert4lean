@@ -5,7 +5,7 @@ import CompCert4Lean.Cfrontend.FrontendFresh
 import CompCert4Lean.Cfrontend.FrontendForms
 import CompCert4Lean.Cfrontend.FrontendHelpers
 import CompCert4Lean.Backend.SelectionReady
-import CompCert4Lean.Allocator.BuiltinShapesSimplExpr
+import CompCert4Lean.Allocator.Complete.BuiltinShapesSimplExpr
 import CompCert4Lean.Cfrontend.SimplExprReady
 import CompCert4Lean.Cfrontend.GlobalsDeclared
 
@@ -159,7 +159,7 @@ def main (args : List String) : IO UInt32 := do
       unless FrontendHelpers.noHelperRefsB p do
         rejected := rejected + 1
         IO.println "  NoHelperRefs rejected"
-      unless Allocator.BuiltinShapesSimplExpr.csyntaxReadyB p do
+      unless Allocator.Complete.BuiltinShapesSimplExpr.csyntaxReadyB p do
         rejected := rejected + 1
         IO.println "  CsyntaxReadyProgram rejected"
       unless Cfrontend.SimplExprReady.cxProgramReady p do

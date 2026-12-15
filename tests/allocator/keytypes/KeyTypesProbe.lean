@@ -1,11 +1,12 @@
-import CompCert4Lean.Allocator.KeyTypesStart
+import CompCert4Lean.Allocator.Complete.KeyTypesStart
 import CompCert4Lean.Prototype.Services
 import CompCert4Lean.Prototype.Main
 
 /-! Executable check of `KeyTypesProof.KeyTypePremises` with `vt z := (variableInfo X z).type`.
 Run with `lake exe keyTypesProbe path/to/csyntax.json ...`. -/
 
-open CompCert4Lean CompCert4Lean.Allocator Common.AST Backend Backend.Registers Backend.Locations
+open CompCert4Lean CompCert4Lean.Allocator.Complete Common.AST Backend Backend.Registers Backend.Locations
+open CompCert4Lean.Allocator (IndexSet IndexMap AllocationContext AllocationStats regEqual locEqual locDisjoint typeEqual registerClass machineClass integerPreferred integerRemaining floatRegisters available preferredRegisters remainingRegisters registerPool reservedWellFormed operationConstraints stringEqual builtinConstraints twoAddress machineIndex setOfList setUnion setRemove IndexSetCache)
 open Foundation.Numbers.Rocq.Coq Lib.Maps X86.Machregs BudgetAnnotation ShapeKeys KeyTraceProof KeyTypesProof KeyTypesStart
 
 deriving instance Repr for CompCert4Lean.Common.AST.typ
@@ -118,7 +119,7 @@ def corpusFile (path : String) : IO (Nat × Nat × List String) := do
     let cfg ← CompCert4Lean.Prototype.decodeConfiguration input
     let inl ← CompCert4Lean.Prototype.decodeInlining input
     let ctx ← CompCert4Lean.Prototype.decodeAllocationContext input
-    let rtl ← CompCert4Lean.Prototype.reportRTL cfg inl source fresh
+    let rtl ← CompCert4Lean.Prototype.Complete.reportRTL cfg inl source fresh
     let mut fns := 0
     let mut bad := 0
     let mut msgs := []

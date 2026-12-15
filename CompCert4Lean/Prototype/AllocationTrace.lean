@@ -28,7 +28,8 @@ def traceAllocationRounds (configuration : Config.CompilerConfig) (context : All
       emit (stagePrefix ++ "interference-" ++ toString graph.present.size)
       let initial := initialColoring context function graph
       emit (stagePrefix ++ "initial-" ++ toString initial.moves.size)
-      let state := colorWorklists context function initial (initialColoring_work context function graph)
+      let bound := function.variables.size + initial.moves.size + 1
+      let state ← traceResult (colorWorklists context function (bound * bound * bound) initial)
       emit (stagePrefix ++ "worklists")
       let coloring ← traceResult (assignColors context function state)
       emit (stagePrefix ++ "colors")
