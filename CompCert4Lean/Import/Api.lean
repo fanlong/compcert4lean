@@ -1,4 +1,4 @@
-import CFrontend
+import CompCert4Lean.Import.Facts
 
 /-!
 # The C frontend's API, in one place
@@ -17,12 +17,11 @@ from the disk as the preprocessor asks for them (`InternalCpp.runEnvIO`, as
 `elaborateIO` does).
 
 The preprocessed text then goes through the frontend's own
-`elaboratePreprocessed` (lexer, parser, elaborator, checker). The
-translator also reads the tokens and the parse tree (`Facts.lean`: the
-`#pragma` lines, `for` initialisers, `__func__`, unary `*` against
-`E1[E2]`), so they are lexed and parsed once more here: the pure
-`CFrontend.elaborate` returns only the program. When the AST carries those,
-this becomes a single call of `CFrontend.elaborateIO`.
+`elaboratePreprocessed` (lexer, parser, elaborator, checker), once. The
+translator reads everything from the elaborated AST but the `asm` labels on
+declarations (`Facts.lean`, WORKAROUND for kim-em/lean-c-frontend#102), for
+which the text is lexed and parsed once more here. Without that scan this
+becomes a single call of `CFrontend.elaborateIO`.
 
 The profile rejects every feature class that CompCert does not support
 (lean-c-frontend #40), so the translator never sees them.
@@ -55,12 +54,12 @@ structure FrontendRequest where
   otherwise the profile rejects it (`profileFor`). -/
   longDouble : Bool := false
 
-/-- An elaborated translation unit with its parse tree. -/
+/-- An elaborated translation unit. -/
 structure Elaborated where
   program : Ast.Program
-  tree : Syntax.TranslationUnit
-  /-- The tokens the tree was parsed from. -/
-  tokens : Array Syntax.Token
+  /-- The `asm` labels on its declarations (WORKAROUND for
+  kim-em/lean-c-frontend#102). -/
+  asmLabels : Array AsmLabel
   warnings : Array Diagnostic
 
 /-- The dialect for a CompCert `-std=` value: GNU, as CompCert's parser
@@ -148,13 +147,14 @@ def elaborate (req : FrontendRequest) : IO (Except String Elaborated) := do
   if !r.ok then return .error (renderDiagnostics r.diagnostics)
   let options := env.toOptions
   let name := displayName req.file
-  let (toks, _, _) := lexPreprocessed options.dialect name r.text r.provenance
   match elaboratePreprocessed options name r.text r.provenance r.diagnostics with
   | .error ds => return .error (renderDiagnostics ds)
   | .ok e =>
-    -- The parse tree of the tokens just elaborated (no diagnostics: the
-    -- same parse succeeded in `elaboratePreprocessed`).
+    -- WORKAROUND for kim-em/lean-c-frontend#102: the parse tree of the
+    -- text just elaborated (no diagnostics: the same parse succeeded in
+    -- `elaboratePreprocessed`), for its `asm` labels.
+    let (toks, _, _) := lexPreprocessed options.dialect name r.text r.provenance
     let (tu, _) := Syntax.parse options.dialect toks
-    return .ok { program := e.program, tree := tu, tokens := toks, warnings := e.diagnostics }
+    return .ok { program := e.program, asmLabels := asmLabels tu, warnings := e.diagnostics }
 
 end CompCert4Lean.Import

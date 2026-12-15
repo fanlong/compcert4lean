@@ -4,8 +4,8 @@ import Std.Data.HashMap
 
 `#pragma section`, `#pragma use_section` and `#pragma reserve_register`
 (`CPragmas`), with the section table they act on (`Sections`). The Lean C
-frontend passes `#pragma` lines through as tokens; they take effect, as in
-C2C, for the globals that follow them.
+frontend keeps the pragmas outside function bodies (`Program.pragmas`); they
+take effect, as in C2C, for the globals that follow them.
 -/
 
 namespace CompCert4Lean.Import

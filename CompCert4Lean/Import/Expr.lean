@@ -477,8 +477,7 @@ partial def convLV (e : AExpr) : M expr := do
       let r ← if x.cat == .lvalue then evalof (← convLV x) else convRV .val x
       efield r (← memberName comp idx)
   | .stringLit sym =>
-      if (← get).funcUses.contains (offsetOf e) then
-        let some (n, t) := (← get).funcGlobal | fail "internal error: __func__"
+      if let some (n, t) := (← get).funcGlobals.get? sym then
         return .Evar (← intern n) t
       stringLiteral sym
   | .compoundLit name steps =>

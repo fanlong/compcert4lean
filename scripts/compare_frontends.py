@@ -30,8 +30,18 @@ source's verdict and, for a mismatch, the first differing path.
 Known differences that the corpus does not show, or shows only as above
 (each marked in the translator where it arises):
 
-- `#pragma STDC FENV_ACCESS ON` (and `FENV_ROUND` other than to nearest),
-  which CompCert ignores, is rejected by the Lean C frontend.
+- Pragmas that the Lean C frontend rejects because they would change the
+  program in a way it does not model: `pack`, `scalar_storage_order`, `weak`,
+  `redefine_extname`, `GCC visibility`, and `STDC FENV_ACCESS ON` (and
+  `FENV_ROUND` other than to nearest). CompCert ignores each of them with
+  its "unknown pragma" warning (`tests/source-facts/cases.c`).
+- A pragma where CompCert's parser does not accept one, only as a block
+  item or an external declaration: before a sub-statement (`if (c)
+  #pragma ...`), after a label, among the members of a structure, or inside
+  a declaration. The frontend accepts it, as GCC does; CompCert rejects the
+  program (`tests/source-facts/cases.c`).
+- GCC's `__FUNCTION__` and `__PRETTY_FUNCTION__`, which the frontend takes
+  as `__func__` and CompCert does not declare.
 - CompCert puts an `aligned` attribute of a declaration into its type, so
   that a `sizeof` operand of that type has the attribute too; for the Lean
   C frontend, as for GCC, it belongs to the declaration
@@ -60,9 +70,6 @@ Known differences that the corpus does not show, or shows only as above
   of `__isnanf`, `__isnan` and `__isnanl`: the Csyntax differs, and without
   `-flongdouble` CompCert rejects every use, since the call of the `long
   double` function reaches C2C, while the frontend accepts it.
-- An `asm` clobber written with a leading `%` (`"%rax"`), which CompCert
-  rejects, is taken as `"rax"`: the frontend's `AsmInfo.clobbers` drop the
-  `%`.
 - A UTF-8 character of more than one byte in a plain character constant
   (`'é'`, or `'éè'`), or outside the BMP in a `u` constant (`u'🍌'`), is
   its code point for CompCert, truncated to the constant's type; for the

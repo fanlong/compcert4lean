@@ -270,15 +270,14 @@ def initKindOf (data : List Common.AST.init_data) : String :=
   if data.any (fun d => match d with | .Init_addrof .. => true | _ => false) then "init_reloc" else "init"
 
 /-- Translate a program. -/
-def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Output := do
+def translate (p : CFrontend.Ast.Program) (asmLabels : Array AsmLabel) (flags : Flags) : M Output := do
   -- CompCert's parser has no `asm` labels on declarations, at file or
   -- block scope, on objects (explicit register variables included) or
   -- functions: each is a syntax error for it.
-  if let some (_, n, lbl) := facts.asmLabels[0]? then
-    fail s!"unsupported feature: asm label \"{lbl}\" on the declaration of '{n}' (CompCert's parser does not accept asm labels on declarations)"
+  if let some l := asmLabels[0]? then
+    fail s!"unsupported feature: asm label \"{l.label}\" on the declaration of '{l.name}' (CompCert's parser does not accept asm labels on declarations)"
   let tops := topDecls p
-  modify fun s => { s with program := p, flags,
-                           forInits := facts.forInits, funcUses := facts.funcUses, derefs := facts.derefs }
+  modify fun s => { s with program := p, flags }
   -- Cleanup: what the externally visible definitions refer to.
   let globalsBy : Std.HashMap String GlobalVar := p.globals.foldl (fun m g => m.insert g.symbol g) {}
   let functionsBy : Std.HashMap String FunctionDecl := p.functions.foldl (fun m f => m.insert f.symbol f) {}
@@ -368,6 +367,13 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
         | some pos => (pos, 2, 0)
         | none => blockKey g.loc.offset
     entities := entities.push (key, .var g)
+  -- `__func__` (`StringData.func`): one string per function that uses it,
+  -- holding the function's name. Elab defines a function's `__func__` for
+  -- every function, and Cleanup removes it when nothing kept refers to it
+  -- (a `sizeof` operand, which the frontend folds, does not).
+  let funcStringOf (f : FunctionDecl) : Option CFrontend.Ast.StringData :=
+    if f.body.isNone then none else
+    p.strings.find? fun sd => sd.func && sd.units == (f.name.toUTF8.toList.map (·.toNat)).toArray.push 0
   for f in p.functions do
     if !kept.contains f.symbol || isBuiltin f.name then continue
     let key : Key := match topPosition tops f.name with
@@ -375,8 +381,9 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
       | none => ((enclosing f.loc.offset).getD f.loc.offset, 1, f.loc.offset)
     let pos := key.1
     entities := entities.push (key, .fn f)
-    if f.body.isSome && facts.funcUsers.contains f.name then
-      entities := entities.push ((pos, 0, 0), .func f)
+    if let some sd := funcStringOf f then
+      if kept.contains sd.symbol then
+        entities := entities.push ((pos, 0, 0), .func f)
   let ordered := entities.qsort (fun a b => keyLt a.1 b.1)
   for f in p.functions do
     if let some body := f.body then
@@ -410,13 +417,18 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
         let (n, u) := renameIn used "__func__"
         used := u
         funcNames := funcNames.insert f.symbol n
+        if let some sd := funcStringOf f then
+          let t := Cfrontend.Ctypes.type.Tarray (.Tint .I8 .Signed noattr) (zOfNat sd.units.size) noattr
+          modify fun s => { s with funcGlobals := s.funcGlobals.insert sd.symbol (n, t) }
   modify fun s => { s with globalNames }
   -- Translate.
   let mut userDefs : Array (Ident × Common.AST.globdef (fundef function) type) := #[]
   let mut decls : Array (Ident × DeclInfo) := #[]
-  -- CompCert's pragmas take effect for the globals after them.
+  -- CompCert's pragmas take effect for the globals after them. Those in
+  -- function bodies (`Stmt.pragma`), which Elab ignores with a warning,
+  -- unblock to nothing (`Stmt.unblockStmt`).
   let mut pst : PragmaState := {}
-  let mut pendingPragmas := facts.pragmas.toList
+  let mut pendingPragmas := p.pragmas.toList.map fun d => (d.loc.offset, d.text)
   for (key, ent) in ordered do
     while true do
       match pendingPragmas with
@@ -475,11 +487,6 @@ def translate (p : CFrontend.Ast.Program) (facts : Facts) (flags : Flags) : M Ou
             userDefs := userDefs.push (x, .Gfun (← extFunction name t))
         | some body =>
             let usedHere := (usedBefore.get? f.symbol).getD used
-            let funcGlobal ← match funcNames.get? f.symbol with
-              | some n => pure (some (n, Cfrontend.Ctypes.type.Tarray (.Tint .I8 .Signed noattr)
-                  (zOfNat (f.name.toUTF8.size + 1)) noattr))
-              | none => pure none
-            modify fun s => { s with funcGlobal }
             let fd ← convFunction f body usedHere
             userDefs := userDefs.push (x, .Gfun (.Internal fd))
             let inline := if f.noinline || f.type.variadic then "noinline"

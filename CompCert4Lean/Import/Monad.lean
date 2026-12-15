@@ -1,6 +1,5 @@
 import CompCert4Lean.Cfrontend.Csyntax
 import CompCert4Lean.Import.Api
-import CompCert4Lean.Import.Facts
 
 /-!
 # The translator's state
@@ -72,10 +71,6 @@ structure St where
   globalAlignas : Std.HashMap String Nat := {}
   /-- CompCert's member names, per composite of the frontend's table. -/
   memberNames : Std.HashMap Nat (Array String) := {}
-  /-- The offsets of `for` loops' initialising expressions. -/
-  forInits : Std.HashSet Nat := {}
-  /-- The offsets of the source's unary `*` operators (`Facts.derefs`). -/
-  derefs : Std.HashSet Nat := {}
   /-- The struct-return temporaries of the current function: call offset ↦
   CompCert name. -/
   tempNames : Std.HashMap Nat String := {}
@@ -86,10 +81,9 @@ structure St where
   needed : Std.HashMap String type := {}
   /-- The return type of the current function, after struct-return lowering. -/
   structReturn : Option type := none
-  /-- The offsets of the uses of `__func__`. -/
-  funcUses : Std.HashSet Nat := {}
-  /-- CompCert's name and type of the current function's `__func__`. -/
-  funcGlobal : Option (String × type) := none
+  /-- CompCert's name and type of each `__func__`, by its string symbol
+  (`StringData.func`). -/
+  funcGlobals : Std.HashMap String (String × type) := {}
   /-- The body of the function being translated. -/
   currentBody : Option CFrontend.Ast.FunctionBody := none
   /-- The frontend program. -/
