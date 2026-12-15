@@ -32,9 +32,24 @@ Known differences that the corpus does not show, or shows only as above
 
 - Pragmas that the Lean C frontend rejects because they would change the
   program in a way it does not model: `pack`, `scalar_storage_order`, `weak`,
-  `redefine_extname`, `GCC visibility`, and `STDC FENV_ACCESS ON` (and
-  `FENV_ROUND` other than to nearest). CompCert ignores each of them with
-  its "unknown pragma" warning (`tests/source-facts/cases.c`).
+  `redefine_extname`, `GCC visibility`, and `STDC FENV_ROUND` other than to
+  nearest; and `STDC FENV_ACCESS` where C11 7.6.1 does not allow it (after
+  a block's first declaration or statement) or with a switch other than
+  `ON`, `OFF` and `DEFAULT`. CompCert ignores each of them, with its
+  "unknown pragma" warning, which is off by default
+  (`tests/source-facts/cases.c`). A well-placed `STDC FENV_ACCESS` both
+  accept: the translator ignores the AST's `fenvAccess` flags, as CompCert
+  ignores the pragma.
+- GCC's `mode` attribute, which CompCert ignores ("unknown attribute"): a
+  mode that changes the declared type (`mode(DI)` on `int`, `mode(SF)` on
+  `double`, `mode(DF)` on `float`) gives the frontend, as GCC, the mode's
+  type, and CompCert the declared type; a floating mode on an integer type
+  is GCC's error for the frontend (`tests/gcc-extensions/cases.c`).
+- GCC's `N` asm constraint (an unsigned 8-bit immediate), which CompCert
+  does not know: the frontend resolves it to `n` for a qualifying constant
+  and drops it otherwise, so `"N"(0x80)`, which CompCert rejects, is `n`
+  for the translator (`tests/inline-asm/rejected.c`). With another letter
+  CompCert knows (`"Nr"`, `"Ni"`), both read alike.
 - A pragma where CompCert's parser does not accept one, only as a block
   item or an external declaration: before a sub-statement (`if (c)
   #pragma ...`), after a label, among the members of a structure, or inside

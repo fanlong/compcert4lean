@@ -111,18 +111,42 @@ def builtinType (b : BuiltinSig) : type := .Tfunction b.args b.res (builtinCallc
 def findBuiltin (name : String) : Option BuiltinSig :=
   compcertBuiltins.find? (·.name == name)
 
+/-- An embedder builtin's type for a type of a libc builtin's prototype
+(`void`, `int`, `size_t` and pointers to `void` and `char`). -/
+partial def libcBuiltinType? : CFrontend.Ast.QualType → Option CFrontend.Ast.BuiltinType
+  | .mk .void _ _ => some .void
+  | .mk (.int k) _ _ => some (.int k)
+  | .mk (.pointer p@(.mk _ q _)) _ _ => (libcBuiltinType? p).map (.pointer · { const := q.const })
+  | _ => none
+
+/-- GCC's libc string and memory builtins (`__builtin_memset`,
+`__builtin_strlen`, ...: `CFrontend.Ast.libcBuiltinNames`), which the
+frontend makes calls of the libc functions. CompCert does not have them:
+Elab rejects each use (`use of unknown builtin`). Declared as embedder
+builtins, which take precedence over the frontend's own, a use is a
+`builtin .embedder` node that the translator rejects with Elab's
+diagnostic (`Expr.convBuiltin`). The further arguments are not checked,
+as Elab does not check them before its error; the result has the libc
+function's type, so that the call's context elaborates. -/
+def libcBuiltins : Array CFrontend.Ast.BuiltinDecl :=
+  CFrontend.Ast.libcBuiltinNames.toArray.filterMap fun f => do
+    let .mk ret _ _ _ ← CFrontend.Ast.libcBuiltinType .ulong f
+    let t ← libcBuiltinType? ret
+    return { name := "__builtin_" ++ f, params := #[], result := .typed t, variadic := true }
+
 /-- The CompCert builtins declared to the frontend as embedder builtins
 (`Env.builtins`): `__builtin_sel(c, a, b)`, of the common type of `a` and
 `b` (`Elab`'s typing of it), and the annotations `void
 __builtin_annot(const char *, ...)` and `void __builtin_ais_annot(const
 char *, ...)`, whose further arguments get the default argument
-promotions, as for C2C's prototype of them. -/
+promotions, as for C2C's prototype of them. Also GCC's libc builtins,
+which CompCert rejects (`libcBuiltins`). -/
 def embedderBuiltins : Array CFrontend.Ast.BuiltinDecl :=
   let annot (name : String) : CFrontend.Ast.BuiltinDecl :=
     { name, params := #[.typed (.pointer (.int .char) { const := true })], result := .typed .void,
       variadic := true }
   #[{ name := "__builtin_sel", params := #[.scalar, .common, .common], result := .common },
-    annot "__builtin_annot", annot "__builtin_ais_annot"]
+    annot "__builtin_annot", annot "__builtin_ais_annot"] ++ libcBuiltins
 
 /-- Declarations of the builtins the C frontend does not know. -/
 def preludeText : String :=

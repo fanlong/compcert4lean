@@ -124,9 +124,12 @@ def renderDiagnostics (ds : Array Diagnostic) : String :=
 - No `annex-f` profile class: CompCert's preprocessor (GCC's, with glibc's
   `stdc-predef.h`) defines `__STDC_IEC_559__` 1 and `__GCC_IEC_559` 2, as
   the frontend does without the class.
-- The `STDC FENV_ACCESS` and `FENV_ROUND` pragmas, which CompCert ignores,
-  are rejected by the frontend when they would change the floating-point
-  environment; there is no option.
+- The `STDC FENV_ACCESS` pragma, which CompCert ignores (its "unknown
+  pragma" warning is off by default): the frontend accepts it where C11
+  7.6.1 allows it and flags the floating-point operations in its scope
+  (`fenvAccess`), and the translator ignores the flags. A misplaced or
+  malformed one, and `FENV_ROUND` other than to nearest, are errors for
+  the frontend; there is no option.
 - The target is `x86_64-linux-ldbl64` (GCC's `-mlong-double-64`), with or
   without `-flongdouble`: CompCert's x86-64 configuration
   (`Machine.x86_64`) gives `long double` the size and alignment of

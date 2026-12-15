@@ -344,7 +344,9 @@ def nullConst? (e : AExpr) : M (Option expr) := do
 
 mutual
 
-/-- An rvalue (`C2C.convertExpr`). -/
+/-- An rvalue (`C2C.convertExpr`). The `fenvAccess` flags of the
+floating-point operations (`#pragma STDC FENV_ACCESS ON`) are ignored, as
+CompCert ignores the pragma. -/
 partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
   match e.node with
   | .conv k x fromCast _ =>
@@ -693,7 +695,9 @@ partial def convBuiltin (b : Builtin) (args : Array AExpr) (name : String) (call
           return .Ebuiltin (.EF_builtin (rocqString name) sg) [type_bool, ty, ty] (exprList [r1, r2, r3]) ty
       | "__builtin_annot", _ => convAnnot args call
       | "__builtin_ais_annot", _ => unsupported s!"'{name}' with the Lean C frontend"
-      | _, _ => fail s!"internal error: embedder builtin {name}"
+      | _, _ =>
+          if libcBuiltins.any (·.name == name) then fail s!"use of unknown builtin '{name}'"
+          else fail s!"internal error: embedder builtin {name}"
 
 /-- `clzl` or `clzll`, by the name the source wrote. -/
 partial def suffixed (l ll name : String) : String :=
