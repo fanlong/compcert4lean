@@ -1,6 +1,6 @@
 import CompCert4Lean.Cfrontend.Csyntax
 import CompCert4Lean.Import.Api
-import CompCert4Lean.Import.Casts
+import CompCert4Lean.Import.Facts
 
 /-!
 # The translator's state
@@ -33,7 +33,7 @@ structure LocalInfo where
   name : String
   type : type
   /-- The `_Alignas` attribute (a log2) of an explicit alignment
-  (`Types.explicitAlignas`), which the references to it carry. -/
+  (`Types.objectType`), which the references to it carry. -/
   alignas : Option Nat := none
   deriving Inhabited
 
@@ -68,7 +68,7 @@ structure St where
   /-- CompCert's name for each global symbol of the frontend. -/
   globalNames : Std.HashMap String String := {}
   /-- The `_Alignas` attribute (a log2) of the globals with an explicit
-  alignment, by symbol (`Types.explicitAlignas`). -/
+  alignment, by symbol (`Types.objectType`). -/
   globalAlignas : Std.HashMap String Nat := {}
   /-- CompCert's member names, per composite of the frontend's table. -/
   memberNames : Std.HashMap Nat (Array String) := {}
@@ -81,8 +81,6 @@ structure St where
   tempNames : Std.HashMap Nat String := {}
   /-- Global symbols referenced by the code (for dead-declaration removal). -/
   referenced : Std.HashSet String := {}
-  /-- Explicit casts recovered from the parse tree: operand offset ↦ count (`Casts.lean`). -/
-  castOperands : CastTable := {}
   /-- Symbols whose functions are referenced with a type that the translator
   needs to declare (helpers such as `memcpy`). -/
   needed : Std.HashMap String type := {}

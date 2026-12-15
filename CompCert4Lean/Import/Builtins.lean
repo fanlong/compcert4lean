@@ -11,7 +11,8 @@ and so does the translator.
 
 The C frontend knows some of these names itself (the `va_*` builtins,
 `__builtin_bswap16/32/64`, `clz`, `ctz`, `fabs`, `sqrt`, `unreachable`,
-`expect`). `__builtin_sel` is declared to it as an embedder builtin
+`expect`). `__builtin_sel` and the variadic `__builtin_annot` and
+`__builtin_ais_annot` are declared to it as embedder builtins
 (`embedderBuiltins`). The others are declared to it by a prelude,
 `preludeText`, so that a call of one of them is an ordinary call that the
 translator then recognises by name.
@@ -45,8 +46,8 @@ private def tUIntPtr : type := .Tpointer tUInt noattr
 
 /-- The builtins in C2C's order: `builtins_generic`, then the x86 ones. -/
 def compcertBuiltins : List BuiltinSig := [
-  { name := "__builtin_ais_annot", res := .Tvoid, args := [tCharPtr], vararg := true,
-    prelude := "void __builtin_ais_annot(const char *, ...);" },
+  -- Variadic: an embedder builtin (`embedderBuiltins`).
+  { name := "__builtin_ais_annot", res := .Tvoid, args := [tCharPtr], vararg := true },
   { name := "__builtin_bswap64", res := tULong, args := [tULong] },
   { name := "__builtin_bswap", res := tUInt, args := [tUInt],
     prelude := "unsigned int __builtin_bswap(unsigned int);" },
@@ -68,8 +69,8 @@ def compcertBuiltins : List BuiltinSig := [
     prelude := "void __builtin_memcpy_aligned(void *, const void *, unsigned long, unsigned long);" },
   -- Type-generic: an embedder builtin (`embedderBuiltins`).
   { name := "__builtin_sel", res := .Tvoid, args := [tBool], vararg := true },
-  { name := "__builtin_annot", res := .Tvoid, args := [tCharPtr], vararg := true,
-    prelude := "void __builtin_annot(const char *, ...);" },
+  -- Variadic: an embedder builtin (`embedderBuiltins`).
+  { name := "__builtin_annot", res := .Tvoid, args := [tCharPtr], vararg := true },
   { name := "__builtin_annot_intval", res := tInt, args := [tCharPtr, tInt],
     prelude := "int __builtin_annot_intval(const char *, int);" },
   { name := "__builtin_membar", res := .Tvoid, args := [],
@@ -110,11 +111,18 @@ def builtinType (b : BuiltinSig) : type := .Tfunction b.args b.res (builtinCallc
 def findBuiltin (name : String) : Option BuiltinSig :=
   compcertBuiltins.find? (·.name == name)
 
-/-- The CompCert builtins whose type depends on their arguments, declared
-to the frontend as embedder builtins (`Env.builtins`): `__builtin_sel(c,
-a, b)`, of the common type of `a` and `b` (`Elab`'s typing of it). -/
+/-- The CompCert builtins declared to the frontend as embedder builtins
+(`Env.builtins`): `__builtin_sel(c, a, b)`, of the common type of `a` and
+`b` (`Elab`'s typing of it), and the annotations `void
+__builtin_annot(const char *, ...)` and `void __builtin_ais_annot(const
+char *, ...)`, whose further arguments get the default argument
+promotions, as for C2C's prototype of them. -/
 def embedderBuiltins : Array CFrontend.Ast.BuiltinDecl :=
-  #[{ name := "__builtin_sel", params := #[.scalar, .common, .common], result := .common }]
+  let annot (name : String) : CFrontend.Ast.BuiltinDecl :=
+    { name, params := #[.typed (.pointer (.int .char) { const := true })], result := .typed .void,
+      variadic := true }
+  #[{ name := "__builtin_sel", params := #[.scalar, .common, .common], result := .common },
+    annot "__builtin_annot", annot "__builtin_ais_annot"]
 
 /-- Declarations of the builtins the C frontend does not know. -/
 def preludeText : String :=

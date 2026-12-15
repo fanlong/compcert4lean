@@ -87,7 +87,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   NOTICE files ship with the dependency's sources (.lake/packages/CFrontend/)
   and must accompany any distribution of leanFrontend; copies are in
   LICENSES/Apache-2.0.txt and LICENSES/CFrontend-NOTICE.txt. The compiler library
-  does not import it. Import/{Api,Casts,Emit,Float}.lean are MIT. The modules
+  does not import it. Import/{Api,Emit,Facts,Float}.lean are MIT. The modules
   of Import/ that mirror CompCert's C2C and cparser passes carry the
   dual-licensed terms above, and Import/{Data,Main,Asm}.lean, which follow
   cfrontend/Initializers.v, driver/Frontend.ml and (for Asm.lean, with

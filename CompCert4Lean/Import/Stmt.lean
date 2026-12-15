@@ -193,24 +193,26 @@ end
 /-- The calls that get a struct-return temporary, in the order
 `StructPassing` makes the temporaries. OCaml evaluates constructor and
 function arguments right to left, so operands are visited last first. -/
-partial def spExpr (casts : CastTable) (e : AExpr) : StateM (Array (Nat × QualType)) Unit := do
-  let go := spExpr casts
+partial def spExpr (e : AExpr) : StateM (Array (Nat × QualType)) Unit := do
+  let go := spExpr
   match e.node with
-  | .conv _ x | .unary _ _ x | .logNot x | .deref x | .addrOf x | .member x .. | .bitField x ..
+  | .conv _ x _ | .unary _ _ x | .logNot x | .deref x | .addrOf x | .member x .. | .bitField x ..
   | .incDec _ _ x _ _ | .ptrIncDec _ _ x _ | .vaArg x => go x
   | .arith _ _ a b | .cmp _ _ a b | .ptrDiff a b _ | .logAnd a b | .logOr a b
-  | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ => go b; go a
+  | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ | .intPtrAddAssign a b _ _ => go b; go a
   | .ptrAdd p i _ sub =>
       let (a, b) := if !sub && offsetOf i < offsetOf p then (i, p) else (p, i)
       go b; go a
   | .comma a b => go b; go a
   | .cond c a b => go b; go a; go c
   | .assign l r =>
-      let r' := underImplicit casts r
+      let r' := stripImplicit r
       match r'.node with
-      | .call fn args _ => go l; spCall casts r' fn args
+      | .call fn args _ => go l; spCall r' fn args
       | _ => go r; go l
-  | .call fn args _ => spCall casts e fn args
+  | .call fn args _ => spCall e fn args
+  | .builtin .embedder args "__builtin_annot" | .builtin .embedder args "__builtin_ais_annot" =>
+      for a in args do go a
   | .builtin _ args _ => for a in args.toList.reverse do go a
   | .compoundLit _ steps => for st in steps do
       match st with
@@ -218,43 +220,43 @@ partial def spExpr (casts : CastTable) (e : AExpr) : StateM (Array (Nat × QualT
       | _ => pure ()
   | _ => pure ()
 where
-  spCall (casts : CastTable) (call fn : AExpr) (args : Array AExpr) : StateM (Array (Nat × QualType)) Unit := do
+  spCall (call fn : AExpr) (args : Array AExpr) : StateM (Array (Nat × QualType)) Unit := do
     match calleeName? fn with
-    | some "__builtin_annot" | some "__builtin_annot_intval" | some "__builtin_ais_annot" =>
-        for a in args do spExpr casts a
+    | some "__builtin_annot_intval" =>
+        for a in args do spExpr a
     | _ =>
-        spExpr casts fn
-        for a in args.toList.reverse do spExpr casts a
+        spExpr fn
+        for a in args.toList.reverse do spExpr a
         if isStructCall call then modify (·.push (offsetOf call, call.ty))
 
-def spInit (casts : CastTable) : InitVal → StateM (Array (Nat × QualType)) Unit
+def spInit : InitVal → StateM (Array (Nat × QualType)) Unit
   | .expr v =>
-      let v' := underImplicit casts v
+      let v' := stripImplicit v
       match v'.node with
-      | .call fn args _ => spExpr.spCall casts v' fn args
-      | _ => spExpr casts v
+      | .call fn args _ => spExpr.spCall v' fn args
+      | _ => spExpr v
   | _ => pure ()
 
-partial def spStmt (casts : CastTable) : IStmt → StateM (Array (Nat × QualType)) Unit
-  | .do_ (.src e) => spExpr casts e
-  | .do_ (.init _ _ v) => spInit casts v
-  | .seq a b => do spStmt casts b; spStmt casts a
-  | .ite c a b => do spStmt casts b; spStmt casts a; spExpr casts c
-  | .while_ c b => do spStmt casts b; spExpr casts c
-  | .doWhile b c => do spExpr casts c; spStmt casts b
+partial def spStmt : IStmt → StateM (Array (Nat × QualType)) Unit
+  | .do_ (.src e) => spExpr e
+  | .do_ (.init _ _ v) => spInit v
+  | .seq a b => do spStmt b; spStmt a
+  | .ite c a b => do spStmt b; spStmt a; spExpr c
+  | .while_ c b => do spStmt b; spExpr c
+  | .doWhile b c => do spExpr c; spStmt b
   | .for_ i c st b => do
-      spStmt casts b; spStmt casts st
-      if let some c := c then spExpr casts c
-      spStmt casts i
+      spStmt b; spStmt st
+      if let some c := c then spExpr c
+      spStmt i
   | .switch e cases => do
-      for (_, s) in cases.reverse do spStmt casts s
-      spExpr casts e
-  | .labeled _ s | .label _ s => spStmt casts s
-  | .ret (some e) => spExpr casts e
+      for (_, s) in cases.reverse do spStmt s
+      spExpr e
+  | .labeled _ s | .label _ s => spStmt s
+  | .ret (some e) => spExpr e
   -- `StructPassing.transf_stmt` maps the inputs, then the outputs.
   | .asm _ outs ins => do
-      for e in ins do spExpr casts e
-      for e in outs do spExpr casts e
+      for e in ins do spExpr e
+      for e in outs do spExpr e
   | _ => pure ()
 
 /-! ## Rename -/
@@ -468,10 +470,9 @@ def convFunction (f : CFrontend.Ast.FunctionDecl) (body : CFrontend.Ast.Function
   let promoted := if body.knr then body.params.filter (fun p => !p.incoming.ty.same p.var.type.ty) else #[]
   let ist := promoted.foldr (fun p k =>
     let v : AExpr := .mk (.var (.local (incomingName p.var.name))) p.incoming .lvalue p.var.loc
-    let e : AExpr := .mk (.conv .lvalue v) p.incoming.unqual .rvalue p.var.loc
+    let e : AExpr := .mk (.conv .lvalue v false) p.incoming.unqual .rvalue p.var.loc
     sseq (.do_ (.init p.var.name #[] (.expr e))) k) (← unblockBody f body)
-  let casts := (← get).castOperands
-  let ((), calls) := (spStmt casts ist).run #[]
+  let ((), calls) := (spStmt ist).run #[]
   -- Rename: parameters, locals, then temporaries.
   let ret ← convType f.type.ret
   let sret := isCompositeType ret
@@ -488,7 +489,7 @@ def convFunction (f : CFrontend.Ast.FunctionDecl) (body : CFrontend.Ast.Function
     used := u
     let isPromoted := promoted.any (·.var.name == p.var.name)
     let (t, alignas) ← if isPromoted then pure (← convType p.incoming, none)
-      else objectType p.var.type p.var.align
+      else objectType p.var.type p.var.explicitAlign
     locals := locals.insert (if isPromoted then incomingName p.var.name else p.var.name)
       { name := n, type := t, alignas }
     params := params.push (← intern n, t)
@@ -496,14 +497,19 @@ def convFunction (f : CFrontend.Ast.FunctionDecl) (body : CFrontend.Ast.Function
   for p in promoted do
     let (n, u) := renameIn used p.var.source
     used := u
-    let (t, alignas) ← objectType p.var.type p.var.align
+    let (t, alignas) ← objectType p.var.type p.var.explicitAlign
     locals := locals.insert p.var.name { name := n, type := t, alignas }
     vars := vars.push (← intern n, t)
   for v in unblockLocals body do
     let base := if v.source.isEmpty then "__compound" else v.source
     let (n, u) := renameIn used base
     used := u
-    let (t, alignas) ← objectType v.type v.align
+    -- CompCert's parser has no `asm` labels on declarations: a GCC
+    -- explicit register variable (`register long r10 __asm__("r10")`) is a
+    -- syntax error for it.
+    if let some r := v.asmRegister then
+      fail s!"unsupported feature: explicit register variable '{v.source}' (asm label \"{r}\"; CompCert's parser does not accept asm labels on declarations)"
+    let (t, alignas) ← objectType v.type v.explicitAlign
     locals := locals.insert v.name { name := n, type := t, alignas }
     vars := vars.push (← intern n, t)
   let mut tempNames : Std.HashMap Nat String := {}

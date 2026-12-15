@@ -32,10 +32,6 @@ Known differences that the corpus does not show, or shows only as above
 
 - `#pragma STDC FENV_ACCESS ON` (and `FENV_ROUND` other than to nearest),
   which CompCert ignores, is rejected by the Lean C frontend.
-- An explicit alignment that equals the object's default one (`_Alignas(16)
-  char a[16]` at file scope, where the ABI aligns such arrays to 16) is not
-  seen, and the type has no `_Alignas` attribute where CompCert's has one:
-  the AST records the object's alignment, not whether it is explicit.
 - CompCert puts an `aligned` attribute of a declaration into its type, so
   that a `sizeof` operand of that type has the attribute too; for the Lean
   C frontend, as for GCC, it belongs to the declaration
@@ -73,9 +69,15 @@ Known differences that the corpus does not show, or shows only as above
   frontend, as for GCC, a plain constant is a multi-character constant of
   the character's bytes and a `u` constant its last UTF-16 unit
   (regression/charlit.c, `tests/permissive/cases.c`).
-- `x += p`, for an integer `x` and a pointer `p`, which GCC and CompCert
-  accept with the pointer-to-integer warning, is rejected by the frontend,
-  even with `-fpermissive` (C11 6.5.16.2p1).
+- `sizeof`, `_Alignof` and `typeof` of the value of a bit-field narrower
+  than its declared type (`sizeof ((0, s.f))` for an `int f : 5`) are
+  rejected by the translator: the frontend, as GCC, gives that value a type
+  of the field's width (one byte here), and for CompCert it has the
+  declared type (four bytes).
+- A cast to a structure or union type that is the operand's own, which GCC
+  accepts and CompCert rejects, is rejected by the translator too, with
+  CompCert's diagnostic; so is an explicit register variable (`register
+  long r10 __asm__("r10")`), a syntax error for CompCert.
 - StructPassing temporaries for structure-returning calls inside the
   initialisers of compound literals are allocated in the translator's
   traversal order, which may number them differently from CompCert.
