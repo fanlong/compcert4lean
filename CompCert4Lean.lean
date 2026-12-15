@@ -296,6 +296,8 @@ import CompCert4Lean.Prototype.SwitchBound
 import CompCert4Lean.Prototype.SwitchValid
 import CompCert4Lean.Prototype.FrontendSuccess
 import CompCert4Lean.Prototype.FrontendInputs
+import CompCert4Lean.Prototype.Pipeline
+import CompCert4Lean.Prototype.PipelineComplete
 import CompCert4Lean.Cfrontend.FrontendFresh
 import CompCert4Lean.Cfrontend.FrontendForms
 import CompCert4Lean.Cfrontend.FrontendHelpers

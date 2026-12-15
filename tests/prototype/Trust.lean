@@ -64,6 +64,8 @@ import CompCert4Lean.Cfrontend.SimplLocalsReady
 import CompCert4Lean.Cfrontend.SimplExprReady
 import CompCert4Lean.Prototype.SwitchBound
 import CompCert4Lean.Prototype.SwitchValid
+import CompCert4Lean.Prototype.Pipeline
+import CompCert4Lean.Prototype.PipelineComplete
 import CompCert4Lean.Prototype.FrontendSuccess
 import CompCert4Lean.Prototype.FrontendInputs
 import CompCert4Lean.Backend.RTLgenSucceeds
@@ -228,6 +230,10 @@ import CompCert4Lean.Allocator.Complete.MoveChainProof
 import CompCert4Lean.Allocator.Complete.OperandChainsProof
 
 #print axioms CompCert4Lean.Prototype.compileJson
+#print axioms CompCert4Lean.Prototype.pipeline
+#print axioms CompCert4Lean.Prototype.pipeline_default
+#print axioms CompCert4Lean.Prototype.pipeline_complete_eq
+#print axioms CompCert4Lean.Prototype.PipelineComplete.pipeline_complete
 #print axioms CompCert4Lean.Prototype.decodeSource
 #print axioms CompCert4Lean.Prototype.decodeConfiguration
 #print axioms CompCert4Lean.Prototype.decodeLinkage
