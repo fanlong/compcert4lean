@@ -14,11 +14,13 @@ File guide (Lean paths below are relative to CompCert4Lean/)
 * CompCert 3.17, INRIA Non-Commercial License Agreement. This covers the
   translations in Backend/, Cfrontend/, Driver/ and X86/, except for the
   dual-licensed modules listed below. It also covers the allocator adaptations
-  of Regalloc.ml, IRC.ml, Splitting.ml and the x86 target rules in Allocator/
-  (the source mapping is in Allocator/README.md). Backend/RTLtypingComplete.lean
+  of Regalloc.ml, IRC.ml, Splitting.ml and the x86 target rules in Allocator/,
+  and the completeness allocator's versions of those files in
+  Allocator/Complete/ (the source mapping is in Allocator/README.md). Backend/RTLtypingComplete.lean
   ports the completeness part of upstream RTLtyping.v and keeps the INRIA
   terms. The following are independently written and MIT:
-  - in Allocator/: IndexSetCache.lean, Measures.lean, Demand.lean,
+  - IndexSetCache.lean and the allocator README in Allocator/;
+  - in Allocator/Complete/: Measures.lean, Demand.lean,
     ColorabilityProof.lean, ColoringInvariants.lean, ProvenanceProof.lean,
     SelectBoundProof.lean, ColorCoverProof.lean, Degenerate.lean, SpillPickProof.lean,
     InterferenceFootprint.lean, UnspillableOrigin.lean,
@@ -68,7 +70,7 @@ File guide (Lean paths below are relative to CompCert4Lean/)
     KeyTypesProof.lean, KeyTypesFacts.lean, KeyTypesStart.lean, KeyTypesShapes.lean,
     KeyTypesMoves.lean, KeyTypesMovesProof.lean, KeyTypesEnd.lean,
     SlotFlowProof.lean, SlotFlowBuild.lean,
-    the allocator README, COMPLETENESS.md and COMPLETENESS-PLAN.md;
+    COMPLETENESS.md and COMPLETENESS-PLAN.md;
   - in Backend/: KildallWF.lean (a fuel-free iteration of the Kildall solver
     step; the solver it iterates keeps the INRIA terms), AllocationBounds.lean
     (the finite equation universe and potential that make the allocation
@@ -154,8 +156,10 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   adapters are MIT. Prototype/RuntimeHelpers.lean includes switch compilation
   from common/Switchaux.ml (dual-licensed as above) and heuristics from
   backend/Selectionaux.ml and backend/Linearizeaux.ml (INRIA agreement).
-  Prototype/AllocationReport.lean and Prototype/AllocationTrace.lean replay the
-  CompCert-derived pipeline or allocator. Those adaptations carry the INRIA
+  Prototype/AllocationReport.lean and Prototype/AllocationTrace.lean, and their
+  completeness-pipeline versions Prototype/AllocationReportComplete.lean and
+  Prototype/AllocationTraceComplete.lean, replay the CompCert-derived pipeline
+  or allocator. Those adaptations carry the INRIA
   terms. In Prototype/Codecs.lean and bridge/codecs.ml, the codec machinery is
   project work and the generated constructor tables follow their source
   interfaces: the CompCert C and common interfaces are dual-licensed, and
@@ -172,8 +176,8 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   that program as converted by the pinned CompCert frontend
   (scripts/compile_c.py --keep-temps -S, file csyntax.json). If a check
   reproduces part of a ported implementation, that portion retains its source
-  terms (for example, allocator reference routines in tests/allocator/Main.lean
-  and tests/optimization/).
+  terms (for example, allocator reference routines in tests/allocator/Main.lean,
+  tests/allocator/Complete.lean and tests/optimization/).
 
 * Lake dependency. lean-hardware-float (https://github.com/kim-em/lean-hardware-float,
   package hardwarefloat, pinned in lake-manifest.json) is copyright Lean FRO,

@@ -1,5 +1,17 @@
 # Allocator completeness: failure-site census
 
+The completeness pipeline is opt-in. `leanCompiler --allocator=complete` runs
+`Prototype.pipeline true` (`Prototype/Pipeline.lean`): the allocator in this
+directory (`Allocator.Complete.regalloc`), the Selection oracle
+`selectionForComplete`, and the pass variants selected by the flag
+`complete = true` of `Driver.Compiler.transf_c_program` (guarded Constprop
+rewrites; fuel-free Allocation, Linearize and Debugvar analyses). Without the
+option the CLI runs upstream's pipeline and allocator (`pipeline false`,
+`Allocator/*.lean`). `Prototype.PipelineComplete.pipeline_complete` states
+the end-to-end theorem about `pipeline true` itself. Allocator file names
+below are in `Allocator/Complete/`; `Allocator.X` names in theorem output
+are `Allocator.Complete.X`.
+
 Goal: for every function reaching allocation, `regalloc` succeeds and the
 `Backend.Allocation` validator accepts its output. No fallback allocator. The
 plan, whose section numbers (§) are cited below, is in `COMPLETENESS-PLAN.md`.
@@ -65,8 +77,8 @@ the code end to end.
 | `Spilling.lean:218` | EBB spill traversal exhausted its bound | (unvisited blocks, pending length) (§4.3) | proved unreachable (failure site removed; `regalloc_complete_final` covers the code end to end) |
 | `Analyses.lean:49` | liveness exhausted its worklist bound | WF recursion; live sets joined monotonically (§4.4) | proved unreachable (failure site removed; `regalloc_complete_final` covers the code end to end) |
 | `LTL.lean:37` | parallel move resolution exhausted its bound | WF recursion; cycle broken at first blocking move (§4.4) | proved unreachable (failure site removed; `regalloc_complete_final` covers the code end to end) |
-| `Backend/Allocation.lean:1990` | allocation analysis diverges (validator, `10^12` fuel) | fuel-free solver `Backend/KildallWF.lean`; `analyze_isSome` (§1.5, option b) | proved unreachable (`FinalComplete.regalloc_complete_final`: `check_function` returns `.OK ()`) |
-| `Backend/Linearize.lean` `reachable` | *(silent)* reachability analysis marks every node on fuel-out (`10^12`), so the enumeration validation fails | fuel-free `KildallWF.fixpoint` (Boolean lattice-height potential `Linearize.booleanPotential`, worklist size `KildallWF.nodeSetForwardSize`); equal to the fuel-capped `reachable_aux` whenever that converges (`Linearize.reachable_eq_of_aux`); small-test assembly byte-identical | removed (fallback deleted); the convergence premise `reachableConvergesB` is gone from `FinalComplete.pipeline_complete_csyntax_driver_final` |
+| `Backend/Allocation.lean` `analyze false` | allocation analysis diverges (validator, `10^12` fuel) | `analyze true`, the fuel-free solver `analyzeWF` (`Backend/KildallWF.lean`); `analyze_isSome` (§1.5, option b) | proved unreachable (`FinalComplete.regalloc_complete_final`: `check_function` returns `.OK ()`) |
+| `Backend/Linearize.lean` `reachable false` | *(silent)* reachability analysis marks every node on fuel-out (`10^12`), so the enumeration validation fails | fuel-free `KildallWF.fixpoint` (Boolean lattice-height potential `Linearize.booleanPotential`, worklist size `KildallWF.nodeSetForwardSize`); equal to the fuel-capped `reachable_aux` whenever that converges (`Linearize.reachableWF_eq_of_aux`); small-test assembly byte-identical | removed in `reachable true` (the default pipeline keeps the fallback); the convergence premise `reachableConvergesB` is gone from `FinalComplete.pipeline_complete_csyntax_driver_final` |
 
 `Spilling.lean:116` (`trimEquations`, count 0) is the intentional
 three-equation limit, not fuel.
@@ -189,7 +201,7 @@ Design for §2.1:
    guard (`Coloring.lean:193`) to Briggs when exactly one side is unspillable,
    then measure the move-count cost with `compare.py`.
 
-Tooling: `Allocator/Demand.lean`, `--unspillable-demand` mode,
+Tooling: `Allocator/Complete/Demand.lean`, `--unspillable-demand` mode,
 `tests/allocator/demand.py`, 20 adversarial inputs. Rounds ≥21 (maxAge 0)
 were not exercised.
 
@@ -323,7 +335,7 @@ block into the checker's phases, with intermediate bounds. Soundness:
 `shapeObligation_sound`, `entryObligation_sound`,
 `AllocationBudget.ofObligations`.
 
-**The allocator's budget** (`Allocator/BudgetAnnotation.lean`). At each block
+**The allocator's budget** (`Allocator/Complete/BudgetAnnotation.lean`). At each block
 boundary, every XTL variable `x` live in the final round contributes
 `r = coloring(x)` for each RTL register `r` whose value `x` holds there.
 `before n` uses the block's live-in set and `after n` its live-out set. A
@@ -358,7 +370,7 @@ Split-long shapes (`BSmakelong`, `BSlowlong`, `BShighlong`, `BSload2*`,
 A later Asmgen-acceptance predicate is meant to be conjoined with
 `AllocationBudget`, not folded into it.
 
-**§5.3 progress** (`Allocator/LivenessSound.lean`). `liveBefore` is monotone.
+**§5.3 progress** (`Allocator/Complete/LivenessSound.lean`). `liveBefore` is monotone.
 Dead-code elimination never enlarges an instruction's or a block's liveness
 (`eliminate_sub`, `eliminateBlock_sub`; parallel moves need matching arities),
 so a liveness post-fixpoint stays one after elimination
@@ -368,12 +380,12 @@ are ever deleted (`eliminate_nil`). The worklist returns a post-fixpoint
 predecessors). `eliminateDeadCode` is `eliminatedBlock` on every block
 (`eliminateDeadCode_blocks`). Dead-code elimination and spilling keep the CFG
 (`SameCFG`), so the final round's liveness is a post-fixpoint
-(`Allocator/LivenessRounds.lean`: `roundsTrace_liveness`, `trace_liveness`).
+(`Allocator/Complete/LivenessRounds.lean`: `roundsTrace_liveness`, `trace_liveness`).
 The one remaining premise, `PredWF` of `buildXTL`'s output, is checked by
 `predWFProblems`. `livenessProblems` still checks the post-fixpoint property in
 `allocatorTests` and in `--allocator-report`.
 
-**§5.2 progress** (`Allocator/InterferenceSound.lean`). `interference_sound`:
+**§5.2 progress** (`Allocator/Complete/InterferenceSound.lean`). `interference_sound`:
 for every instruction of every block, the built graph has an edge from each
 defined variable to everything live across it, and from each register the
 validator kills (its own `destroyed_by_*`, `destroyed_at_call`,
@@ -382,7 +394,7 @@ Entry-live values interfere with `destroyed_at_function_entry`. Combined with
 §5.3 this holds at the final round's liveness. The three allocator-weaker
 §1.4 cases are not graph edges, so they are not in `requiredEdges`.
 
-**§5.4 progress** (`Allocator/ColoringSound.lean`). The union-find forest
+**§5.4 progress** (`Allocator/Complete/ColoringSound.lean`). The union-find forest
 facts live in `ColoringInvariants.lean` (`Forest.rangeRoot_eq` and the like).
 `conflicts_disjoint`, `killed_disjoint` and `entry_disjoint` take a proper
 coloring (`Proper`, with `Loc.diff` so typed slot overlap counts) that keeps
@@ -393,7 +405,7 @@ live across, or live at entry, sits in a killed register. These are the
 conflict parts of `transfer_use_def`'s `reg_loc_unconstrained`/`can_undef` and
 of the `can_undef` guards (store, cond, jumptable, builtin) and
 `no_caller_saves`, at XTL instruction granularity. `findColoring_proper`
-(`Allocator/ColoringProper.lean`) discharges `Proper` and `FixedColored` for
+(`Allocator/Complete/ColoringProper.lean`) discharges `Proper` and `FixedColored` for
 every successful `findColoring`. It rests on these invariants:
 - the built graph's edges start at present nodes and are symmetric in bounds
   (`buildInterference_good`);
@@ -406,13 +418,13 @@ every successful `findColoring`. It rests on these invariants:
 - `lowestSlot` picks a slot disjoint from every conflict.
 
 Its premises are facts about XTL's fixed variables: `FixedSeparated`,
-`MachineFixed` and `SlotEdgesSeparated`. `Allocator/XTLFixed.lean` proves the
+`MachineFixed` and `SlotEdgesSeparated`. `Allocator/Complete/XTLFixed.lean` proves the
 first two for every allocated function (`trace_fixedSeparated`,
 `trace_machineFixed`). Splitting, `buildXTL`'s fixed-location table, spilling
 and dead-code elimination only add unfixed variables, and `fixed l` reuses an
 existing entry for `l`. `SlotEdgesSeparated` (interfering stack-fixed variables
 have disjoint slots) is reduced to block structure in
-`Allocator/SlotSeparation.lean`. Computed liveness is the least post-fixpoint
+`Allocator/Complete/SlotSeparation.lean`. Computed liveness is the least post-fixpoint
 (`analyzeLiveness_least`). If each block defines the outgoing-slot variables it
 uses (`SlotClosed`), none is live at a block boundary (`out_dead`). Every graph
 edge comes from an instruction's definitions (`buildInterference_R`). So
@@ -420,28 +432,28 @@ edge comes from an instruction's definitions (`buildInterference_R`). So
 and `SlotBlocks` from `SlotList`, a liveness-free backwards discipline on each
 block's pending outgoing-slot variables (`slotBlocks_of`). `SlotList` holds for
 every block of the final round (`trace_slotList`), in three stages:
-- `Allocator/SlotBuild.lean`: `buildXTL` emits `BlockOK` blocks. Only a call
+- `Allocator/Complete/SlotBuild.lean`: `buildXTL` emits `BlockOK` blocks. Only a call
   uses outgoing-slot variables, and the `parallel` move just before it defines
   exactly its arguments, which `fixedPairs` fixes to the `loc_arguments`
   locations. These are registers or outgoing slots, pairwise disjoint
   (`loc_arguments_argLoc`, `loc_arguments_disjoint` in
-  `Allocator/ConventionsFacts.lean`). `blockOK_slot` turns this into
+  `Allocator/Complete/ConventionsFacts.lean`). `blockOK_slot` turns this into
   `SlotList`.
-- `Allocator/SlotShape.lean`: dead-code elimination keeps `SlotList`
+- `Allocator/Complete/SlotShape.lean`: dead-code elimination keeps `SlotList`
   (`dce_slot`). It only drops definitions nothing pending needs.
 - Spill rounds rewrite each instruction into code with the same pending
   effect, and their new variables are unfixed (`insertSpills_slot`).
 So `trace_slotEdgesSeparated` holds unconditionally. `premiseProblems` still
 checks all three premises in `--allocator-report`.
 
-`Allocator/AnnotationEdges.lean` lifts §5.3 to the block-boundary
+`Allocator/Complete/AnnotationEdges.lean` lifts §5.3 to the block-boundary
 annotation's edge condition at the XTL level (`annotation_edge`,
 `trace_annotation_edge`). Along each XTL edge, the successor's start
 equations are among the predecessor's end equations: liveness is a
 post-fixpoint, and holds flow only into single-predecessor blocks
 (`holdsAtBlocks_spec`).
 
-`Allocator/TraceConflicts.lean` puts §5.2–§5.4 together on the final round of
+`Allocator/Complete/TraceConflicts.lean` puts §5.2–§5.4 together on the final round of
 `allocateTrace`. `trace_final` records that the round's coloring comes from
 `findColoring` and its target from `emitLTL`. `trace_coloring` shows the
 coloring is `Proper`, `FixedColored` and `FixedKept` (slot-fixed variables
@@ -451,7 +463,7 @@ that `ShapeObligation` and `EntryObligation` check: the defined location
 avoids what is live across, and destroyed registers avoid what is live across
 or live at entry. The file's table lists them. These take
 `SlotEdgesSeparated` as a premise (`trace_coloring_of`, ...);
-`Allocator/SlotBuild.lean` discharges it, giving them without premises. Every
+`Allocator/Complete/SlotBuild.lean` discharges it, giving them without premises. Every
 variable they mention is in range: the final
 function is `XWellFormed` (`trace_wf`, via the termination track's
 `buildXTL_spec`, `eliminateDeadCode_wf` and `insertSpills_spec`), and live
@@ -514,7 +526,7 @@ allocator premises:
 | `RTLSupported` (no `Omakelong`/`Ohighlong`, float `Osel`, `Many32`/`Many64`, `Cond_or` `Osel`) | §5.11 | proved: `SupportedOpsPipeline.rtlSupported_clight` (every function reaching allocation, no premise; `Cond_or` via upstream a3606608 in CSE and the strengthened `RTLSupportedOps.opOK`) |
 | `DebugvarConverges` (`-g` only) | §5.11 `debugvar_preserves` | open (needs fuel-free Debugvar analysis) |
 | `BridgeAccepts` (OCaml `check_builtin`, restated as `asmProgramCompatible`) | §5.11 | open |
-| Linearize enumeration success (`FunctionPremises.enumerate`) | §5.11 | proved for the prototype's service: `Prototype.EnumerateValid.enumerateBlocks_valid` shows `enumerateBlocks`' proposal always passes `Linearize.enumerate`'s validation (no duplicate; every node `reachable` marks present). `Linearize.reachable` runs its Kildall analysis fuel-free (`KildallWF.fixpoint`, terminating by lattice height), equal to the fuel-capped `reachable_aux` whenever that converges (`Linearize.reachable_eq_of_aux`), so the fallback that marked every node when the 10^12-step fuel ran out is gone; assembly is byte-identical on the corpus. `AsmgenComplete.functionPremises_prototype` drops the enumeration premise; `enumerateB` still checks it for any service (`enumerateOK`, 7,849/7,849) |
+| Linearize enumeration success (`FunctionPremises.enumerate`) | §5.11 | proved for the prototype's service: `Prototype.EnumerateValid.enumerateBlocks_valid` shows `enumerateBlocks`' proposal always passes `Linearize.enumerate`'s validation (no duplicate; every node `reachable` marks present). `Linearize.reachable` runs its Kildall analysis fuel-free (`KildallWF.fixpoint`, terminating by lattice height), equal to the fuel-capped `reachable_aux` whenever that converges (`Linearize.reachableWF_eq_of_aux`), so the fallback that marked every node when the 10^12-step fuel ran out is gone; assembly is byte-identical on the corpus. `AsmgenComplete.functionPremises_prototype` drops the enumeration premise; `enumerateB` still checks it for any service (`enumerateOK`, 7,849/7,849) |
 | `FrameFits` (`FunctionPremises.frame`) | §5.11 | resource-limit hypothesis: Stacking's frame (`fe_size`) must not exceed `Ptrofs.max_unsigned`; Cminorgen bounds only the locals' block by that limit (`StackFits`), and spill slots, outgoing arguments and callee saves come on top, so valid C can exceed it; checker `frameB` (`frameB_sound`, `FunctionChecks`), report field `frameFits`, 7,849/7,849, largest frame 2,144 bytes |
 | `CodeFits` (`FunctionPremises.code`) | §5.11 | resource-limit hypothesis: Asmgen's code must have at most `Ptrofs.max_unsigned` instructions, which nothing in the pipeline bounds (unreachable in practice); checker `codeB` (`codeB_sound`, `FunctionChecks`), report field `codeFits`, 7,849/7,849, longest function 3,267 instructions |
 
@@ -594,7 +606,7 @@ earlier passes' success or typing; (iii) needs a premise.
 | `helper_unique` | from the Csyntax predicate `FrontendHelpers.HelperUnique p` (`selectionPremises_of_source`): each runtime-helper declaration is the one its name maps to. A genuine source hypothesis (a program may redeclare a helper's identifier); checker `helperUniqueB`, run by the frontend corpus test (113/113) |
 | helpers not address-taken except as direct callees with the declared signature; `helpers` (the `get_helpers` helpers Selection calls agree with their declarations); `vars` | proved from decidable Csyntax predicates `NoHelperRefs` and `HelperUnique`: `FrontendHelpers.selectionPremises_of_source` (§7.5); checkers `noHelperRefsB` and `helperUniqueB`, run by the frontend corpus test (113/113) |
 | builtin calls use the builtin's signature | removed: `sel_stmt` makes a builtin call only when `ef_sig ef = sg`, and otherwise keeps the ordinary call |
-| `SwitchOk` | proved for the prototype oracle: `Prototype.selectionFor_switchOk` (the jumptable guard is `span < 2^30 - 1`, so `4 * length ≤ Int.max_unsigned`) |
+| `SwitchOk` | proved for the prototype oracle: `Prototype.selectionForComplete_switchOk` (the jumptable guard is `span < 2^30 - 1`, so `4 * length ≤ Int.max_unsigned`) |
 
 Builtin premise of `pipeline_complete_csyntax`:
 
@@ -607,7 +619,7 @@ Remaining non-allocator premises of `pipeline_complete_csyntax` / `pipeline_comp
 
 | Premise | Class | Status |
 | --- | --- | --- |
-| `SelectionPremises (selectionFor cfg) p3` (`hsel`) | (i)/(ii)/(iii) | discharged in `pipeline_complete_source`: `frontend_inputs` derives it (`FrontendHelpers.selectionPremises_of_source_prototype`). Its parts: no `Stailcall` (i), proved; helper premises from the source checks `NoHelperRefs` and `HelperUnique` (ii), checkers `noHelperRefsB`/`helperUniqueB` run by the frontend corpus test (113/113); `SwitchOk` (iii) is a property of the switch oracle, proved for the prototype oracle (`selectionFor_switchOk`) |
+| `SelectionPremises (selectionForComplete cfg) p3` (`hsel`) | (i)/(ii)/(iii) | discharged in `pipeline_complete_source`: `frontend_inputs` derives it (`FrontendHelpers.selectionPremises_of_source_prototype`). Its parts: no `Stailcall` (i), proved; helper premises from the source checks `NoHelperRefs` and `HelperUnique` (ii), checkers `noHelperRefsB`/`helperUniqueB` run by the frontend corpus test (113/113); `SwitchOk` (iii) is a property of the switch oracle, proved for the prototype oracle (`selectionForComplete_switchOk`) |
 | `VariadicNoinline inlineCfg src` (`hvar`) | (iii) | an oracle hypothesis on the inlining configuration: every variadic internal function has inline status `noinline`. Upstream `C2C` sets this (`fd_vararg`, CompCert PR#15) and the bridge passes `C2C.atom_inline` through as `inlineStatus`, so it constrains the bridge-supplied `inlineCfg`, not the C program. Checker `variadicNoinlineB` (`variadicNoinline_of_check`), `AllocationReport` field `variadicNoinline` (7,849/7,849) |
 | `basesReadyB f env` for `type_function f = .OK env` (`hbases`) | (i) in principle; kept as a stated hypothesis | not a C-source property: `BA_addptr (BA r) _` is built only by Selection's `builtin_arg_addr` (`Aindexed n` on a pointer-valued base expression), so `r` holds a pointer. Principal typing is proved (`BuiltinBasesPrincipal.basesReady_of_typing`): it suffices that some well-typing gives the bases an integer class. Scoped (2026-12-12) whether the weaker invariant "each pass leaves a `BA_addptr` base register unchanged or renames it consistently" gives a short proof: the RTL passes do satisfy it (Constprop's `builtin_arg_reduction` and CSE keep the base register or replace the whole `BA r` by a constant; Inlining renames), but it does not suffice alone, because neither RTL typing nor CminorSel typing (`wt_BA_addptr` takes any `t1`) constrains the base. The integer class must come from the base's defining instruction, so a proof needs a typing invariant from Selection (strengthen `wt_barg` and `Selectiontyping`), through RTLgen's register typing (`RTLgentyping`), and through each pass's well-typing witness (Inlining's combined environment). That is well beyond a few hundred lines. Checker `basesReadyB` (`basesReady_of_check`), `AllocationReport` field `builtinBasesOK` (7,849/7,849) |
 | `rtlPrefix cfg inlineCfg src = .OK q` (`hq`) | (iii), one (ii) site | the failure sites of the passes before allocation: Tailcall, Renumber and Constprop are total; Inlining fails only when the inlined stack frame reaches `Ptrofs.max_unsigned` ("stack too big", a resource bound like `StackFits`); CSE, Deadcode and Unusedglob fail only when their fixpoint (`Kildall` / `PrimIter.iterate`, bounded by `num_iterations`) runs out of iterations (resource). The one non-resource site is Unusedglob's "reference to undefined global", kept as a stated hypothesis: every global the RTL code, a variable initialiser or `prog_public` references must be defined or declared. It holds for C (every identifier used is declared; Selection's runtime helpers by `HelpersDeclared`), and its source form is the executable check `GlobalsDeclared.globalsDeclaredB` (free variables, `Init_addrof` symbols and public names defined or `main`), run by the frontend corpus test (113/113). It is not carried through the passes: Constprop invents `Oaddrsymbol`/`Aglobal` symbols from value-analysis approximations (`Ptr (Gl id _)`), so a proof would need a symbol-support invariant over all of ValueDomain/ValueAOp; judged not worth it for a pre-allocation premise. Exercised by the pipeline on every corpus unit (all units pass) |
@@ -1259,7 +1271,7 @@ theorem pipeline_complete_csyntax_final (cfg : CompilerConfig)
         BuiltinFitsPipeline.inlineAsmFits context env f = true)
     (hfun : ∀ f tf, InternalIn q f → regalloc cfg context f = .OK tf →
       FunctionPremises cfg service tf) :
-    ∃ asm, transf_c_program cfg selOracle inlineCfg (regalloc cfg context) service ctx p =
+    ∃ asm, transf_c_program true cfg selOracle inlineCfg (regalloc cfg context) service ctx p =
         .OK asm ∧ BridgeCompat.asmProgramCompatible asm = true
 ```
 
@@ -1318,16 +1330,16 @@ discharged.
 `tests/prototype/FinalAxioms.lean` on the integration-10 tip:
 
 ```
-'CompCert4Lean.Allocator.FinalComplete.regalloc_complete_final' depends on axioms: [propext,
+'CompCert4Lean.Allocator.Complete.FinalComplete.regalloc_complete_final' depends on axioms: [propext,
  Classical.choice,
  Quot.sound]
-'CompCert4Lean.Allocator.FinalComplete.regalloc_complete_driver_final' depends on axioms: [propext,
+'CompCert4Lean.Allocator.Complete.FinalComplete.regalloc_complete_driver_final' depends on axioms: [propext,
  Classical.choice,
  Quot.sound]
-'CompCert4Lean.Allocator.FinalComplete.pipeline_complete_final' depends on axioms: [propext,
+'CompCert4Lean.Allocator.Complete.FinalComplete.pipeline_complete_final' depends on axioms: [propext,
  Classical.choice,
  Quot.sound]
-'CompCert4Lean.Allocator.FinalComplete.pipeline_complete_csyntax_final' depends on axioms: [propext,
+'CompCert4Lean.Allocator.Complete.FinalComplete.pipeline_complete_csyntax_final' depends on axioms: [propext,
  Classical.choice,
  Quot.sound]
 ```
@@ -1394,7 +1406,7 @@ bypassed are marked but never enumerated). It now runs the fuel-free
 `fixpoint_eq`, `fixpoint_solution`, `fixpoint_entry`, worklist size
 `nodeSetForwardSize`), terminating by the Boolean lattice height
 (`Linearize.booleanPotential`). It returns the same map as `reachable_aux`
-whenever that converges (`Linearize.reachable_eq_of_aux`).
+whenever that converges (`Linearize.reachableWF_eq_of_aux`).
 `Linearizeproof.reachable_entrypoint` and `reachable_successors` are reproved
 on it, and `EnumerateValid.enumerateBlocks_valid` no longer takes
 `reachable_aux f ≠ none`. Removed: `AsmgenReady.reachableConvergesB`,

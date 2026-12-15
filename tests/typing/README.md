@@ -2,14 +2,15 @@
 
 Counterexamples to "every RTL pass before Allocation preserves
 `wt_function`", recorded while working on allocator completeness
-(`CompCert4Lean/Allocator/COMPLETENESS-PLAN.md`, §3).
+(`CompCert4Lean/Allocator/Complete/COMPLETENESS-PLAN.md`, §3).
 
 - `CSESignature.lean`: CSE merges two calls to one `EF_runtime` helper made
   at different call-site signatures, producing an ill-typed move. Checked in
   CI as an expected failure. Not reachable from C source.
 - `ConstpropLea32.lean`: Constprop used to fold a 32-bit `Olea (Aglobal ..)`
-  (RTL type `Tint`) to a pointer constant of type `Tlong`. Constprop now keeps
-  a rewrite only if it type-checks, and CI checks the result is well typed.
+  (RTL type `Tint`) to a pointer constant of type `Tlong`. In the completeness
+  pipeline (`Constprop.transf_program true`) Constprop keeps a rewrite only if
+  it type-checks, and CI checks the result is well typed.
   Not reachable from C source: x86-64 Selection never emits 32-bit `Olea` with
   `Aglobal` or `Ainstack`.
 - `inline_signature_mismatch.c`: at `-O2`, Inlining expands a direct call

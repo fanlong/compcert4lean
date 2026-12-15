@@ -42,7 +42,7 @@ There is no size hypothesis (§1.5 chose a fuel-free validator solver). A coroll
    - (iii) colorability,
    - (iv) semantic emission invariant.
    
-   Each class maps to a section below. Record the result in `CompCert4Lean/Allocator/COMPLETENESS.md`.
+   Each class maps to a section below. Record the result in `CompCert4Lean/Allocator/Complete/COMPLETENESS.md`.
 2. **Measure unspillable demand.** For every instruction, measure the maximum number of simultaneously live unspillable nodes per class: reload and parallel-move temporaries, memcpy/vstore results (`Analyses.lean:181-193`), and fixed constraints, minus reserved registers. Run this on the full test corpus at O0 and O2, plus adversarial cases (many spilled operands, maxAge 0, inline-asm clobbers, builtins with many arguments). Decision: if demand can exceed class capacity, item §2.1 is *false* for the current lowering, and §2 starts with a spilling redesign.
 3. **Debug-annotation mismatch.** Write a test with a debug annotation whose first register argument is dead and second is live. DCE (`Analyses.lean:88`) drops the dead argument, and the checker's greedy `BA` matching (`Allocation.lean:1507-1550`) may then demand the wrong equation. Fix the allocator if it is rejected.
 4. **Clobber-model audit.** Compare `graphDestroyed`/`TargetConstraints` against the validator's `destroyed_by_*` and `can_undef`. The validator's sets become the spec for §5.2. Fix any divergence now.
@@ -153,7 +153,7 @@ python3 tests/allocator/compare.py           # spill/reload/move/stack-word regr
 Also:
 - `grep -rn "sorry\|admit" CompCert4Lean/Allocator` must be empty at each milestone.
 - Each §1 spike adds a regression test under `tests/allocator/`.
-- Track milestones in `Allocator/COMPLETENESS.md`, with each failure site marked *proved unreachable* or *hypothesis*.
+- Track milestones in `Allocator/Complete/COMPLETENESS.md`, with each failure site marked *proved unreachable* or *hypothesis*.
 
 ## Working arrangement
 
