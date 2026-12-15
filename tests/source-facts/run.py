@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The source facts of the Lean C frontend's AST (pragmas, `__func__`, `for` clause 1), through
-both frontends.
+"""The source facts of the Lean C frontend's AST (pragmas, `__func__`, `for` clause 1, the
+`FENV_ACCESS` flags), through both frontends.
 
 Each CASE of cases.c is compared (`compare_frontends.compare_unit`), and the verdict must be the
 expected one: `equal`, `both rejected`, `lean rejected`, `ocaml rejected` or `different` (a
@@ -22,7 +22,7 @@ from compare_frontends import REPO, SCRATCH, compare_unit  # noqa: E402
 
 E, B, L, O = "equal", "both rejected", "lean rejected", "ocaml rejected"
 
-EXPECTED = {n: E for n in range(1, 27)}
+EXPECTED = {n: E for n in range(1, 35)}
 # An ill-formed `section` pragma, an unknown section name.
 EXPECTED.update({7: B, 8: B})
 # `scalar_storage_order` and `pack`: CompCert ignores them, the frontend rejects them.
@@ -31,6 +31,9 @@ EXPECTED.update({9: L, 10: L})
 EXPECTED[14] = O
 # Pragmas where CompCert's parser does not accept them.
 EXPECTED.update({23: O, 24: O, 25: O, 26: O})
+# `FENV_ACCESS` where C11 7.6.1 does not allow it, malformed, and `FENV_ROUND`: CompCert ignores
+# them, the frontend rejects them.
+EXPECTED.update({32: L, 33: L, 34: L})
 
 
 def main():

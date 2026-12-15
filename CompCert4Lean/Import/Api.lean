@@ -1,4 +1,4 @@
-import CompCert4Lean.Import.Facts
+import CFrontend
 
 /-!
 # The C frontend's API, in one place
@@ -18,13 +18,10 @@ from the disk as the preprocessor asks for them (`InternalCpp.runEnvIO`, as
 
 The preprocessed text then goes through the frontend's own
 `elaboratePreprocessed` (lexer, parser, elaborator, checker), once. The
-translator reads everything from the elaborated AST but the `asm` labels on
-declarations (`Facts.lean`, WORKAROUND for kim-em/lean-c-frontend#102), for
-which the text is lexed and parsed once more here. Without that scan this
-becomes a single call of `CFrontend.elaborateIO`.
+translator reads everything from the elaborated AST.
 
 The profile rejects every feature class that CompCert does not support
-(lean-c-frontend #40), so the translator never sees them.
+(lean-c-frontend #40, #102), so the translator never sees them.
 -/
 
 namespace CompCert4Lean.Import
@@ -57,9 +54,6 @@ structure FrontendRequest where
 /-- An elaborated translation unit. -/
 structure Elaborated where
   program : Ast.Program
-  /-- The `asm` labels on its declarations (WORKAROUND for
-  kim-em/lean-c-frontend#102). -/
-  asmLabels : Array AsmLabel
   warnings : Array Diagnostic
 
 /-- The dialect for a CompCert `-std=` value: GNU, as CompCert's parser
@@ -83,11 +77,26 @@ written anywhere outside the system headers, and every `long double` value:
 CompCert rejects it only where C2C meets the type, after Elab has folded
 the constant expressions (array bounds, `case` labels, enumerators) and
 Cleanup has removed unused declarations and typedefs, so these, which
-CompCert accepts, are rejected here (`tests/long-double/cases.c`). -/
+CompCert accepts, are rejected here (`tests/long-double/cases.c`).
+
+The four classes of lean-c-frontend #102 are GNU C that CompCert rejects
+(`tests/inline-asm/rejected.c`, `tests/reject-classes/cases.c`):
+- `asm-label`: CompCert's parser has no `asm` label on a declaration. The
+  class does not reject the labels of declarations in system headers;
+  glibc's are behind `__GNUC__`, which the driver undefines
+  (`Main.compcertMacros`), as CompCert's preprocessor does.
+- `register-variable`: an explicit register variable has an `asm` label, a
+  syntax error for CompCert too.
+- `nonscalar-cast`: Elab casts only to `void` or a scalar type; GCC's cast
+  of a structure or union to its own type is an error for it.
+- `bit-field-type`: `sizeof`, `_Alignof`, `typeof`, `__auto_type` and
+  `_Generic` of a bit-field value whose GCC type (that of the field's
+  width) is not the declared one, which is the type CompCert gives it. -/
 def profileFor (req : FrontendRequest) : Profile :=
   Profile.ofList ((if req.unstructuredSwitch then [] else [.unstructuredSwitch]) ++
     [.stmtExpr, .vla, .atomics, .threadLocal, .complex, .int128] ++
-    (if req.longDouble then [] else [.longDouble]) ++ [.bitInt, .memcpyNonConstant])
+    (if req.longDouble then [] else [.longDouble]) ++ [.bitInt, .memcpyNonConstant] ++
+    [.asmLabel, .registerVariable, .nonscalarCast, .bitFieldType])
 
 def macroOption : String × String → Option MacroOption
   | ("D", arg) => some (.define arg)
@@ -115,9 +124,12 @@ def renderDiagnostics (ds : Array Diagnostic) : String :=
 - No `annex-f` profile class: CompCert's preprocessor (GCC's, with glibc's
   `stdc-predef.h`) defines `__STDC_IEC_559__` 1 and `__GCC_IEC_559` 2, as
   the frontend does without the class.
-- The `STDC FENV_ACCESS` and `FENV_ROUND` pragmas, which CompCert ignores,
-  are rejected by the frontend when they would change the floating-point
-  environment; there is no option.
+- The `STDC FENV_ACCESS` pragma, which CompCert ignores (its "unknown
+  pragma" warning is off by default): the frontend accepts it where C11
+  7.6.1 allows it and flags the floating-point operations in its scope
+  (`fenvAccess`), and the translator ignores the flags. A misplaced or
+  malformed one, and `FENV_ROUND` other than to nearest, are errors for
+  the frontend; there is no option.
 - The target is `x86_64-linux-ldbl64` (GCC's `-mlong-double-64`), with or
   without `-flongdouble`: CompCert's x86-64 configuration
   (`Machine.x86_64`) gives `long double` the size and alignment of
@@ -149,12 +161,6 @@ def elaborate (req : FrontendRequest) : IO (Except String Elaborated) := do
   let name := displayName req.file
   match elaboratePreprocessed options name r.text r.provenance r.diagnostics with
   | .error ds => return .error (renderDiagnostics ds)
-  | .ok e =>
-    -- WORKAROUND for kim-em/lean-c-frontend#102: the parse tree of the
-    -- text just elaborated (no diagnostics: the same parse succeeded in
-    -- `elaboratePreprocessed`), for its `asm` labels.
-    let (toks, _, _) := lexPreprocessed options.dialect name r.text r.provenance
-    let (tu, _) := Syntax.parse options.dialect toks
-    return .ok { program := e.program, asmLabels := asmLabels tu, warnings := e.diagnostics }
+  | .ok e => return .ok { program := e.program, warnings := e.diagnostics }
 
 end CompCert4Lean.Import

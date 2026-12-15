@@ -1,14 +1,19 @@
 /* Extended asm that CompCert's ExtendedAsm rejects (CASE 1-10) and the Lean frontend's
    translator rejects with the same diagnostic, two that both accept (11, 12), and asm labels on
    declarations, a syntax error for CompCert's parser, which has none, and rejected by the
-   translator: (13) an explicit register variable; at file scope, (14) an extern object, (15) a
-   defined object, (16) a static object, (17) a function declaration before its definition,
-   (18) a label equal to the C name, (19) a second name for an existing symbol, (20) an unused
-   declaration; at block scope, (21) an extern object, (22) an extern function declaration;
-   clobbers written with the `%` GCC accepts, which CompCert rejects: (23) "%rax", (24) "%xmm1"
-   after clobbers CompCert accepts:
+   frontend's profile (lean-c-frontend #102: `profile.register-variable` for 13,
+   `profile.asm-label` for 14-22): (13) an explicit register variable; at file scope, (14) an
+   extern object, (15) a defined object, (16) a static object, (17) a function declaration before
+   its definition, (18) a label equal to the C name, (19) a second name for an existing symbol,
+   (20) an unused declaration; at block scope, (21) an extern object, (22) an extern function
+   declaration; clobbers written with the `%` GCC accepts, which CompCert rejects: (23) "%rax",
+   (24) "%xmm1" after clobbers CompCert accepts; GCC's `N` (an unsigned 8-bit immediate), which
+   CompCert does not know and which the frontend resolves to `n` or drops (lean-c-frontend
+   348c8ca): (25) "Nd" on a variable (`d` for the frontend), which both reject, (26) "Nr" and
+   (27) "Ni", which both read as `r` and `i`, and (28) "N" on a qualifying constant, which
+   CompCert rejects and the frontend makes `n` (a known difference, compare_frontends.py):
 
-     for n in $(seq 1 24); do
+     for n in $(seq 1 28); do
        python3 scripts/compare_frontends.py tests/inline-asm/rejected.c --flag=-finline-asm --flag=-DCASE=$n
      done
 
@@ -77,5 +82,13 @@ void f(int a) {
   asm("op" : : : "%rax");
 #elif CASE == 24
   asm("op %0" : : "r"(a) : "rbx", "memory", "cc", "%xmm1");
+#elif CASE == 25
+  asm("outb %%al, %w0" : : "Nd"((unsigned short)a));
+#elif CASE == 26
+  asm("op %0" : : "Nr"(a));
+#elif CASE == 27
+  asm("op %0" : : "Ni"(5));
+#elif CASE == 28
+  asm("outb %%al, %0" : : "N"(0x80));
 #endif
 }

@@ -32,9 +32,24 @@ Known differences that the corpus does not show, or shows only as above
 
 - Pragmas that the Lean C frontend rejects because they would change the
   program in a way it does not model: `pack`, `scalar_storage_order`, `weak`,
-  `redefine_extname`, `GCC visibility`, and `STDC FENV_ACCESS ON` (and
-  `FENV_ROUND` other than to nearest). CompCert ignores each of them with
-  its "unknown pragma" warning (`tests/source-facts/cases.c`).
+  `redefine_extname`, `GCC visibility`, and `STDC FENV_ROUND` other than to
+  nearest; and `STDC FENV_ACCESS` where C11 7.6.1 does not allow it (after
+  a block's first declaration or statement) or with a switch other than
+  `ON`, `OFF` and `DEFAULT`. CompCert ignores each of them, with its
+  "unknown pragma" warning, which is off by default
+  (`tests/source-facts/cases.c`). A well-placed `STDC FENV_ACCESS` both
+  accept: the translator ignores the AST's `fenvAccess` flags, as CompCert
+  ignores the pragma.
+- GCC's `mode` attribute, which CompCert ignores ("unknown attribute"): a
+  mode that changes the declared type (`mode(DI)` on `int`, `mode(SF)` on
+  `double`, `mode(DF)` on `float`) gives the frontend, as GCC, the mode's
+  type, and CompCert the declared type; a floating mode on an integer type
+  is GCC's error for the frontend (`tests/gcc-extensions/cases.c`).
+- GCC's `N` asm constraint (an unsigned 8-bit immediate), which CompCert
+  does not know: the frontend resolves it to `n` for a qualifying constant
+  and drops it otherwise, so `"N"(0x80)`, which CompCert rejects, is `n`
+  for the translator (`tests/inline-asm/rejected.c`). With another letter
+  CompCert knows (`"Nr"`, `"Ni"`), both read alike.
 - A pragma where CompCert's parser does not accept one, only as a block
   item or an external declaration: before a sub-statement (`if (c)
   #pragma ...`), after a label, among the members of a structure, or inside
@@ -76,17 +91,20 @@ Known differences that the corpus does not show, or shows only as above
   frontend, as for GCC, a plain constant is a multi-character constant of
   the character's bytes and a `u` constant its last UTF-16 unit
   (regression/charlit.c, `tests/permissive/cases.c`).
-- `sizeof`, `_Alignof` and `typeof` of the value of a bit-field narrower
-  than its declared type (`sizeof ((0, s.f))` for an `int f : 5`) are
-  rejected by the translator: the frontend, as GCC, gives that value a type
+- `sizeof`, `_Alignof`, `typeof`, `__auto_type` and `_Generic` of the
+  value of a bit-field whose GCC type is not its declared type
+  (`sizeof ((0, s.f))` for an `int f : 5`) are rejected by the frontend's
+  profile (`bit-field-type`): the frontend, as GCC, gives that value a type
   of the field's width (one byte here), and for CompCert it has the
-  declared type (four bytes).
-- A cast to a structure or union type that is the operand's own, which GCC
-  accepts and CompCert rejects, is rejected by the translator too, with
-  CompCert's diagnostic; so is every `asm` label on a declaration (an
-  explicit register variable, `register long r10 __asm__("r10")`, or a
-  symbol name, `extern int x __asm__("y")`, at file or block scope), a
-  syntax error for CompCert.
+  declared type (four bytes). A cast to a structure or union type, which GCC
+  accepts for the operand's own type and CompCert rejects, is rejected by
+  the profile too (`nonscalar-cast`); so is every `asm` label on a
+  declaration (`asm-label`, `register-variable`: an explicit register
+  variable, `register long r10 __asm__("r10")`, or a symbol name,
+  `extern int x __asm__("y")`, at file or block scope), a syntax error for
+  CompCert (`tests/inline-asm/rejected.c`, `tests/reject-classes/cases.c`).
+  The profile does not reject the labels of declarations in system
+  headers; glibc's are behind `__GNUC__`, which the driver undefines.
 - StructPassing temporaries for structure-returning calls inside the
   initialisers of compound literals are allocated in the translator's
   traversal order, which may number them differently from CompCert.

@@ -24,6 +24,15 @@
    declaration (a known difference, compare_frontends.py): (23) before a sub-statement, (24)
    among the members of a structure, (25) after a label, (26) inside a declaration.
 
+   `STDC FENV_ACCESS` (the AST's `fenvAccess` flags), which CompCert ignores, with a warning
+   that is off by default (`Unknown_pragmas`), and the translator too: (27) `ON` at file scope,
+   before floating-point arithmetic, comparisons, conversions, compound assignments and
+   increments, (28) `ON` at the start of a block, `OFF` at the start of a nested one, (29)
+   `DEFAULT`, (30) a K&R `float` parameter in the scope of `ON`, (31) constant operands in the
+   scope, which the frontend does not fold; and what the frontend rejects (a known difference,
+   compare_frontends.py): (32) `FENV_ACCESS` after a statement of a block, (33) a malformed
+   switch, (34) `FENV_ROUND` other than to nearest.
+
    `for` clause 1 (`ForInit`). Elab keeps an expression clause in the loop and puts a
    declaration before it: (15) an expression clause, (16) a comma expression, (17) an
    expression statement before a `for` without a clause, which stays before it, (18) a
@@ -147,4 +156,49 @@ L:
 int a,
 #pragma use_section MYDATA b
   b;
+#elif CASE == 27
+#pragma STDC FENV_ACCESS ON
+double d1 = 0.1;
+float f1;
+int f(double x, int i)
+{
+  double y = x / 3.0 + i;
+  f1 = y * x;
+  y += f1;
+  y++;
+  return (y < x) + (int)y + (f1 != 0.5f);
+}
+#elif CASE == 28
+double f(double x)
+{
+#pragma STDC FENV_ACCESS ON
+  double y = x * x;
+  {
+#pragma STDC FENV_ACCESS OFF
+    y = y + 1.0 / 3.0;
+  }
+  return y - x;
+}
+#elif CASE == 29
+#pragma STDC FENV_ACCESS DEFAULT
+double f(double x) { return x * 0.1; }
+#elif CASE == 30
+#pragma STDC FENV_ACCESS ON
+double f(x) float x; { return x * 2; }
+#elif CASE == 31
+#pragma STDC FENV_ACCESS ON
+double f(void) { double a = 1.0 / 3.0, b = 0.1 + 0.2; return a - b * (float)2.5; }
+#elif CASE == 32
+double f(double x)
+{
+  double y = x * 2;
+#pragma STDC FENV_ACCESS ON
+  return y / 3;
+}
+#elif CASE == 33
+#pragma STDC FENV_ACCESS MAYBE
+double f(double x) { return x / 3; }
+#elif CASE == 34
+#pragma STDC FENV_ROUND FE_UPWARD
+double f(double x) { return x / 3; }
 #endif

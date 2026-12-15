@@ -198,10 +198,10 @@ function arguments right to left, so operands are visited last first. -/
 partial def spExpr (e : AExpr) : StateM (Array (Nat × QualType)) Unit := do
   let go := spExpr
   match e.node with
-  | .conv _ x _ | .unary _ _ x | .logNot x | .deref x _ | .addrOf x | .member x .. | .bitField x ..
-  | .incDec _ _ x _ _ | .ptrIncDec _ _ x _ | .vaArg x => go x
-  | .arith _ _ a b | .cmp _ _ a b | .ptrDiff a b _ | .logAnd a b | .logOr a b
-  | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ | .intPtrAddAssign a b _ _ => go b; go a
+  | .conv _ x _ _ | .unary _ _ x | .logNot x | .deref x _ | .addrOf x | .member x .. | .bitField x ..
+  | .incDec _ _ x _ _ _ | .ptrIncDec _ _ x _ | .vaArg x => go x
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _ | .intPtrAddAssign a b _ _ => go b; go a
   | .ptrAdd p i _ sub =>
       let (a, b) := if !sub && offsetOf i < offsetOf p then (i, p) else (p, i)
       go b; go a
@@ -213,9 +213,9 @@ partial def spExpr (e : AExpr) : StateM (Array (Nat × QualType)) Unit := do
       | .call fn args _ => go l; spCall r' fn args
       | _ => go r; go l
   | .call fn args _ => spCall e fn args
-  | .builtin .embedder args "__builtin_annot" | .builtin .embedder args "__builtin_ais_annot" =>
+  | .builtin .embedder args "__builtin_annot" _ | .builtin .embedder args "__builtin_ais_annot" _ =>
       for a in args do go a
-  | .builtin _ args _ => for a in args.toList.reverse do go a
+  | .builtin _ args _ _ => for a in args.toList.reverse do go a
   | .compoundLit _ steps => for st in steps do
       match st with
       | .store _ v => go v
@@ -472,7 +472,7 @@ def convFunction (f : CFrontend.Ast.FunctionDecl) (body : CFrontend.Ast.Function
   let promoted := if body.knr then body.params.filter (fun p => !p.incoming.ty.same p.var.type.ty) else #[]
   let ist := promoted.foldr (fun p k =>
     let v : AExpr := .mk (.var (.local (incomingName p.var.name))) p.incoming .lvalue p.var.loc
-    let e : AExpr := .mk (.conv .lvalue v false) p.incoming.unqual .rvalue p.var.loc
+    let e : AExpr := .mk (.conv .lvalue v false false) p.incoming.unqual .rvalue p.var.loc
     sseq (.do_ (.init p.var.name #[] (.expr e))) k) (← unblockBody f body)
   let ((), calls) := (spStmt ist).run #[]
   -- Rename: parameters, locals, then temporaries.
@@ -506,13 +506,6 @@ def convFunction (f : CFrontend.Ast.FunctionDecl) (body : CFrontend.Ast.Function
     let base := if v.source.isEmpty then "__compound" else v.source
     let (n, u) := renameIn used base
     used := u
-    -- CompCert's parser has no `asm` labels on declarations: a GCC
-    -- explicit register variable (`register long r10 __asm__("r10")`) is a
-    -- syntax error for it. `Program.translate` rejects every label first
-    -- (`Facts.asmLabels`, WORKAROUND for kim-em/lean-c-frontend#102); this
-    -- is the AST's own record of it.
-    if let some r := v.asmRegister then
-      fail s!"unsupported feature: explicit register variable '{v.source}' (asm label \"{r}\"; CompCert's parser does not accept asm labels on declarations)"
     let (t, alignas) ← objectType v.type v.explicitAlign
     locals := locals.insert v.name { name := n, type := t, alignas }
     vars := vars.push (← intern n, t)

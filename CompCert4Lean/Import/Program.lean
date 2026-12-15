@@ -270,12 +270,7 @@ def initKindOf (data : List Common.AST.init_data) : String :=
   if data.any (fun d => match d with | .Init_addrof .. => true | _ => false) then "init_reloc" else "init"
 
 /-- Translate a program. -/
-def translate (p : CFrontend.Ast.Program) (asmLabels : Array AsmLabel) (flags : Flags) : M Output := do
-  -- CompCert's parser has no `asm` labels on declarations, at file or
-  -- block scope, on objects (explicit register variables included) or
-  -- functions: each is a syntax error for it.
-  if let some l := asmLabels[0]? then
-    fail s!"unsupported feature: asm label \"{l.label}\" on the declaration of '{l.name}' (CompCert's parser does not accept asm labels on declarations)"
+def translate (p : CFrontend.Ast.Program) (flags : Flags) : M Output := do
   let tops := topDecls p
   modify fun s => { s with program := p, flags }
   -- Cleanup: what the externally visible definitions refer to.
