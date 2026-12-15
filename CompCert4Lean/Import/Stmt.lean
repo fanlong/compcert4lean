@@ -506,7 +506,8 @@ def convFunction (f : CFrontend.Ast.FunctionDecl) (body : CFrontend.Ast.Function
     used := u
     -- CompCert's parser has no `asm` labels on declarations: a GCC
     -- explicit register variable (`register long r10 __asm__("r10")`) is a
-    -- syntax error for it.
+    -- syntax error for it. `Program.translate` rejects every label first
+    -- (`Facts.asmLabels`); this is the AST's own record of it.
     if let some r := v.asmRegister then
       fail s!"unsupported feature: explicit register variable '{v.source}' (asm label \"{r}\"; CompCert's parser does not accept asm labels on declarations)"
     let (t, alignas) ← objectType v.type v.explicitAlign

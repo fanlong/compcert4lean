@@ -11,7 +11,11 @@ the translator reads from the parse tree:
 * the uses of `__func__`, and the functions that have them;
 * the unary `*` operators the source writes, against those of `E1[E2]`
   (WORKAROUND for kim-em/lean-c-frontend#70);
-* the `#pragma` lines (added by `Main.lean`).
+* the `#pragma` lines (added by `Main.lean`);
+* the `asm` labels on declarations (`int x __asm__("y")`), which CompCert's
+  parser rejects: the AST has the symbol an entity ends up with
+  (`GlobalVar.symbol`), not whether a declaration wrote a label, which may
+  be the C name itself or name another entity's symbol.
 
 The casts the source writes (`ExprNode.conv` with `fromCast`) and the
 linkage facts of each declaration (`DeclLoc`) are in the AST
@@ -37,7 +41,26 @@ structure Facts where
   funcUsers : Std.HashSet String := {}
   /-- The `#pragma` lines, with their offsets. -/
   pragmas : Array (Nat × String) := #[]
+  /-- The declarators with an `asm` label, in source order: the offset of
+  the declared identifier, the identifier and the label. -/
+  asmLabels : Array (Nat × String × String) := #[]
   deriving Inhabited
+
+/-- The text of a string literal, for a diagnostic. -/
+def strLitText (s : StrLit) : String :=
+  String.mk (s.elems.toList.map fun
+    | .unit v | .codePoint v => Char.ofNat v)
+
+mutual
+partial def declaratorName : Declarator → Option (String × Nat)
+  | .mk _ d => directName d
+
+partial def directName : DirectDecl → Option (String × Nat)
+  | .name l n _ => some (n, l.pos.offset)
+  | .abstract => none
+  | .paren _ d => declaratorName d
+  | .array _ d .. | .func _ d .. => directName d
+end
 
 mutual
 partial def factsExpr (t : Facts) : Expr → Facts
@@ -71,7 +94,13 @@ partial def factsInit (t : Facts) : Initializer → Facts
   | .list _ items => items.foldl factsItem t
 
 partial def factsDecl (t : Facts) : Declaration → Facts
-  | .mk _ _ inits => inits.foldl (fun t (.mk _ _ _ _ _ i) => match i with
+  | .mk _ _ inits => inits.foldl (fun t (.mk l _ d lbl _ i) =>
+      let t := match lbl with
+        | some s =>
+            let (n, ofs) := (declaratorName d).getD ("", l.pos.offset)
+            { t with asmLabels := t.asmLabels.push (ofs, n, strLitText s) }
+        | none => t
+      match i with
       | some i => factsInit t i
       | none => t) t
   | .staticAssert .. => t
@@ -116,16 +145,6 @@ partial def exprOffset : Expr → Nat
 
 end
 
-mutual
-partial def declaratorName : Declarator → Option (String × Nat)
-  | .mk _ d => directName d
-
-partial def directName : DirectDecl → Option (String × Nat)
-  | .name l n _ => some (n, l.pos.offset)
-  | .abstract => none
-  | .paren _ d => declaratorName d
-  | .array _ d .. | .func _ d .. => directName d
-end
 
 /-- What the translator reads from the parse tree of a translation unit. -/
 def parseFacts (tu : TranslationUnit) : Facts :=
