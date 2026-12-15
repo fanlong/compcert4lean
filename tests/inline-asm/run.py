@@ -83,7 +83,7 @@ def main():
     prepare(root, configurations=[("ocaml", "ocaml"), (options.frontend, "lean")])
     unit = ("inline-asm:templates.c", HERE / "templates.c", ["-finline-asm"])
     unit_options = SimpleNamespace(compcert_root=root, compile_timeout=options.compile_timeout,
-                                   allow_symbol_order=False, frontend=options.frontend)
+                                   frontend=options.frontend)
     failures = []
     with ThreadPoolExecutor(max_workers=options.jobs) as executor:
         results = list(executor.map(lambda v: run_unit(unit, v, folder, unit_options), VARIANTS))

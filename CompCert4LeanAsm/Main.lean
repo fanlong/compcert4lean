@@ -150,7 +150,8 @@ the library treats as preemptible. `assumeCopyRelocs` accepts these direct refer
 undefined and common data objects (`Symbol.copyable`): `ld` resolves them into the executable,
 statically or with a copy relocation. That is a property of the whole link, which the user of
 a non-PIC object guarantees as with CompCert's own output (the contract in lean-verified-asm's
-`docs/ASM.md`, *Copy relocations*: such objects are linked into non-PIE executables). -/
+`docs/ASM-x86_64.md`, *Copy relocations*: such objects are linked into non-PIE executables).
+`assumeCanonicalPlt` stays off: see `Emit.emitProgram`. -/
 def target (input : Input) : Lib.Target :=
   { codeModel := if input.pic then .pic else .nonPic, features
     assumeCopyRelocs := !input.pic }
