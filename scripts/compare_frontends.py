@@ -76,17 +76,20 @@ Known differences that the corpus does not show, or shows only as above
   frontend, as for GCC, a plain constant is a multi-character constant of
   the character's bytes and a `u` constant its last UTF-16 unit
   (regression/charlit.c, `tests/permissive/cases.c`).
-- `sizeof`, `_Alignof` and `typeof` of the value of a bit-field narrower
-  than its declared type (`sizeof ((0, s.f))` for an `int f : 5`) are
-  rejected by the translator: the frontend, as GCC, gives that value a type
+- `sizeof`, `_Alignof`, `typeof`, `__auto_type` and `_Generic` of the
+  value of a bit-field whose GCC type is not its declared type
+  (`sizeof ((0, s.f))` for an `int f : 5`) are rejected by the frontend's
+  profile (`bit-field-type`): the frontend, as GCC, gives that value a type
   of the field's width (one byte here), and for CompCert it has the
-  declared type (four bytes).
-- A cast to a structure or union type that is the operand's own, which GCC
-  accepts and CompCert rejects, is rejected by the translator too, with
-  CompCert's diagnostic; so is every `asm` label on a declaration (an
-  explicit register variable, `register long r10 __asm__("r10")`, or a
-  symbol name, `extern int x __asm__("y")`, at file or block scope), a
-  syntax error for CompCert.
+  declared type (four bytes). A cast to a structure or union type, which GCC
+  accepts for the operand's own type and CompCert rejects, is rejected by
+  the profile too (`nonscalar-cast`); so is every `asm` label on a
+  declaration (`asm-label`, `register-variable`: an explicit register
+  variable, `register long r10 __asm__("r10")`, or a symbol name,
+  `extern int x __asm__("y")`, at file or block scope), a syntax error for
+  CompCert (`tests/inline-asm/rejected.c`, `tests/reject-classes/cases.c`).
+  The profile does not reject the labels of declarations in system
+  headers; glibc's are behind `__GNUC__`, which the driver undefines.
 - StructPassing temporaries for structure-returning calls inside the
   initialisers of compound literals are allocated in the translator's
   traversal order, which may number them differently from CompCert.

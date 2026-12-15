@@ -1,9 +1,10 @@
 /* Extended asm that CompCert's ExtendedAsm rejects (CASE 1-10) and the Lean frontend's
    translator rejects with the same diagnostic, two that both accept (11, 12), and asm labels on
    declarations, a syntax error for CompCert's parser, which has none, and rejected by the
-   translator: (13) an explicit register variable; at file scope, (14) an extern object, (15) a
-   defined object, (16) a static object, (17) a function declaration before its definition,
-   (18) a label equal to the C name, (19) a second name for an existing symbol, (20) an unused
+   frontend's profile (lean-c-frontend #102: `profile.register-variable` for 13,
+   `profile.asm-label` for 14-22): (13) an explicit register variable; at file scope, (14) an
+   extern object, (15) a defined object, (16) a static object, (17) a function declaration
+   before its definition, (18) a label equal to the C name, (19) a second name for an existing symbol, (20) an unused
    declaration; at block scope, (21) an extern object, (22) an extern function declaration;
    clobbers written with the `%` GCC accepts, which CompCert rejects: (23) "%rax", (24) "%xmm1"
    after clobbers CompCert accepts:

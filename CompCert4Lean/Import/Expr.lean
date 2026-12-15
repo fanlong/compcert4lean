@@ -351,10 +351,8 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
       -- A cast as written (an identity one included) is an `Ecast`; the
       -- other conversions disappear, but for lvalue conversion and decay.
       if fromCast then
-        -- Elab's casts are to `void` or between scalars: GCC's identity
-        -- cast of a structure or union is an error for CompCert.
-        if e.ty.ty matches .composite _ then
-          fail "used type where arithmetic or pointer type is required (a cast to a structure or union)"
+        -- No cast to a structure or union: the profile rejects them
+        -- (`nonscalar-cast`), as Elab does.
         ecast (← convType e.ty) (← convRV .val x)
       else if isLvalueKind k then
         evalof (← convLV x)

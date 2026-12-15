@@ -49,10 +49,13 @@ def intType (k : CFrontend.IntKind) (a : attr) : M type :=
   | .long | .llong => return .Tlong .Signed a
   | .ulong | .ullong => return .Tlong .Unsigned a
   | .int128 | .uint128 => excluded "'__int128'"
-  -- GCC's type of a bit-field value narrower than its declared type
-  -- (lean-c-frontend #84), which `sizeof`, `_Generic` and `typeof` of such a
-  -- value see. CompCert has no such type: for it the value has the declared
-  -- type, which the kind does not say. Never silently another type.
+  -- GCC's integer type of a bit-field's width (lean-c-frontend #84). The
+  -- profile rejects it where `sizeof`, `_Alignof`, `typeof`, `__auto_type`
+  -- and `_Generic` would see it (`bit-field-type`), so no object, member or
+  -- function has it. An expression's type still may be one: the promotion
+  -- of a field wider than `int` and narrower than its type (`s.x + 1` for an
+  -- `unsigned long x : 40`, done modulo 2^40). CompCert has no such type,
+  -- and the kind does not say the declared one. Never silently another type.
   | .bits sg w => fail s!"unsupported feature: the type of a {w}-bit {if sg then "signed" else "unsigned"} bit-field value (GCC's type of the field's width)"
 
 def compositeIdent (id : Nat) : M Ident := do

@@ -506,13 +506,6 @@ def convFunction (f : CFrontend.Ast.FunctionDecl) (body : CFrontend.Ast.Function
     let base := if v.source.isEmpty then "__compound" else v.source
     let (n, u) := renameIn used base
     used := u
-    -- CompCert's parser has no `asm` labels on declarations: a GCC
-    -- explicit register variable (`register long r10 __asm__("r10")`) is a
-    -- syntax error for it. `Program.translate` rejects every label first
-    -- (`Facts.asmLabels`, WORKAROUND for kim-em/lean-c-frontend#102); this
-    -- is the AST's own record of it.
-    if let some r := v.asmRegister then
-      fail s!"unsupported feature: explicit register variable '{v.source}' (asm label \"{r}\"; CompCert's parser does not accept asm labels on declarations)"
     let (t, alignas) ← objectType v.type v.explicitAlign
     locals := locals.insert v.name { name := n, type := t, alignas }
     vars := vars.push (← intern n, t)
