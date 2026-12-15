@@ -723,6 +723,43 @@ def semantics2
     globalenv := ge
     symbolenv := Genv.to_senv ge.genv_genv }
 
+/-- Every Clight step emits at most one event, and a step can be replayed with
+any trace that matches the one it emitted (CompCert's
+`Clight.semantics_receptive`, for the `semantics2` parameter-passing
+convention). -/
+theorem semantics2_receptive
+    (xi : ExternalCalls) (p : program) :
+    CompCert4Lean.Common.Smallstep.receptive (semantics2 xi p) := by
+  constructor
+  · intro s t1 s1 t2 hstep hmatch
+    change step2 xi (globalenv p) s t1 s1 at hstep
+    change ∃ s2, step2 xi (globalenv p) s t2 s2
+    have hstep0 := hstep
+    cases hstep
+    case step_builtin =>
+        rename_i hargs hcall
+        obtain ⟨vres2, m2, hcall2⟩ :=
+          (external_call_spec xi _).ec_receptive _ _ _ _ _ _ _ hcall hmatch
+        exact ⟨_, step_builtin _ _ _ _ _ _ _ _ _ _ _ _ _ hargs hcall2⟩
+    case step_external_function =>
+        rename_i hcall
+        obtain ⟨vres2, m2, hcall2⟩ :=
+          (external_call_spec xi _).ec_receptive _ _ _ _ _ _ _ hcall hmatch
+        exact ⟨_, step_external_function _ _ _ _ _ _ _ _ _ _ hcall2⟩
+    all_goals
+      cases hmatch
+      exact ⟨_, hstep0⟩
+  · intro s t s' hstep
+    change step2 xi (globalenv p) s t s' at hstep
+    cases hstep
+    case step_builtin =>
+        rename_i hcall
+        exact (external_call_spec xi _).ec_trace_length _ _ _ _ _ _ hcall
+    case step_external_function =>
+        rename_i hcall
+        exact (external_call_spec xi _).ec_trace_length _ _ _ _ _ _ hcall
+    all_goals simp [E0]
+
 end CompCert4Lean.Cfrontend.Clight
 
 namespace CompCert4Lean.Cfrontend.Clight

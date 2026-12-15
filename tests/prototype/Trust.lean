@@ -1,5 +1,7 @@
 import CompCert4Lean.Prototype.Main
 import CompCert4Lean.Lib.FloatsBridgeBuiltins
+import CompCert4Lean.Backend.CSEproof
+import CompCert4Lean.Backend.Inliningproof
 
 #print axioms CompCert4Lean.Prototype.compileJson
 #print axioms CompCert4Lean.Prototype.decodeSource
@@ -38,3 +40,6 @@ import CompCert4Lean.Lib.FloatsBridgeBuiltins
 #print axioms CompCert4Lean.Lib.Floats.Float32.to_intu_double
 #print axioms CompCert4Lean.Lib.Floats.Float32.to_long_double
 #print axioms CompCert4Lean.Lib.Floats.Float32.to_longu_double
+#print axioms CompCert4Lean.X86.CombineOpproof.combine_op_sound
+#print axioms CompCert4Lean.Backend.CSEproof.transf_program_correct
+#print axioms CompCert4Lean.Backend.Inliningproof.transf_program_correct

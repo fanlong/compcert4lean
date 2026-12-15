@@ -3,4 +3,5 @@ SPDX-FileCopyrightText: INRIA (Institut National de Recherche en Informatique et
 
 Includes a Lean adaptation (2026) by the CompCert4Lean contributors of:
 https://github.com/AbsInt/CompCert/blob/7b1f02b09954b9b916eb2a91d283c9b5355bf172/backend/Tailcallproof.v
+https://github.com/AbsInt/CompCert/commit/db363e11b13b9fe5036cbe4371ce1d371c5e1678
 License texts: see the top-level LICENSE and LICENSES/.

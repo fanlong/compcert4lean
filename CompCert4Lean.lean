@@ -73,6 +73,7 @@ import CompCert4Lean.Backend.Unusedglobproof
 import CompCert4Lean.Backend.ValueAnalysis
 import CompCert4Lean.Backend.ValueDomain
 import CompCert4Lean.Cfrontend.Clight
+import CompCert4Lean.Cfrontend.ClightDeterm
 import CompCert4Lean.Cfrontend.Cminorgen
 import CompCert4Lean.Cfrontend.Cminorgenproof
 import CompCert4Lean.Cfrontend.Cop
@@ -108,6 +109,7 @@ import CompCert4Lean.Common.Switch
 import CompCert4Lean.Common.Unityping
 import CompCert4Lean.Common.Values
 import CompCert4Lean.Config
+import CompCert4Lean.Driver.ClightCompiler
 import CompCert4Lean.Driver.Compiler
 import CompCert4Lean.Driver.Compopts
 import CompCert4Lean.Driver.Diagnostics

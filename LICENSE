@@ -22,13 +22,13 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   covers translations of upstream common/ and lib/, Backend/Cminor.lean,
   Cfrontend/{Clight,Cop,Csem,Cstrategy,Csyntax,Ctypes,Ctyping}.lean,
   X86/Builtins1.lean and X86_64/Archi.lean. Common/Events/Core.lean comes from
-  common/Events.v. The independently written Common/ExternalCalls.lean is
-  MIT, as is Lib/FloatsBridgeBuiltins.lean (independently written proofs
-  about the translated builtins). Lib/Floats.lean comes from lib/Floats.v
-  (its definitions and theorem statements); the proofs of those theorems,
-  and the lean-hardware-float facts they use, are the independently written
-  Lib/FloatsTheory.lean, which is MIT.
-  For the Coq-derived files in Lib/, see below.
+  common/Events.v. The independently written Common/ExternalCalls.lean and
+  Cfrontend/ClightDeterm.lean are MIT, as is Lib/FloatsBridgeBuiltins.lean
+  (independently written proofs about the translated builtins).
+  Lib/Floats.lean comes from lib/Floats.v (its definitions and theorem
+  statements); the proofs of those theorems, and the lean-hardware-float
+  facts they use, are the independently written Lib/FloatsTheory.lean, which
+  is MIT. For the Coq-derived files in Lib/, see below.
 
 * Coq 8.20.1 standard library, LGPL-2.1. This covers the translated
   standard-library material in Foundation/{Logic,Numbers,Ordered,Recursion,
