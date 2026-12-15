@@ -149,7 +149,7 @@ partial def unblockStmt (s : AStmt) : M IStmt := do
   | .ite c t e => return .ite c (← unblockStmt t) (← unblockStmt e)
   | .while c b => return .while_ c (← unblockStmt b)
   | .doWhile b c => return .doWhile (← unblockStmt b) c
-  | .for c st b =>
+  | .for c st b _ =>
       let body ← unblockStmt b
       return .for_ .skip c (stepStmt st) body
   | .switch e b => normalizeSwitch e (← unblockStmt b)
@@ -166,18 +166,19 @@ partial def unblockStmt (s : AStmt) : M IStmt := do
   | .vmDecl _ => return .skip
   | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vlaExit .. | .vmStatic .. => excluded "variable length arrays"
   | .asm info outs ins => return .asm info outs ins
+  | .pragma _ => return .skip
 
 /-- `Unblock.unblock_block`, which also puts a `for` loop's initialising
 expression back in the loop. -/
 partial def unblockBlock : List AStmt → M IStmt
   | [] => return .skip
-  | .expr e :: .for c st b :: rest => do
+  | .expr e :: .for c st b fi :: rest => do
       if (← get).forInits.contains (offsetOf e) then
         let body ← unblockStmt b
         let loop : IStmt := .for_ (.do_ (.src e)) c (stepStmt st) body
         return sseq loop (← unblockBlock rest)
       else
-        return sseq (.do_ (.src e)) (← unblockBlock (.for c st b :: rest))
+        return sseq (.do_ (.src e)) (← unblockBlock (.for c st b fi :: rest))
   | .init name steps :: rest => do
       -- `Unblock.process_decl`: the initialisation precedes the rest of
       -- the block in one sequence.
@@ -196,7 +197,7 @@ function arguments right to left, so operands are visited last first. -/
 partial def spExpr (e : AExpr) : StateM (Array (Nat × QualType)) Unit := do
   let go := spExpr
   match e.node with
-  | .conv _ x _ | .unary _ _ x | .logNot x | .deref x | .addrOf x | .member x .. | .bitField x ..
+  | .conv _ x _ | .unary _ _ x | .logNot x | .deref x _ | .addrOf x | .member x .. | .bitField x ..
   | .incDec _ _ x _ _ | .ptrIncDec _ _ x _ | .vaArg x => go x
   | .arith _ _ a b | .cmp _ _ a b | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _ | .intPtrAddAssign a b _ _ => go b; go a
@@ -292,7 +293,7 @@ def convAsm (info : CFrontend.Ast.AsmInfo) (outs ins : Array AExpr) : M expr := 
   let derefs := (← get).derefs
   let inputs := inputs.map fun
     | .address lv => match lv.node with
-        | .deref p => if derefs.contains (offsetOf lv) then AsmArg.value p else .address lv
+        | .deref p _ => if derefs.contains (offsetOf lv) then AsmArg.value p else .address lv
         | _ => .address lv
     | a => a
   let clobbers := info.clobbers.toList.map String.toUpper
@@ -411,7 +412,7 @@ partial def compoundGroups : AStmt → List (Option String × List String)
   | .ite c t e => (none, compoundsOf c) :: compoundGroups t ++ compoundGroups e
   | .while c b => (none, compoundsOf c) :: compoundGroups b
   | .doWhile b c => compoundGroups b ++ [(none, compoundsOf c)]
-  | .for c st b => (none, (c.map compoundsOf).getD []) :: (none, (st.map compoundsOf).getD []) ::
+  | .for c st b _ => (none, (c.map compoundsOf).getD []) :: (none, (st.map compoundsOf).getD []) ::
       compoundGroups b
   | .switch e b => (none, compoundsOf e) :: compoundGroups b
   | .case _ _ s | .default s | .label _ s => compoundGroups s

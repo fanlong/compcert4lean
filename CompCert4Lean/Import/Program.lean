@@ -69,7 +69,7 @@ partial def stmtExprs : CFrontend.Ast.Stmt → List AExpr
   | .block _ b => b.toList.flatMap stmtExprs
   | .ite c t e => c :: stmtExprs t ++ stmtExprs e
   | .while c b | .doWhile b c => c :: stmtExprs b
-  | .for c st b => c.toList ++ st.toList ++ stmtExprs b
+  | .for c st b _ => c.toList ++ st.toList ++ stmtExprs b
   | .switch e b => e :: stmtExprs b
   | .case _ _ s | .default s | .label _ s => stmtExprs s
   | .ret e => e.toList

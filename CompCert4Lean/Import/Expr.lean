@@ -315,7 +315,7 @@ def isStructCall (e : AExpr) : Bool :=
 /-- The operands of an expression, in source order. -/
 partial def exprChildren (e : AExpr) : List AExpr :=
   match e.node with
-  | .conv _ x _ | .unary _ _ x | .logNot x | .deref x | .addrOf x | .member x .. | .bitField x ..
+  | .conv _ x _ | .unary _ _ x | .logNot x | .deref x _ | .addrOf x | .member x .. | .bitField x ..
   | .complexPart _ x | .incDec _ _ x _ _ | .ptrIncDec _ _ x _ | .vaArg x | .atomicLoad x _ => [x]
   | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _
@@ -360,7 +360,7 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
         evalof (← convLV x)
       else
         convRV ctx x
-  | .var _ | .deref _ | .member .. | .bitField .. | .stringLit _ =>
+  | .var _ | .deref .. | .member .. | .bitField .. | .stringLit _ =>
       evalof (← convLV e)
   | .intConst v => constInt v (← convType e.ty)
   | .floatConst v => constFloat v (← convType e.ty)
@@ -467,7 +467,7 @@ partial def convLV (e : AExpr) : M expr := do
         | some l => setAlignas l ty
         | none => ty
       return .Evar (← intern (← globalName sym)) ty
-  | .deref x =>
+  | .deref x _ =>
       -- `*f` for a function designator `f` is `f` (`Elab`, unary `*` on a
       -- function).
       match e.ty.ty, x.node with
