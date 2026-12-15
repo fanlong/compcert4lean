@@ -40,16 +40,31 @@ Known differences that the corpus does not show, or shows only as above
   (`tests/source-facts/cases.c`). A well-placed `STDC FENV_ACCESS` both
   accept: the translator ignores the AST's `fenvAccess` flags, as CompCert
   ignores the pragma.
-- GCC's `mode` attribute, which CompCert ignores ("unknown attribute"): a
-  mode that changes the declared type (`mode(DI)` on `int`, `mode(SF)` on
-  `double`, `mode(DF)` on `float`) gives the frontend, as GCC, the mode's
-  type, and CompCert the declared type; a floating mode on an integer type
+- GCC's `mode` attribute, which CompCert ignores ("unknown attribute"), so
+  that a declaration has its declared type: the profile's `mode` class
+  rejects a mode that changes the type (`mode(DI)` on `int` or `long
+  long`, `mode(SF)` on `double`, a vector mode), on declarations, members,
+  parameters and typedefs; a mode that gives the declared type
+  (`mode(SI)` on `int`) both read alike. A floating mode on an integer type
   is GCC's error for the frontend (`tests/gcc-extensions/cases.c`).
-- GCC's `N` asm constraint (an unsigned 8-bit immediate), which CompCert
-  does not know: the frontend resolves it to `n` for a qualifying constant
-  and drops it otherwise, so `"N"(0x80)`, which CompCert rejects, is `n`
-  for the translator (`tests/inline-asm/rejected.c`). With another letter
-  CompCert knows (`"Nr"`, `"Ni"`), both read alike.
+- Constraint letters of extended `asm`: CompCert's ExtendedAsm reads only
+  `r`, `m`, `i` and `n`, the first of them present deciding, and rejects a
+  constraint with none. The profile's `machine-constraint` class rejects
+  every constraint with x86-64's `N` (an unsigned 8-bit immediate) or a
+  register class other than `r` (`a`, `b`, `c`, `d`, `S`, `D`, `q`, `x`):
+  so `"N"` and `"Nd"`, which CompCert rejects too, and `"Nr"`, `"Ni"`,
+  `"rd"` and the like, which CompCert reads as `r` or `i`. The frontend
+  rejects letters outside its subset (`"rg"`), which CompCert may read as
+  `r` (`tests/inline-asm/rejected.c`).
+- GCC's libc builtins (`__builtin_memset`, ...): the profile's
+  `libc-builtin` class makes them unknown, as they are to CompCert's Elab,
+  so a call is rejected by both; but `__has_builtin` is 0 for them, and 1
+  for CompCert's preprocessor (GCC's), so code testing it takes another
+  branch, which CompCert would not have accepted
+  (`tests/gcc-extensions/cases.c`).
+- A GNU attribute after a parameter's declarator (`int p
+  __attribute__((unused))`), which GCC and CompCert accept, is a syntax
+  error for the frontend (`tests/gcc-extensions/cases.c`).
 - A pragma where CompCert's parser does not accept one, only as a block
   item or an external declaration: before a sub-statement (`if (c)
   #pragma ...`), after a label, among the members of a structure, or inside

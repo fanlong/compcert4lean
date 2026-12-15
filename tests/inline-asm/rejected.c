@@ -7,15 +7,20 @@
    its definition, (18) a label equal to the C name, (19) a second name for an existing symbol,
    (20) an unused declaration; at block scope, (21) an extern object, (22) an extern function
    declaration; clobbers written with the `%` GCC accepts, which CompCert rejects: (23) "%rax",
-   (24) "%xmm1" after clobbers CompCert accepts; GCC's `N` (an unsigned 8-bit immediate), which
-   CompCert does not know and which the frontend resolves to `n` or drops (lean-c-frontend
-   348c8ca): (25) "Nd" on a variable (`d` for the frontend), which both reject, (26) "Nr" and
-   (27) "Ni", which both read as `r` and `i`, and (28) "N" on a qualifying constant, which
-   CompCert rejects and the frontend makes `n` (a known difference, compare_frontends.py):
+   (24) "%xmm1" after clobbers CompCert accepts. GCC's `N` (an unsigned 8-bit immediate) and
+   x86-64's register classes other than `r`, which the frontend's `machine-constraint` class
+   rejects (lean-c-frontend #114) and CompCert's ExtendedAsm, which reads only the letters `r`,
+   `m`, `i` and `n`, rejects unless one of those is present: (25) "Nd" on a variable and (28)
+   "N" on a qualifying constant, which both reject; (26) "Nr", (27) "Ni", (29) "rd", (30) "=ra",
+   (31) "nN" and (32) "rx", which CompCert reads as `r`, `i`, `r`, `r`, `n` and `r`; (33) "q"
+   and (34) "S", which both reject. The letters CompCert reads, alone and combined: (35) "rm" and
+   "mr" (a register for CompCert, as for the frontend, which chooses among them), (36) "ri" and
+   "ir" on constants (a register), (37) "=mr" (a register), (38) "=ri" (a register; the
+   frontend drops the immediate), (39) "n" on a variable, which both reject, (40) "N" on 300,
+   which both reject, and (41) "rg", which CompCert reads as `r` and the frontend rejects (the
+   letter `g`). `frontends.py` checks the expected verdicts:
 
-     for n in $(seq 1 28); do
-       python3 scripts/compare_frontends.py tests/inline-asm/rejected.c --flag=-finline-asm --flag=-DCASE=$n
-     done
+     python3 tests/inline-asm/frontends.py
 
    (1) a read-write output, (2) two outputs, (3) a register class other than r, (4) a matching
    constraint, (5) an SSE class, (6, 7) clobbers GCC accepts and CompCert does not, (8) a
@@ -90,5 +95,31 @@ void f(int a) {
   asm("op %0" : : "Ni"(5));
 #elif CASE == 28
   asm("outb %%al, %0" : : "N"(0x80));
+#elif CASE == 29
+  asm("op %0" : : "rd"(a));
+#elif CASE == 30
+  asm("op %0" : "=ra"(x));
+#elif CASE == 31
+  asm("op %0" : : "nN"(5));
+#elif CASE == 32
+  asm("op %0" : : "rx"(a));
+#elif CASE == 33
+  asm("op %0" : : "q"(a));
+#elif CASE == 34
+  asm("op %0" : : "S"(a));
+#elif CASE == 35
+  asm("op %0 %1" : : "rm"(a), "mr"(y));
+#elif CASE == 36
+  asm("op %0 %1" : : "ri"(5), "ir"(7));
+#elif CASE == 37
+  asm("op %0" : "=mr"(x));
+#elif CASE == 38
+  asm("op %0" : "=ri"(x));
+#elif CASE == 39
+  asm("op %0" : : "n"(a));
+#elif CASE == 40
+  asm("op %0" : : "N"(300));
+#elif CASE == 41
+  asm("op %0" : : "rg"(a));
 #endif
 }

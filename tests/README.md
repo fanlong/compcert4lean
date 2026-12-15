@@ -18,7 +18,7 @@ python3 tests/prototype/test_benchmarks.py
 python3 scripts/smoke_test.py
 python3 scripts/small_tests.py --optimization O0
 python3 scripts/small_tests.py --optimization O2
-python3 scripts/compare_frontends.py tests/inline-asm/operands.c --flag=-finline-asm
+python3 tests/inline-asm/frontends.py
 python3 tests/long-double/run.py
 python3 tests/permissive/run.py
 python3 tests/source-facts/run.py

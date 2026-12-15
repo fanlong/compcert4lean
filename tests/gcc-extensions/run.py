@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """GCC extensions the Lean C frontend supports since lean-c-frontend 348c8ca (the libc string
-builtins, `common`, `mode(SF)` and `mode(DF)`), through both frontends.
+builtins, `common` and `mode`), through both frontends, with the profile's `libc-builtin` and
+`mode` classes (lean-c-frontend #114).
 
 Each CASE of cases.c is compared (`compare_frontends.compare_unit`), and the verdict must be the
 expected one: `equal`, `both rejected`, `lean rejected`, `ocaml rejected` or `different` (a
-known difference, listed in `compare_frontends.py`).
+known difference, listed in `compare_frontends.py`). A rejection by the Lean frontend must
+also carry the expected diagnostic.
 
 Usage: python3 tests/gcc-extensions/run.py [--jobs N] [--artifacts DIR]
 """
@@ -23,14 +25,20 @@ from compare_frontends import REPO, SCRATCH, compare_unit  # noqa: E402
 E, B, L, O, D = "equal", "both rejected", "lean rejected", "ocaml rejected", "different"
 
 # Case: (expected verdict, extra flags).
-EXPECTED = {n: (E, []) for n in range(1, 13)}
-# CompCert's Elab has no libc builtins.
+EXPECTED = {n: (E, []) for n in range(1, 24)}
+# CompCert's Elab has no libc builtins, nor the frontend with `--reject=libc-builtin`.
 EXPECTED.update({n: (B, []) for n in (1, 2, 3)})
 EXPECTED[6] = (E, ["-fcommon"])
-# A floating mode on an integer type: GCC's error. CompCert ignores `mode`.
-EXPECTED[9] = (L, [])
-# A mode that changes the declared type: CompCert ignores it.
-EXPECTED.update({n: (D, []) for n in (10, 11, 12)})
+# A mode that changes the declared type, which CompCert ignores, or that GCC rejects.
+EXPECTED.update({n: (L, []) for n in (9, 10, 11, 12, 15, 16, 17, 18, 20)})
+# `__has_builtin` of a libc builtin: 1 for GCC's preprocessor, 0 with `--reject=libc-builtin`.
+EXPECTED[22] = (O, [])
+# An attribute after a parameter's declarator: outside the frontend's parser.
+EXPECTED[23] = (L, [])
+# The diagnostic of each Lean rejection.
+DIAGNOSTIC = {**{n: "profile.libc-builtin" for n in (1, 2, 3)},
+              **{n: "profile.mode" for n in (10, 11, 12, 15, 16, 17, 18, 20)},
+              9: "attr.mode-type", 23: "parse.expected"}
 
 
 def main():
@@ -50,9 +58,9 @@ def main():
         if record["verdict"] != EXPECTED[case][0]:
             failures += 1
             print(f"CASE={case}: {record['verdict']}, expected {EXPECTED[case][0]}")
-        elif case in (1, 2, 3) and "use of unknown builtin" not in (record.get("lean_error") or ""):
+        elif case in DIAGNOSTIC and f"[{DIAGNOSTIC[case]}]" not in (record.get("lean_error") or ""):
             failures += 1
-            print(f"CASE={case}: rejected without Elab's diagnostic")
+            print(f"CASE={case}: rejected without [{DIAGNOSTIC[case]}]")
     print(f"{len(EXPECTED)} comparisons, {failures} unexpected; artifacts: {folder}")
     return 1 if failures else 0
 
