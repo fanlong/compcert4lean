@@ -180,6 +180,15 @@ allocator tests. Reserved callee-save registers flow from the frontend through
 the optional `allocationContext` interchange field. The smoke suite deliberately
 corrupts a proposal's stack size and requires validator rejection.
 
+A leading `--allocator=complete` option (for every mode, including `--server`
+and `--diagnose`) runs the completeness pipeline instead: the allocator in
+`CompCert4Lean/Allocator/Complete/`, whose success is proved
+(`Prototype.PipelineComplete.pipeline_complete`), with the pass variants that
+proof needs. `--allocator=default` or no option runs the pipeline above. The
+Python drivers pass the option when `COMPCERT4LEAN_ALLOCATOR=complete` is set
+or `--allocator complete` is given to `scripts/compile_c.py` or
+`scripts/small_tests.py`.
+
 `allocationContext` is optional in all three versions. Its only field is `reserved`,
 an array of distinct canonical callee-save names: `RBX`, `RBP`, `R12`–`R15`.
 Absence means no reservations. The frontend normalizes repeated pragmas; Lean
@@ -298,8 +307,9 @@ Additional reproducible checks:
 ```bash
 lake build
 lake env lean tests/prototype/Trust.lean
-lake build allocatorTests
+lake build allocatorTests allocatorTestsComplete
 .lake/build/bin/allocatorTests
+.lake/build/bin/allocatorTestsComplete
 python3 tests/allocator/test_interchange.py
 python3 scripts/smoke_test.py
 python3 tests/prototype/test_framework.py

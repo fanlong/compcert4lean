@@ -10,13 +10,13 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from compile_c import parse_args
-from prototype import BUILD, LEAN, REPO, Bridge, CompileError, compile_source, execute, prepare, tool_environment
+from prototype import BUILD, COMPCERT_ROOT, LEAN, lean_prefix, REPO, Bridge, CompileError, compile_source, execute, prepare, tool_environment
 
 
 class AllocatorInterchangeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = REPO.parent / "CompCert"
+        cls.root = COMPCERT_ROOT
         prepare(cls.root)
         cls.folder = Path(tempfile.mkdtemp(prefix="allocator-interchange-", dir=BUILD))
         print(f"Artifacts: {cls.folder}", flush=True)
@@ -47,7 +47,7 @@ class AllocatorInterchangeTests(unittest.TestCase):
             modified["allocationContext"] = context
             malformed.write_text(json.dumps(modified))
             with self.assertRaises(CompileError):
-                execute([LEAN, malformed, target], timeout=10)
+                execute([*lean_prefix(), malformed, target], timeout=10)
         for version in ["compcert4lean-prototype-v1", "compcert4lean-prototype-v2"]:
             modified = copy.deepcopy(data)
             modified.pop("allocationContext")
@@ -58,7 +58,7 @@ class AllocatorInterchangeTests(unittest.TestCase):
                 modified["configuration"].pop("optimization")
                 modified["configuration"].pop("functions")
             malformed.write_text(json.dumps(modified))
-            execute([LEAN, malformed, target], timeout=10)
+            execute([*lean_prefix(), malformed, target], timeout=10)
             self.assertNotIn("allocationContext", json.loads(target.read_text()))
         printer = self.folder / "snapshot"
         printer.mkdir()
@@ -66,7 +66,7 @@ class AllocatorInterchangeTests(unittest.TestCase):
         try:
             bridge.request({"root": str(self.root), "source": str(source), "preprocessor": [],
                             "preprocessed": str(printer / "source.i"), "csyntax": str(printer / "source.json")})
-            execute([LEAN, printer / "source.json", target], timeout=10)
+            execute([*lean_prefix(), printer / "source.json", target], timeout=10)
             modified = json.loads(target.read_text())
             modified["allocationContext"] = {"reserved": []}
             target.write_text(json.dumps(modified))

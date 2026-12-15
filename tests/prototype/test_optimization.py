@@ -10,13 +10,13 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from compile_c import parse_args
-from prototype import BUILD, LEAN, REPO, Bridge, CompileError, compile_source, execute, prepare, reference_flags
+from prototype import BUILD, COMPCERT_ROOT, LEAN, lean_prefix, REPO, Bridge, CompileError, compile_source, execute, prepare, reference_flags
 
 
 class OptimizationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = REPO.parent / "CompCert"
+        cls.root = COMPCERT_ROOT
         prepare(cls.root)
         cls.folder = Path(tempfile.mkdtemp(prefix="optimization-", dir=BUILD))
         print(f"Artifacts: {cls.folder}", flush=True)
@@ -53,10 +53,10 @@ class OptimizationTests(unittest.TestCase):
                 self.assertNotIn("once:", assembly)
                 self.assertNotIn("declared:", assembly)
                 report = folder / "allocation.json"
-                execute([LEAN, "--allocator-report", folder / "csyntax.json", report], timeout=30)
+                execute([*lean_prefix(), "--allocator-report", folder / "csyntax.json", report], timeout=30)
                 self.assertTrue(json.loads(report.read_text()))
                 with self.assertRaisesRegex(CompileError, "[Ii]nvalid register allocation"):
-                    execute([LEAN, "--test-invalid-allocation", folder / "csyntax.json"], timeout=30)
+                    execute([*lean_prefix(), "--test-invalid-allocation", folder / "csyntax.json"], timeout=30)
         data = records["-O2"]
         self.assertEqual(data["format"], "compcert4lean-prototype-v3")
         self.assertEqual(data["configuration"]["optimization"], "O2")
@@ -81,7 +81,7 @@ class OptimizationTests(unittest.TestCase):
             path = self.folder / "malformed.json"
             path.write_text(json.dumps(modified))
             with self.assertRaises(CompileError):
-                execute([LEAN, path, self.folder / "target.json"], timeout=30)
+                execute([*lean_prefix(), path, self.folder / "target.json"], timeout=30)
         expected = json.loads((self.folder / "O2" / "asm.json").read_text())["program"]
         reordered = copy.deepcopy(data)
         for field in ["functions", "symbols"]:
@@ -89,8 +89,23 @@ class OptimizationTests(unittest.TestCase):
         path = self.folder / "reordered.json"
         path.write_text(json.dumps(reordered))
         target = self.folder / "reordered-target.json"
-        execute([LEAN, path, target], timeout=30)
+        execute([*lean_prefix(), path, target], timeout=30)
         self.assertEqual(json.loads(target.read_text())["program"], expected)
+
+    def test_signature_mismatch_not_inlined(self):
+        # A direct call through an incompatible function type (undefined behaviour
+        # only if executed). Upstream CompCert inlines it at -O2 and then rejects the
+        # ill-typed RTL at register allocation; it must compile like -O0 here.
+        source = self.folder / "mismatch.c"
+        source.write_text("static double g(double x) { return x * 2.0; }\n"
+                          "int h(void) { return ((int (*)(int))g)(3); }\n"
+                          "int main(void) { return 0; }\n")
+        for flag in ["-O0", "-O2"]:
+            folder = self.folder / ("mismatch-" + flag[1:])
+            executable = self.folder / ("mismatch-" + flag[1:] + ".exe")
+            compile_source(parse_args([str(source), flag, "-o", str(executable)]), prepared=True, artifact_dir=folder)
+            execute([executable], timeout=10)
+            self.assertRegex((folder / "output.s").read_text(), r"(call|jmp)\tg\b")
 
     def test_cse_select_condition_swapped(self):
         # Upstream CompCert a3606608 (AbsInt/CompCert#619): CSE may combine an
@@ -161,21 +176,6 @@ class OptimizationTests(unittest.TestCase):
                            prepared=True, artifact_dir=folder)
             self.assertEqual(execute([executable], timeout=10), expected)
 
-    def test_signature_mismatch_not_inlined(self):
-        # A direct call through an incompatible function type (undefined behaviour
-        # only if executed). Upstream CompCert inlines it at -O2 and then rejects the
-        # ill-typed RTL at register allocation; it must compile like -O0 here.
-        source = self.folder / "mismatch.c"
-        source.write_text("static double g(double x) { return x * 2.0; }\n"
-                          "int h(void) { return ((int (*)(int))g)(3); }\n"
-                          "int main(void) { return 0; }\n")
-        for flag in ["-O0", "-O2"]:
-            folder = self.folder / ("mismatch-" + flag[1:])
-            executable = self.folder / ("mismatch-" + flag[1:] + ".exe")
-            compile_source(parse_args([str(source), flag, "-o", str(executable)]), prepared=True, artifact_dir=folder)
-            execute([executable], timeout=10)
-            self.assertRegex((folder / "output.s").read_text(), r"(call|jmp)\tg\b")
-
     def test_optimized_printer_snapshot(self):
         folder = self.folder / "printer-profile"
         folder.mkdir()
@@ -187,7 +187,7 @@ class OptimizationTests(unittest.TestCase):
                             "configuration": {"pic": False, "pie": False, "common": False, "optimization": "O2"},
                             "preprocessed": str(folder / "input.i"), "csyntax": str(folder / "source.json")})
             target = folder / "target.json"
-            execute([LEAN, "--diagnose", folder / "source.json", target, folder / "passes"], timeout=30)
+            execute([*lean_prefix(), "--diagnose", folder / "source.json", target, folder / "passes"], timeout=30)
             for tag in range(9):
                 self.assertTrue((folder / "passes" / f"rtl-{tag}.json").is_file())
             data = json.loads(target.read_text())

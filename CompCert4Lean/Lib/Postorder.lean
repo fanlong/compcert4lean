@@ -839,27 +839,37 @@ private theorem transition_spec_iter (g : graph) (root : node) :
       rw [htrans] at hh
       exact hh
 
+private theorem postorder_post (g : graph) (root : node) :
+    Postcondition g root (postorder g root) := by
+  unfold postorder
+  apply CompCert4Lean.Lib.Iteration.WfIter.iterate_prop
+    state (PTree.t positive) transition lt_state lt_state_wf
+    transition_decreases
+    (Invariant g root)
+    (Postcondition g root)
+  · intro a ha
+    cases htrans : transition a with
+    | inl b =>
+        have hh := transition_spec_local g root a ha
+        rw [htrans] at hh
+        exact hh
+    | inr a' =>
+        have hh := transition_spec_local g root a ha
+        rw [htrans] at hh
+        exact hh
+  · exact initial_invariant g root
+
+/-- The numbered nodes are closed under successors that are graph nodes. -/
+theorem postorder_closed (g : graph) (root : node) (x : positive) (succs : List node)
+    (y : positive) (hx : PTree.get x g = some succs)
+    (hxm : PTree.get x (postorder g root) ≠ none) (hy : y ∈ succs)
+    (hyg : PTree.get y g ≠ none) : PTree.get y (postorder g root) ≠ none :=
+  (postorder_post g root).succs x succs y hx hxm hy hyg
+
 theorem postorder_correct : postorder_correctStatement := by
   intro g root
   let m := postorder g root
-  have hp : Postcondition g root m := by
-    unfold m postorder
-    apply CompCert4Lean.Lib.Iteration.WfIter.iterate_prop
-      state (PTree.t positive) transition lt_state lt_state_wf
-      transition_decreases
-      (Invariant g root)
-      (Postcondition g root)
-    · intro a ha
-      cases htrans : transition a with
-      | inl b =>
-          have hh := transition_spec_local g root a ha
-          rw [htrans] at hh
-          exact hh
-      | inr a' =>
-          have hh := transition_spec_local g root a ha
-          rw [htrans] at hh
-          exact hh
-    · exact initial_invariant g root
+  have hp : Postcondition g root m := postorder_post g root
   refine ⟨hp.inj, ?_⟩
   intro x hr hg
   induction hr with

@@ -4,8 +4,14 @@
 oracle. The existing `Backend.Allocation` validator checks its proposals, and
 the compiler uses its existing correctness theorem without modification. The
 implementation is total Lean, compiled natively; errors cover exhausted bounds,
-uncolorable temporaries and invalid intermediate operands. No native interface,
-allocator selection switch or fallback is installed.
+uncolorable temporaries and invalid intermediate operands. No native interface
+or fallback is installed.
+
+`Complete/` holds a second allocator, `Allocator.Complete.regalloc`, with the
+proof that it always succeeds on the programs the pipeline gives it
+(`Complete/COMPLETENESS.md`). `leanCompiler --allocator=complete` runs it, in
+the completeness pipeline (`Prototype/Pipeline.lean`); without that option the
+compiler runs the allocator in this directory. Neither falls back to the other.
 
 The implementation follows pinned CompCert 3.17
 (`7b1f02b09954b9b916eb2a91d283c9b5355bf172`) for Linux System V x86-64.

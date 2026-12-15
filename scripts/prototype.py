@@ -13,11 +13,36 @@ import tempfile
 import time
 
 REPO = Path(__file__).resolve().parents[1]
+# Pinned upstream CompCert checkout; override with COMPCERT4LEAN_COMPCERT_ROOT.
+COMPCERT_ROOT = Path(os.environ.get("COMPCERT4LEAN_COMPCERT_ROOT") or REPO.parent / "CompCert")
 PIN = "7b1f02b09954b9b916eb2a91d283c9b5355bf172"
 SWITCH = "compcert-3.17"
 ALLOCATOR = "irc"
 BUILD = REPO / ".lake" / "prototype"
 LEAN = REPO / ".lake" / "build" / "bin" / "leanCompiler"
+# The Lean compiler's pipeline: "default", or "complete" for the pipeline whose
+# register allocation is proved to succeed (`leanCompiler --allocator=complete`).
+# Set with COMPCERT4LEAN_ALLOCATOR or the drivers' --allocator option.
+ALLOCATOR_PIPELINES = ("default", "complete")
+
+
+def allocator_pipeline():
+    value = os.environ.get("COMPCERT4LEAN_ALLOCATOR", "default")
+    if value not in ALLOCATOR_PIPELINES:
+        raise ValueError(f"COMPCERT4LEAN_ALLOCATOR must be one of {', '.join(ALLOCATOR_PIPELINES)}")
+    return value
+
+
+def lean_prefix():
+    """The leanCompiler command line before its mode arguments."""
+    return [LEAN] if allocator_pipeline() == "default" else [LEAN, "--allocator=complete"]
+
+
+def select_allocator(value):
+    if value is not None:
+        if value not in ALLOCATOR_PIPELINES:
+            raise ValueError(f"--allocator must be one of {', '.join(ALLOCATOR_PIPELINES)}")
+        os.environ["COMPCERT4LEAN_ALLOCATOR"] = value
 def reference_flags(optimization="O0"):
     if optimization not in {"O0", "O2"}:
         raise ValueError("unsupported normalized optimization profile")
@@ -112,7 +137,7 @@ def prepare_toolchain(root, lean_session):
             version_commands.values())
         versions = dict(zip(version_commands, outputs))
         lean_build.result()
-        versions["lean"] = (execute([LEAN, "--version"], cwd=REPO).decode().strip() if lean_session is None
+        versions["lean"] = (execute([*lean_prefix(), "--version"], cwd=REPO).decode().strip() if lean_session is None
                             else lean_session.version(deadline=time.monotonic() + 300))
         ocaml_tools = versions.pop("ocaml_tools").splitlines()
         if len(ocaml_tools) != 2:
@@ -148,6 +173,7 @@ def prepare_toolchain(root, lean_session):
     versions["prototype_sha256"] = {str(path.relative_to(REPO)): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in sorted([REPO / "lakefile.toml", *REPO.glob("CompCert4Lean/Prototype/*.lean"),
                             *REPO.glob("CompCert4Lean/Allocator/*.lean"),
+                            *REPO.glob("CompCert4Lean/Allocator/Complete/*.lean"),
                             *REPO.glob("bridge/*.ml"), *REPO.glob("scripts/*.py")])}
     (BUILD / "versions.json").write_text(json.dumps(versions, indent=2) + "\n")
     return versions
@@ -292,7 +318,7 @@ class LeanSession:
         self.folder.mkdir(parents=True, exist_ok=True)
         self.stderr = (self.folder / "lean-server.stderr").open("ab")
         try:
-            self.process = subprocess.Popen([str(LEAN), "--server"], cwd=REPO,
+            self.process = subprocess.Popen([*map(str, lean_prefix()), "--server"], cwd=REPO,
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr, start_new_session=True)
         except BaseException:
             self.stderr.close()
@@ -301,7 +327,7 @@ class LeanSession:
 
     def request(self, request, *, deadline, log):
         started = time.monotonic()
-        record = {"command": [str(LEAN), "--server"], "cwd": str(REPO), "request": request,
+        record = {"command": [*map(str, lean_prefix()), "--server"], "cwd": str(REPO), "request": request,
                   "returncode": 1, "timeout": False}
         stderr = b""
         try:
@@ -417,7 +443,8 @@ def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, 
             raise CompileError("compilation timeout must be positive")
         versions = json.loads((BUILD / "versions.json").read_text())
         metadata = {"inputs": options.inputs, "input_sha256": {str(source): hashlib.sha256(source.read_bytes()).hexdigest() for source in inputs},
-                    "outputs": list(map(str, outputs)), "allocator": ALLOCATOR, "timeout_seconds": timeout,
+                    "outputs": list(map(str, outputs)), "allocator": ALLOCATOR,
+                    "allocator_pipeline": allocator_pipeline(), "timeout_seconds": timeout,
                     "configuration": {"pic": options.pic, "pie": False, "common": options.common,
                                       "optimization": options.optimization},
                     "standard": options.std,
@@ -462,7 +489,7 @@ def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, 
                            "preprocessed": str(unit / "input.i"), "csyntax": str(unit / "csyntax.json")},
                            deadline=deadline))
                     if lean_session is None:
-                        record("lean", lambda: execute([LEAN, unit / "csyntax.json", unit / "asm.json"], cwd=REPO,
+                        record("lean", lambda: execute([*lean_prefix(), unit / "csyntax.json", unit / "asm.json"], cwd=REPO,
                                timeout=max(0.001, deadline - time.monotonic()), log=unit / "lean"))
                     else:
                         record("lean", lambda: lean_session.compile(unit / "csyntax.json", unit / "asm.json",

@@ -38,7 +38,7 @@ private abbrev list_length_z {A : Type} (l : List A) : Z :=
 private abbrev list_nth_z {A : Type} (l : List A) (n : Z) : Option A :=
   CompCert4Lean.Lib.Coqlib.list_nth_z l n
 
-private def boolOfSumbool {P Q : Prop}
+def boolOfSumbool {P Q : Prop}
     (d : CompCert4Lean.Foundation.Logic.Support.Sumbool P Q) : Bool :=
   match d with
   | .left _ => true

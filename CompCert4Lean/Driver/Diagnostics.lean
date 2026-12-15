@@ -58,7 +58,7 @@ private def bindIORes {A B : Type} (action : IO (Res A))
 /-! ## Executable diagnostic companions -/
 
 def transf_rtl_program
-    (sink : DiagnosticSink)
+    (sink : DiagnosticSink) (complete : Bool)
     (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig)
     (regallocOracle : Allocation.RegallocOracle)
     (enumerationService : Linearize.EnumerationService)
@@ -81,7 +81,7 @@ def transf_rtl_program
   let p4 := bindIORes p3 fun p =>
     let tp :=
       if CompCert4Lean.Driver.Compopts.optim_constprop cfg then
-        Constprop.transf_program cfg p
+        Constprop.transf_program complete cfg p
       else
         p
     emitResult (sink.rtl (rtlTag 4)) tp
@@ -115,18 +115,18 @@ def transf_rtl_program
     | .Error message => pure (.Error message)
     | .OK tp => emitResult (sink.rtl (rtlTag 8)) tp
   let p9 := bindIORes p8 fun p =>
-    match Allocation.transf_program cfg regallocOracle p with
+    match Allocation.transf_program complete cfg regallocOracle p with
     | .Error message => pure (.Error message)
     | .OK tp => emitResult sink.ltl tp
   let p10 := bindIORes p9 fun p =>
     pure (.OK (Tunneling.tunnel_program p))
   let p11 := bindIORes p10 fun p =>
-    pure (Linearize.transf_program enumerationService p)
+    pure (Linearize.transf_program complete enumerationService p)
   let p12 := bindIORes p11 fun p =>
     pure (.OK (CleanupLabels.transf_program p))
   let p13 := bindIORes p12 fun p =>
     if CompCert4Lean.Driver.Compopts.debug cfg then
-      pure (Debugvar.transf_program cfg p)
+      pure (Debugvar.transf_program complete cfg p)
     else
       pure (.OK p)
   let p14 := bindIORes p13 fun p =>
@@ -136,7 +136,7 @@ def transf_rtl_program
   bindIORes p14 fun p => pure (Asmgen.transf_program p)
 
 def transf_cminor_program
-    (sink : DiagnosticSink)
+    (sink : DiagnosticSink) (complete : Bool)
     (cfg : CompilerConfig) (selectionOracle : Selection.SelectionOracle)
     (inlineCfg : Inlining.InliningConfig)
     (regallocOracle : Allocation.RegallocOracle)
@@ -149,10 +149,10 @@ def transf_cminor_program
   let p2 := bindIORes p1 fun p => pure (RTLgen.transl_program p)
   bindIORes p2 fun p =>
     transf_rtl_program
-      sink cfg inlineCfg regallocOracle enumerationService p
+      sink complete cfg inlineCfg regallocOracle enumerationService p
 
 def transf_clight_program
-    (sink : DiagnosticSink)
+    (sink : DiagnosticSink) (complete : Bool)
     (cfg : CompilerConfig) (selectionOracle : Selection.SelectionOracle)
     (inlineCfg : Inlining.InliningConfig)
     (regallocOracle : Allocation.RegallocOracle)
@@ -164,10 +164,10 @@ def transf_clight_program
   let p3 := bindIORes p2 fun p => pure (Cminorgen.transl_program p)
   bindIORes p3 fun p =>
     transf_cminor_program
-      sink cfg selectionOracle inlineCfg regallocOracle enumerationService p
+      sink complete cfg selectionOracle inlineCfg regallocOracle enumerationService p
 
 def transf_c_program
-    (sink : DiagnosticSink)
+    (sink : DiagnosticSink) (complete : Bool)
     (cfg : CompilerConfig) (selectionOracle : Selection.SelectionOracle)
     (inlineCfg : Inlining.InliningConfig)
     (regallocOracle : Allocation.RegallocOracle)
@@ -178,6 +178,6 @@ def transf_c_program
   | .Error message => pure (.Error message)
   | .OK tp =>
       transf_clight_program
-        sink cfg selectionOracle inlineCfg regallocOracle enumerationService tp
+        sink complete cfg selectionOracle inlineCfg regallocOracle enumerationService tp
 
 end CompCert4Lean.Driver.Diagnostics
