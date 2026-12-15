@@ -56,10 +56,12 @@ def parseTemplate (template : String) (clobbers : List String) (features : Featu
     Except InlineAsmError (Array Item) :=
   X86Asm.InlineAsm.parseTemplate template clobbers features
 
-/-- The instructions' writes against the declared outputs and clobbers. -/
-def checkClobbers (items : Array Item) (outputs : List InlineAsmOutput) (clobbers : List String) :
-    Except ClobberCheckError Unit :=
-  X86Asm.InlineAsm.checkClobbers items outputs clobbers
+/-- The instructions' writes against the declared outputs and clobbers. With `implicitCc`, a
+status-flag write needs no `"cc"` clobber (sound only for a compiler that keeps no flags live
+across the block). -/
+def checkClobbers (items : Array Item) (outputs : List InlineAsmOutput) (clobbers : List String)
+    (implicitCc : Bool) : Except ClobberCheckError Unit :=
+  X86Asm.InlineAsm.checkClobbers items outputs clobbers implicitCc
 
 /-- The vector register number of an `xmm` register. -/
 def vectorIndex (r : _root_.RegMm) : Nat := X86Asm.InlineAsm.mmIndex r

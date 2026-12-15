@@ -15,6 +15,26 @@ void spin(void) { asm volatile("nop"); }
 void spin2(void) { asm volatile("nop\n\tnop ; nop  # three no-ops"); }
 void full_fence(void) { asm volatile("mfence" : : : "memory"); }
 
+/* Instructions Kraken does not model, which the library emits as their SDM bytes (`.byte` in
+   its printing; the object bytes are those `as` assembles). */
+void pause_spin(void) { asm volatile("pause"); }
+void load_fence(void) { asm volatile("lfence" : : : "memory"); }
+void store_fence(void) { asm volatile("sfence" : : : "memory"); }
+
+unsigned timestamp(void)
+{
+  unsigned lo;
+  asm volatile("rdtsc\n\tmovl %%eax, %0" : "=r"(lo) : : "rax", "rdx");
+  return lo;
+}
+
+unsigned cpu_vendor(void)
+{
+  unsigned b;
+  asm volatile("xorl %%eax, %%eax\n\tcpuid\n\tmovl %%ebx, %0" : "=r"(b) : : "rax", "rbx", "rcx", "rdx");
+  return b;
+}
+
 /* bswap, 32 and 64 bits (a pointer or long operand is a 64-bit register). */
 unsigned bswap32(unsigned x)
 {
@@ -35,6 +55,23 @@ int add(int a, int b)
 {
   int r;
   asm("movl %1, %0\n\taddl %2, %0" : "=r"(r) : "r"(a), "r"(b) : "cc");
+  return r;
+}
+
+/* The same without "cc": as in GCC, the flags are implicitly clobbered, CompCert keeping no
+   flags live across an asm statement. */
+int add_implicit_cc(int a, int b)
+{
+  int r;
+  asm("movl %1, %0\n\taddl %2, %0" : "=r"(r) : "r"(a), "r"(b));
+  return r;
+}
+
+/* A block may read a flag it has set itself: the carry of `addl`, by `adcl` (`movl` keeps it). */
+int carry_of_add(int a, int b)
+{
+  int r;
+  asm("movl %1, %0\n\taddl %2, %0\n\tmovl $0, %0\n\tadcl $0, %0" : "=r"(r) : "r"(a), "r"(b));
   return r;
 }
 
