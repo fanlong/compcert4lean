@@ -27,10 +27,10 @@ VARIANTS = [(o, v) for o in ("O0", "O2") for v in ([], ["-fpic"], ["-fcommon"], 
 
 # CASE of refused.c: the function and a part of the library's diagnostic.
 REFUSED = {
-    1: ("spin", "unknown or unsupported instruction `pause`"),
-    2: ("load_fence", "unknown or unsupported instruction `lfence`"),
-    3: ("timestamp", "unknown or unsupported instruction `rdtsc`"),
-    4: ("add", 'writes the flags without the "cc" clobber'),
+    1: ("cache_flush", "unknown or unsupported instruction `clflush`"),
+    2: ("timestamp_p", "needs CPU feature rdtscp"),
+    3: ("carry_in", "reads CF without setting it first on every path"),
+    4: ("after_undefined", "reads ZF without setting it first on every path"),
     5: ("add_to", 'without the "memory" clobber'),
     6: ("swap_in_place", "writes %rdi, which is neither an output nor a clobber"),
     7: ("loop", "label definition `1:`"),

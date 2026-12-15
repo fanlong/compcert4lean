@@ -2,22 +2,27 @@
    value of CASE; tests/inline-asm/run.py compiles each and checks the diagnostic. The OCaml
    printer accepts all of them (it prints the template as text for `as`). */
 
-#if CASE == 1 /* An instruction Kraken does not have (lean-verified-asm docs/KRAKEN.md, IA1). */
-void spin(void) { asm volatile("pause"); }
-#elif CASE == 2
-void load_fence(void) { asm volatile("lfence" : : : "memory"); }
-#elif CASE == 3
-unsigned timestamp(void)
+#if CASE == 1 /* An instruction neither Kraken nor the library's opaque table has. */
+void cache_flush(char *p) { asm volatile("clflush %0" : : "m"(*p) : "memory"); }
+#elif CASE == 2 /* rdtscp needs the CPU feature rdtscp, which CompCert's target does not enable. */
+unsigned timestamp_p(void)
 {
   unsigned lo;
-  asm volatile("rdtsc\n\tmovl %%eax, %0" : "=r"(lo) : : "rax", "rdx");
+  asm volatile("rdtscp\n\tmovl %%eax, %0" : "=r"(lo) : : "rax", "rcx", "rdx");
   return lo;
 }
-#elif CASE == 4 /* Writes the flags without "cc". */
-int add(int a, int b)
+#elif CASE == 3 /* Reads the carry flag, which the block has not set: the flags are no input. */
+int carry_in(void)
 {
   int r;
-  asm("movl %1, %0\n\taddl %2, %0" : "=r"(r) : "r"(a), "r"(b));
+  asm("movl $0, %0\n\tadcl $0, %0" : "=r"(r));
+  return r;
+}
+#elif CASE == 4 /* Reads the flags after an instruction that leaves them undefined. */
+int after_undefined(int a, int b)
+{
+  int r;
+  asm("movl %1, %0\n\timull %2, %0\n\tsete %%al\n\tmovzbl %%al, %0" : "=r"(r) : "r"(a), "r"(b) : "rax");
   return r;
 }
 #elif CASE == 5 /* Stores without "memory" (a memory output needs it too). */
