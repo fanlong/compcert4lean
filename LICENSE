@@ -23,16 +23,17 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   Cfrontend/{Clight,Cop,Csem,Cstrategy,Csyntax,Ctypes,Ctyping}.lean,
   X86/Builtins1.lean and X86_64/Archi.lean. Common/Events/Core.lean comes from
   common/Events.v. The independently written Common/ExternalCalls.lean and
-  Lib/Floats/Sqrt.lean are MIT. For the Coq-derived files in Lib/, see below.
-
-* Flocq 4.2.1, LGPL-3.0-or-later. This covers Flocq/, the Lean translation
-  of the floating-point library bundled with CompCert 3.17. The adjacent
-  .license files identify the upstream sources and their authors.
+  Cfrontend/ClightDeterm.lean are MIT, as is Lib/FloatsBridgeBuiltins.lean
+  (independently written proofs about the translated builtins).
+  Lib/Floats.lean comes from lib/Floats.v (its definitions and theorem
+  statements); the proofs of those theorems, and the lean-hardware-float
+  facts they use, are the independently written Lib/FloatsTheory.lean, which
+  is MIT. For the Coq-derived files in Lib/, see below.
 
 * Coq 8.20.1 standard library, LGPL-2.1. This covers the translated
   standard-library material in Foundation/{Logic,Numbers,Ordered,Recursion,
-  RocqString,FlocqReal}.lean, Lib/{FSetDecide,FSetFacts,FSetInterface,
-  FSetProperties,MSetAVL,MSetGenTree}.lean and Lib/Floats/Model.lean.
+  RocqString}.lean and Lib/{FSetDecide,FSetFacts,FSetInterface,
+  FSetProperties,MSetAVL,MSetGenTree}.lean.
   Foundation/RocqStdlib.lean is the project's MIT-licensed import list.
 
 * Integration code. The project's own configuration, interchange code and
@@ -64,12 +65,19 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   NOTICE files ship with the dependency's sources (.lake/packages/CFrontend/)
   and must accompany any distribution of leanFrontend; copies are in
   LICENSES/Apache-2.0.txt and LICENSES/CFrontend-NOTICE.txt. The compiler library
-  does not import it. Import/{Api,Casts,Emit,Float}.lean are MIT. The modules
+  does not import it. Import/{Api,Emit,Facts,Float}.lean are MIT. The modules
   of Import/ that mirror CompCert's C2C and cparser passes carry the
   dual-licensed terms above, and Import/{Data,Main,Asm}.lean, which follow
   cfrontend/Initializers.v, driver/Frontend.ml and (for Asm.lean, with
   cparser/ExtendedAsm.ml) x86/Machregs.v, the INRIA agreement; their .license
   files list the sources.
+
+* Lake dependency. lean-hardware-float (https://github.com/kim-em/lean-hardware-float,
+  package hardwarefloat, pinned in lake-manifest.json) is copyright Lean FRO,
+  LLC and licensed under the Apache License 2.0 (LICENSES/Apache-2.0.txt). Its
+  NOTICE file is reproduced in LICENSES/lean-hardware-float-NOTICE.txt and must
+  accompany any distribution that includes it. The CompCert4Lean library imports
+  it: Lib/Floats.lean runs every floating-point operation on it.
 
 Upstream copyright and license texts
 

@@ -292,25 +292,15 @@ def match_parent_locsetStatement : Prop :=
     list_forall2 match_stackframes s ts →
       parent_locset ts = parent_locset s
 
-def transf_step_correctStatement
-  [binary64_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [binary32_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def transf_step_correctStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog tprog : program),
     match_prog prog tprog →
     ∀ (s1 : state) (t : trace) (s2 : state),
       CompCert4Lean.Backend.Linear.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg xi (Genv.globalenv prog) s1 t s2 →
       ∀ s1', match_states s1 s1' →
         (∃ s2',
           CompCert4Lean.Backend.Linear.step
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             cfg xi (Genv.globalenv tprog) s1' t s2' ∧
           match_states s2 s2') ∨
         (measure s2 < measure s1 ∧ t = E0 ∧ match_states s2 s1')
@@ -324,22 +314,12 @@ def transf_final_statesStatement : Prop :=
   ∀ (st1 st2 : state) (r : int),
     match_states st1 st2 → final_state st1 r → final_state st2 r
 
-def transf_program_correctStatement
-  [binary64_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [binary32_certificate :
-    CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def transf_program_correctStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog tprog : program),
     match_prog prog tprog →
     forward_simulation
-      (CompCert4Lean.Backend.Linear.semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg xi prog)
-      (CompCert4Lean.Backend.Linear.semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg xi tprog)
+      (CompCert4Lean.Backend.Linear.semantics cfg xi prog)
+      (CompCert4Lean.Backend.Linear.semantics cfg xi tprog)
 
 end CompCert4Lean.Backend.CleanupLabelsproof
 
@@ -1229,13 +1209,7 @@ private theorem cleanup_correct_tail {i : instruction} {c fc : code}
   intro a ha
   exact h a (List.mem_cons_of_mem i ha)
 
-private theorem cleanup_correct_step
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+private theorem cleanup_correct_step :
     transf_step_correctStatement := by
   intro cfg xi prog tprog hprog s1 t s2 hs st hm
   have hsym := symbols_preserved prog tprog hprog
@@ -1418,13 +1392,7 @@ namespace CompCert4Lean.Backend.CleanupLabelsproof
 
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 
-theorem transf_program_correct
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem transf_program_correct :
     transf_program_correctStatement := by
   intro cfg xi prog tprog hprog
   exact CompCert4Lean.Common.Smallstep.forward_simulation_opt _ _
@@ -1438,13 +1406,7 @@ namespace CompCert4Lean.Backend.CleanupLabelsproof
 
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 
-theorem transf_step_correct
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem transf_step_correct :
     transf_step_correctStatement := by
   exact cleanup_correct_step
 

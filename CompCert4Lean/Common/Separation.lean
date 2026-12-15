@@ -781,24 +781,14 @@ def globalenv_inject_incrStatement : Prop :=
     (sepconj (globalenv_inject ge j) P).m_pred m →
     (sepconj (globalenv_inject ge j') P).m_pred m
 
-def external_call_parallel_ruleStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def external_call_parallel_ruleStatement : Prop :=
   ∀ xi (F V : Type) ef (ge : Genv.t F V) vargs1 m1 t vres1 m1' m2 j P vargs2,
     Events.external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ef (Genv.to_senv ge) vargs1 m1 t vres1 m1' →
     (sepconj (minjection j m1) (sepconj (globalenv_inject ge j) P)).m_pred m2 →
     Val.inject_list j vargs1 vargs2 →
     ∃ j' vres2 m2',
       Events.external_call
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           xi ef (Genv.to_senv ge) vargs2 m2 t vres2 m2' ∧
       Val.inject j' vres1 vres2 ∧
       (sepconj (minjection j' m1') (sepconj (globalenv_inject ge j') P)).m_pred m2' ∧
@@ -3170,12 +3160,6 @@ open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Lib.Integers
 
 private theorem scc085_call_max_perm
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) :
     Events.external_call_max_perm xi ef := by
   cases ef with
@@ -4128,12 +4112,6 @@ private theorem scc085_annot_val_injection (text) (targ) :
             scc085_inject_separated_refl _ _ _⟩
 
 private theorem scc085_external_injection
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) :
     scc085_extcall_injection (Events.external_call xi ef) := by
   cases ef with
@@ -4159,13 +4137,7 @@ private theorem scc085_external_injection
       exact scc085_injection_of_properties _ _ (inline_assembly_properties xi text sg)
   | EF_debug kind text targs => exact scc085_injection_of_properties _ _ (extcall_debug_ok targs)
 
-theorem external_call_parallel_rule
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem external_call_parallel_rule :
     external_call_parallel_ruleStatement := by
   intro xi F V ef ge vargs1 m1 t vres1 m1' m2 j P vargs2 hcall hsep hargs
   have hsymbols := scc085_symbols_inject F V ge j m2 hsep.2.1.1

@@ -87,64 +87,26 @@ private abbrev IntSize := CompCert4Lean.Cfrontend.Ctypes.intsize
 private abbrev Signedness := CompCert4Lean.Cfrontend.Ctypes.signedness
 private abbrev Bitfield := CompCert4Lean.Cfrontend.Ctypes.bitfield
 private abbrev Ptrofs := CompCert4Lean.Lib.Integers.ptrofs
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
 private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
-private abbrev C_eval_expr
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :=
+private abbrev C_eval_expr :=
   Clight.eval_expr
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
-private abbrev C_eval_lvalue
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :=
+private abbrev C_eval_lvalue :=
   Clight.eval_lvalue
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
-private abbrev C_eval_exprlist
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :=
+private abbrev C_eval_exprlist :=
   Clight.eval_exprlist
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
-private abbrev T_eval_expr
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :=
+private abbrev T_eval_expr :=
   Csharpminor.eval_expr
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
-private abbrev T_eval_exprlist
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :=
+private abbrev T_eval_exprlist :=
   Csharpminor.eval_exprlist
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
-private abbrev T_step
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :=
+private abbrev T_step :=
   Csharpminor.step
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
-private abbrev C_step2
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :=
+private abbrev C_step2 :=
   Clight.step2
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
-private abbrev C_semantics2
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :=
+private abbrev C_semantics2 :=
   Clight.semantics2
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
-private abbrev T_semantics
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :=
+private abbrev T_semantics :=
   Csharpminor.semantics
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
 
 private abbrev z0 : Z := .Z0
 local instance : OfNat Z 0 := ⟨z0⟩
@@ -188,8 +150,6 @@ def match_prog (p : CProgram) (tp : TProgram) : Prop :=
 /-! ## Constructor correctness specifications -/
 
 def binary_constructor_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (ge : TGenv)
     (make : TExpr → CType → TExpr → CType → Res TExpr)
     (sem : val → CType → val → CType → mem → Option val) : Prop :=
@@ -201,8 +161,6 @@ def binary_constructor_correct
     T_eval_expr ge e le m c v
 
 def shift_constructor_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (ge : TGenv)
     (make : TExpr → CType → TExpr → CType → Res TExpr)
     (sem : val → CType → val → CType → Option val) : Prop :=
@@ -269,8 +227,6 @@ inductive match_cont (prog : CProgram) (tprog : TProgram) :
       match_cont prog tprog ce tyret nbrk ncnt (.Kcall id f e le k)
         (.Kcall id tf te le tk)
   | match_Kcall_normalize
-      [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
       (ce : composite_env) (tyret : CType)
       (nbrk ncnt nbrk' ncnt' : Nat) (f : CFunction) (e : CEnv) (k : CCont)
       (id : ident) (a : TExpr) (tf : TFunction) (te : TEnv)
@@ -364,30 +320,22 @@ def int_ltu_trueStatement : Prop :=
       (CompCert4Lean.Lib.Integers.Int.repr x)
       CompCert4Lean.Lib.Integers.Int.iwordsize = true
 
-def make_absfloat_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_absfloat_correctStatement : Prop :=
   ∀ (ge : TGenv) a tya c va v e le m,
     sem_absfloat va tya = some v → make_absfloat a tya = .OK c →
     T_eval_expr ge e le m a va → T_eval_expr ge e le m c v
 
-def make_add_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_add_correctStatement : Prop :=
   ∀ (cunit prog : CProgram),
     Ctypes.linkorder_program cunit prog →
     ∀ (ge : TGenv),
       binary_constructor_correct ge (make_add cunit.prog_comp_env)
         (sem_add prog.prog_comp_env)
 
-def make_and_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_and_correctStatement : Prop :=
   ∀ (ge : TGenv), binary_constructor_correct ge make_and sem_and
 
-def make_binarith_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_binarith_correctStatement : Prop :=
   ∀ (ge : TGenv)
     (sem_int : Signedness → CCInt → CCInt → Option val)
     (sem_long : Signedness → CCInt64 → CCInt64 → Option val)
@@ -410,9 +358,7 @@ def make_binarith_correctStatement
       (make_binarith iop iopu fop sop lop lopu)
       (sem_binarith sem_int sem_long sem_float sem_single)
 
-def make_binarith_int_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_binarith_int_correctStatement : Prop :=
   ∀ (ge : TGenv)
     (sem_int : Signedness → CCInt → CCInt → Option val)
     (sem_long : Signedness → CCInt64 → CCInt64 → Option val)
@@ -429,94 +375,68 @@ def make_binarith_int_correctStatement
       (make_binarith_int iop iopu lop lopu)
       (sem_binarith sem_int sem_long (fun _ _ => none) (fun _ _ => none))
 
-def make_boolean_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_boolean_correctStatement : Prop :=
   ∀ (ge : TGenv) e le m a v ty b,
     T_eval_expr ge e le m a v → bool_val v ty m = some b →
     ∃ vb,
       T_eval_expr ge e le m (make_boolean a ty) vb ∧
         Val.bool_of_val vb b
 
-def make_cast_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_cast_correctStatement : Prop :=
   ∀ (ge : TGenv) e le m a b v ty1 ty2 v',
     make_cast ty1 ty2 a = .OK b → T_eval_expr ge e le m a v →
     sem_cast v ty1 ty2 m = some v' → T_eval_expr ge e le m b v'
 
-def make_cast_int_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_cast_int_correctStatement : Prop :=
   ∀ (ge : TGenv) e le m a n sz si,
     T_eval_expr ge e le m a (.Vint n) →
     T_eval_expr ge e le m (make_cast_int a sz si)
       (.Vint (cast_int_int sz si n))
 
-def make_cmp_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_cmp_correctStatement : Prop :=
   ∀ (ge : TGenv) cmp, binary_constructor_correct ge (make_cmp cmp) (sem_cmp cmp)
 
-def make_cmp_ptr_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_cmp_ptr_correctStatement : Prop :=
   ∀ (ge : TGenv) cmp e le m a va b vb v,
     cmp_ptr m cmp va vb = some v → T_eval_expr ge e le m a va →
     T_eval_expr ge e le m b vb → T_eval_expr ge e le m (make_cmp_ptr cmp a b) v
 
-def make_cmpu_ne_zero_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_cmpu_ne_zero_correctStatement : Prop :=
   ∀ (ge : TGenv) e le m a n,
     T_eval_expr ge e le m a (.Vint n) →
     T_eval_expr ge e le m (make_cmpu_ne_zero a)
       (.Vint (if Int.eq n Int.zero then Int.zero else Int.one))
 
-def make_cmpu_ne_zero_correct_ptrStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_cmpu_ne_zero_correct_ptrStatement : Prop :=
   ∀ (ge : TGenv) e le m a b i,
     T_eval_expr ge e le m a (.Vptr b i) →
     CompCert4Lean.X86_64.Archi.ptr64 = false →
     Mem.weak_valid_pointer m b (Ptrofs.unsigned i) = true →
     T_eval_expr ge e le m (make_cmpu_ne_zero a) (.Vint Int.one)
 
-def make_div_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_div_correctStatement : Prop :=
   ∀ (ge : TGenv), binary_constructor_correct ge make_div sem_div
 
-def make_floatconst_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_floatconst_correctStatement : Prop :=
   ∀ (ge : TGenv) n e le m,
     T_eval_expr ge e le m (make_floatconst n) (.Vfloat n)
 
-def make_intconst_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_intconst_correctStatement : Prop :=
   ∀ (ge : TGenv) n e le m,
     T_eval_expr ge e le m (make_intconst n) (.Vint n)
 
-def make_load_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_load_correctStatement : Prop :=
   ∀ (ge : TGenv) addr ty bf code b ofs v e le m,
     make_load addr ty bf = .OK code →
     T_eval_expr ge e le m addr (.Vptr b ofs) →
     Clight.deref_loc ty m b ofs bf v →
     T_eval_expr ge e le m code v
 
-def make_longconst_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_longconst_correctStatement : Prop :=
   ∀ (ge : TGenv) n e le m,
     T_eval_expr ge e le m (make_longconst n) (.Vlong n)
 
-def make_memcpy_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_memcpy_correctStatement : Prop :=
   ∀ (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
     (cunit prog : CProgram),
     Ctypes.linkorder_program cunit prog →
@@ -530,52 +450,36 @@ def make_memcpy_correctStatement
     T_step xi ge (.State f s k e le m) E0
       (.State f .Sskip k e le m')
 
-def make_mod_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_mod_correctStatement : Prop :=
   ∀ (ge : TGenv), binary_constructor_correct ge make_mod sem_mod
 
-def make_mul_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_mul_correctStatement : Prop :=
   ∀ (ge : TGenv), binary_constructor_correct ge make_mul sem_mul
 
-def make_neg_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_neg_correctStatement : Prop :=
   ∀ (ge : TGenv) a tya c va v e le m,
     sem_neg va tya = some v → make_neg a tya = .OK c →
     T_eval_expr ge e le m a va → T_eval_expr ge e le m c v
 
-def make_normalization_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_normalization_correctStatement : Prop :=
   ∀ (ge : TGenv) e le m a v t,
     T_eval_expr ge e le m a v → wt_val v t →
     T_eval_expr ge e le m (make_normalization t a) v
 
-def make_notbool_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_notbool_correctStatement : Prop :=
   ∀ (ge : TGenv) a tya c va v e le m,
     sem_notbool va tya m = some v → make_notbool a tya = .OK c →
     T_eval_expr ge e le m a va → T_eval_expr ge e le m c v
 
-def make_notint_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_notint_correctStatement : Prop :=
   ∀ (ge : TGenv) a tya c va v e le m,
     sem_notint va tya = some v → make_notint a tya = .OK c →
     T_eval_expr ge e le m a va → T_eval_expr ge e le m c v
 
-def make_or_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_or_correctStatement : Prop :=
   ∀ (ge : TGenv), binary_constructor_correct ge make_or sem_or
 
-def make_ptrofs_of_int64_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_ptrofs_of_int64_correctStatement : Prop :=
   ∀ (ge : TGenv) e le m a i,
     T_eval_expr ge e le m a (.Vlong i) →
     T_eval_expr ge e le m
@@ -585,9 +489,7 @@ def make_ptrofs_of_int64_correctStatement
        else
         .Vint (Ptrofs.to_int (Ptrofs.of_int64 i)))
 
-def make_ptrofs_of_int_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_ptrofs_of_int_correctStatement : Prop :=
   ∀ (ge : TGenv) e le m a i si,
     T_eval_expr ge e le m a (.Vint i) →
     T_eval_expr ge e le m
@@ -597,32 +499,22 @@ def make_ptrofs_of_int_correctStatement
        else
         .Vint (Ptrofs.to_int (ptrofs_of_int si i)))
 
-def make_ptrofsconst_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_ptrofsconst_correctStatement : Prop :=
   ∀ (ge : TGenv) n e le m,
     T_eval_expr ge e le m (make_ptrofsconst n)
       (Vptrofs (Ptrofs.repr n))
 
-def make_shl_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_shl_correctStatement : Prop :=
   ∀ (ge : TGenv), shift_constructor_correct ge make_shl sem_shl
 
-def make_shr_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_shr_correctStatement : Prop :=
   ∀ (ge : TGenv), shift_constructor_correct ge make_shr sem_shr
 
-def make_singleconst_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_singleconst_correctStatement : Prop :=
   ∀ (ge : TGenv) n e le m,
     T_eval_expr ge e le m (make_singleconst n) (.Vsingle n)
 
-def make_store_bitfield_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_store_bitfield_correctStatement : Prop :=
   ∀ (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
     (prog : CProgram) (ge : TGenv) (f : TFunction)
     sz sg pos width dst src ty k e le m b ofs v m' s,
@@ -633,9 +525,7 @@ def make_store_bitfield_correctStatement
     T_step xi ge (.State f s k e le m) E0
       (.State f .Sskip k e le m')
 
-def make_store_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_store_correctStatement : Prop :=
   ∀ (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
     (cunit prog : CProgram),
     Ctypes.linkorder_program cunit prog →
@@ -648,18 +538,14 @@ def make_store_correctStatement
     T_step xi ge (.State f code k e le m) E0
       (.State f .Sskip k e le m')
 
-def make_sub_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_sub_correctStatement : Prop :=
   ∀ (cunit prog : CProgram),
     Ctypes.linkorder_program cunit prog →
     ∀ (ge : TGenv),
       binary_constructor_correct ge (make_sub cunit.prog_comp_env)
         (sem_sub prog.prog_comp_env)
 
-def make_xor_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def make_xor_correctStatement : Prop :=
   ∀ (ge : TGenv), binary_constructor_correct ge make_xor sem_xor
 def match_cont_call_contStatement : Prop :=
   ∀ (prog : CProgram) (tprog : TProgram)
@@ -717,9 +603,7 @@ def match_states_skipStatement : Prop :=
     match_states prog tprog
       (.State f .Sskip k e le m) (.State tf .Sskip tk te le m)
 
-def match_transl_stepStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def match_transl_stepStatement : Prop :=
   ∀ (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
     (tprog : TProgram) ts tk ts' tk' f te le m,
     match_transl (.Sblock ts) tk ts' tk' →
@@ -771,9 +655,7 @@ def transl_alignof_blockcopyStatement : Prop :=
       alignof_blockcopy cunit.prog_comp_env t =
         alignof_blockcopy prog.prog_comp_env t
 
-def transl_arglist_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_arglist_correctStatement : Prop :=
   ∀ (prog : CProgram) (tprog : TProgram),
     match_prog prog tprog →
     ∀ (cunit : CProgram),
@@ -785,16 +667,12 @@ def transl_arglist_correctStatement
     ∀ tal, transl_arglist cunit.prog_comp_env al tyl = .OK tal →
       T_eval_exprlist (Genv.globalenv tprog) te le m tal vl
 
-def transl_arglist_typedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_arglist_typedStatement : Prop :=
   ∀ (prog : CProgram) e le m (al : List CExpr) (tyl : List CType) (vl : List val),
     C_eval_exprlist (Clight.globalenv prog) e le m al tyl vl →
     Val.has_argtype_list vl (tyl.map argtype_of_type)
 
-def transl_binop_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_binop_correctStatement : Prop :=
   ∀ (cunit prog : CProgram),
     Ctypes.linkorder_program cunit prog →
     ∀ (ge : TGenv) op a tya b tyb c va vb v e le m,
@@ -803,9 +681,7 @@ def transl_binop_correctStatement
     T_eval_expr ge e le m a va → T_eval_expr ge e le m b vb →
     T_eval_expr ge e le m c v
 
-def transl_expr_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_expr_correctStatement : Prop :=
   ∀ (prog : CProgram) (tprog : TProgram),
     match_prog prog tprog →
     ∀ (cunit : CProgram),
@@ -817,9 +693,7 @@ def transl_expr_correctStatement
     ∀ ta, transl_expr cunit.prog_comp_env a = .OK ta →
       T_eval_expr (Genv.globalenv tprog) te le m ta v
 
-def transl_expr_lvalueStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_expr_lvalueStatement : Prop :=
   ∀ (prog cunit : CProgram),
     Ctypes.linkorder_program cunit prog →
     ∀ (e : CEnv) (le : CTempEnv) (m : mem)
@@ -829,9 +703,7 @@ def transl_expr_lvalueStatement
     ∃ tb, transl_lvalue cunit.prog_comp_env a = .OK (tb, bf) ∧
       make_load tb (Clight.typeof a) bf = .OK ta
 
-def transl_expr_lvalue_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_expr_lvalue_correctStatement : Prop :=
   ∀ (prog : CProgram) (tprog : TProgram),
     match_prog prog tprog →
     ∀ (cunit : CProgram),
@@ -893,9 +765,7 @@ def transl_lbl_stmt_2Statement : Prop :=
     transl_statement ce tyret nbrk ncnt (Clight.seq_of_labeled_statement sl) =
       .OK (Csharpminor.seq_of_lbl_stmt tsl)
 
-def transl_lvalue_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_lvalue_correctStatement : Prop :=
   ∀ (prog : CProgram) (tprog : TProgram),
     match_prog prog tprog →
     ∀ (cunit : CProgram),
@@ -907,9 +777,7 @@ def transl_lvalue_correctStatement
       bf = bf' ∧ T_eval_expr (Genv.globalenv tprog) te le m ta
         (.Vptr b ofs)
 
-def transl_program_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_program_correctStatement : Prop :=
   ∀ (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
     (prog : CProgram) (tprog : TProgram), match_prog prog tprog →
     forward_simulation (C_semantics2 xi prog)
@@ -921,9 +789,7 @@ def transl_sizeofStatement : Prop :=
     Cshmgen.sizeof cunit.prog_comp_env t = .OK sz →
     sz = Ctypes.sizeof prog.prog_comp_env t
 
-def transl_stepStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_stepStatement : Prop :=
   ∀ (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
     (prog : CProgram) (tprog : TProgram), match_prog prog tprog →
     ∀ S1 t S2, C_step2 xi (Clight.globalenv prog) S1 t S2 →
@@ -932,9 +798,7 @@ def transl_stepStatement
           plus (T_step xi) (Genv.globalenv tprog) T1 t T2 ∧
           match_states prog tprog S2 T2
 
-def transl_unop_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transl_unop_correctStatement : Prop :=
   ∀ (ge : TGenv) op a tya c va v e le m,
     transl_unop op a tya = .OK c →
     sem_unary_operation op va tya m = some v →
@@ -945,9 +809,7 @@ def transl_vars_namesStatement : Prop :=
     CompCert4Lean.Common.Errors.mmap (transl_var ce) vars = .OK tvars →
     tvars.map Prod.fst = Clight.var_names vars
 
-def typlist_of_arglist_eqStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def typlist_of_arglist_eqStatement : Prop :=
   ∀ (prog : CProgram) e le m (al : List CExpr) (tyl : List CType) (vl : List val),
     C_eval_exprlist (Clight.globalenv prog) e le m al tyl vl →
     typlist_of_arglist al tyl = tyl.map argtype_of_type
@@ -1409,25 +1271,19 @@ namespace CompCert4Lean.Cfrontend.Cshmgenproof
 open CompCert4Lean.Cfrontend.Cshmgen
 open CompCert4Lean.Cfrontend.Csharpminor
 
-theorem make_intconst_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_intconst_correct :
     make_intconst_correctStatement := by
   intro ge n e le m
   apply Csharpminor.eval_Econst
   rfl
 
-theorem make_floatconst_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_floatconst_correct :
     make_floatconst_correctStatement := by
   intro ge n e le m
   apply Csharpminor.eval_Econst
   rfl
 
-theorem make_singleconst_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_singleconst_correct :
     make_singleconst_correctStatement := by
   intro ge n e le m
   apply Csharpminor.eval_Econst
@@ -1472,17 +1328,13 @@ open CompCert4Lean.Cfrontend.Csharpminor
 open CompCert4Lean.Lib.Integers
 open CompCert4Lean.Common.Values
 
-theorem make_longconst_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_longconst_correct :
     make_longconst_correctStatement := by
   intro ge n e le m
   apply Csharpminor.eval_Econst
   rfl
 
-theorem make_cmpu_ne_zero_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_cmpu_ne_zero_correct :
     make_cmpu_ne_zero_correctStatement := by
   intro ge e le m a n ha
   have hdefault :
@@ -1671,9 +1523,7 @@ theorem make_cmpu_ne_zero_correct
                     exact hop0
       | _ => exact hdefault
 
-theorem make_cmpu_ne_zero_correct_ptr
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_cmpu_ne_zero_correct_ptr :
     make_cmpu_ne_zero_correct_ptrStatement := by
   intro ge e le m a b i ha hptr hvalid
   simp [CompCert4Lean.X86_64.Archi.ptr64] at hptr
@@ -1682,9 +1532,7 @@ end CompCert4Lean.Cfrontend.Cshmgenproof
 
 namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
-theorem make_cast_int_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_cast_int_correct :
     make_cast_int_correctStatement := by
   intro ge e le m a n sz si ha
   cases sz with
@@ -1719,9 +1567,7 @@ namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
 open CompCert4Lean.Cfrontend.Cshmgen
 
-theorem make_cast_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_cast_correct :
     make_cast_correctStatement := by
   intro ge e le m a b v ty1 ty2 v' hmake ha hsem
   unfold make_cast at hmake
@@ -2110,9 +1956,7 @@ namespace CompCert4Lean.Cfrontend.Cshmgenproof
 open CompCert4Lean.Cfrontend.Cshmgen
 open CompCert4Lean.Cfrontend.Csharpminor
 
-theorem make_absfloat_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_absfloat_correct :
     make_absfloat_correctStatement := by
   intro ge a tya c va v e le m hsem hmake hval
   unfold CompCert4Lean.Cfrontend.Cop.sem_absfloat at hsem
@@ -2192,9 +2036,7 @@ namespace CompCert4Lean.Cfrontend.Cshmgenproof
 open CompCert4Lean.Cfrontend.Cshmgen
 open CompCert4Lean.Cfrontend.Csharpminor
 
-theorem make_notint_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_notint_correct :
     make_notint_correctStatement := by
   intro ge a tya c va v e le m hsem hmake hval
   unfold CompCert4Lean.Cfrontend.Cop.sem_notint at hsem
@@ -2225,9 +2067,7 @@ end CompCert4Lean.Cfrontend.Cshmgenproof
 
 namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
-theorem make_binarith_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_binarith_correct :
     make_binarith_correctStatement := by
   intro ge sem_int sem_long sem_float sem_single iop iopu fop sop lop lopu
   intro hi hiu hl hlu hf hs
@@ -2529,9 +2369,7 @@ end CompCert4Lean.Cfrontend.Cshmgenproof
 
 namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
-theorem make_mul_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_mul_correct :
     make_mul_correctStatement := by
   intro ge
   apply make_binarith_correct ge
@@ -2552,9 +2390,7 @@ end CompCert4Lean.Cfrontend.Cshmgenproof
 
 namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
-theorem make_binarith_int_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_binarith_int_correct :
     make_binarith_int_correctStatement := by
   intro ge sem_int sem_long iop iopu lop lopu hi hiu hl hlu
   let sem_float : CCFloat → CCFloat → Option val :=
@@ -2625,9 +2461,7 @@ end CompCert4Lean.Cfrontend.Cshmgenproof
 
 namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
-theorem make_div_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_div_correct :
     make_div_correctStatement := by
   intro ge
   apply make_binarith_correct ge
@@ -2648,9 +2482,7 @@ end CompCert4Lean.Cfrontend.Cshmgenproof
 
 namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
-theorem make_and_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_and_correct :
     make_and_correctStatement := by
   intro ge
   apply make_binarith_int_correct ge
@@ -2667,9 +2499,7 @@ end CompCert4Lean.Cfrontend.Cshmgenproof
 
 namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
-theorem make_xor_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_xor_correct :
     make_xor_correctStatement := by
   intro ge
   apply make_binarith_int_correct ge
@@ -2932,9 +2762,7 @@ end CompCert4Lean.Cfrontend.Cshmgenproof
 
 namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
-theorem make_cmp_ptr_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_cmp_ptr_correct :
     make_cmp_ptr_correctStatement := by
   intro ge cmp e le m a va b vb v hsem h1 h2
   unfold CompCert4Lean.Cfrontend.Cop.cmp_ptr at hsem
@@ -2951,9 +2779,7 @@ namespace CompCert4Lean.Cfrontend.Cshmgenproof
 open CompCert4Lean.Cfrontend.Cshmgen
 open CompCert4Lean.Cfrontend.Csharpminor
 
-theorem make_ptrofs_of_int64_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_ptrofs_of_int64_correct :
     make_ptrofs_of_int64_correctStatement := by
   intro ge e le m a i h
   simp [CompCert4Lean.X86_64.Archi.ptr64]
@@ -3037,9 +2863,7 @@ private theorem int64_repr_unsigned_local
   exact int64_unsigned_repr_small
     (CompCert4Lean.Lib.Integers.Int64.unsigned x) ⟨hnonneg, hmax⟩
 
-private theorem make_ptrofs_of_int_correct_aux
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+private theorem make_ptrofs_of_int_correct_aux :
     make_ptrofs_of_int_correctStatement := by
   intro ge e le m a i si h
   simp [CompCert4Lean.X86_64.Archi.ptr64]
@@ -3075,9 +2899,7 @@ end CompCert4Lean.Cfrontend.Cshmgenproof
 
 namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
-theorem make_cmp_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_cmp_correct :
     make_cmp_correctStatement := by
   intro ge cmp
   intro a tya b tyb c va vb v e le m hsem hmake h1 h2
@@ -3229,9 +3051,7 @@ namespace CompCert4Lean.Cfrontend.Cshmgenproof
 open CompCert4Lean.Cfrontend.Cshmgen
 open CompCert4Lean.Cfrontend.Csharpminor
 
-private theorem transl_unop_make_neg_aux
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+private theorem transl_unop_make_neg_aux :
     make_neg_correctStatement := by
   intro ge a tya c va v e le m hsem hmake hval
   unfold CompCert4Lean.Cfrontend.Cop.sem_neg at hsem
@@ -3275,9 +3095,7 @@ private theorem transl_unop_make_neg_aux
         · rfl
     | Vint n | Vfloat n | Vsingle n | Vptr n _ | Vundef => simp at hsem
 
-private theorem transl_unop_make_notbool_aux
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+private theorem transl_unop_make_notbool_aux :
     make_notbool_correctStatement := by
   intro ge a tya c va v e le m hsem hmake hval
   unfold CompCert4Lean.Cfrontend.Cop.sem_notbool at hsem
@@ -3416,9 +3234,7 @@ private theorem transl_unop_make_notbool_aux
   case bool_default =>
     simp [CompCert4Lean.Cfrontend.Cop.bool_val, hclass] at hsem
 
-theorem transl_unop_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_unop_correct :
     transl_unop_correctStatement := by
   intro ge op a tya c va v e le m hmake hsem hval
   cases op with
@@ -3723,9 +3539,7 @@ private theorem suffix_sizeof_alignof_blockcopy (env : composite_env) :
           exact ZArith.BinInt.Z.divide_trans _ _ _
             (suffix_min_align_divides co) co.co_sizeof_alignof
 
-theorem make_memcpy_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_memcpy_correct :
     make_memcpy_correctStatement := by
   intro xi cunit prog hlink ge f dst src ty k e le m b ofs v m' s hdst hsrc hassign hmode hmake
   cases hassign with
@@ -3794,9 +3608,7 @@ open CompCert4Lean.Lib.Maps
 local instance : HSub Z Z Z := ⟨ZArith.BinInt.Z.sub⟩
 private abbrev suffix_zsub (a b : Z) : Z := ZArith.BinInt.Z.sub a b
 
-private theorem suffix_make_store_bitfield_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+private theorem suffix_make_store_bitfield_correct :
     ∀ (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
       (prog : CProgram) (ge : TGenv) (f : TFunction)
       sz sg pos width dst src ty k e le m b ofs v m' s,
@@ -3916,9 +3728,7 @@ private theorem suffix_make_store_bitfield_correct
               exact halt.symm
           · exact hstore
 
-theorem make_store_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_store_correct :
     make_store_correctStatement := by
   intro xi cunit prog hlink ge addr ty bf rhs code e le m b ofs v m' f k
     hmake haddr hrhs hassign
@@ -3949,9 +3759,7 @@ open CompCert4Lean.Cfrontend.Cshmgen
 open CompCert4Lean.Cfrontend.Csharpminor
 open CompCert4Lean.Cfrontend.Ctyping
 
-theorem make_normalization_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_normalization_correct :
     make_normalization_correctStatement := by
   intro ge e le m a v t h_eval h_wt
   have hzero : CompCert4Lean.Lib.Integers.Int.zero_ext
@@ -4656,9 +4464,7 @@ end CompCert4Lean.Cfrontend.Cshmgenproof
 
 namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
-theorem transl_expr_lvalue
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_expr_lvalue :
     transl_expr_lvalueStatement := by
   intro prog cunit hlink e le m a loc ofs bf ta heval htrans
   cases heval with
@@ -4788,9 +4594,7 @@ namespace CompCert4Lean.Cfrontend.Cshmgenproof
 open CompCert4Lean.Cfrontend.Cshmgen
 open CompCert4Lean.Cfrontend.Ctypes
 
-theorem typlist_of_arglist_eq
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem typlist_of_arglist_eq :
     typlist_of_arglist_eqStatement := by
   intro prog e le m al tyl vl h
   induction h with
@@ -4808,9 +4612,7 @@ open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Common.Smallstep
 open CompCert4Lean.Cfrontend.Csharpminor
 
-theorem match_transl_step
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem match_transl_step :
     match_transl_stepStatement := by
   intro xi tprog ts tk ts' tk' f te le m hmatch
   cases hmatch with
@@ -5060,9 +4862,7 @@ end CompCert4Lean.Cfrontend.Cshmgenproof
 
 namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
-theorem make_ptrofsconst_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_ptrofsconst_correct :
     make_ptrofsconst_correctStatement := by
   intro ge n e le m
   change T_eval_expr ge e le m
@@ -5083,9 +4883,7 @@ open CompCert4Lean.Cfrontend.Cop
 open CompCert4Lean.Common.Values
 open CompCert4Lean.Lib.Integers
 
-theorem make_boolean_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_boolean_correct :
     make_boolean_correctStatement := by
   intro ge e le m a v ty b hval hbool
   unfold make_boolean
@@ -5211,9 +5009,7 @@ end CompCert4Lean.Cfrontend.Cshmgenproof
 
 namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
-theorem make_notbool_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_notbool_correct :
     make_notbool_correctStatement := by
   exact transl_unop_make_notbool_aux
 
@@ -5348,9 +5144,7 @@ private theorem earlyOfInt64Mul (a b : CCInt64) :
   rw [hab, ha, hb]
   rfl
 
-private theorem earlyPtrLong
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+private theorem earlyPtrLong :
     ∀ (cunit prog : CProgram) (hlink : Ctypes.linkorder_program cunit prog)
       (ge : TGenv) (ty : CType)
       (a b c : TExpr) (e : TEnv) (le : CTempEnv) (m : mem)
@@ -5446,9 +5240,7 @@ private theorem earlyPtrLong
       | Vfloat n1 | Vsingle n1 | Vundef =>
           cases vb <;> simp at hsem
 
-private theorem test_ptr_int
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+private theorem test_ptr_int :
     ∀ (cunit prog : CProgram) (hlink : Ctypes.linkorder_program cunit prog)
       (ge : TGenv) (ty : CType) (si : Signedness)
       (a b c : TExpr) (e : TEnv) (le : CTempEnv) (m : mem)
@@ -5596,9 +5388,7 @@ private theorem test_ptr_int
       | Vfloat n1 | Vsingle n1 | Vundef =>
           cases vb <;> simp at hsem
 
-theorem make_add_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_add_correct :
     make_add_correctStatement := by
   intro cunit prog hlink ge
   unfold binary_constructor_correct
@@ -5663,9 +5453,7 @@ private theorem subToInt64 (x : Ptrofs) :
   exact earlyPtrofsReprUnsigned x
 
 set_option backward.isDefEq.respectTransparency false in
-theorem make_sub_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_sub_correct :
     make_sub_correctStatement := by
   intro cunit prog hlink ge
   unfold binary_constructor_correct
@@ -5961,9 +5749,7 @@ theorem make_sub_correct
 end SubtractionProof
 
 
-theorem make_mod_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_mod_correct :
     make_mod_correctStatement := by
   intro ge
   apply make_binarith_int_correct ge
@@ -5976,9 +5762,7 @@ theorem make_mod_correct
   · intro x y m
     rfl
 
-theorem make_or_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_or_correct :
     make_or_correctStatement := by
   intro ge
   apply make_binarith_int_correct ge
@@ -5992,9 +5776,7 @@ theorem make_or_correct
     rfl
 
 
-theorem make_shl_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_shl_correct :
     make_shl_correctStatement := by
   intro ge a tya b tyb c va vb v e le m hsem hmake h1 h2
   have hclassified : Cshmgen.make_shl a tya b tyb =
@@ -6086,9 +5868,7 @@ theorem make_shl_correct
       rw [hunsigned]
   case shift_default => contradiction
 
-theorem make_shr_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_shr_correct :
     make_shr_correctStatement := by
   intro ge a tya b tyb c va vb v e le m hsem hmake h1 h2
   have hclassified : Cshmgen.make_shr a tya b tyb =
@@ -6244,16 +6024,12 @@ theorem make_shr_correct
           rfl
   case shift_default => contradiction
 
-theorem make_ptrofs_of_int_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_ptrofs_of_int_correct :
     make_ptrofs_of_int_correctStatement :=
   make_ptrofs_of_int_correct_aux
 
 
-theorem transl_binop_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_binop_correct :
     transl_binop_correctStatement := by
   intro cunit prog hlink ge op a tya b tyb c va vb v e le m hmake hsem h1 h2
   cases op with
@@ -6296,9 +6072,7 @@ end CompCert4Lean.Cfrontend.Cshmgenproof
 
 namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
-theorem make_store_bitfield_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_store_bitfield_correct :
     make_store_bitfield_correctStatement :=
   suffix_make_store_bitfield_correct
 
@@ -6306,9 +6080,7 @@ end CompCert4Lean.Cfrontend.Cshmgenproof
 
 namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
-theorem transl_arglist_typed
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_arglist_typed :
     transl_arglist_typedStatement := by
   intro prog e le m al tyl vl h
   induction h with
@@ -6318,8 +6090,6 @@ theorem transl_arglist_typed
       apply CompCert4Lean.Lib.Coqlib.list_forall2.cons
       · apply CompCert4Lean.Cfrontend.Cop.val_casted_has_argtype
         exact CompCert4Lean.Cfrontend.Cop.cast_val_is_casted
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           v1 (CompCert4Lean.Cfrontend.Clight.typeof a) ty v2 m hcast
       · exact ih
 
@@ -6327,9 +6097,7 @@ end CompCert4Lean.Cfrontend.Cshmgenproof
 
 namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
-theorem make_neg_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_neg_correct :
     make_neg_correctStatement := by
   exact transl_unop_make_neg_aux
 
@@ -6345,9 +6113,7 @@ open CompCert4Lean.Cfrontend.Csharpminor
 open CompCert4Lean.Cfrontend.Ctypes
 open CompCert4Lean.Lib.Integers
 
-theorem make_load_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem make_load_correct :
     make_load_correctStatement := by
   intro globals address resultType field code location offset value environment temporaries memory
     generated evaluated dereferenced
@@ -6433,8 +6199,6 @@ open CompCert4Lean.Lib.Integers
 open CompCert4Lean.Lib.Maps
 
 private theorem cshm_eval_field_address
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (globals : TGenv) (environment : TEnv) (temporaries : TTempEnv) (memory : mem)
     (address : TExpr) (location : block) (offset : Ptrofs)
     (delta : CompCert4Lean.Foundation.Numbers.Rocq.Coq.Z)
@@ -6448,9 +6212,7 @@ private theorem cshm_eval_field_address
   simp only [Csharpminor.eval_binop, CompCert4Lean.Backend.Cminor.eval_binop,
     Val.addl, CompCert4Lean.X86_64.Archi.ptr64, if_true, earlyOfInt64Repr]
 
-theorem transl_expr_lvalue_correct
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_expr_lvalue_correct :
     transl_expr_lvalue_correctStatement := by
   intro sourceProgram targetProgram programs compilationUnit linked environment temporaries memory
     targetEnvironment environments
@@ -6610,9 +6372,7 @@ end CompCert4Lean.Cfrontend.Cshmgenproof
 
 namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
-theorem transl_expr_correct
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_expr_correct :
     transl_expr_correctStatement := by
   intro sourceProgram targetProgram programs compilationUnit linked environment temporaries memory
     targetEnvironment environments
@@ -6623,9 +6383,7 @@ end CompCert4Lean.Cfrontend.Cshmgenproof
 
 namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
-theorem transl_lvalue_correct
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_lvalue_correct :
     transl_lvalue_correctStatement := by
   intro sourceProgram targetProgram programs compilationUnit linked environment temporaries memory
     targetEnvironment expression location offset field environments evaluated
@@ -6639,9 +6397,7 @@ namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
 open CompCert4Lean.Cfrontend.Cshmgen
 
-theorem transl_arglist_correct
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_arglist_correct :
     transl_arglist_correctStatement := by
   intro sourceProgram targetProgram programs compilationUnit linked environment temporaries memory
     targetEnvironment environments arguments argumentTypes values evaluated
@@ -6973,8 +6729,6 @@ private theorem cshm_function_body compilationEnvironment function targetFunctio
   exact bodyTranslated
 
 private theorem cshm_plus_two
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     {externalCalls : ExternalCalls} {globals : TGenv} {first middle last : TState}
     (firstStep : T_step externalCalls globals first E0 middle)
     (lastStep : T_step externalCalls globals middle E0 last) :
@@ -6982,8 +6736,6 @@ private theorem cshm_plus_two
   plus_left _ E0 firstStep (star_one _ _ _ _ _ _ _ lastStep) rfl
 
 private theorem cshm_plus_three
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     {externalCalls : ExternalCalls} {globals : TGenv} {first second third last : TState}
     (firstStep : T_step externalCalls globals first E0 second)
     (secondStep : T_step externalCalls globals second E0 third)
@@ -6993,8 +6745,6 @@ private theorem cshm_plus_three
     (star_step _ E0 secondStep (star_one _ _ _ _ _ _ _ lastStep) rfl) rfl
 
 private theorem cshm_plus_four
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     {externalCalls : ExternalCalls} {globals : TGenv} {first second third fourth last : TState}
     (firstStep : T_step externalCalls globals first E0 second)
     (secondStep : T_step externalCalls globals second E0 third)
@@ -7006,8 +6756,6 @@ private theorem cshm_plus_four
       (star_step _ E0 thirdStep (star_one _ _ _ _ _ _ _ lastStep) rfl) rfl) rfl
 
 private theorem cshm_regular_simulation
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (externalCalls : ExternalCalls) (sourceProgram : CProgram) (targetProgram : TProgram)
     (programs : match_prog sourceProgram targetProgram)
     (function : CFunction) (statement : CStmt) (continuation : CCont) (environment : CEnv)
@@ -7369,9 +7117,7 @@ open CompCert4Lean.Cfrontend.Ctypes
 open CompCert4Lean.Cfrontend.Ctyping
 open CompCert4Lean.Lib.Maps
 
-theorem transl_step
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_step :
     transl_stepStatement := by
   intro externalCalls sourceProgram targetProgram programs source trace next sourceStep target matched
   cases matched with
@@ -7458,9 +7204,7 @@ end CompCert4Lean.Cfrontend.Cshmgenproof
 
 namespace CompCert4Lean.Cfrontend.Cshmgenproof
 
-theorem transl_program_correct
-    [BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transl_program_correct :
     transl_program_correctStatement := by
   intro externalCalls sourceProgram targetProgram programs
   exact CompCert4Lean.Common.Smallstep.forward_simulation_plus

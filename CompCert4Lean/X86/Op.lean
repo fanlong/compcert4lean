@@ -27,8 +27,6 @@ private abbrev Ptrofs := CompCert4Lean.Lib.Integers.ptrofs
 private abbrev CCFloat := CompCert4Lean.Lib.Floats.float
 private abbrev CCFloat32 := CompCert4Lean.Lib.Floats.float32
 private abbrev CCComparison := CompCert4Lean.Lib.Integers.comparison
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
 private abbrev val := CompCert4Lean.Common.Values.val
 private abbrev mem := CompCert4Lean.Common.Memory.mem
 private abbrev block := CompCert4Lean.Common.Values.block
@@ -341,8 +339,6 @@ def eval_addressing {F V : Type} (genv : Genv.t F V) (sp : val)
   else eval_addressing32 genv sp addr vl
 
 def eval_operation
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     {F V : Type} (genv : Genv.t F V) (sp : val)
     (op : operation) (vl : List val) (m : mem) : Option val :=
   match op, vl with
@@ -437,16 +433,16 @@ def eval_operation
   | .Ofloatofsingle, [v1] => some (Val.floatofsingle v1)
   | .Ointoffloat, [v1] => Val.intoffloat v1
   | .Ofloatofint, [v1] =>
-      Val.floatofint (binary64_certificate := binary64_certificate) v1
+      Val.floatofint v1
   | .Ointofsingle, [v1] => Val.intofsingle v1
   | .Osingleofint, [v1] =>
-      Val.singleofint (binary32_certificate := binary32_certificate) v1
+      Val.singleofint v1
   | .Olongoffloat, [v1] => Val.longoffloat v1
   | .Ofloatoflong, [v1] =>
-      Val.floatoflong (binary64_certificate := binary64_certificate) v1
+      Val.floatoflong v1
   | .Olongofsingle, [v1] => Val.longofsingle v1
   | .Osingleoflong, [v1] =>
-      Val.singleoflong (binary32_certificate := binary32_certificate) v1
+      Val.singleoflong v1
   | .Ocmp c, _ => some (Val.of_optbool (eval_condition c vl m))
   | .Osel c ty, v1 :: v2 :: rest =>
       some (Val.select (eval_condition c rest m) v1 v2 ty)
@@ -658,15 +654,11 @@ def type_of_addressing32_soundStatement : Prop :=
       (sp v : val),
     eval_addressing32 genv sp addr vl = some v → Val.has_type v Tint
 
-def type_of_operation_soundStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def type_of_operation_soundStatement : Prop :=
   ∀ (A V : Type) (genv : Genv.t A V) (op : operation) (vl : List val)
       (sp v : val) (m : mem),
     op ≠ Omove →
-    eval_operation
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) genv sp op vl m = some v →
+    eval_operation genv sp op vl m = some v →
     Val.has_type v (type_of_operation op).2
 
 def is_move_operation_correctStatement : Prop :=
@@ -695,18 +687,12 @@ def eval_shift_stack_addressingStatement : Prop :=
     eval_addressing ge (.Vptr sp Ptrofs.zero) (shift_stack_addressing delta addr) vl =
       eval_addressing ge (.Vptr sp (Ptrofs.repr delta)) addr vl
 
-def eval_shift_stack_operationStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_shift_stack_operationStatement : Prop :=
   ∀ (F V : Type) (ge : Genv.t F V) (sp : block) (op : operation)
       (vl : List val) (m : mem) (delta : Z),
     eval_operation
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         ge (.Vptr sp Ptrofs.zero) (shift_stack_operation delta op) vl m =
       eval_operation
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         ge (.Vptr sp (Ptrofs.repr delta)) op vl m
 
 def eval_offset_addressing_total_32Statement : Prop :=
@@ -737,18 +723,12 @@ def condition_depends_on_memory_correctStatement : Prop :=
     condition_depends_on_memory c = false →
       eval_condition c args m1 = eval_condition c args m2
 
-def op_depends_on_memory_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def op_depends_on_memory_correctStatement : Prop :=
   ∀ (F V : Type) (ge : Genv.t F V) (sp : val) (op : operation)
       (args : List val) (m1 m2 : mem),
     op_depends_on_memory op = false →
-      eval_operation
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge sp op args m1 =
-        eval_operation
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge sp op args m2
+      eval_operation ge sp op args m1 =
+        eval_operation ge sp op args m2
 
 def eval_addressing32_preservedStatement : Prop :=
   ∀ (F1 F2 V1 V2 : Type) (ge1 : Genv.t F1 V1) (ge2 : Genv.t F2 V2),
@@ -768,18 +748,12 @@ def eval_addressing_preservedStatement : Prop :=
     ∀ (sp : val) (addr : addressing) (vl : List val),
       eval_addressing ge2 sp addr vl = eval_addressing ge1 sp addr vl
 
-def eval_operation_preservedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_operation_preservedStatement : Prop :=
   ∀ (F1 F2 V1 V2 : Type) (ge1 : Genv.t F1 V1) (ge2 : Genv.t F2 V2),
     (∀ s : ident, Genv.find_symbol ge2 s = Genv.find_symbol ge1 s) →
     ∀ (sp : val) (op : operation) (vl : List val) (m : mem),
-      eval_operation
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge2 sp op vl m =
-        eval_operation
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge1 sp op vl m
+      eval_operation ge2 sp op vl m =
+        eval_operation ge1 sp op vl m
 
 def eval_condition_injStatement : Prop :=
   ∀ (f : meminj) (m1 m2 : mem),
@@ -849,9 +823,7 @@ def eval_addressing_injStatement : Prop :=
     eval_addressing ge1 sp1 addr vl1 = some v1 →
     ∃ v2, eval_addressing ge2 sp2 addr vl2 = some v2 ∧ Val.inject f v1 v2
 
-def eval_operation_injStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_operation_injStatement : Prop :=
   ∀ (F1 F2 V1 V2 : Type) (ge1 : Genv.t F1 V1) (ge2 : Genv.t F2 V2)
       (f : meminj) (m1 m2 : mem),
     (∀ b1 ofs b2 delta,
@@ -887,13 +859,9 @@ def eval_operation_injStatement
           (Genv.symbol_address ge2 id ofs)) →
       Val.inject f sp1 sp2 →
       Val.inject_list f vl1 vl2 →
-      eval_operation
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge1 sp1 op vl1 m1 = some v1 →
+      eval_operation ge1 sp1 op vl1 m1 = some v1 →
       ∃ v2,
-        eval_operation
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) ge2 sp2 op vl2 m2 = some v2 ∧
+        eval_operation ge2 sp2 op vl2 m2 = some v2 ∧
           Val.inject f v1 v2
 
 def valid_pointer_extendsStatement : Prop :=
@@ -939,20 +907,14 @@ def eval_condition_lessdefStatement : Prop :=
     eval_condition cond vl1 m1 = some b →
     eval_condition cond vl2 m2 = some b
 
-def eval_operation_lessdefStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_operation_lessdefStatement : Prop :=
   ∀ (F V : Type) (genv : Genv.t F V) (sp : val) (op : operation)
       (vl1 vl2 : List val) (v1 : val) (m1 m2 : mem),
     Val.lessdef_list vl1 vl2 →
     Mem.extends m1 m2 →
-    eval_operation
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) genv sp op vl1 m1 = some v1 →
+    eval_operation genv sp op vl1 m1 = some v1 →
     ∃ v2,
-      eval_operation
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) genv sp op vl2 m2 = some v2 ∧
+      eval_operation genv sp op vl2 m2 = some v2 ∧
         Val.lessdef v1 v2
 
 def eval_addressing_lessdefStatement : Prop :=
@@ -989,9 +951,7 @@ def eval_addressing_injectStatement : Prop :=
             (shift_stack_addressing delta addr) vl2 = some v2 ∧
           Val.inject f v1 v2
 
-def eval_operation_injectStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_operation_injectStatement : Prop :=
   ∀ (F V : Type) (genv : Genv.t F V) (f : meminj),
     meminj_preserves_globals F V genv f →
     ∀ (sp1 sp2 : block) (delta : Z),
@@ -1000,13 +960,9 @@ def eval_operation_injectStatement
         Val.inject_list f vl1 vl2 →
         Mem.inject f m1 m2 →
         eval_operation
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             genv (.Vptr sp1 Ptrofs.zero) op vl1 m1 = some v1 →
         ∃ v2,
           eval_operation
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate)
               genv (.Vptr sp2 Ptrofs.zero)
               (shift_stack_operation delta op) vl2 m2 = some v2 ∧
           Val.inject f v1 v2
@@ -1411,9 +1367,7 @@ end CompCert4Lean.X86.Op
 
 namespace CompCert4Lean.X86.Op
 
-theorem eval_shift_stack_operation
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_shift_stack_operation :
     eval_shift_stack_operationStatement := by
   intro F V ge sp op vl m delta
   cases op with
@@ -1505,9 +1459,7 @@ theorem condition_depends_on_memory_correct : condition_depends_on_memory_correc
                   CompCert4Lean.Common.Values.Val.cmpu_bool,
                   CompCert4Lean.Common.Values.Val.cmplu_bool] at h ⊢
 
-theorem op_depends_on_memory_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem op_depends_on_memory_correct :
     op_depends_on_memory_correctStatement := by
   intro F V ge sp op args m1 m2 h
   cases op with
@@ -1627,9 +1579,7 @@ theorem eval_addressing_preserved : eval_addressing_preservedStatement := by
   · simp [hptr]
     exact eval_addressing32_preserved F1 F2 V1 V2 ge1 ge2 hfind sp addr vl
 
-theorem eval_operation_preserved
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_operation_preserved :
     eval_operation_preservedStatement := by
   intro F1 F2 V1 V2 ge1 ge2 hfind sp op vl m
   cases op with
@@ -3036,10 +2986,8 @@ private theorem suffix_operation_or_inj (f : meminj) (a a' b b' : val)
     first | exact Val.val_inject_undef _ _ | constructor | (split <;> constructor)
 
 private theorem suffix_operation_inj_of_condition
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (hcond : eval_condition_injStatement) :
-    @eval_operation_injStatement binary64_certificate binary32_certificate := by
+    @eval_operation_injStatement := by
   intro F1 F2 V1 V2 ge1 ge2 f m1 m2
   intro hvalid hweak hbound hdiff op sp1 vl1 sp2 vl2 v1 hglobals hsp hvl heval
   have hc := hcond f m1 m2 hvalid hweak hbound hdiff
@@ -4682,8 +4630,8 @@ private theorem suffix_operation_inj_of_condition
       | inject_list_cons a a' l1 l1' ha hl1 =>
           cases hl1 with
           | inject_list_nil =>
-              change Val.floatofint (binary64_certificate := binary64_certificate) a = some v1 at heval
-              change ∃ v2, Val.floatofint (binary64_certificate := binary64_certificate) a' = some v2 ∧ Val.inject f v1 v2
+              change Val.floatofint a = some v1 at heval
+              change ∃ v2, Val.floatofint a' = some v2 ∧ Val.inject f v1 v2
               cases ha <;>
                 simp only [Val.floatofint] at heval ⊢ <;> try contradiction
               all_goals
@@ -4722,8 +4670,8 @@ private theorem suffix_operation_inj_of_condition
       | inject_list_cons a a' l1 l1' ha hl1 =>
           cases hl1 with
           | inject_list_nil =>
-              change Val.singleofint (binary32_certificate := binary32_certificate) a = some v1 at heval
-              change ∃ v2, Val.singleofint (binary32_certificate := binary32_certificate) a' = some v2 ∧ Val.inject f v1 v2
+              change Val.singleofint a = some v1 at heval
+              change ∃ v2, Val.singleofint a' = some v2 ∧ Val.inject f v1 v2
               cases ha <;>
                 simp only [Val.singleofint] at heval ⊢ <;> try contradiction
               all_goals
@@ -4762,8 +4710,8 @@ private theorem suffix_operation_inj_of_condition
       | inject_list_cons a a' l1 l1' ha hl1 =>
           cases hl1 with
           | inject_list_nil =>
-              change Val.floatoflong (binary64_certificate := binary64_certificate) a = some v1 at heval
-              change ∃ v2, Val.floatoflong (binary64_certificate := binary64_certificate) a' = some v2 ∧ Val.inject f v1 v2
+              change Val.floatoflong a = some v1 at heval
+              change ∃ v2, Val.floatoflong a' = some v2 ∧ Val.inject f v1 v2
               cases ha <;>
                 simp only [Val.floatoflong] at heval ⊢ <;> try contradiction
               all_goals
@@ -4802,8 +4750,8 @@ private theorem suffix_operation_inj_of_condition
       | inject_list_cons a a' l1 l1' ha hl1 =>
           cases hl1 with
           | inject_list_nil =>
-              change Val.singleoflong (binary32_certificate := binary32_certificate) a = some v1 at heval
-              change ∃ v2, Val.singleoflong (binary32_certificate := binary32_certificate) a' = some v2 ∧ Val.inject f v1 v2
+              change Val.singleoflong a = some v1 at heval
+              change ∃ v2, Val.singleoflong a' = some v2 ∧ Val.inject f v1 v2
               cases ha <;>
                 simp only [Val.singleoflong] at heval ⊢ <;> try contradiction
               all_goals
@@ -5258,10 +5206,8 @@ private theorem suffix_operation_condition_inj : eval_condition_injStatement := 
               change none = some r at heval
               contradiction
 
-theorem eval_operation_inj
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @eval_operation_injStatement binary64_certificate binary32_certificate :=
+theorem eval_operation_inj :
+    @eval_operation_injStatement :=
   suffix_operation_inj_of_condition suffix_operation_condition_inj
 
 end CompCert4Lean.X86.Op
@@ -5270,10 +5216,8 @@ namespace CompCert4Lean.X86.Op
 
 open CompCert4Lean.Common.Values
 
-theorem eval_operation_lessdef
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @eval_operation_lessdefStatement binary64_certificate binary32_certificate := by
+theorem eval_operation_lessdef :
+    @eval_operation_lessdefStatement := by
   intro F V genv sp op vl1 vl2 v1 m1 m2 hvl hext heval
   let f : meminj := fun b => some (b, z0)
   have hglobals : ∀ id ofs,
@@ -5417,10 +5361,8 @@ open CompCert4Lean.Common.Memory
 open CompCert4Lean.Common.Memtype
 open CompCert4Lean.Lib.Integers
 
- theorem eval_operation_inject
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @eval_operation_injectStatement binary64_certificate binary32_certificate := by
+ theorem eval_operation_inject :
+    @eval_operation_injectStatement := by
   intro F V genv f hglobals sp1 sp2 delta hsp op vl1 vl2 v1 m1 m2 hvl hinj heval
   rw [eval_shift_stack_operation]
   have hvalid : ∀ b ofs b' d,
@@ -5519,10 +5461,8 @@ private theorem suffix_operation_type_or (a b : val) :
     Val.has_type (Val.or a b) Tint := by
   cases a <;> cases b <;> trivial
 
-theorem type_of_operation_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @type_of_operation_soundStatement binary64_certificate binary32_certificate := by
+theorem type_of_operation_sound :
+    @type_of_operation_soundStatement := by
   intro A V genv op vl sp v m hmove heval
   cases op with
   | Omove =>
@@ -6769,7 +6709,7 @@ theorem type_of_operation_sound
           cases rest1 with
           | cons => contradiction
           | nil =>
-              change Val.floatofint (binary64_certificate := binary64_certificate) v1 = some v at heval
+              change Val.floatofint v1 = some v at heval
               cases v1 <;>
                 simp only [Val.floatofint] at heval <;> try contradiction
               cases heval
@@ -6797,7 +6737,7 @@ theorem type_of_operation_sound
           cases rest1 with
           | cons => contradiction
           | nil =>
-              change Val.singleofint (binary32_certificate := binary32_certificate) v1 = some v at heval
+              change Val.singleofint v1 = some v at heval
               cases v1 <;>
                 simp only [Val.singleofint] at heval <;> try contradiction
               cases heval
@@ -6825,7 +6765,7 @@ theorem type_of_operation_sound
           cases rest1 with
           | cons => contradiction
           | nil =>
-              change Val.floatoflong (binary64_certificate := binary64_certificate) v1 = some v at heval
+              change Val.floatoflong v1 = some v at heval
               cases v1 <;>
                 simp only [Val.floatoflong] at heval <;> try contradiction
               cases heval
@@ -6853,7 +6793,7 @@ theorem type_of_operation_sound
           cases rest1 with
           | cons => contradiction
           | nil =>
-              change Val.singleoflong (binary32_certificate := binary32_certificate) v1 = some v at heval
+              change Val.singleoflong v1 = some v at heval
               cases v1 <;>
                 simp only [Val.singleoflong] at heval <;> try contradiction
               cases heval

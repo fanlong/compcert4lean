@@ -1,5 +1,6 @@
 import CompCert4Lean.Backend.CSEdomain
 import CompCert4Lean.X86.Op
+import CompCert4Lean.X86.SelectOp
 
 /-!
 # Combined x86 operations and addressing modes
@@ -174,7 +175,11 @@ def combine_op (get : valnum → Option rhs) (op : operation)
           | .left _ => some (.Omove, [x])
           | .right _ =>
               match combine_cond get cond rest with
-              | some (cond', args') => some (.Osel cond' ty, x :: y :: args')
+              | some (cond', args') =>
+                  if CompCert4Lean.X86.SelectOp.select_swap cond' then
+                    some (.Osel (negate_condition cond') ty, y :: x :: args')
+                  else
+                    some (.Osel cond' ty, x :: y :: args')
               | none => none
   | _, _ => none
 
@@ -645,7 +650,10 @@ inductive R_combine_op (get : valnum → Option rhs) :
       (cond' : condition) → (args' : List valnum) →
       combine_cond get cond args0 = some (cond', args') →
       R_combine_op get (.Osel cond ty) (x :: y :: args0)
-        (some (.Osel cond' ty, x :: y :: args'))
+        (if CompCert4Lean.X86.SelectOp.select_swap cond' then
+          some (.Osel (negate_condition cond') ty, y :: x :: args')
+        else
+          some (.Osel cond' ty, x :: y :: args'))
   | R_combine_op_24 (op : operation) (args : List valnum)
       (cond : condition) (ty : CompCert4Lean.Common.AST.typ) :
       op = .Osel cond ty →
@@ -1048,7 +1056,10 @@ def combine_op_indStatement : Prop :=
       ∀ (cond' : condition) (args' : List valnum),
         combine_cond get cond args0 = some (cond', args') →
           P (.Osel cond ty) (x :: y :: args0)
-            (some (.Osel cond' ty, x :: y :: args'))) →
+            (if CompCert4Lean.X86.SelectOp.select_swap cond' then
+              some (.Osel (negate_condition cond') ty, y :: x :: args')
+            else
+              some (.Osel cond' ty, x :: y :: args'))) →
     (∀ (op : operation) (args : List valnum) (cond : condition)
       (ty : CompCert4Lean.Common.AST.typ),
       op = .Osel cond ty →
