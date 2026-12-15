@@ -1,7 +1,9 @@
 /* Extended asm that CompCert's ExtendedAsm rejects (CASE 1-10) and the Lean frontend's
-   translator rejects with the same diagnostic, and two that both accept (11, 12):
+   translator rejects with the same diagnostic, two that both accept (11, 12), and an explicit
+   register variable (13), a syntax error for CompCert's parser, which has no asm labels on
+   declarations, and rejected by the translator:
 
-     for n in $(seq 1 12); do
+     for n in $(seq 1 13); do
        python3 scripts/compare_frontends.py tests/inline-asm/rejected.c --flag=-finline-asm --flag=-DCASE=$n
      done
 
@@ -36,5 +38,8 @@ void f(int a) {
   asm("op %0" : "=rm"(x) : "im"(a));
 #elif CASE == 12
   asm("op %%0 %1" : : "r"(a), "i"(3));
+#elif CASE == 13
+  register int r10 asm("r10") = a;
+  asm("op %0" : : "r"(r10));
 #endif
 }

@@ -1,6 +1,7 @@
 import CompCert4Lean.Common.Values
 import CompCert4Lean.Cfrontend.Ctypes
 import CFrontend.Ast.Types
+import CFrontend.Target
 
 /-!
 # Floating constants from the C frontend
@@ -18,19 +19,29 @@ namespace CompCert4Lean.Import
 
 open CFrontend.Ast (FloatBits)
 
-/-- The CompCert size of a bit pattern's format. -/
-def floatSizeOf : FloatBits → Cfrontend.Ctypes.floatsize
-  | .binary32 _ => .F32
-  | .binary64 _ => .F64
+/-- The format of a floating type's values on the frontend's target,
+`x86_64-linux-ldbl64`: binary64 for `long double` too. -/
+def floatFormatOf (fk : CFrontend.FloatKind) : CFrontend.FloatFormat :=
+  CFrontend.Target.x86_64_linux_ldbl64.floatFormat fk
 
-/-- A floating constant as a CompCert value. -/
-def floatVal : FloatBits → Common.Values.val
-  | .binary32 b => .Vsingle ⟨b⟩
-  | .binary64 b => .Vfloat ⟨b⟩
+/-- The CompCert size of a bit pattern's format. The x87 and binary128
+formats are those of `long double` on other targets, never on
+`x86_64-linux-ldbl64`: none. -/
+def floatSizeOf : FloatBits → Option Cfrontend.Ctypes.floatsize
+  | .binary32 _ => some .F32
+  | .binary64 _ => some .F64
+  | .x87Extended _ | .binary128 _ => none
 
-/-- A floating datum as a CompCert initialisation datum. -/
-def floatInitData : FloatBits → Common.AST.init_data
-  | .binary32 b => .Init_float32 ⟨b⟩
-  | .binary64 b => .Init_float64 ⟨b⟩
+/-- A floating constant as a CompCert value (as `floatSizeOf`). -/
+def floatVal : FloatBits → Option Common.Values.val
+  | .binary32 b => some (.Vsingle ⟨b⟩)
+  | .binary64 b => some (.Vfloat ⟨b⟩)
+  | .x87Extended _ | .binary128 _ => none
+
+/-- A floating datum as a CompCert initialisation datum (as `floatSizeOf`). -/
+def floatInitData : FloatBits → Option Common.AST.init_data
+  | .binary32 b => some (.Init_float32 ⟨b⟩)
+  | .binary64 b => some (.Init_float64 ⟨b⟩)
+  | .x87Extended _ | .binary128 _ => none
 
 end CompCert4Lean.Import

@@ -49,6 +49,11 @@ def intType (k : CFrontend.IntKind) (a : attr) : M type :=
   | .long | .llong => return .Tlong .Signed a
   | .ulong | .ullong => return .Tlong .Unsigned a
   | .int128 | .uint128 => excluded "'__int128'"
+  -- GCC's type of a bit-field value narrower than its declared type
+  -- (lean-c-frontend #84), which `sizeof`, `_Generic` and `typeof` of such a
+  -- value see. CompCert has no such type: for it the value has the declared
+  -- type, which the kind does not say. Never silently another type.
+  | .bits sg w => fail s!"unsupported feature: the type of a {w}-bit {if sg then "signed" else "unsigned"} bit-field value (GCC's type of the field's width)"
 
 def compositeIdent (id : Nat) : M Ident := do
   let some name := (← get).compositeNames[id]? | fail s!"internal error: composite {id}"
@@ -126,36 +131,16 @@ partial def callconv (f : FunType) (nparams : Nat) (structret : Bool) :
     cc_unproto := !f.prototyped, cc_structret := structret }
 end
 
-/-- The alignment attribute (a log2) that CompCert's Elab gives the type of
-an object declared with an explicit alignment (`_Alignas`, `aligned`). The
-frontend records only the object's alignment (`GlobalVar.align`,
-`LocalVar.align`): an alignment other than the type's own, or (for an
-object with static storage, `static`) than the ABI's minimum of 16 for an
-array object of 16 bytes or more, is explicit.
-An explicit alignment equal to that default is not seen.
-WORKAROUND (no issue filed; a candidate request): the AST does not say
-whether a declaration gives the object an explicit alignment. -/
-def explicitAlignas (q : QualType) (t : type) (align : Nat) (static : Bool) : M (Option Nat) := do
-  -- An incomplete type has no alignment of its own to compare with.
-  let complete ← match q.ty with
-    | .array _ (.fixed _) => pure true
-    | .array .. | .void | .function _ => pure false
-    | .composite id => pure ((← get).program.composites[id]?.any (·.complete))
-    | _ => pure true
-  if !complete then return none
-  let env := (← get).compEnv
-  let natural := natOfZ (alignof env t)
-  let default := if static && q.ty matches .array .. then
-      (if intOfZ (sizeof env t) ≥ 16 then max natural 16 else natural)
-    else natural
-  return if align == default then none else some (log2 align)
-
 /-- The CompCert type of an object: its type, with the alignment attribute
-of an explicit alignment (`explicitAlignas`). -/
-def objectType (q : QualType) (align : Nat) (static : Bool := false) : M (type × Option Nat) := do
+(a log2) that CompCert's Elab gives the type of an object declared with an
+explicit alignment (`_Alignas`, or `aligned` on the declaration: the
+largest, as `Cutil.alignas_attribute` takes), even when it is the
+alignment the object would have anyway (`GlobalVar.explicitAlign`,
+`LocalVar.explicitAlign`). -/
+def objectType (q : QualType) (explicitAlign : Option Nat) : M (type × Option Nat) := do
   let t ← convType q
-  match ← explicitAlignas q t align static with
-  | some l => return (setAlignas l t, some l)
+  match explicitAlign with
+  | some n => let l := log2 n; return (setAlignas l t, some l)
   | none => return (t, none)
 
 /-- The integer kind and signedness of a bit-field's declared type, as C2C

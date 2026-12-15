@@ -61,7 +61,7 @@ partial def staticValue (e : AExpr) : M SVal := do
   match e.node with
   | .intConst v => return .int v
   | .floatConst v => return .float v
-  | .conv k x =>
+  | .conv k x _ =>
       match k with
       | .arrayDecay | .functionDecay => staticAddress x
       | _ => staticValue x
@@ -95,7 +95,7 @@ partial def staticAddress (e : AExpr) : M SVal := do
       | .addr s o => return .addr s (o + m.offset)
       | _ => fail "initializer element is not a compile-time constant"
   | .deref p => staticValue p
-  | .conv .lvalue _ => unsupported "the value of a constant object in an initializer (not a compile-time constant for CompCert)"
+  | .conv .lvalue _ _ => unsupported "the value of a constant object in an initializer (not a compile-time constant for CompCert)"
   | _ => staticValue e
 end
 
@@ -117,7 +117,7 @@ partial def defaultInit (t : QualType) : M SInit := do
       else
         return .struct (← named.mapM fun i => defaultInit c.members[i]!.type)
   | .pointer _ => return .single (.int 0)
-  | .float fk => return .single (.float (.zero fk))
+  | .float fk => return .single (.float (.zero (floatFormatOf fk)))
   | _ => return .single (.int 0)
 
 /-- Whether a typed initialiser initialises nothing explicitly. -/
@@ -237,7 +237,7 @@ def initSingle (t : type) (v : SVal) : M Datum := do
   | .int n, .Tint .I16 _ _ => return .i16 n
   | .int n, .Tint .I32 _ _ => return .i32 n
   | .int n, .Tlong .. | .int n, .Tpointer .. => return .i64 n
-  | .float v, .Tfloat sz _ => if floatSizeOf v == sz then return .float v else initErr "type mismatch in initializer"
+  | .float v, .Tfloat sz _ => if floatSizeOf v == some sz then return .float v else initErr "type mismatch in initializer"
   | .addr s o, .Tlong .. | .addr s o, .Tpointer .. => return .addr s o
   | _, _ => initErr "type mismatch in initializer"
 
@@ -311,7 +311,9 @@ def Datum.toInitData : Datum → M Common.AST.init_data
   | .i16 n => return .Init_int16 (mkInt n)
   | .i32 n => return .Init_int32 (mkInt n)
   | .i64 n => return .Init_int64 (mkLong n)
-  | .float v => return floatInitData v
+  | .float v => match floatInitData v with
+    | some d => return d
+    | none => initErr "internal error: floating datum of a format CompCert does not have"
   | .space n => return .Init_space (zInt n)
   | .addr s o => return .Init_addrof (← intern s) (mkPtrofs o)
 

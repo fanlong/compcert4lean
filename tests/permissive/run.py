@@ -21,9 +21,9 @@ from compare_frontends import REPO, SCRATCH, compare_unit  # noqa: E402
 
 E, L, O, D = "equal", "lean rejected", "ocaml rejected", "different"
 
-EXPECTED = {n: E for n in range(1, 22)}
-# An integer += a pointer: a constraint violation (C11 6.5.16.2p1) the frontend rejects.
-EXPECTED[11] = L
+EXPECTED = {n: E for n in range(1, 28)}
+# An integer -= a pointer: neither GCC nor CompCert accepts it.
+EXPECTED[27] = "both rejected"
 # Out-of-range escapes in strings and multi-character constants: CompCert rejects them.
 EXPECTED.update({18: O, 19: O, 20: O})
 # UTF-8 characters in narrow character constants: CompCert takes the code point.

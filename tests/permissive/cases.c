@@ -24,8 +24,12 @@
    constant as a multi-character constant of its bytes and a u constant as its last UTF-16
    unit.
 
-   (11) is rejected by the frontend: an integer += a pointer, which GCC and CompCert accept
-   with the pointer-to-integer warning. */
+   An integer += a pointer, a constraint violation (C11 6.5.16.2p1) that GCC and CompCert
+   accept with the pointer-to-integer warning, and the frontend under -fpermissive
+   (lean-c-frontend #91): (11) a long += an int pointer, (22) an int += a char pointer, (23) a
+   char += a pointer to a structure, (24) an unsigned long += a pointer, its value used,
+   (25) a _Bool += a pointer, (26) an int += a pointer to a pointer through a structure member,
+   in a loop. Both reject (27) an integer -= a pointer. */
 
 #define NULL ((void *) 0)
 
@@ -88,4 +92,19 @@ int m = '\x1234\x5678';
 #elif CASE == 21
 unsigned char e = 'é';
 unsigned short b = u'🍌';
+#elif CASE == 22
+char *cp;
+void f(void) { ig += cp; }
+#elif CASE == 23
+struct s { int a[3]; } *sp;
+char f(void) { char c = 1; c += sp; return c; }
+#elif CASE == 24
+unsigned long f(unsigned long u) { return u += p; }
+#elif CASE == 25
+_Bool f(_Bool b) { b += p; return b; }
+#elif CASE == 26
+struct t { int n; int **q; };
+int f(struct t *x) { for (int i = 0; i < 3; i++) x->n += x->q; return x->n; }
+#elif CASE == 27
+void f(void) { lg -= p; }
 #endif

@@ -10,8 +10,8 @@ frontend makes them (`cfrontend/C2C.ml`, `convertExpr` and `convertLvalue`,
 after `cparser/StructPassing.ml`):
 
 * implicit conversions disappear, since CompCert C applies them itself; the
-  casts the source writes are kept (see `Casts.lean` for how they are told
-  apart);
+  casts the source writes, the conversion nodes marked `fromCast`, are kept
+  as `Ecast`s;
 * every node is built with the type-annotating constructors of `Typing.lean`;
 * `a[i]` is `*(a + i)`, `p->f` is `(*p).f`, prefix `++x` is `x += 1`;
 * string literals are the read-only globals `__stringlit_N`, numbered in the
@@ -101,16 +101,12 @@ def constInt (v : Int) (t : type) : M expr := do
 def constFloat (v : CFrontend.Ast.FloatBits) (t : type) : M expr := do
   match t with
   | .Tfloat sz _ =>
-      unless floatSizeOf v == sz do fail "internal error: floating constant of another format than its type"
-      return .Eval (floatVal v) (.Tfloat sz noattr)
+      unless floatSizeOf v == some sz do fail "internal error: floating constant of another format than its type"
+      let some r := floatVal v | fail "internal error: floating constant of another format than its type"
+      return .Eval r (.Tfloat sz noattr)
   | _ => fail "internal error: floating constant of non-floating type"
 
-/-! ## Recovering casts -/
-
-def isCastKind : ConvKind → Bool
-  | .cast | .toVoid | .pointerToPointer | .toBool | .nullToPointer | .intToPointer
-  | .pointerToInt => true
-  | _ => false
+/-! ## Conversions -/
 
 def isLvalueKind : ConvKind → Bool
   | .lvalue | .arrayDecay | .functionDecay => true
@@ -142,16 +138,17 @@ def cmpOp : CmpOp → binary_operation
   | .lt => .Olt | .gt => .Ogt | .le => .Ole | .ge => .Oge | .eq => .Oeq | .ne => .One
 
 /-- An expression without its implicit conversions, other than lvalue
-conversion and decay. -/
+conversion and decay: under them, to the first cast or lvalue conversion or
+decay. -/
 partial def stripImplicit (e : AExpr) : AExpr :=
   match e.node with
-  | .conv k x => if isLvalueKind k || isCastKind k then e else stripImplicit x
+  | .conv k x fromCast => if isLvalueKind k || fromCast then e else stripImplicit x
   | _ => e
 
 /-- The name of a function called directly. -/
 def calleeName? (fn : AExpr) : Option String :=
   match fn.node with
-  | .conv .functionDecay f => match f.node with
+  | .conv .functionDecay f _ => match f.node with
       | .var (.global sym) => some sym
       | _ => none
   | _ => none
@@ -310,14 +307,6 @@ def localType (name : String) : M QualType := do
     | some p => return p.var.type
     | none => fail s!"internal error: local {name}"
 
-/-- The expression C's AST has after conversions that the source does not
-write: under the implicit conversions.
-WORKAROUND (no issue filed: casts are not marked; see `Casts.lean`). -/
-partial def underImplicit (casts : CastTable) (e : AExpr) : AExpr :=
-  match e.node with
-  | .conv k x => if isLvalueKind k || casts.contains (offsetOf e) then e else underImplicit casts x
-  | _ => e
-
 def isStructCall (e : AExpr) : Bool :=
   match e.node, e.ty.ty with
   | .call .., .composite _ => true
@@ -326,10 +315,11 @@ def isStructCall (e : AExpr) : Bool :=
 /-- The operands of an expression, in source order. -/
 partial def exprChildren (e : AExpr) : List AExpr :=
   match e.node with
-  | .conv _ x | .unary _ _ x | .logNot x | .deref x | .addrOf x | .member x .. | .bitField x ..
+  | .conv _ x _ | .unary _ _ x | .logNot x | .deref x | .addrOf x | .member x .. | .bitField x ..
   | .complexPart _ x | .incDec _ _ x _ _ | .ptrIncDec _ _ x _ | .vaArg x | .atomicLoad x _ => [x]
   | .arith _ _ a b | .cmp _ _ a b | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _
   | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ => [a, b]
   | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .cond a b c | .atomicCompareExchange a b c .. => [a, b, c]
   | .call f args _ => f :: args.toList
@@ -345,12 +335,10 @@ compared with a pointer or opposite one in a conditional
 (`Elab.elab_comparison`, `elab_conditional`); the frontend has a
 null-pointer conversion of it to the other operand's type. -/
 def nullConst? (e : AExpr) : M (Option expr) := do
-  if (← get).castOperands.contains (offsetOf e) then return none
   match e.node with
-  | .conv .nullToPointer x =>
+  | .conv .nullToPointer x false =>
       if x.node matches .intConst 0 then
-        if !(← get).castOperands.contains (offsetOf x) then
-          return some (.Ecast (.Eval (.Vint (mkInt 0)) (.Tint .I32 .Signed noattr)) (.Tpointer .Tvoid noattr))
+        return some (.Ecast (.Eval (.Vint (mkInt 0)) (.Tint .I32 .Signed noattr)) (.Tpointer .Tvoid noattr))
       return none
   | _ => return none
 
@@ -358,14 +346,17 @@ mutual
 
 /-- An rvalue (`C2C.convertExpr`). -/
 partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
-  -- WORKAROUND (no issue filed: casts are not marked; see `Casts.lean`):
-  -- the operand of explicit casts.
-  if let some n := (← get).castOperands.get? (offsetOf e) then
-    modify fun s => { s with castOperands := s.castOperands.erase (offsetOf e) }
-    return ← convCastChain e n
   match e.node with
-  | .conv k x =>
-      if isLvalueKind k then
+  | .conv k x fromCast =>
+      -- A cast as written (an identity one included) is an `Ecast`; the
+      -- other conversions disappear, but for lvalue conversion and decay.
+      if fromCast then
+        -- Elab's casts are to `void` or between scalars: GCC's identity
+        -- cast of a structure or union is an error for CompCert.
+        if e.ty.ty matches .composite _ then
+          fail "used type where arithmetic or pointer type is required (a cast to a structure or union)"
+        ecast (← convType e.ty) (← convRV .val x)
+      else if isLvalueKind k then
         evalof (← convLV x)
       else
         convRV ctx x
@@ -433,6 +424,12 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
       let l' ← convLV l
       let r' ← convRV .val i
       eassignop (if sub then .Osub else .Oadd) l' r'
+  | .intPtrAddAssign l p _ _ =>
+      -- `-fpermissive`'s integer `+=` pointer: Elab's `x += p`, an
+      -- addition of pointer type converted back to the integer's.
+      let l' ← convLV l
+      let r' ← convRV .val p
+      eassignop .Oadd l' r'
   | .incDec pre inc l _ _ | .ptrIncDec pre inc l _ =>
       let l' ← convLV l
       let id : incr_or_decr := if inc then .Incr else .Decr
@@ -450,39 +447,6 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
   | .atomicLoad .. | .atomicStore .. | .atomicExchange .. | .atomicRMW ..
   | .atomicCompareExchange .. | .atomicFence _ | .atomicSignalFence _ =>
       excluded "atomic operations"
-
-/-- A chain of conversions at the offset of a cast's operand, with `n`
-casts on it: the casts become `Ecast`s, the other conversions disappear.
-Each cast has its conversion node (an identity `conv cast` if it needs no
-conversion), above the operand's lvalue conversion or decay and any
-implicit conversion of a unary `+` under it.
-WORKAROUND (no issue filed: casts are not marked; see `Casts.lean`). -/
-partial def convCastChain (top : AExpr) (n : Nat) : M expr := do
-  let o := offsetOf top
-  -- The conversions at `o`, top down, and the expression under them.
-  let mut chain : Array (ConvKind × QualType) := #[]
-  let mut cur := top
-  repeat
-    match cur.node with
-    | .conv k x =>
-        if offsetOf cur == o then
-          chain := chain.push (k, cur.ty)
-          cur := x
-        else break
-    | _ => break
-  let base := cur
-  let bottomUp := chain.reverse
-  -- Lvalue conversion and decay belong to the operand.
-  let nLv := (bottomUp.toList.takeWhile fun (k, _) => isLvalueKind k).length
-  let mut r ← if nLv > 0 then evalof (← convLV base) else convRV .val base
-  let mut rest := bottomUp.toList.drop nLv
-  for _ in [0:n] do
-    match rest.dropWhile (fun (k, _) => !isCastKind k) with
-    | (_, t) :: more =>
-        r ← ecast (← convType t) r
-        rest := more
-    | [] => fail "internal error: a cast without its conversion"
-  return r
 
 /-- An lvalue (`C2C.convertLvalue`). -/
 partial def convLV (e : AExpr) : M expr := do
@@ -507,8 +471,7 @@ partial def convLV (e : AExpr) : M expr := do
       -- `*f` for a function designator `f` is `f` (`Elab`, unary `*` on a
       -- function).
       match e.ty.ty, x.node with
-      | .function _, .conv .functionDecay z =>
-          if (← get).castOperands.contains (offsetOf x) then ederef (← convRV .val x) else convLV z
+      | .function _, .conv .functionDecay z _ => convLV z
       | _, _ => ederef (← convRV .val x)
   | .member x comp idx | .bitField x comp idx =>
       let r ← if x.cat == .lvalue then evalof (← convLV x) else convRV .val x
@@ -523,7 +486,7 @@ partial def convLV (e : AExpr) : M expr := do
       -- Its initialisation is done at the enclosing `expandExpr` boundary.
       modify fun s => { s with compoundPending := s.compoundPending.push (offsetOf e, name, steps) }
       return .Evar (← intern info.name) info.type
-  | .conv k x =>
+  | .conv k x _ =>
       -- An lvalue under a conversion node: only through stacked lvalues.
       if isLvalueKind k then convLV x else fail "illegal lvalue"
   | _ => fail "illegal lvalue"
@@ -544,8 +507,7 @@ partial def convInit (var : String) (path : Array SubobjectStep) (v : InitVal) :
   let lhs ← initLvalue var path
   match v with
   | .expr e =>
-      let casts := (← get).castOperands
-      let e' := underImplicit casts e
+      let e' := stripImplicit e
       match e'.node with
       | .call fn args _ =>
           if isStructCall e' then return ← convCall .effects (some lhs) fn args e'
@@ -631,14 +593,6 @@ partial def convArgs (args : Array AExpr) : M (List expr) := do
 partial def convSpecialCall (name : String) (args : Array AExpr) (call : AExpr) :
     M (Option expr) := do
   match name with
-  | "__builtin_annot" =>
-      let some first := args[0]? | fail "argument 1 of '__builtin_annot' must be a string literal"
-      let text ← literalText first
-      let rest := args.toList.drop 1
-      let tys ← rest.mapM annotArgType
-      let rs ← convArgs rest.toArray
-      return some (.Ebuiltin (.EF_annot (PArith.BinPos.Pos.of_nat 1) (rocqString text)
-        (tys.map typ_of_type)) tys (exprList rs) (← convType call.ty))
   | "__builtin_annot_intval" =>
       let some first := args[0]? | fail "argument 1 of '__builtin_annot_intval' must be a string literal"
       let text ← literalText first
@@ -656,9 +610,19 @@ partial def convSpecialCall (name : String) (args : Array AExpr) (call : AExpr) 
           return some (.Ebuiltin (.EF_memcpy (zInt n) (zInt a)) [typeconv (typeof dst), typeconv (typeof src)]
             (exprList [dst, src]) .Tvoid)
       | _ => fail "internal error: __builtin_memcpy_aligned"
-  | "__builtin_ais_annot" | "__builtin_debug" =>
+  | "__builtin_debug" =>
       unsupported s!"'{name}' with the Lean C frontend"
   | _ => return none
+
+/-- `__builtin_annot(text, args...)`: C2C's `EF_annot`. -/
+partial def convAnnot (args : Array AExpr) (call : AExpr) : M expr := do
+  let some first := args[0]? | fail "argument 1 of '__builtin_annot' must be a string literal"
+  let text ← literalText first
+  let rest := args.toList.drop 1
+  let tys ← rest.mapM annotArgType
+  let rs ← convArgs rest.toArray
+  return .Ebuiltin (.EF_annot (PArith.BinPos.Pos.of_nat 1) (rocqString text)
+    (tys.map typ_of_type)) tys (exprList rs) (← convType call.ty)
 
 /-- The CompCert type of an annotation argument (`convertTypAnnotArgs`):
 its type after the usual unary conversions, not the default argument
@@ -677,7 +641,7 @@ partial def annotArgType (a : AExpr) : M type := do
 /-- The text of a string literal argument. -/
 partial def literalText (a : AExpr) : M String := do
   match a.node with
-  | .conv _ x => literalText x
+  | .conv _ x _ => literalText x
   | .stringLit sym =>
       let some sd := (← get).program.strings.find? (·.symbol == sym) | fail "internal error: string"
       let bytes := (sd.units.toList.dropLast).map fun u => UInt8.ofNat u
@@ -730,6 +694,8 @@ partial def convBuiltin (b : Builtin) (args : Array AExpr) (name : String) (call
           let sg : Common.AST.signature :=
             { sig_args := [.Xint, t, t], sig_res := t, sig_cc := Common.AST.cc_default }
           return .Ebuiltin (.EF_builtin (rocqString name) sg) [type_bool, ty, ty] (exprList [r1, r2, r3]) ty
+      | "__builtin_annot", _ => convAnnot args call
+      | "__builtin_ais_annot", _ => unsupported s!"'{name}' with the Lean C frontend"
       | _, _ => fail s!"internal error: embedder builtin {name}"
 
 /-- `clzl` or `clzll`, by the name the source wrote. -/

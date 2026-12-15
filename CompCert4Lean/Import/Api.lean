@@ -18,11 +18,11 @@ from the disk as the preprocessor asks for them (`InternalCpp.runEnvIO`, as
 
 The preprocessed text then goes through the frontend's own
 `elaboratePreprocessed` (lexer, parser, elaborator, checker). The
-translator also reads the tokens and the parse tree (`Casts.lean`: which
-conversions are casts, unary `*` against `E1[E2]`, the storage class of
-each file-scope declaration), so they are lexed and parsed once more here:
-the pure `CFrontend.elaborate` returns only the program. When the AST
-carries those, this becomes a single call of `CFrontend.elaborateIO`.
+translator also reads the tokens and the parse tree (`Facts.lean`: the
+`#pragma` lines, `for` initialisers, `__func__`, unary `*` against
+`E1[E2]`), so they are lexed and parsed once more here: the pure
+`CFrontend.elaborate` returns only the program. When the AST carries those,
+this becomes a single call of `CFrontend.elaborateIO`.
 
 The profile rejects every feature class that CompCert does not support
 (lean-c-frontend #40), so the translator never sees them.
