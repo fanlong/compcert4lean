@@ -20,14 +20,8 @@ namespace CompCert4Lean.Prototype.FrontendSuccess
 
 open Common.AST Common.Errors
 open Foundation.Numbers.Rocq.Coq
-open Flocq.IEEE754.Binary (BinaryNormalizeCertificate)
-open Lib.IEEE754_extra (Bexact_inverse_certificate)
 open SwitchValid (SwValid)
 
-variable [BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-    [Bexact_inverse_certificate (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [Bexact_inverse_certificate (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
 /-- Selection succeeds when `get_helpers` does and every internal function infers
 types and has switches that validate. -/

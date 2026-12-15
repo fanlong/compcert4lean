@@ -38,11 +38,12 @@ import CompCert4Lean.Allocator.SupportedOpsPipeline
 import CompCert4Lean.Allocator.AsmgenProgram
 import CompCert4Lean.Allocator.AsmgenDebugvar
 import CompCert4Lean.Backend.Allocproof
+import CompCert4Lean.Lib.FloatsBridgeBuiltins
+import CompCert4Lean.Backend.CSEproof
 import CompCert4Lean.Backend.Inliningproof
 import CompCert4Lean.Backend.RTLtypingComplete
 import CompCert4Lean.Backend.RTLtypingPreserve
 import CompCert4Lean.Backend.CSEtyping
-import CompCert4Lean.Backend.CSEproof
 import CompCert4Lean.Backend.RTLruntimeCalls
 import CompCert4Lean.Backend.Inliningtyping
 import CompCert4Lean.Backend.RTLgentyping
@@ -239,10 +240,6 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Prototype.compileSwitch
 #print axioms CompCert4Lean.Prototype.ifConversion
 #print axioms CompCert4Lean.Prototype.enumerateBlocks
-#print axioms CompCert4Lean.Flocq.IEEE754.Binary.binary64_normalize_certificate_proof
-#print axioms CompCert4Lean.Flocq.IEEE754.Binary.binary32_normalize_certificate_proof
-#print axioms CompCert4Lean.Lib.IEEE754_extra.binary64_exact_inverse_certificate_proof
-#print axioms CompCert4Lean.Lib.IEEE754_extra.binary32_exact_inverse_certificate_proof
 #print axioms CompCert4Lean.Backend.Allocation.analyze_isSome
 #print axioms CompCert4Lean.Backend.KildallWF.Backward.fixpoint_allnodes_solution
 #print axioms CompCert4Lean.Backend.Allocproof.analyze_successors
@@ -276,6 +273,30 @@ import CompCert4Lean.Allocator.OperandChainsProof
 #print axioms CompCert4Lean.Backend.RTLtyping.wt_program_transform_partial_mem
 #print axioms CompCert4Lean.Backend.CSEtyping.transf_function_wt
 #print axioms CompCert4Lean.Backend.CSEtyping.transf_program_wt
+
+-- `__builtin_fmin` / `__builtin_fmax` against lean-hardware-float (`Lib/FloatsBridgeBuiltins.lean`)
+#print axioms CompCert4Lean.Lib.Floats.Bridge.F64.builtin_fmin
+#print axioms CompCert4Lean.Lib.Floats.Bridge.F64.builtin_fmax
+
+-- `Lib/Floats` theorems used by the passes (operations on lean-hardware-float)
+#print axioms CompCert4Lean.Lib.Floats.Float.mul_commut
+#print axioms CompCert4Lean.Lib.Floats.Float.mul2_add
+#print axioms CompCert4Lean.Lib.Floats.Float.div_mul_inverse
+#print axioms CompCert4Lean.Lib.Floats.Float.cmp_swap
+#print axioms CompCert4Lean.Lib.Floats.Float.of_to_bits
+#print axioms CompCert4Lean.Lib.Floats.Float.to_intu_to_long
+#print axioms CompCert4Lean.Lib.Floats.Float.of_intu_of_long
+#print axioms CompCert4Lean.Lib.Floats.Float.of_intu_of_int_1
+#print axioms CompCert4Lean.Lib.Floats.Float.to_intu_to_int_1
+#print axioms CompCert4Lean.Lib.Floats.Float32.mul_commut
+#print axioms CompCert4Lean.Lib.Floats.Float32.mul2_add
+#print axioms CompCert4Lean.Lib.Floats.Float32.div_mul_inverse
+#print axioms CompCert4Lean.Lib.Floats.Float32.cmp_swap
+#print axioms CompCert4Lean.Lib.Floats.Float32.of_to_bits
+#print axioms CompCert4Lean.Lib.Floats.Float32.of_intu_double
+#print axioms CompCert4Lean.Lib.Floats.Float32.to_intu_double
+#print axioms CompCert4Lean.Lib.Floats.Float32.to_long_double
+#print axioms CompCert4Lean.Lib.Floats.Float32.to_longu_double
 #print axioms CompCert4Lean.X86.CombineOpproof.combine_op_sound
 #print axioms CompCert4Lean.Backend.CSEproof.transf_program_correct
 #print axioms CompCert4Lean.Backend.RuntimeCalls.cse_premise

@@ -29,9 +29,6 @@ open CompCert4Lean.X86.Op
 open CompCert4Lean.Allocator.BridgeAllocation
 open CompCert4Lean.Allocator.BuiltinReadiness
 
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
 /-- Every builtin `i` is, satisfies `P`. -/
 def BuiltinIn (P : external_function → List (builtin_arg Reg) → builtin_res Reg → Prop)
@@ -164,8 +161,6 @@ theorem shape_bsr (cfg ae) (v : Bool) (ef : external_function) (args : List (bui
 /-! ## Constprop -/
 
 theorem constprop_instr_ready
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg f an rm pc) (v : Bool) (i : instruction) (h : BuiltinIn (Ready v) i) :
     BuiltinIn (Ready v) (Constprop.transf_instr cfg f an rm pc i) := by
   unfold Constprop.transf_instr
@@ -213,8 +208,6 @@ theorem constprop_instr_ready
         all_goals cases he
 
 theorem constprop_function_ready
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg rm hs) (f : RTLFun) (h : ShapesReady f) :
     ShapesReady (Constprop.transf_function cfg rm hs f) := by
   have : Constprop.transf_function cfg rm hs f =
@@ -263,8 +256,6 @@ theorem transform_partial_program_ready (tf : RTLFun → CompCert4Lean.Common.Er
   exact htf f f' hff (h i f hf)
 
 theorem constprop_program_ready
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg) (p : RTL.program) (h : ShapesReadyProgram p) :
     ShapesReadyProgram (Constprop.transf_program cfg p) :=
   transform_program_ready _ (fun f hf => constprop_function_ready cfg _ _ f hf) p h
@@ -285,8 +276,6 @@ theorem cse_instr_ready (dm n) (v : Bool) (i : instruction) (h : BuiltinIn (Read
       all_goals first | (cases he; done) | exact h _ _ _ _ he
 
 theorem cse_program_ready
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg) (p p' : RTL.program) (ht : CSE.transf_program cfg p = .OK p')
     (h : ShapesReadyProgram p) : ShapesReadyProgram p' := by
   refine transform_partial_program_ready _ ?_ p p' ht h
@@ -313,8 +302,6 @@ theorem cse_program_ready
         exact cse_instr_ready _ _ _ i (hok pc i hget)
 
 theorem deadcode_program_ready
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg) (p p' : RTL.program) (ht : Deadcode.transf_program cfg p = .OK p')
     (h : ShapesReadyProgram p) : ShapesReadyProgram p' := by
   refine transform_partial_program_ready _ ?_ p p' ht h

@@ -50,9 +50,6 @@ private abbrev zLt := ZArith.BinInt.Z.lt
 private abbrev zLe := ZArith.BinInt.Z.le
 private abbrev zGt := ZArith.BinInt.Z.gt
 private abbrev comparison := CompCert4Lean.Lib.Integers.comparison
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-
 private def zltBool (x y : Z) : Bool :=
   match zlt x y with
   | .left _ => true
@@ -299,11 +296,10 @@ def cast_int_int (sz : intsize) (sg : signedness) (i : CCInt) : CCInt :=
   | .IBool, _ => if boolEqInt i Int.zero then Int.zero else Int.one
 
 def cast_int_float
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
     (si : signedness) (i : CCInt) : CCFloat :=
   match si with
-  | .Signed => Float.of_int (certificate := binary64_certificate) i
-  | .Unsigned => Float.of_intu (certificate := binary64_certificate) i
+  | .Signed => Float.of_int i
+  | .Unsigned => Float.of_intu i
 
 def cast_float_int (si : signedness) (f : CCFloat) : Option CCInt :=
   match si with
@@ -311,11 +307,10 @@ def cast_float_int (si : signedness) (f : CCFloat) : Option CCInt :=
   | .Unsigned => Float.to_intu f
 
 def cast_int_single
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (si : signedness) (i : CCInt) : CCFloat32 :=
   match si with
-  | .Signed => Float32.of_int (certificate := binary32_certificate) i
-  | .Unsigned => Float32.of_intu (certificate := binary32_certificate) i
+  | .Signed => Float32.of_int i
+  | .Unsigned => Float32.of_intu i
 
 def cast_single_int (si : signedness) (f : CCFloat32) : Option CCInt :=
   match si with
@@ -328,18 +323,16 @@ def cast_int_long (si : signedness) (i : CCInt) : CCInt64 :=
   | .Unsigned => Int64.repr (Int.unsigned i)
 
 def cast_long_float
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
     (si : signedness) (i : CCInt64) : CCFloat :=
   match si with
-  | .Signed => Float.of_long (certificate := binary64_certificate) i
-  | .Unsigned => Float.of_longu (certificate := binary64_certificate) i
+  | .Signed => Float.of_long i
+  | .Unsigned => Float.of_longu i
 
 def cast_long_single
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (si : signedness) (i : CCInt64) : CCFloat32 :=
   match si with
-  | .Signed => Float32.of_long (certificate := binary32_certificate) i
-  | .Unsigned => Float32.of_longu (certificate := binary32_certificate) i
+  | .Signed => Float32.of_long i
+  | .Unsigned => Float32.of_longu i
 
 def cast_float_long (si : signedness) (f : CCFloat) : Option CCInt64 :=
   match si with
@@ -352,8 +345,6 @@ def cast_single_long (si : signedness) (f : CCFloat32) : Option CCInt64 :=
   | .Unsigned => Float32.to_longu f
 
 def sem_cast
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (v : val) (t1 t2 : type) (m : mem) : Option val :=
   match classify_cast t1 t2 with
   | .cast_case_pointer =>
@@ -368,8 +359,8 @@ def sem_cast
   | .cast_case_s2s => match v with | .Vsingle f => some (.Vsingle f) | _ => none
   | .cast_case_s2f => match v with | .Vsingle f => some (.Vfloat (Float.of_single f)) | _ => none
   | .cast_case_f2s => match v with | .Vfloat f => some (.Vsingle (Float.to_single f)) | _ => none
-  | .cast_case_i2f si1 => match v with | .Vint i => some (.Vfloat (cast_int_float (binary64_certificate := binary64_certificate) si1 i)) | _ => none
-  | .cast_case_i2s si1 => match v with | .Vint i => some (.Vsingle (cast_int_single (binary32_certificate := binary32_certificate) si1 i)) | _ => none
+  | .cast_case_i2f si1 => match v with | .Vint i => some (.Vfloat (cast_int_float si1 i)) | _ => none
+  | .cast_case_i2s si1 => match v with | .Vint i => some (.Vsingle (cast_int_single si1 i)) | _ => none
   | .cast_case_f2i sz2 si2 =>
       match v with
       | .Vfloat f => (cast_float_int si2 f).map (fun i => .Vint (cast_int_int sz2 si2 i))
@@ -399,8 +390,8 @@ def sem_cast
   | .cast_case_l2l => match v with | .Vlong n => some (.Vlong n) | _ => none
   | .cast_case_i2l si => match v with | .Vint n => some (.Vlong (cast_int_long si n)) | _ => none
   | .cast_case_l2i sz si => match v with | .Vlong n => some (.Vint (cast_int_int sz si (Int.repr (Int64.unsigned n)))) | _ => none
-  | .cast_case_l2f si1 => match v with | .Vlong i => some (.Vfloat (cast_long_float (binary64_certificate := binary64_certificate) si1 i)) | _ => none
-  | .cast_case_l2s si1 => match v with | .Vlong i => some (.Vsingle (cast_long_single (binary32_certificate := binary32_certificate) si1 i)) | _ => none
+  | .cast_case_l2f si1 => match v with | .Vlong i => some (.Vfloat (cast_long_float si1 i)) | _ => none
+  | .cast_case_l2s si1 => match v with | .Vlong i => some (.Vsingle (cast_long_single si1 i)) | _ => none
   | .cast_case_f2l si2 => match v with | .Vfloat f => (cast_float_long si2 f).map .Vlong | _ => none
   | .cast_case_s2l si2 => match v with | .Vsingle f => (cast_single_long si2 f).map .Vlong | _ => none
   | .cast_case_struct id1 id2 => match v with | .Vptr _ _ => if identEq id1 id2 then some v else none | _ => none
@@ -472,13 +463,12 @@ def sem_neg (v : val) (ty : type) : Option val :=
   | .neg_default => none
 
 def sem_absfloat
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
     (v : val) (ty : type) : Option val :=
   match classify_neg ty with
-  | .neg_case_i sg => match v with | .Vint n => some (.Vfloat (Float.abs (cast_int_float (binary64_certificate := binary64_certificate) sg n))) | _ => none
+  | .neg_case_i sg => match v with | .Vint n => some (.Vfloat (Float.abs (cast_int_float sg n))) | _ => none
   | .neg_case_f => match v with | .Vfloat f => some (.Vfloat (Float.abs f)) | _ => none
   | .neg_case_s => match v with | .Vsingle f => some (.Vfloat (Float.abs (Float.of_single f))) | _ => none
-  | .neg_case_l sg => match v with | .Vlong n => some (.Vfloat (Float.abs (cast_long_float (binary64_certificate := binary64_certificate) sg n))) | _ => none
+  | .neg_case_l sg => match v with | .Vlong n => some (.Vfloat (Float.abs (cast_long_float sg n))) | _ => none
   | .neg_default => none
 
 inductive classify_notint_cases : Type where
@@ -542,8 +532,6 @@ def binarith_type (c : binarith_cases) : type :=
   | .bin_default => .Tvoid
 
 def sem_binarith
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (sem_int : signedness → CCInt → CCInt → Option val)
     (sem_long : signedness → CCInt64 → CCInt64 → Option val)
     (sem_float : CCFloat → CCFloat → Option val)
@@ -551,12 +539,10 @@ def sem_binarith
     (v1 : val) (t1 : type) (v2 : val) (t2 : type) (m : mem) : Option val :=
   let c := classify_binarith t1 t2
   let t := binarith_type c
-  match sem_cast (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) v1 t1 t m with
+  match sem_cast v1 t1 t m with
   | none => none
   | some v1' =>
-      match sem_cast (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) v2 t2 t m with
+      match sem_cast v2 t2 t m with
       | none => none
       | some v2' =>
           match c with
@@ -613,8 +599,6 @@ def sem_add_ptr_long (cenv : composite_env) (ty : type) (v1 v2 : val) : Option v
   | _, _ => none
 
 def sem_add
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cenv : composite_env) (v1 : val) (t1 : type) (v2 : val) (t2 : type) (m : mem) : Option val :=
   match classify_add t1 t2 with
   | .add_case_pi ty si => sem_add_ptr_int cenv ty si v1 v2
@@ -622,8 +606,7 @@ def sem_add
   | .add_case_ip si ty => sem_add_ptr_int cenv ty si v2 v1
   | .add_case_lp ty => sem_add_ptr_long cenv ty v2 v1
   | .add_default =>
-      sem_binarith (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      sem_binarith
         (fun _ n1 n2 => some (.Vint (Int.add n1 n2)))
         (fun _ n1 n2 => some (.Vlong (Int64.add n1 n2)))
         (fun n1 n2 => some (.Vfloat (Float.add n1 n2)))
@@ -646,8 +629,6 @@ def classify_sub (ty1 ty2 : type) : classify_sub_cases :=
   | _, _ => .sub_default
 
 def sem_sub
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cenv : composite_env) (v1 : val) (t1 : type) (v2 : val) (t2 : type) (m : mem) : Option val :=
   match classify_sub t1 t2 with
   | .sub_case_pi ty si =>
@@ -683,8 +664,7 @@ def sem_sub
           else none
       | _, _ => none
   | .sub_default =>
-      sem_binarith (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      sem_binarith
         (fun _ n1 n2 => some (.Vint (Int.sub n1 n2)))
         (fun _ n1 n2 => some (.Vlong (Int64.sub n1 n2)))
         (fun n1 n2 => some (.Vfloat (Float.sub n1 n2)))
@@ -692,22 +672,16 @@ def sem_sub
         v1 t1 v2 t2 m
 
 def sem_mul
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (v1 : val) (t1 : type) (v2 : val) (t2 : type) (m : mem) : Option val :=
-  sem_binarith (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
+  sem_binarith
     (fun _ n1 n2 => some (.Vint (Int.mul n1 n2)))
     (fun _ n1 n2 => some (.Vlong (Int64.mul n1 n2)))
     (fun n1 n2 => some (.Vfloat (Float.mul n1 n2)))
     (fun n1 n2 => some (.Vsingle (Float32.mul n1 n2))) v1 t1 v2 t2 m
 
 def sem_div
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (v1 : val) (t1 : type) (v2 : val) (t2 : type) (m : mem) : Option val :=
-  sem_binarith (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
+  sem_binarith
     (fun sg n1 n2 => match sg with
       | .Signed => if boolEqInt n2 Int.zero || (boolEqInt n1 (Int.repr Int.min_signed) && boolEqInt n2 Int.mone) then none else some (.Vint (Int.divs n1 n2))
       | .Unsigned => if boolEqInt n2 Int.zero then none else some (.Vint (Int.divu n1 n2)))
@@ -718,11 +692,8 @@ def sem_div
     (fun n1 n2 => some (.Vsingle (Float32.div n1 n2))) v1 t1 v2 t2 m
 
 def sem_mod
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (v1 : val) (t1 : type) (v2 : val) (t2 : type) (m : mem) : Option val :=
-  sem_binarith (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
+  sem_binarith
     (fun sg n1 n2 => match sg with
       | .Signed => if boolEqInt n2 Int.zero || (boolEqInt n1 (Int.repr Int.min_signed) && boolEqInt n2 Int.mone) then none else some (.Vint (CompCert4Lean.Lib.Integers.Int.mods n1 n2))
       | .Unsigned => if boolEqInt n2 Int.zero then none else some (.Vint (CompCert4Lean.Lib.Integers.Int.modu n1 n2)))
@@ -732,25 +703,16 @@ def sem_mod
     (fun _ _ => none) (fun _ _ => none) v1 t1 v2 t2 m
 
 def sem_and
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (v1 : val) (t1 : type) (v2 : val) (t2 : type) (m : mem) : Option val :=
-  sem_binarith (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) (fun _ n1 n2 => some (.Vint (Int.and n1 n2))) (fun _ n1 n2 => some (.Vlong (Int64.and n1 n2))) (fun _ _ => none) (fun _ _ => none) v1 t1 v2 t2 m
+  sem_binarith (fun _ n1 n2 => some (.Vint (Int.and n1 n2))) (fun _ n1 n2 => some (.Vlong (Int64.and n1 n2))) (fun _ _ => none) (fun _ _ => none) v1 t1 v2 t2 m
 
 def sem_or
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (v1 : val) (t1 : type) (v2 : val) (t2 : type) (m : mem) : Option val :=
-  sem_binarith (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) (fun _ n1 n2 => some (.Vint (Int.or n1 n2))) (fun _ n1 n2 => some (.Vlong (Int64.or n1 n2))) (fun _ _ => none) (fun _ _ => none) v1 t1 v2 t2 m
+  sem_binarith (fun _ n1 n2 => some (.Vint (Int.or n1 n2))) (fun _ n1 n2 => some (.Vlong (Int64.or n1 n2))) (fun _ _ => none) (fun _ _ => none) v1 t1 v2 t2 m
 
 def sem_xor
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (v1 : val) (t1 : type) (v2 : val) (t2 : type) (m : mem) : Option val :=
-  sem_binarith (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) (fun _ n1 n2 => some (.Vint (Int.xor n1 n2))) (fun _ n1 n2 => some (.Vlong (Int64.xor n1 n2))) (fun _ _ => none) (fun _ _ => none) v1 t1 v2 t2 m
+  sem_binarith (fun _ n1 n2 => some (.Vint (Int.xor n1 n2))) (fun _ n1 n2 => some (.Vlong (Int64.xor n1 n2))) (fun _ _ => none) (fun _ _ => none) v1 t1 v2 t2 m
 
 inductive classify_shift_cases : Type where
   | shift_case_ii (s : signedness)
@@ -822,8 +784,6 @@ def cmp_ptr (m : mem) (c : comparison) (v1 v2 : val) : Option val :=
   ((if CompCert4Lean.X86_64.Archi.ptr64 then Val.cmplu_bool (Mem.valid_pointer m) c v1 v2 else Val.cmpu_bool (Mem.valid_pointer m) c v1 v2).map Val.of_bool)
 
 def sem_cmp
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (c : comparison) (v1 : val) (t1 : type) (v2 : val) (t2 : type) (m : mem) : Option val :=
   match classify_cmp t1 t2 with
   | .cmp_case_pp => cmp_ptr m c v1 v2
@@ -848,8 +808,7 @@ def sem_cmp
       | .Vptr _ _ => if CompCert4Lean.X86_64.Archi.ptr64 then cmp_ptr m c v1 v2 else none
       | _ => none
   | .cmp_default =>
-      sem_binarith (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      sem_binarith
         (fun sg n1 n2 => some (Val.of_bool (match sg with | .Signed => CompCert4Lean.Lib.Integers.Int.cmp c n1 n2 | .Unsigned => CompCert4Lean.Lib.Integers.Int.cmpu c n1 n2)))
         (fun sg n1 n2 => some (Val.of_bool (match sg with | .Signed => CompCert4Lean.Lib.Integers.Int64.cmp c n1 n2 | .Unsigned => CompCert4Lean.Lib.Integers.Int64.cmpu c n1 n2)))
         (fun n1 n2 => some (Val.of_bool (Float.cmp c n1 n2)))
@@ -887,60 +846,39 @@ def sem_switch_arg (v : val) (ty : type) : Option Z :=
   | .switch_default => none
 
 def sem_unary_operation
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
     (op : unary_operation) (v : val) (ty : type) (m : mem) : Option val :=
   match op with
   | .Onotbool => sem_notbool v ty m
   | .Onotint => sem_notint v ty
   | .Oneg => sem_neg v ty
-  | .Oabsfloat => sem_absfloat (binary64_certificate := binary64_certificate) v ty
+  | .Oabsfloat => sem_absfloat v ty
 
 def sem_binary_operation
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cenv : composite_env) (op : binary_operation)
     (v1 : val) (t1 : type) (v2 : val) (t2 : type) (m : mem) : Option val :=
   match op with
-  | .Oadd => sem_add (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cenv v1 t1 v2 t2 m
-  | .Osub => sem_sub (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cenv v1 t1 v2 t2 m
-  | .Omul => sem_mul (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) v1 t1 v2 t2 m
-  | .Odiv => sem_div (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) v1 t1 v2 t2 m
-  | .Omod => sem_mod (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) v1 t1 v2 t2 m
-  | .Oand => sem_and (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) v1 t1 v2 t2 m
-  | .Oor => sem_or (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) v1 t1 v2 t2 m
-  | .Oxor => sem_xor (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) v1 t1 v2 t2 m
+  | .Oadd => sem_add cenv v1 t1 v2 t2 m
+  | .Osub => sem_sub cenv v1 t1 v2 t2 m
+  | .Omul => sem_mul v1 t1 v2 t2 m
+  | .Odiv => sem_div v1 t1 v2 t2 m
+  | .Omod => sem_mod v1 t1 v2 t2 m
+  | .Oand => sem_and v1 t1 v2 t2 m
+  | .Oor => sem_or v1 t1 v2 t2 m
+  | .Oxor => sem_xor v1 t1 v2 t2 m
   | .Oshl => sem_shl v1 t1 v2 t2
   | .Oshr => sem_shr v1 t1 v2 t2
-  | .Oeq => sem_cmp (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) Ceq v1 t1 v2 t2 m
-  | .One => sem_cmp (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) Cne v1 t1 v2 t2 m
-  | .Olt => sem_cmp (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) Clt v1 t1 v2 t2 m
-  | .Ogt => sem_cmp (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) Cgt v1 t1 v2 t2 m
-  | .Ole => sem_cmp (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) Cle v1 t1 v2 t2 m
-  | .Oge => sem_cmp (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) Cge v1 t1 v2 t2 m
+  | .Oeq => sem_cmp Ceq v1 t1 v2 t2 m
+  | .One => sem_cmp Cne v1 t1 v2 t2 m
+  | .Olt => sem_cmp Clt v1 t1 v2 t2 m
+  | .Ogt => sem_cmp Cgt v1 t1 v2 t2 m
+  | .Ole => sem_cmp Cle v1 t1 v2 t2 m
+  | .Oge => sem_cmp Cge v1 t1 v2 t2 m
 
 def sem_incrdecr
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cenv : composite_env) (id : incr_or_decr) (v : val) (ty : type) (m : mem) : Option val :=
   match id with
-  | .Incr => sem_add (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cenv v ty (.Vint Int.one) type_int32s m
-  | .Decr => sem_sub (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cenv v ty (.Vint Int.one) type_int32s m
+  | .Incr => sem_add cenv v ty (.Vint Int.one) type_int32s m
+  | .Decr => sem_sub cenv v ty (.Vint Int.one) type_int32s m
 
 def incrdecr_type (ty : type) : type :=
   match typeconv ty with
@@ -1061,9 +999,7 @@ export val_casted (val_casted_int val_casted_float val_casted_single val_casted_
 
 /-! Later-proof exact statement descriptors. -/
 
-def sem_cast_injStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def sem_cast_injStatement : Prop :=
   ∀ (f : meminj) (m m' : mem),
     (∀ b1 ofs b2 delta,
       f b1 = some (b2, delta) →
@@ -1085,8 +1021,7 @@ def bool_val_injStatement : Prop :=
       Val.inject f v tv →
       bool_val tv ty m' = some b
 
-def sem_unary_operation_injStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)] : Prop :=
+def sem_unary_operation_injStatement : Prop :=
   ∀ (f : meminj) (m m' : mem),
     (∀ b1 ofs b2 delta,
       f b1 = some (b2, delta) →
@@ -1097,9 +1032,7 @@ def sem_unary_operation_injStatement
       Val.inject f v1 tv1 →
       ∃ tv, sem_unary_operation op tv1 ty m' = some tv ∧ Val.inject f v tv
 
-def sem_binarith_injectStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def sem_binarith_injectStatement : Prop :=
   ∀ (f : meminj) (m m' : mem),
     (∀ b1 ofs b2 delta,
       f b1 = some (b2, delta) →
@@ -1156,9 +1089,7 @@ def sem_cmp_ptr_injStatement : Prop :=
     Val.inject f v1 tv1 → Val.inject f v2 tv2 →
     ∃ tv, cmp_ptr m' c tv1 tv2 = some tv ∧ Val.inject f v tv
 
-def sem_cmp_injStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def sem_cmp_injStatement : Prop :=
   ∀ (f : meminj) (m m'),
     (∀ b1 ofs b2 delta,
       f b1 = some (b2, delta) →
@@ -1187,9 +1118,7 @@ def sem_cmp_injStatement
     Val.inject f v1 tv1 → Val.inject f v2 tv2 →
     ∃ tv, sem_cmp cmp tv1 ty1 tv2 ty2 m' = some tv ∧ Val.inject f v tv
 
-def sem_binary_operation_injStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def sem_binary_operation_injStatement : Prop :=
   ∀ (f : meminj) (m m'),
     (∀ b1 ofs b2 delta,
       f b1 = some (b2, delta) →
@@ -1218,9 +1147,7 @@ def sem_binary_operation_injStatement
     Val.inject f v1 tv1 → Val.inject f v2 tv2 →
     ∃ tv, sem_binary_operation cenv op tv1 ty1 tv2 ty2 m' = some tv ∧ Val.inject f v tv
 
-def sem_cast_injectStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def sem_cast_injectStatement : Prop :=
   ∀ (f : meminj) (v1 : val) (ty1 ty : type) (m : mem)
     (v tv1 : val) (tm : mem),
     sem_cast v1 ty1 ty m = some v →
@@ -1228,17 +1155,14 @@ def sem_cast_injectStatement
     Mem.inject f m tm →
     ∃ tv, sem_cast tv1 ty1 ty tm = some tv ∧ Val.inject f v tv
 
-def sem_unary_operation_injectStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)] : Prop :=
+def sem_unary_operation_injectStatement : Prop :=
   ∀ (f : meminj) (m m' : mem) op v1 ty1 v tv1,
     sem_unary_operation op v1 ty1 m = some v →
     Val.inject f v1 tv1 →
     Mem.inject f m m' →
     ∃ tv, sem_unary_operation op tv1 ty1 m' = some tv ∧ Val.inject f v tv
 
-def sem_binary_operation_injectStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def sem_binary_operation_injectStatement : Prop :=
   ∀ (f : meminj) (m m' : mem) cenv op v1 ty1 v2 ty2 v tv1 tv2,
     sem_binary_operation cenv op v1 ty1 v2 ty2 m = some v →
     Val.inject f v1 tv1 → Val.inject f v2 tv2 →
@@ -1249,19 +1173,13 @@ def bool_val_injectStatement : Prop :=
   ∀ (f : meminj) (m m' : mem) v ty b tv,
     bool_val v ty m = some b → Val.inject f v tv → Mem.inject f m m' → bool_val tv ty m' = some b
 
-def cast_val_is_castedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def cast_val_is_castedStatement : Prop :=
   ∀ v ty ty' v' m, sem_cast v ty ty' m = some v' → val_casted v' ty'
 
-def cast_val_castedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def cast_val_castedStatement : Prop :=
   ∀ v ty m, val_casted v ty → sem_cast v ty ty m = some v
 
-def cast_idempotentStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def cast_idempotentStatement : Prop :=
   ∀ v ty ty' v' m, sem_cast v ty ty' m = some v' → sem_cast v' ty' ty' m = some v'
 
 def val_casted_has_argtypeStatement : Prop :=
@@ -1303,9 +1221,8 @@ private theorem bool_val_inj_aux : bool_val_injStatement := by
       | _ => simp [bool_val, hclass] at hval
 
 theorem sem_unary_operation_inj :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)],
-      sem_unary_operation_injStatement := by
-  intro _binary64_certificate f m m' hweak op v1 ty v tv1 hsem hinj
+    sem_unary_operation_injStatement := by
+  intro f m m' hweak op v1 ty v tv1 hsem hinj
   cases op with
   | Onotbool =>
       unfold sem_unary_operation sem_notbool at hsem ⊢
@@ -1345,10 +1262,8 @@ end CompCert4Lean.Cfrontend.Cop
 namespace CompCert4Lean.Cfrontend.Cop
 
 theorem sem_cast_inj :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      sem_cast_injStatement := by
-  intro _binary64_certificate _binary32_certificate f m m' hweak v1 ty1 ty v tv1 hsem hinj
+    sem_cast_injStatement := by
+  intro f m m' hweak v1 ty1 ty v tv1 hsem hinj
   unfold sem_cast at hsem ⊢
   cases hclass : classify_cast ty1 ty <;>
     rw [hclass] at hsem <;>
@@ -1445,10 +1360,8 @@ end CompCert4Lean.Cfrontend.Cop
 namespace CompCert4Lean.Cfrontend.Cop
 
 theorem cast_val_casted :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      cast_val_castedStatement := by
-  intro _binary64_certificate _binary32_certificate v ty m h
+    cast_val_castedStatement := by
+  intro v ty m h
   cases h with
   | val_casted_int sz si attr n hcast =>
       cases sz with
@@ -1562,10 +1475,8 @@ end CompCert4Lean.Cfrontend.Cop
 namespace CompCert4Lean.Cfrontend.Cop
 
 theorem sem_binarith_inject :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      sem_binarith_injectStatement := by
-  intro _binary64_certificate _binary32_certificate f m m' hweak
+    sem_binarith_injectStatement := by
+  intro f m m' hweak
     sem_int sem_long sem_float sem_single v1 t1 v2 t2 v v1' v2' hsem hinj1 hinj2
     hself_int hself_long hself_float hself_single
   have SELF : ∀ ov v, ov = some v → optval_self_injects ov → Common.Values.Val.inject f v v := by
@@ -1597,10 +1508,8 @@ theorem sem_binarith_inject :
       cases hc2 : sem_cast v2 t2 t m with
       | none => simp [hc1, hc2] at hsem
       | some w2 =>
-          have hi1 := sem_cast_inj (binary64_certificate := _binary64_certificate)
-            (binary32_certificate := _binary32_certificate) f m m' hweak v1 t1 t w1 v1' hc1 hinj1
-          have hi2 := sem_cast_inj (binary64_certificate := _binary64_certificate)
-            (binary32_certificate := _binary32_certificate) f m m' hweak v2 t2 t w2 v2' hc2 hinj2
+          have hi1 := sem_cast_inj f m m' hweak v1 t1 t w1 v1' hc1 hinj1
+          have hi2 := sem_cast_inj f m m' hweak v2 t2 t w2 v2' hc2 hinj2
           rcases hi1 with ⟨w1', hc1', hinj1'⟩
           rcases hi2 with ⟨w2', hc2', hinj2'⟩
           dsimp [c, t] at hsem ⊢
@@ -1933,10 +1842,8 @@ private theorem cmp_inj_bool_self (b : Bool) : optval_self_injects (some (Val.of
   cases b <;> trivial
 
 theorem sem_cmp_inj :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      sem_cmp_injStatement := by
-  intro _binary64_certificate _binary32_certificate f m m' hv hw ho hd
+    sem_cmp_injStatement := by
+  intro f m m' hv hw ho hd
     c v1 tv1 ty1 v2 tv2 ty2 v hsem hi1 hi2
   have hp := cmp_inj_pointer f m m' hv hw ho hd
   unfold sem_cmp at hsem ⊢
@@ -2162,16 +2069,9 @@ private theorem cop_weak_valid_pointer_inject_val
           Cur Nonempty hmap hperm
 
 theorem sem_cast_inject :
-    ∀ [binary64_certificate :
-        CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-          (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate :
-        CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-          (zOfNat 24) (zOfNat 128)],
-      sem_cast_injectStatement := by
-  intro _binary64_certificate _binary32_certificate f v1 ty1 ty m v tv1 tm hsem hinj hmem
-  exact sem_cast_inj (binary64_certificate := _binary64_certificate)
-    (binary32_certificate := _binary32_certificate) f m tm
+    sem_cast_injectStatement := by
+  intro f v1 ty1 ty m v tv1 tm hsem hinj hmem
+  exact sem_cast_inj f m tm
     (fun b ofs b' delta hmap hvalid =>
       cop_weak_valid_pointer_inject_val f m tm hmem b ofs b'
         (Ptrofs.add ofs (Ptrofs.repr delta)) hvalid
@@ -2186,10 +2086,9 @@ open CompCert4Lean.Common.Values
 open CompCert4Lean.Lib.Integers
 
 theorem sem_unary_operation_inject :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)],
-      sem_unary_operation_injectStatement := by
-  intro _binary64_certificate f m m' op v1 ty1 v tv1 hsem hinj hmem
-  exact sem_unary_operation_inj (binary64_certificate := _binary64_certificate) f m m'
+    sem_unary_operation_injectStatement := by
+  intro f m m' op v1 ty1 v tv1 hsem hinj hmem
+  exact sem_unary_operation_inj f m m'
     (fun b ofs b' delta hmap hvalid =>
       cop_weak_valid_pointer_inject_val f m m' hmem b ofs b'
         (Ptrofs.add ofs (Ptrofs.repr delta)) hvalid
@@ -2253,10 +2152,8 @@ private theorem cop_cast_bool_val_aux (b : Bool) (sg : signedness) (a : attr) :
 
 set_option maxHeartbeats 1600000 in
 theorem cast_val_is_casted :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      cast_val_is_castedStatement := by
-  intro _binary64_certificate _binary32_certificate v ty ty' v' m h
+    cast_val_is_castedStatement := by
+  intro v ty ty' v' m h
   cases ty
   case' Tint sz sg a => cases sz
   case' Tfloat fs a => cases fs
@@ -2293,14 +2190,10 @@ end CompCert4Lean.Cfrontend.Cop
 namespace CompCert4Lean.Cfrontend.Cop
 
 theorem cast_idempotent :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      cast_idempotentStatement := by
-  intro _binary64_certificate _binary32_certificate v ty ty' v' m h
-  apply cast_val_casted (binary64_certificate := _binary64_certificate)
-    (binary32_certificate := _binary32_certificate)
-  exact cast_val_is_casted (binary64_certificate := _binary64_certificate)
-    (binary32_certificate := _binary32_certificate) v ty ty' v' m h
+    cast_idempotentStatement := by
+  intro v ty ty' v' m h
+  apply cast_val_casted
+  exact cast_val_is_casted v ty ty' v' m h
 
 end CompCert4Lean.Cfrontend.Cop
 
@@ -2354,10 +2247,8 @@ private theorem cop_add_ptr_long_inject
 
 set_option maxHeartbeats 1600000 in
 theorem sem_binary_operation_inj :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      sem_binary_operation_injStatement := by
-  intro binary64Certificate binary32Certificate mapping sourceMemory targetMemory
+    sem_binary_operation_injStatement := by
+  intro mapping sourceMemory targetMemory
     validPointers weakPointers noOverflow distinctPointers composites operation
     first firstType second secondType result firstTarget secondTarget
     sourceResult firstInjection secondInjection
@@ -2443,10 +2334,8 @@ open CompCert4Lean.Common.Values
 open CompCert4Lean.Lib.Integers
 
 theorem sem_binary_operation_inject :
-    ∀ [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-      [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)],
-      sem_binary_operation_injectStatement := by
-  intro binary64Certificate binary32Certificate mapping sourceMemory targetMemory
+    sem_binary_operation_injectStatement := by
+  intro mapping sourceMemory targetMemory
     composites operation first firstType second secondType result firstTarget secondTarget
     sourceResult firstInjection secondInjection memoryInjection
   refine sem_binary_operation_inj mapping sourceMemory targetMemory ?_ ?_ ?_ ?_

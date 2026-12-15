@@ -32,14 +32,6 @@ open CompCert4Lean
 open Common.AST Common.Errors
 open Foundation.Numbers.Rocq.Coq
 
-variable [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-    [CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
 /-- Every internal function of the Cminor program the frontend produces from `p`
 is `CmFunReady`. -/

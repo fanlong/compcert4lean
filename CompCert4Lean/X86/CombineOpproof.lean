@@ -30,36 +30,23 @@ private abbrev operation := CompCert4Lean.X86.Op.operation
 private abbrev genv := CompCert4Lean.Backend.RTL.genv
 private abbrev val := CompCert4Lean.Common.Values.val
 private abbrev mem := CompCert4Lean.Common.Memory.mem
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
-def get_op_soundStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def get_op_soundStatement : Prop :=
   ∀ (ge : genv) (sp : val) (m : mem) (get : valnum → Option rhs)
     (valu : valnum → val),
     (∀ (v : valnum) (rh : rhs), get v = some rh →
       rhs_eval_to
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         valu ge sp m rh (valu v)) →
     ∀ (v : valnum) (op : operation) (vl : List valnum),
       get v = some (.Op op vl) →
       eval_operation
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         ge sp op (List.map valu vl) m = some (valu v)
 
-def combine_compimm_ne_0_soundStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def combine_compimm_ne_0_soundStatement : Prop :=
   ∀ (ge : genv) (sp : val) (m : mem) (get : valnum → Option rhs)
     (valu : valnum → val),
     (∀ (v : valnum) (rh : rhs), get v = some rh →
       rhs_eval_to
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         valu ge sp m rh (valu v)) →
     ∀ (x : valnum) (cond : condition) (args : List valnum),
     combine_compimm_ne_0 get x = some (cond, args) →
@@ -68,15 +55,11 @@ def combine_compimm_ne_0_soundStatement
     eval_condition cond (List.map valu args) m =
         Val.cmpu_bool (Mem.valid_pointer m) .Cne (valu x) (.Vint Int.zero)
 
-def combine_compimm_eq_0_soundStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def combine_compimm_eq_0_soundStatement : Prop :=
   ∀ (ge : genv) (sp : val) (m : mem) (get : valnum → Option rhs)
     (valu : valnum → val),
     (∀ (v : valnum) (rh : rhs), get v = some rh →
       rhs_eval_to
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         valu ge sp m rh (valu v)) →
     ∀ (x : valnum) (cond : condition) (args : List valnum),
     combine_compimm_eq_0 get x = some (cond, args) →
@@ -85,15 +68,11 @@ def combine_compimm_eq_0_soundStatement
     eval_condition cond (List.map valu args) m =
         Val.cmpu_bool (Mem.valid_pointer m) .Ceq (valu x) (.Vint Int.zero)
 
-def combine_compimm_eq_1_soundStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def combine_compimm_eq_1_soundStatement : Prop :=
   ∀ (ge : genv) (sp : val) (m : mem) (get : valnum → Option rhs)
     (valu : valnum → val),
     (∀ (v : valnum) (rh : rhs), get v = some rh →
       rhs_eval_to
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         valu ge sp m rh (valu v)) →
     ∀ (x : valnum) (cond : condition) (args : List valnum),
     combine_compimm_eq_1 get x = some (cond, args) →
@@ -102,15 +81,11 @@ def combine_compimm_eq_1_soundStatement
     eval_condition cond (List.map valu args) m =
         Val.cmpu_bool (Mem.valid_pointer m) .Ceq (valu x) (.Vint Int.one)
 
-def combine_compimm_ne_1_soundStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def combine_compimm_ne_1_soundStatement : Prop :=
   ∀ (ge : genv) (sp : val) (m : mem) (get : valnum → Option rhs)
     (valu : valnum → val),
     (∀ (v : valnum) (rh : rhs), get v = some rh →
       rhs_eval_to
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         valu ge sp m rh (valu v)) →
     ∀ (x : valnum) (cond : condition) (args : List valnum),
     combine_compimm_ne_1 get x = some (cond, args) →
@@ -119,15 +94,11 @@ def combine_compimm_ne_1_soundStatement
     eval_condition cond (List.map valu args) m =
         Val.cmpu_bool (Mem.valid_pointer m) .Cne (valu x) (.Vint Int.one)
 
-def combine_cond_soundStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def combine_cond_soundStatement : Prop :=
   ∀ (ge : genv) (sp : val) (m : mem) (get : valnum → Option rhs)
     (valu : valnum → val),
     (∀ (v : valnum) (rh : rhs), get v = some rh →
       rhs_eval_to
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         valu ge sp m rh (valu v)) →
     ∀ (cond : condition) (args : List valnum) (cond' : condition)
       (args' : List valnum),
@@ -142,15 +113,11 @@ def combine_cond'_soundStatement : Prop :=
     eval_condition cond (List.map valu args) m = some res →
     res = res'
 
-def combine_addr_32_soundStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def combine_addr_32_soundStatement : Prop :=
   ∀ (ge : genv) (sp : val) (m : mem) (get : valnum → Option rhs)
     (valu : valnum → val),
     (∀ (v : valnum) (rh : rhs), get v = some rh →
       rhs_eval_to
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         valu ge sp m rh (valu v)) →
     ∀ (addr : addressing) (args : List valnum) (addr' : addressing)
       (args' : List valnum),
@@ -158,15 +125,11 @@ def combine_addr_32_soundStatement
     eval_addressing32 ge sp addr' (List.map valu args') =
       eval_addressing32 ge sp addr (List.map valu args)
 
-def combine_addr_64_soundStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def combine_addr_64_soundStatement : Prop :=
   ∀ (ge : genv) (sp : val) (m : mem) (get : valnum → Option rhs)
     (valu : valnum → val),
     (∀ (v : valnum) (rh : rhs), get v = some rh →
       rhs_eval_to
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         valu ge sp m rh (valu v)) →
     ∀ (addr : addressing) (args : List valnum) (addr' : addressing)
       (args' : List valnum),
@@ -174,15 +137,11 @@ def combine_addr_64_soundStatement
     eval_addressing64 ge sp addr' (List.map valu args') =
       eval_addressing64 ge sp addr (List.map valu args)
 
-def combine_addr_soundStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def combine_addr_soundStatement : Prop :=
   ∀ (ge : genv) (sp : val) (m : mem) (get : valnum → Option rhs)
     (valu : valnum → val),
     (∀ (v : valnum) (rh : rhs), get v = some rh →
       rhs_eval_to
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         valu ge sp m rh (valu v)) →
     ∀ (addr : addressing) (args : List valnum) (addr' : addressing)
       (args' : List valnum),
@@ -190,26 +149,18 @@ def combine_addr_soundStatement
     eval_addressing ge sp addr' (List.map valu args') =
       eval_addressing ge sp addr (List.map valu args)
 
-def combine_op_soundStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def combine_op_soundStatement : Prop :=
   ∀ (ge : genv) (sp : val) (m : mem) (get : valnum → Option rhs)
     (valu : valnum → val),
     (∀ (v : valnum) (rh : rhs), get v = some rh →
       rhs_eval_to
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         valu ge sp m rh (valu v)) →
     ∀ (op : operation) (args : List valnum) (op' : operation)
       (args' : List valnum) (r : val),
     combine_op get op args = some (op', args') →
     eval_operation
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         ge sp op (List.map valu args) m = some r →
     ∃ r', eval_operation
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         ge sp op' (List.map valu args') m = some r' ∧
       Val.lessdef r r'
 
@@ -217,9 +168,7 @@ end CompCert4Lean.X86.CombineOpproof
 
 namespace CompCert4Lean.X86.CombineOpproof
 
-theorem get_op_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem get_op_sound :
     get_op_soundStatement := by
   intro ge sp m get valu get_sound v op vl hget
   have h_eval := get_sound v (.Op op vl) hget
@@ -237,9 +186,7 @@ open CompCert4Lean.Backend.CSEdomain
 open CompCert4Lean.Common.Memory
 open CompCert4Lean.Common.Values
 
-theorem combine_compimm_eq_1_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem combine_compimm_eq_1_sound :
     combine_compimm_eq_1_soundStatement := by
   intro ge sp m get valu get_sound x cond args hcombine
   cases hget : get x with
@@ -305,9 +252,7 @@ open CompCert4Lean.Backend.CSEdomain
 open CompCert4Lean.Common.Memory
 open CompCert4Lean.Common.Values
 
-theorem combine_compimm_ne_1_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem combine_compimm_ne_1_sound :
     combine_compimm_ne_1_soundStatement := by
   intro ge sp m get valu get_sound x cond args hcombine
   cases hget : get x with
@@ -374,9 +319,7 @@ open CompCert4Lean.Backend.CSEdomain
 open CompCert4Lean.Common.Memory
 open CompCert4Lean.Common.Values
 
- theorem combine_compimm_ne_0_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+ theorem combine_compimm_ne_0_sound :
     combine_compimm_ne_0_soundStatement := by
   intro ge sp m get valu get_sound x cond args hcombine
   cases hget : get x with
@@ -534,9 +477,7 @@ private theorem combine_compimm_eq_0_map_negate_aux
       | Load _ _ _ _ => rfl
       | Builtin _ _ => rfl
 
-theorem combine_compimm_eq_0_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem combine_compimm_eq_0_sound :
     combine_compimm_eq_0_soundStatement := by
   intro ge sp m get valu get_sound x cond args hcombine
   have hmap (b : Option Bool) :
@@ -579,9 +520,7 @@ private theorem combine_offset_some_aux (a a' : addressing)
   · exact Option.some.inj h
   · cases h
 
-theorem combine_addr_32_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem combine_addr_32_sound :
     combine_addr_32_soundStatement := by
   intro ge sp m get valu get_sound addr args addr' args' h
   unfold combine_addr_32 at h
@@ -608,9 +547,7 @@ namespace CompCert4Lean.X86.CombineOpproof
 open CompCert4Lean.X86.CombineOp
 open CompCert4Lean.X86.Op
 
-theorem combine_addr_64_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem combine_addr_64_sound :
     combine_addr_64_soundStatement := by
   intro ge sp m get valu get_sound addr args addr' args' h
   unfold combine_addr_64 at h
@@ -637,9 +574,7 @@ namespace CompCert4Lean.X86.CombineOpproof
 open CompCert4Lean.X86.CombineOp
 open CompCert4Lean.X86.Op
 
-theorem combine_cond_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem combine_cond_sound :
     combine_cond_soundStatement := by
   intro ge sp m get valu get_sound cond args cond' args' h
   unfold combine_cond at h
@@ -697,9 +632,7 @@ namespace CompCert4Lean.X86.CombineOpproof
 open CompCert4Lean.X86.CombineOp
 open CompCert4Lean.X86.Op
 
-theorem combine_addr_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem combine_addr_sound :
     combine_addr_soundStatement := by
   intro ge sp m get valu get_sound addr args addr' args' h
   by_cases hp : CompCert4Lean.X86_64.Archi.ptr64
@@ -750,10 +683,8 @@ private theorem combine_normalize_lessdef (value : val) (ty : typ) :
     first | exact Val.lessdef_refl _ | exact Val.lessdef_undef _
 
 set_option maxHeartbeats 1600000 in
-theorem combine_op_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
-    @combine_op_soundStatement binary64_certificate binary32_certificate := by
+theorem combine_op_sound :
+    @combine_op_soundStatement := by
   intro ge sp memory get valu get_sound op args op' args' result hcombine heval
   unfold combine_op at hcombine
   split at hcombine

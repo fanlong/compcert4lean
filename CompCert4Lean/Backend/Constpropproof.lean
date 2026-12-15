@@ -66,20 +66,13 @@ private abbrev block_classification := CompCert4Lean.Backend.ValueDomain.block_c
 private abbrev genv := CompCert4Lean.Backend.RTL.genv
 private abbrev romem := CompCert4Lean.Backend.ValueDomain.romem
 private abbrev CompilerConfig := CompCert4Lean.Config.CompilerConfig
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
 def match_prog
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (prog tprog : program) : Prop :=
   @match_program fundef Unit fundef Unit
     (Linker_fundef function) Linker_unit
     (fun cu f tf =>
       tf = CompCert4Lean.Backend.Constprop.transf_fundef
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
     (fun x y : Unit => x = y) prog tprog
@@ -100,8 +93,6 @@ inductive match_pc (f : function) (rs : regset) (m : mem) : Nat → node → nod
       match_pc f rs m (Nat.succ n) pc pcx
 
 inductive match_stackframes
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (prog : program) :
   stackframe → stackframe → Prop where
   | match_stackframe_intro (cfg prog)
@@ -109,21 +100,15 @@ inductive match_stackframes
       (f : function) (rs' : regset) (cu : program)
       (hlink : linkorder cu prog)
       (hld : regs_lessdef rs rs') :
-      match_stackframes
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg prog
+      match_stackframes cfg prog
         (Stackframe res f sp pc rs)
         (Stackframe res
           (CompCert4Lean.Backend.Constprop.transf_function
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
           sp pc rs')
 
 inductive match_states
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (prog : program) :
     Nat → state → state → Prop where
   | match_states_intro (cfg prog)
@@ -132,20 +117,14 @@ inductive match_states
       (m' : mem) (cu : program) (n : Nat)
       (hlink : linkorder cu prog)
       (hstacks : list_forall2
-        (match_stackframes
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg prog) s s')
+        (match_stackframes cfg prog) s s')
       (hpc : match_pc f rs m n pc pc')
       (hregs : regs_lessdef rs rs')
       (hmem : Mem.extends m m') :
-      match_states
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg prog n
+      match_states cfg prog n
         (State s f sp pc rs m)
         (State s'
           (CompCert4Lean.Backend.Constprop.transf_function
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
           sp pc' rs' m')
@@ -154,19 +133,13 @@ inductive match_states
       (s' : List stackframe) (args' : List val) (m' : mem) (cu : program)
       (hlink : linkorder cu prog)
       (hstacks : list_forall2
-        (match_stackframes
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg prog) s s')
+        (match_stackframes cfg prog) s s')
       (hargs : Val.lessdef_list args args')
       (hmem : Mem.extends m m') :
-      match_states
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg prog 0
+      match_states cfg prog 0
         (Callstate s f args m)
         (Callstate s'
           (CompCert4Lean.Backend.Constprop.transf_fundef
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
           args' m')
@@ -174,18 +147,12 @@ inductive match_states
       (s : List stackframe) (v : val) (m : mem)
       (s' : List stackframe) (v' : val) (m' : mem)
       (hstacks : list_forall2
-        (match_stackframes
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg prog) s s')
+        (match_stackframes cfg prog) s s')
       (hres : Val.lessdef v v')
       (hmem : Mem.extends m m')
       (hstacks' : list_forall2
-        (match_stackframes
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg prog) s s') :
-      match_states
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg prog 0
+        (match_stackframes cfg prog) s s') :
+      match_states cfg prog 0
         (Returnstate s v m)
         (Returnstate s' v' m')
 
@@ -196,53 +163,39 @@ export match_states (match_states_intro match_states_call match_states_return)
 /-! Exact source statement descriptors for later proof migration. -/
 
 variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig)
 
 def symbols_preservedStatement : Prop :=
   ∀ (prog tprog : program),
-    match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog →
+    match_prog cfg prog tprog →
     ∀ s : ident,
       Genv.find_symbol (Genv.globalenv tprog) s =
         Genv.find_symbol (Genv.globalenv prog) s
 
 def senv_preservedStatement : Prop :=
   ∀ (prog tprog : program),
-    match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog →
+    match_prog cfg prog tprog →
     Senv.equiv (Genv.to_senv (Genv.globalenv prog))
       (Genv.to_senv (Genv.globalenv tprog))
 
 def functions_translatedStatement : Prop :=
   ∀ (prog tprog : program),
-    match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog →
+    match_prog cfg prog tprog →
     ∀ (v : val) (f : fundef),
       Genv.find_funct (Genv.globalenv prog) v = some f →
       ∃ cu, Genv.find_funct (Genv.globalenv tprog) v =
         some (CompCert4Lean.Backend.Constprop.transf_fundef
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f) ∧
         linkorder cu prog
 
 def function_ptr_translatedStatement : Prop :=
   ∀ (prog tprog : program),
-    match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog →
+    match_prog cfg prog tprog →
     ∀ (b : block) (f : fundef),
       Genv.find_funct_ptr (Genv.globalenv prog) b = some f →
       ∃ cu, Genv.find_funct_ptr (Genv.globalenv tprog) b =
         some (CompCert4Lean.Backend.Constprop.transf_fundef
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f) ∧
         linkorder cu prog
@@ -251,8 +204,7 @@ def sig_function_translatedStatement : Prop :=
   ∀ (rm : romem) (hs : PTree.t Unit) (f : fundef),
     CompCert4Lean.Backend.RTL.funsig
       (CompCert4Lean.Backend.Constprop.transf_fundef
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg rm hs f) =
+        cfg rm hs f) =
       CompCert4Lean.Backend.RTL.funsig f
 
 def init_regs_lessdefStatement : Prop :=
@@ -262,9 +214,7 @@ def init_regs_lessdefStatement : Prop :=
 
 def transf_ros_correctStatement : Prop :=
   ∀ (prog tprog : program),
-    match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog →
+    match_prog cfg prog tprog →
     ∀ (bc : block_classification) (rs : regset) (ae : aenv)
       (ros : Sum reg ident) (f : fundef) (rs' : regset),
       genv_match bc (Genv.globalenv prog) →
@@ -273,17 +223,13 @@ def transf_ros_correctStatement : Prop :=
       regs_lessdef rs rs' →
       ∃ cu, find_function (Genv.globalenv tprog) (transf_ros ae ros) rs' =
         some (CompCert4Lean.Backend.Constprop.transf_fundef
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f) ∧
         linkorder cu prog
 
 def const_for_result_correctStatement : Prop :=
   ∀ (prog tprog : program),
-    match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog →
+    match_prog cfg prog tprog →
     ∀ (a : aval) (op : operation) (bc : block_classification) (v : val)
       (sp : block) (m : mem),
       const_for_result cfg cfg.relocation a = some op →
@@ -291,8 +237,6 @@ def const_for_result_correctStatement : Prop :=
       bc sp = BCstack →
       genv_match bc (Genv.globalenv prog) →
       ∃ v', eval_operation
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         (Genv.globalenv tprog) (Vptr sp Ptrofs.zero) op [] m = some v' ∧
         Val.lessdef v v'
 
@@ -363,15 +307,11 @@ def builtin_strength_reduction_correctStatement : Prop :=
       eval_builtin_args (Genv.to_senv (Genv.globalenv prog)) (fun r => Regmap.get r rs)
         sp m args vargs →
       external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ef (Genv.to_senv (Genv.globalenv prog)) vargs m t vres m' →
       ∃ vargs',
         eval_builtin_args (Genv.to_senv (Genv.globalenv prog)) (fun r => Regmap.get r rs)
           sp m (builtin_strength_reduction cfg ae ef args) vargs' ∧
         external_call
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           xi ef (Genv.to_senv (Genv.globalenv prog)) vargs' m t vres m'
 
 def match_states_succStatement : Prop :=
@@ -380,19 +320,13 @@ def match_states_succStatement : Prop :=
     (rs' : regset) (m' : mem) (cu : program),
     linkorder cu prog →
     list_forall2
-      (match_stackframes
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg prog) s s' →
+      (match_stackframes cfg prog) s s' →
     regs_lessdef rs rs' →
     Mem.extends m m' →
-    match_states
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog 0
+    match_states cfg prog 0
       (State s f sp pc rs m)
       (State s'
         (CompCert4Lean.Backend.Constprop.transf_function
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
         sp pc rs' m')
@@ -403,86 +337,52 @@ def transf_instr_atStatement : Prop :=
     PTree.get pc f.fn_code = some i →
     PTree.get pc
       (CompCert4Lean.Backend.Constprop.transf_function
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg rm hs f).fn_code =
+        cfg rm hs f).fn_code =
       some (CompCert4Lean.Backend.Constprop.transf_instr_checked
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg f
         (CompCert4Lean.Backend.ValueAnalysis.analyze
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg rm f)
+          cfg rm f)
         rm hs (CompCert4Lean.Backend.Constprop.type_env cfg f) pc i)
 
 def transf_step_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog tprog : program),
-    match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog →
+    match_prog cfg prog tprog →
     ∀ (s1 : state) (t : trace) (s2 : state),
       step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi (Genv.globalenv prog) s1 t s2 →
       ∀ (n1 : Nat) (s1' : state),
-        ValueAnalysis.sound_state
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg prog s1 →
-        match_states
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg prog n1 s1 s1' →
+        ValueAnalysis.sound_state cfg prog s1 →
+        match_states cfg prog n1 s1 s1' →
         (∃ n2 s2',
           step
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             xi (Genv.globalenv tprog) s1' t s2' ∧
-          match_states
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) cfg prog n2 s2 s2') ∨
+          match_states cfg prog n2 s2 s2') ∨
         (∃ n2, n2 < n1 ∧ t = E0 ∧
-          match_states
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) cfg prog n2 s2 s1')
+          match_states cfg prog n2 s2 s1')
 
 def transf_initial_statesStatement : Prop :=
   ∀ (prog tprog : program),
-    match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog →
+    match_prog cfg prog tprog →
     ∀ (st1 : state), initial_state prog st1 →
       ∃ n st2, initial_state tprog st2 ∧
-        match_states
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg prog n st1 st2
+        match_states cfg prog n st1 st2
 
 def transf_final_statesStatement : Prop :=
   ∀ (prog : program) (n : Nat) (st1 st2 : state) (r : int),
-    match_states
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog n st1 st2 →
+    match_states cfg prog n st1 st2 →
     final_state st1 r → final_state st2 r
 
 def transf_program_matchStatement : Prop :=
   ∀ (prog : program),
-    match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog
-      (transf_program
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg prog)
+    match_prog cfg prog
+      (transf_program cfg prog)
 
 def transf_program_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog tprog : program),
-    match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog →
+    match_prog cfg prog tprog →
     forward_simulation
-      (semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi prog)
-      (semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi tprog)
+      (semantics xi prog)
+      (semantics xi tprog)
 
 end CompCert4Lean.Backend.Constpropproof
 
@@ -611,9 +511,6 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Common.Linking
 open CompCert4Lean.Lib.Coqlib
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem transf_program_match : ∀ cfg, transf_program_matchStatement cfg := by
   letI : Linker (CompCert4Lean.Backend.RTL.fundef) :=
@@ -635,14 +532,10 @@ theorem transf_program_match : ∀ cfg, transf_program_matchStatement cfg := by
                 change list_forall2 _
                   ((id, Gfun f) :: tl)
                   ((id, Gfun (CompCert4Lean.Backend.Constprop.transf_fundef
-                    (binary64_certificate := binary64_certificate)
-                    (binary32_certificate := binary32_certificate)
                     cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg p)
                     (CompCert4Lean.Backend.Constprop.helpers_for p) f)) ::
                     List.map (transform_program_globdef (fun f =>
                       CompCert4Lean.Backend.Constprop.transf_fundef
-                        (binary64_certificate := binary64_certificate)
-                        (binary32_certificate := binary32_certificate)
                         cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg p)
                     (CompCert4Lean.Backend.Constprop.helpers_for p) f)) tl)
                 apply list_forall2.cons
@@ -658,8 +551,6 @@ theorem transf_program_match : ∀ cfg, transf_program_matchStatement cfg := by
                   ((id, Gvar v) ::
                     List.map (transform_program_globdef (fun f =>
                       CompCert4Lean.Backend.Constprop.transf_fundef
-                        (binary64_certificate := binary64_certificate)
-                        (binary32_certificate := binary32_certificate)
                         cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg p)
                     (CompCert4Lean.Backend.Constprop.helpers_for p) f)) tl)
                 apply list_forall2.cons
@@ -681,9 +572,6 @@ open CompCert4Lean.Common.Linking
 open CompCert4Lean.Lib.Coqlib
 open CompCert4Lean.Lib.Maps
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 private theorem constprop_symbols_add_global
     (ge1 ge2 : Genv.t fundef Unit) (id : ident)
@@ -779,8 +667,7 @@ theorem symbols_preserved : ∀ cfg, symbols_preservedStatement cfg := by
         (Linker_prog fundef Unit)
         (fun (cu : program) f tf => tf =
           CompCert4Lean.Backend.Constprop.transf_fundef
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) cfg
+            cfg
             (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
         (fun x y : Unit => x = y) prog) xs ys →
@@ -811,9 +698,6 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Lib.Coqlib
 open CompCert4Lean.Lib.Maps
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 private theorem constprop_match_genvs_add_global
     (R : globdef fundef Unit → globdef fundef Unit → Prop)
@@ -888,8 +772,7 @@ private theorem constprop_globalenvs_match
         (@Linker_prog fundef Unit (Linker_fundef function) Linker_unit)
         (fun (cu : program) f tf =>
           tf = CompCert4Lean.Backend.Constprop.transf_fundef
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) cfg
+            cfg
             (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
         (fun x y : Unit => x = y) prog)
@@ -899,8 +782,7 @@ private theorem constprop_globalenvs_match
       (@Linker_prog fundef Unit (Linker_fundef function) Linker_unit)
       (fun (cu : program) f tf =>
         tf = CompCert4Lean.Backend.Constprop.transf_fundef
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg
+          cfg
           (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
       (fun x y : Unit => x = y) prog
@@ -919,8 +801,7 @@ private theorem constprop_globalenvs_match
         (@Linker_prog fundef Unit (Linker_fundef function) Linker_unit)
         (fun (cu : program) f tf =>
           tf = CompCert4Lean.Backend.Constprop.transf_fundef
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) cfg
+            cfg
             (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
         (fun x y : Unit => x = y) prog) xs ys →
@@ -1007,9 +888,6 @@ open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Common.Linking
 open CompCert4Lean.Lib.Integers
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem functions_translated : ∀ cfg, functions_translatedStatement cfg := by
   letI : Linker fundef := Linker_fundef function
@@ -1037,9 +915,6 @@ namespace CompCert4Lean.Backend.Constpropproof
 open CompCert4Lean.Backend.Constprop
 open CompCert4Lean.Backend.RTL
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem sig_function_translated : ∀ cfg, sig_function_translatedStatement cfg := by
   intro cfg rm hs f
@@ -1247,9 +1122,6 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Common.Values
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 private theorem transf_ros_lessdef_eq_of_find
     (p : program) (fd : fundef) (v v' : val)
@@ -1393,14 +1265,10 @@ open CompCert4Lean.X86.ConstpropOp
 open CompCert4Lean.X86.Machregs
 open CompCert4Lean.X86.Op
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem match_states_succ : ∀ (cfg : CompilerConfig), match_states_succStatement cfg := by
   intro cfg prog s f sp pc rs m s' rs' m' cu hlink hstacks hregs hmem
-  exact match_states_intro (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate) cfg prog s sp pc rs m f s' pc rs' m' cu 0
+  exact match_states_intro cfg prog s sp pc rs m f s' pc rs' m' cu 0
     hlink hstacks (match_pc_base f rs m 0 pc) hregs hmem
 
 theorem transf_instr_at : ∀ (cfg : CompilerConfig), transf_instr_atStatement cfg := by
@@ -1409,20 +1277,16 @@ theorem transf_instr_at : ∀ (cfg : CompilerConfig), transf_instr_atStatement c
   change PTree.get (show positive from pc)
       (PTree.map
         (CompCert4Lean.Backend.Constprop.transf_instr_checked
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg f
+          cfg f
           (CompCert4Lean.Backend.ValueAnalysis.analyze
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate) cfg rm f) rm hs
+            cfg rm f) rm hs
           (CompCert4Lean.Backend.Constprop.type_env cfg f))
         f.fn_code) = _
   rw [@PTree.gmap instruction instruction
     (CompCert4Lean.Backend.Constprop.transf_instr_checked
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg f
+      cfg f
       (CompCert4Lean.Backend.ValueAnalysis.analyze
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg rm f) rm hs
+        cfg rm f) rm hs
       (CompCert4Lean.Backend.Constprop.type_env cfg f))
     (show positive from pc) f.fn_code]
   simpa [hi]
@@ -1433,14 +1297,11 @@ theorem transf_instr_checked_cases (cfg : CompilerConfig) (f : function)
     (tenv : Option CompCert4Lean.Backend.RTLtyping.regenv) (pc : node)
     (i : CompCert4Lean.Backend.RTL.instruction) :
     CompCert4Lean.Backend.Constprop.transf_instr_checked
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg f an rm hs tenv pc i = i ∨
+        cfg f an rm hs tenv pc i = i ∨
       CompCert4Lean.Backend.Constprop.transf_instr_checked
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg f an rm hs tenv pc i =
+        cfg f an rm hs tenv pc i =
       CompCert4Lean.Backend.Constprop.transf_instr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg f an rm pc i := by
+        cfg f an rm pc i := by
   unfold CompCert4Lean.Backend.Constprop.transf_instr_checked
   dsimp only
   cases CompCert4Lean.Backend.Constprop.instr_ok f hs tenv i
@@ -1453,29 +1314,22 @@ theorem transf_instr_raw_at (cfg : CompilerConfig) (rm : romem) (hs : PTree.t Un
     (f : function) (pc : node) (i j : CompCert4Lean.Backend.RTL.instruction)
     (hi : PTree.get pc f.fn_code = some i)
     (hraw : CompCert4Lean.Backend.Constprop.transf_instr_checked
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg f
+        cfg f
         (CompCert4Lean.Backend.ValueAnalysis.analyze
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg rm f) rm hs
+          cfg rm f) rm hs
         (CompCert4Lean.Backend.Constprop.type_env cfg f) pc i =
       CompCert4Lean.Backend.Constprop.transf_instr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg f
+        cfg f
         (CompCert4Lean.Backend.ValueAnalysis.analyze
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg rm f) rm pc i)
+          cfg rm f) rm pc i)
     (hj : PTree.get pc f.fn_code = some j) :
     PTree.get pc
       (CompCert4Lean.Backend.Constprop.transf_function
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg rm hs f).fn_code =
+        cfg rm hs f).fn_code =
       some (CompCert4Lean.Backend.Constprop.transf_instr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg f
+        cfg f
         (CompCert4Lean.Backend.ValueAnalysis.analyze
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg rm f) rm pc j) := by
+          cfg rm f) rm pc j) := by
   have hij : i = j := Option.some.inj (hi.symm.trans hj)
   subst hij
   rw [transf_instr_at cfg rm hs f pc i hi, hraw]
@@ -1501,9 +1355,6 @@ open CompCert4Lean.Lib.Coqlib
 open CompCert4Lean.Lib.Integers
 open CompCert4Lean.Lib.Maps
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem builtin_strength_reduction_correct :
     ∀ (cfg : CompilerConfig), builtin_strength_reduction_correctStatement cfg := by
@@ -1513,8 +1364,7 @@ theorem builtin_strength_reduction_correct :
         eval_builtin_args (Genv.to_senv (Genv.globalenv prog))
           (fun r => Regmap.get r rs) sp m
           (CompCert4Lean.Backend.Constprop.builtin_args_strength_reduction cfg ae args cl) vargs' ∧
-        external_call (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ef
+        external_call xi ef
           (Genv.to_senv (Genv.globalenv prog)) vargs' m t vres m' := by
     intro cl
     refine ⟨vargs, ?_, hcall⟩
@@ -1558,9 +1408,6 @@ open CompCert4Lean.X86.ConstpropOp
 open CompCert4Lean.X86.Op
 open Lean Elab Tactic Meta
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 private theorem constprop_ptrofs_eq_of_eq_true {x y : Ptrofs.int}
     (h : Ptrofs.eq x y = true) : x = y := by
@@ -1750,9 +1597,6 @@ open CompCert4Lean.Common.Memory
 open CompCert4Lean.Common.Values
 open CompCert4Lean.Lib.Coqlib
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 open CompCert4Lean.Common.Memdata
 open CompCert4Lean.Backend.RTL
@@ -1803,8 +1647,6 @@ private theorem constprop_initial_alloc_global
     (hgd : match_globdef
       (fun (cu : program) f tf =>
         tf = CompCert4Lean.Backend.Constprop.transf_fundef
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
       (fun x y : Unit => x = y) prog gd tg)
@@ -1835,8 +1677,6 @@ private theorem constprop_initial_alloc_globals
       (match_ident_globdef
         (fun (cu : program) f tf =>
           tf = CompCert4Lean.Backend.Constprop.transf_fundef
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f)
         (fun x y : Unit => x = y) prog) gl tgl) :
@@ -1942,8 +1782,6 @@ theorem transf_initial_states : ∀ cfg, transf_initial_statesStatement cfg := b
       rcases function_ptr_translated cfg prog tprog hmatch b f hfun with
         ⟨cu, hfind, hlink⟩
       let tf := CompCert4Lean.Backend.Constprop.transf_fundef
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         cfg (CompCert4Lean.Backend.ValueAnalysis.romem_for cfg cu)
             (CompCert4Lean.Backend.Constprop.helpers_for cu) f
       refine ⟨0, Callstate [] tf [] m0, ?_, ?_⟩
@@ -1983,9 +1821,7 @@ namespace CompCert4Lean.Backend.Constpropproof
 open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Common.Linking
 
-theorem senv_preserved
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem senv_preserved :
     ∀ (cfg : CompilerConfig), senv_preservedStatement cfg := by
   intro cfg prog tprog hm
   exact @Genv.senv_match program fundef Unit fundef Unit
@@ -2079,23 +1915,17 @@ open CompCert4Lean.X86.ConstpropOpproof
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.ValueAOp
 
-variable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 /-- A call target the guard leaves alone still finds the translated callee. -/
 private theorem constprop_find_function_translated (cfg : CompilerConfig)
     (prog tprog : program)
     (hprog : match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog)
+      cfg prog tprog)
     (ros : Sum reg ident) (rs rs' : regset) (fd : fundef)
     (hfind : find_function (Genv.globalenv prog) ros rs = some fd)
     (hregs : regs_lessdef rs rs') :
     ∃ cu, find_function (Genv.globalenv tprog) ros rs' =
         some (CompCert4Lean.Backend.Constprop.transf_fundef
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           cfg (romem_for cfg cu) (helpers_for cu) fd) ∧
       linkorder cu prog := by
   cases ros with
@@ -2121,20 +1951,17 @@ simulates the source step. -/
 private theorem constprop_identity_step (cfg : CompilerConfig) (providers : ExternalCalls)
     (prog tprog : program)
     (hprog : match_prog
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg prog tprog)
+      cfg prog tprog)
     (frames frames' : List stackframe) (func : function) (sp : val) (pc : node)
     (regs regs' : regset) (memory memory' : mem) (cunit : program)
     (hlink : linkorder cunit prog)
     (hframes : list_forall2
       (match_stackframes
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg prog) frames frames')
+        cfg prog) frames frames')
     (hregs : regs_lessdef regs regs') (hmem : Mem.extends memory memory')
     (instr : instruction) (hinstr : PTree.get pc func.fn_code = some instr)
     (hsame : CompCert4Lean.Backend.Constprop.transf_instr_checked
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg func
+        cfg func
         (analyze cfg (romem_for cfg cunit) func) (romem_for cfg cunit) (helpers_for cunit)
         (type_env cfg func) pc instr = instr)
     (events : trace) (target : state)
@@ -2608,9 +2435,7 @@ namespace CompCert4Lean.Backend.Constpropproof
 open CompCert4Lean.Backend.ValueAnalysis
 open CompCert4Lean.Common.Smallstep
 
-theorem transf_program_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transf_program_correct :
     ∀ cfg, transf_program_correctStatement cfg := by
   intro cfg providers prog tprog hprog
   refine Forward_simulation Nat.lt

@@ -444,10 +444,6 @@ theorem transl_program_ok (p : CminorSel.program) (p' : CompCert4Lean.Backend.RT
 /-- Selection followed by RTL generation yields a supported RTL program from a
 Cminor program with no `Many32`/`Many64` chunk. -/
 theorem sel_transl_program_ok
-    [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-    [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)]
-    [CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-    [CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)]
     (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : CompCert4Lean.Backend.Selection.SelectionOracle)
     (p : CompCert4Lean.Backend.Cminor.program) (p1 : CminorSel.program)
     (p2 : CompCert4Lean.Backend.RTL.program) (hp : CminorProgramOK p)

@@ -176,10 +176,6 @@ section Sound
 
 set_option linter.unusedSectionVars false
 
-variable [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 variable {ce : composite_env}
 
 abbrev stmtsOk (ce : composite_env) (sl : List Clight.statement) : Prop :=

@@ -92,11 +92,6 @@ theorem assign_loc_determ {ce ty m b ofs bf v m1 m2}
     cases h2 with
     | assign_loc_bitfield _ _ _ _ _ _ _ hs2 => exact (store_bitfield_determ hs1 hs2).1
 
-variable [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-
 theorem eval_expr_lvalue_determ (ge : genv) (e : env) (le : temp_env) (m : mem) :
     (∀ a v, eval_expr ge e le m a v → ∀ v', eval_expr ge e le m a v' → v = v') ∧
     (∀ a b ofs bf, eval_lvalue ge e le m a b ofs bf →
@@ -218,7 +213,6 @@ theorem eval_exprlist_determ {ge e le m al tyl vl1 vl2}
       rw [hc] at hc'; cases hc'
       rw [ih hrest']
 
-omit binary64_certificate binary32_certificate in
 theorem alloc_variables_determ {ge e m vars e1 m1 e2 m2}
     (h1 : alloc_variables ge e m vars e1 m1) (h2 : alloc_variables ge e m vars e2 m2) :
     e1 = e2 ∧ m1 = m2 := by
@@ -230,7 +224,6 @@ theorem alloc_variables_determ {ge e m vars e1 m1 e2 m2}
       rw [ha] at ha'; cases ha'
       exact ih hrest'
 
-omit binary64_certificate binary32_certificate in
 theorem function_entry2_determ {ge f vargs m e1 le1 m1 e2 le2 m2}
     (h1 : function_entry2 ge f vargs m e1 le1 m1)
     (h2 : function_entry2 ge f vargs m e2 le2 m2) :

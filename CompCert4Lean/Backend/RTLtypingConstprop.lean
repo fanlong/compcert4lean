@@ -32,9 +32,6 @@ open CompCert4Lean.Backend.ValueAnalysis
 open CompCert4Lean.X86.Op
 
 private abbrev Cfg := CompCert4Lean.Config.CompilerConfig
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
 /-- `transf_ros` only turns `inl r` into `inr id` when `r` is known to hold the
 address of `id` at offset zero. -/
@@ -76,8 +73,6 @@ theorem constprop_transf_ros_inl (ae : aenv) (ros : Sum reg ident) (r : reg)
 /-- Constprop rewrites a call only by `transf_ros`; no other instruction
 becomes a call. -/
 theorem constprop_transf_instr_call
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (f : function) (an : PMap.t VA.t) (rm : romem) (pc : node)
     (i : instruction) (sig : signature) (ros' : Sum reg ident) (args : List reg)
     (res : reg) (s : node)
@@ -100,8 +95,6 @@ theorem constprop_transf_instr_call
         all_goals simp at h
 
 theorem constprop_transf_instr_tailcall
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (f : function) (an : PMap.t VA.t) (rm : romem) (pc : node)
     (i : instruction) (sig : signature) (ros' : Sum reg ident) (args : List reg)
     (h : Constprop.transf_instr cfg f an rm pc i = Itailcall sig ros' args) :
@@ -123,8 +116,6 @@ theorem constprop_transf_instr_tailcall
         all_goals simp at h
 
 theorem constprop_transf_instr_jumptable
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (f : function) (an : PMap.t VA.t) (rm : romem) (pc : node)
     (i : instruction) (arg : reg) (tbl : List node)
     (h : Constprop.transf_instr cfg f an rm pc i = Ijumptable arg tbl) :
@@ -143,8 +134,6 @@ theorem constprop_transf_instr_jumptable
         all_goals simp at h
 
 theorem constprop_transf_instr_return
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (f : function) (an : PMap.t VA.t) (rm : romem) (pc : node)
     (i : instruction) (o : Option reg)
     (h : Constprop.transf_instr cfg f an rm pc i = Ireturn o) : i = Ireturn o := by
@@ -220,8 +209,6 @@ theorem check_instr_sound (cfg : Cfg) (f : function) (env : regenv) (i : instruc
 /-! ## Typing -/
 
 theorem constprop_transf_instr_wt
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (f : function) (an : PMap.t VA.t) (rm : romem) (hs : PTree.t Unit)
     (env : regenv) (f' : function)
     (hsucc : ∀ s, valid_successor f s → valid_successor f' s)
@@ -275,8 +262,6 @@ theorem constprop_transf_instr_wt
     | Icond _ _ _ _ => exact wt_instr_mono hsucc hsig (check_instr_sound cfg f env _ hcheck trivial)
 
 theorem constprop_transf_function_wt
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (rm : romem) (hs : PTree.t Unit) :
     PreservesWT cfg (Constprop.transf_function cfg rm hs) := by
   intro f env hwt
@@ -298,8 +283,6 @@ theorem constprop_transf_function_wt
 
 /-- Constprop preserves well-typedness of whole programs. -/
 theorem constprop_transf_program_wt
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (p : program) (hp : wt_program cfg p) :
     wt_program cfg (Constprop.transf_program cfg p) :=
   wt_program_transform cfg _ (constprop_transf_function_wt cfg _ _) p hp
@@ -360,8 +343,6 @@ theorem addr_globals_eq (i : instruction) :
   cases i <;> rfl
 
 theorem constprop_fun_agree
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (rm : romem) (H : ident → signature → Prop) (hs : PTree.t Unit)
     (hH : ∀ id sg, H id sg → Constprop.is_helper hs id = true)
     (f : function) (h : FunAgrees H f) :
@@ -424,8 +405,6 @@ theorem constprop_fun_agree
 
 /-- Constprop preserves runtime-call agreement. -/
 theorem constprop_transf_program_agree
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (p : program) (h : RuntimeCallsAgree p) :
     RuntimeCallsAgree (Constprop.transf_program cfg p) := by
   let tf := Constprop.transf_function cfg (ValueAnalysis.romem_for cfg p) (Constprop.helpers_for p)

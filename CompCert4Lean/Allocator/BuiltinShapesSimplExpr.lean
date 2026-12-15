@@ -239,10 +239,6 @@ theorem valof_ready (ce ty l) {g g' p h} (H : transl_valof ce ty l g = .Res p g'
   · cases H
     exact ⟨RL_nil dm' v, fun _ h => h⟩
 
-variable [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)]
 
 theorem makeif_ready (a s1 s2) (h1 : clReady dm' v s1 = true) (h2 : clReady dm' v s2 = true) :
     clReady dm' v (makeif a s1 s2) = true := by
@@ -276,14 +272,7 @@ variable (dm : CyDefmap) (dm' : LDefmap) (v : Bool)
   (hdm : ∀ id ef a r c, PTree.get id dm' =
       some (Gfun (CompCert4Lean.Cfrontend.Ctypes.fundef.External ef a r c)) →
     PTree.get id dm = some (Gfun (CompCert4Lean.Cfrontend.Ctypes.fundef.External ef a r c)))
-  [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53)
-    (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24)
-    (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)]
 
-omit c64 c32 in
 include hdm in
 theorem call_ready (r1 : CyExpr) (fn : LExpr) (n) (eff : Bool) (t : Option ident)
     (ht : t = rs eff ∨ (eff = false ∧ t.isSome))
@@ -309,7 +298,6 @@ theorem call_ready (r1 : CyExpr) (fn : LExpr) (n) (eff : Bool) (t : Option ident
               simpa [rs, front_some v ef n t' .xH] using h
           · rfl
 
-omit c64 c32 in
 theorem builtin_ready (ef n) (eff : Bool) (t : Option ident)
     (ht : t = rs eff ∨ (eff = false ∧ t.isSome))
     (h : FrontReady v ef n (rs eff) = true) : FrontReady v ef n t = true := by
@@ -703,12 +691,6 @@ end Expr
 /-! ## Programs -/
 
 section Prog
-variable [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53)
-    (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24)
-    (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)]
 
 /-- SimplExpr turns `CsyntaxReadyProgram` into `ClightReadyProgram`. -/
 theorem simplExpr_ready (ctx) (p : CompCert4Lean.Cfrontend.Csyntax.program)

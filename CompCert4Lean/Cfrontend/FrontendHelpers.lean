@@ -1121,10 +1121,7 @@ theorem makeseq_ok {sl} (h : ClL P Q sl) : ClOkS P Q (makeseq sl) := by
         exact ih _ ⟨hs, hl.1⟩ hl.2
   exact this sl _ trivial h
 
-theorem makeif_ok [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
+theorem makeif_ok 
     {a s1 s2} (ha : ClOk P a) (h1 : ClOkS P Q s1) (h2 : ClOkS P Q s2) :
     ClOkS P Q (makeif a s1 s2) := by
   unfold makeif
@@ -1224,10 +1221,6 @@ set_option hygiene false in
 /-- The `evarsE` hypothesis `h` for a subterm. -/
 macro "sub" : term => `((fun x hx => h x (by simp [evarsE, evarsEL, hx])))
 
-variable [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
 mutual
 theorem transl_expr_cl (ce : Ctypes.composite_env) :
@@ -1693,12 +1686,7 @@ theorem get_of_list_mem {A : Type} {l : List (positive × A)} {id : positive} {x
   · rw [PTree.gempty] at h; cases h
 
 section
-variable [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
-omit c64 c32 in
 theorem cshmgen_defs {p2 : Clight.program} {p3 : Csharpminor.program}
     (H : Cshmgen.transl_program p2 = .OK p3) :
     transf_globdefs (Cshmgen.transl_fundef p2.prog_comp_env) Cshmgen.transl_globvar
@@ -1708,7 +1696,6 @@ theorem cshmgen_defs {p2 : Clight.program} {p3 : Csharpminor.program}
   · cases H
   · rename_i defs hd; cases H; exact hd
 
-omit c64 c32 in
 theorem cminorgen_defs {p3 : Csharpminor.program} {p4 : Backend.Cminor.program}
     (H : Cminorgen.transl_program p3 = .OK p4) :
     transf_globdefs (fun _ f => Cminorgen.transl_fundef f) (fun _ v => (.OK v : res Unit))
@@ -2139,15 +2126,11 @@ theorem cmOkS_mono {P P' : ident → Prop} {Q Q' : ident → signature → Prop}
   | .Sloop s, h | .Sblock s, h | .Slabel _ s, h => cmOkS_mono hpq hqq s h
 
 section
-variable [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
+variable
   {cfg : CompCert4Lean.Config.CompilerConfig} {ctx : SimplExpr.FreshIdentContext}
   {p : Csyntax.program} {p1 p2 : Clight.program} {p3 : Csharpminor.program}
   {p4 : Backend.Cminor.program}
 
-omit c64 c32 in
 theorem notHelper_of (hv : viewL gvA p4.prog_defs = viewL gvC p.prog_defs) {id : ident}
     (h : id ∉ helperIds p) : ∀ sg, ¬ CIsHelper p4 id sg := by
   rintro sg ⟨n, hm⟩
@@ -2155,7 +2138,6 @@ theorem notHelper_of (hv : viewL gvA p4.prog_defs = viewL gvC p.prog_defs) {id :
   rw [hv] at this
   exact h (mem_helperIds.mpr ⟨n, sg, this⟩)
 
-omit c64 c32 in
 /-- A helper declared last with `sg` agrees with every declaration of it. -/
 theorem agreesExt_of_declared (hv : viewL gvA p4.prog_defs = viewL gvC p.prog_defs)
     (hu : HelperUnique p) {id : ident} {name sg}
@@ -2175,7 +2157,6 @@ theorem agreesExt_of_declared (hv : viewL gvA p4.prog_defs = viewL gvC p.prog_de
   cases hgv
   rfl
 
-omit c64 c32 in
 theorem agreesExt_of_qc (hv : viewL gvA p4.prog_defs = viewL gvC p.prog_defs) {id : ident} {sg}
     (h : QC p id sg) : agreesExt p4 id sg = true := by
   simp only [agreesExt, decide_eq_true_eq]

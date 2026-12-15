@@ -202,10 +202,6 @@ theorem select_cv (ty cond) {args : exprlist} {e1 e2 : expr}
     CV (intofsingle e) = true := by cv_ctor intofsingle
 
 section Cert
-variable [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
 @[simp] theorem floatofint_cv {e : expr} (h : CV e = true) :
     CV (floatofint e) = true := by cv_ctor floatofint
@@ -384,10 +380,6 @@ variable [hf : CompCert4Lean.Backend.SplitLong.helper_functions]
 end
 
 section
-variable [i64 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [i32 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 @[simp] theorem divfimm_cv (n) {e : expr} (h : CV e = true) :
     CV (divfimm e n) = true := by cv_ctor divfimm
 @[simp] theorem divf_cv {e1 e2 : expr} (h1 : CV e1 = true) (h2 : CV e2 = true) :
@@ -503,14 +495,6 @@ theorem lowlong_cv {e : expr} (h : CV e = true) :
   cv_ctor CompCert4Lean.Backend.SplitLong.lowlong
 
 variable [hf : helper_functions]
-  [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-  [i64 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [i32 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
   (cfg : CompCert4Lean.Config.CompilerConfig)
 
 theorem sel_unop_cv (op : Cminor.unary_operation) {e : expr} (h : CV e = true) :
@@ -901,14 +885,6 @@ theorem params_mem {A : Type} {e : A} :
         exact ⟨b', by simp [hb'], he⟩
 
 variable [hf : helper_functions]
-  [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-  [i64 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [i32 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
   (cfg : CompCert4Lean.Config.CompilerConfig)
 
 /-- `s'` satisfies `SOk` and has no labels or gotos. -/
@@ -1133,14 +1109,6 @@ open CompCert4Lean.Backend.SplitLong (helper_functions)
 open CompCert4Lean.Common.Errors (res OK)
 
 variable
-  [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-  [i64 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [i32 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
   (cfg : CompCert4Lean.Config.CompilerConfig)
 
 theorem sel_function_ready {oracle : SelectionOracle}

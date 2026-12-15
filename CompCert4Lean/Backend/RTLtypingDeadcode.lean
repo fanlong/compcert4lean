@@ -484,13 +484,8 @@ theorem deadcode_transf_instr_wt (cfg : Cfg) (f : function) (dm : _) (approx : _
       · exact hmono
   | _ => exact hmono
 
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
 theorem deadcode_transf_function_wt
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (dm : _) (rm : _) :
     PreservesWTPartial cfg (Deadcode.transf_function cfg dm rm) := by
   intro f f' env htf hwt
@@ -507,8 +502,6 @@ theorem deadcode_transf_function_wt
 
 /-- Deadcode preserves well-typedness of whole programs. -/
 theorem deadcode_transf_program_wt
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (p p' : program) (hp : wt_program cfg p)
     (ht : Deadcode.transf_program cfg p = .OK p') : wt_program cfg p' :=
   wt_program_transform_partial cfg _
@@ -619,8 +612,6 @@ theorem transform_partial_agree (tf : function → res function)
         exact h.vars i v hin' id ofs hinit sg (hH _ _ hh)
 
 theorem deadcode_fun_agree
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (dm : _) (rm : _) (H : ident → signature → Prop) (f f' : function)
     (htf : Deadcode.transf_function cfg dm rm f = OK f') (h : FunAgrees H f) :
     FunAgrees H f' := by
@@ -654,8 +645,6 @@ theorem deadcode_fun_agree
 
 /-- Deadcode preserves runtime-call agreement. -/
 theorem deadcode_transf_program_agree
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (p p' : program) (ht : Deadcode.transf_program cfg p = .OK p')
     (h : RuntimeCallsAgree p) : RuntimeCallsAgree p' :=
   transform_partial_agree _ (fun H f f' hf ha => deadcode_fun_agree cfg _ _ H f f' hf ha) p p'

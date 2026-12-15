@@ -146,15 +146,9 @@ section SimplExprOk
 
 open CsyntaxOk FrontendForms SimplExpr
 
-variable [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53)
-    (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24)
-    (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)]
+variable
   {ce : Ctypes.composite_env}
 
-omit c64 c32 in
 theorem bfa_noerr {a : Clight.expr} {bf} (hl : ClightOk.lvBf ce a = some bf) {g m} :
     is_bitfield_access ce a g ≠ .Err m := by
   intro h
@@ -179,7 +173,6 @@ theorem bfa_noerr {a : Clight.expr} {bf} (hl : ClightOk.lvBf ce a = some bf) {g 
       all_goals (simp only [ht] at h; cases h)
   | _ => cases h
 
-omit c64 c32 in
 theorem transl_valof_noerr {ty : Ctypes.type} {a : Clight.expr} {bf}
     (hl : ClightOk.lvBf ce a = some bf) {g m} : transl_valof ce ty a g ≠ .Err m := by
   intro H
@@ -500,12 +493,6 @@ end SimplExprOk
 /-- SimplExpr succeeds on every program that passes the CompCert C checker:
 its source-form and bitfield failures are both ruled out by `programOk`. -/
 theorem simplExpr_succeeds
-    [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53)
-      (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-    [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24)
-      (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)]
     (ctx : SimplExpr.FreshIdentContext) {p : Csyntax.program}
     (h : CsyntaxOk.programOk p = true) : ∃ p1, SimplExpr.transl_program ctx p = .OK p1 := by
   cases e : SimplExpr.transl_program ctx p with

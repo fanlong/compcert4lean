@@ -214,10 +214,6 @@ macro "nofail" H:ident : tactic => `(tactic|
    · first | exact absurd $H:ident gensym_not_err | exact absurd $H:ident temp_for_sd_not_err))
 
 section
-variable [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
 mutual
 theorem transl_expr_err (ce : Ctypes.composite_env) :
@@ -461,7 +457,6 @@ theorem transl_lblstmt_err (ce : Ctypes.composite_env) :
         · cases H
 end
 
-omit c64 c32 in
 /-- A failing `transf_globdefs` whose variable translation cannot fail has a
 failing function. -/
 theorem transf_globdefs_error {A B V W : Type} (tfun : ident → A → res B)
@@ -523,10 +518,6 @@ end
 
 /-- SimplExpr's definitions are its source's, function by function. -/
 theorem simplExpr_defs
-    [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     {ctx : FreshIdentContext} {p : Csyntax.program} {p1 : Clight.program}
     (H : SimplExpr.transl_program ctx p = .OK p1) :
     ∃ defs, transf_globdefs (fun _ f => transl_fundef ctx p.prog_comp_env f)
@@ -562,10 +553,6 @@ theorem simplLocals_defs {cfg : CompCert4Lean.Config.CompilerConfig} {p1 p2 : Cl
       exact ⟨defs, hdefs, rfl, rfl⟩
 
 theorem simplExpr_external
-    [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     {ctx : FreshIdentContext} {p : Csyntax.program} {p1 : Clight.program}
     (H : SimplExpr.transl_program ctx p = .OK p1) {i ef args res cc}
     (hm : (i, Gfun (Ctypes.fundef.External ef args res cc)) ∈ p1.prog_defs) :
@@ -628,10 +615,6 @@ instance (p : Csyntax.program) : Decidable (ExtSigs p) :=
 is unreachable, so Cshmgen succeeds as soon as every internal function
 translates. -/
 theorem cshmgen_succeeds_of_functions
-    [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     {cfg : CompCert4Lean.Config.CompilerConfig} {ctx : FreshIdentContext}
     {p : Csyntax.program} {p1 p2 : Clight.program} (hx : ExtSigs p)
     (h1 : SimplExpr.transl_program ctx p = .OK p1) (h2 : SimplLocals.transf_program cfg p1 = .OK p2)
@@ -913,10 +896,6 @@ theorem stackBound_mmap (ce : Ctypes.composite_env) :
 /-- §7.3 (Cminorgen): under `StackFits`, the stack-size branch is
 unreachable and Cminorgen succeeds on the frontend's output. -/
 theorem cminorgen_succeeds
-    [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     {cfg : CompCert4Lean.Config.CompilerConfig} {ctx : FreshIdentContext}
     {p : Csyntax.program} {p1 p2 : Clight.program} {p3 : Csharpminor.program}
     (hs : StackFits p)

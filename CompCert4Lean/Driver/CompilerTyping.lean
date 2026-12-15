@@ -28,9 +28,6 @@ open CompCert4Lean.X86
 
 private abbrev CompilerConfig := CompCert4Lean.Config.CompilerConfig
 private abbrev Res := CompCert4Lean.Common.Errors.res
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 private abbrev RocqString :=
   CompCert4Lean.Foundation.RocqString.Rocq.Coq.Strings.String.string
 
@@ -86,8 +83,6 @@ private theorem print_wt {P : RTL.program → Prop} (printer : RTL.program → U
 
 section
 
-variable [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 /-- The passes of `transf_rtl_program` before register allocation. -/
 def rtlPrefix (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig)
@@ -106,8 +101,7 @@ def rtlPrefix (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig)
     (total_if (fun _ => Compopts.optim_constprop cfg)
       (time (ofString "Constant propagation")
         (Constprop.transf_program
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg)))
+          cfg)))
   let p9 := apply_total _ _ p8 (print (print_RTL (ZArith.BinInt.Z.of_nat 4)))
   let p10 := apply_total _ _ p9
     (total_if (fun _ => Compopts.optim_constprop cfg)
@@ -117,15 +111,13 @@ def rtlPrefix (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig)
     (partial_if (fun _ => Compopts.optim_CSE cfg)
       (time (ofString "CSE")
         (CSE.transf_program
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg)))
+          cfg)))
   let p13 := apply_total _ _ p12 (print (print_RTL (ZArith.BinInt.Z.of_nat 6)))
   let p14 := apply_partial _ _ p13
     (partial_if (fun _ => Compopts.optim_redundancy cfg)
       (time (ofString "Redundancy elimination")
         (Deadcode.transf_program
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) cfg)))
+          cfg)))
   let p15 := apply_total _ _ p14 (print (print_RTL (ZArith.BinInt.Z.of_nat 7)))
   let p16 := apply_partial _ _ p15 (time (ofString "Unused globals") Unusedglob.transform_program)
   apply_total _ _ p16 (print (print_RTL (ZArith.BinInt.Z.of_nat 8)))
@@ -162,19 +154,16 @@ def InliningPreservesWT (cfg : CompilerConfig) (inlineCfg : Inlining.InliningCon
 def ConstpropPreservesWT (cfg : CompilerConfig) : Prop :=
   ∀ p, wt_program cfg p →
     wt_program cfg (Constprop.transf_program
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg p)
+      cfg p)
 
 def CSEPreservesWT (cfg : CompilerConfig) : Prop :=
   ∀ p p', CSE.transf_program
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg p = .OK p' →
+      cfg p = .OK p' →
     wt_program cfg p → wt_program cfg p'
 
 def DeadcodePreservesWT (cfg : CompilerConfig) : Prop :=
   ∀ p p', Deadcode.transf_program
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg p = .OK p' →
+      cfg p = .OK p' →
     wt_program cfg p → wt_program cfg p'
 
 /-- The RTL program handed to register allocation by `transf_rtl_program` is
@@ -182,12 +171,12 @@ well typed, given a well-typed input and preservation by the passes proved
 elsewhere. -/
 theorem rtlPrefix_wt (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig)
     (hinl : InliningPreservesWT cfg inlineCfg)
-    (hcp : ConstpropPreservesWT (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg)
-    (hcse : CSEPreservesWT (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg)
-    (hdc : DeadcodePreservesWT (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg)
+    (hcp : ConstpropPreservesWT 
+      cfg)
+    (hcse : CSEPreservesWT 
+      cfg)
+    (hdc : DeadcodePreservesWT 
+      cfg)
     (f q : RTL.program) (hf : wt_program cfg f)
     (h : rtlPrefix cfg inlineCfg f = .OK q) : wt_program cfg q := by
   unfold rtlPrefix at h
@@ -220,12 +209,10 @@ def InliningPreservesAgree (cfg : CompilerConfig) (inlineCfg : Inlining.Inlining
   ∀ p p', Inlining.transf_program inlineCfg p = .OK p' →
     wt_program cfg p → RuntimeCallsAgree p → RuntimeCallsAgree p'
 
-omit binary64_certificate binary32_certificate in
 theorem inlining_preserves_wt (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig) :
     InliningPreservesWT cfg inlineCfg :=
   fun p p' h hp => Backend.Inliningtyping.transf_program_wt cfg inlineCfg p p' h hp
 
-omit binary64_certificate binary32_certificate in
 theorem inlining_preserves_agree (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig) :
     InliningPreservesAgree cfg inlineCfg :=
   fun p p' h hp ha => Backend.Inliningtyping.transf_program_agree cfg inlineCfg p p' h hp ha
@@ -233,18 +220,17 @@ theorem inlining_preserves_agree (cfg : CompilerConfig) (inlineCfg : Inlining.In
 def ConstpropPreservesAgree (cfg : CompilerConfig) : Prop :=
   ∀ p, RuntimeCallsAgree p →
     RuntimeCallsAgree (Constprop.transf_program
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg p)
+      cfg p)
 
 /-- As `rtlPrefix_wt`, with CSE and Inlining discharged: the input's
 runtime calls agree with their declarations, and Constprop preserves that. -/
 theorem rtlPrefix_wt_of_agree (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig)
-    (hcp : ConstpropPreservesWT (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg)
-    (hdc : DeadcodePreservesWT (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg)
-    (hcpA : ConstpropPreservesAgree (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg)
+    (hcp : ConstpropPreservesWT 
+      cfg)
+    (hdc : DeadcodePreservesWT 
+      cfg)
+    (hcpA : ConstpropPreservesAgree 
+      cfg)
     (f q : RTL.program) (hf : wt_program cfg f) (hfa : RuntimeCallsAgree f)
     (h : rtlPrefix cfg inlineCfg f = .OK q) : wt_program cfg q := by
   let P : RTL.program → Prop := fun p => wt_program cfg p ∧ RuntimeCallsAgree p
@@ -282,18 +268,18 @@ theorem rtlPrefix_wt_of_agree (cfg : CompilerConfig) (inlineCfg : Inlining.Inlin
 /-! ## Constprop and Deadcode discharged -/
 
 theorem constprop_preserves_wt (cfg : CompilerConfig) :
-    ConstpropPreservesWT (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg :=
+    ConstpropPreservesWT 
+      cfg :=
   fun p hp => constprop_transf_program_wt cfg p hp
 
 theorem constprop_preserves_agree (cfg : CompilerConfig) :
-    ConstpropPreservesAgree (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg :=
+    ConstpropPreservesAgree 
+      cfg :=
   fun p hp => constprop_transf_program_agree cfg p hp
 
 theorem deadcode_preserves_wt (cfg : CompilerConfig) :
-    DeadcodePreservesWT (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg :=
+    DeadcodePreservesWT 
+      cfg :=
   fun p p' h hp => deadcode_transf_program_wt cfg p p' hp h
 
 /-- `rtlPrefix_wt_of_agree` with every pass hypothesis discharged: only the
@@ -309,8 +295,6 @@ theorem rtlPrefix_wt_of_agree_discharged (cfg : CompilerConfig)
 agreeing runtime calls, so the program reaching register allocation is well
 typed. -/
 theorem cminorPrefix_wt
-    [i64 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate (zOfNat 53) (zOfNat 1024)]
-    [i32 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (inlineCfg : Inlining.InliningConfig)
     (oracle : Selection.SelectionOracle)
     {p : Cminor.program} {ps : CminorSel.program} {pr q : RTL.program}

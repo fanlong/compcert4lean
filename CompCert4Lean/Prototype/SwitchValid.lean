@@ -698,16 +698,10 @@ theorem selectionFor_validates (configuration : Config.CompilerConfig) (m : Z) (
 /-! ## From the source to Selection -/
 
 open Cfrontend.ClightTy (SwKeys modOf)
-open Flocq.IEEE754.Binary (BinaryNormalizeCertificate)
-open Lib.IEEE754_extra (Bexact_inverse_certificate)
 
 /-- `sel_stmt` with the prototype oracle succeeds on a switch whose case keys lie in
 `[0, modulus)`: the `validate_switch` failure is unreachable. -/
 theorem sel_switch_ok
-    [BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-    [Bexact_inverse_certificate (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [Bexact_inverse_certificate (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     [Backend.SplitLong.helper_functions]
     (configuration cfg : Config.CompilerConfig) (dm ki env) (isLong : Bool) (e)
     (cases : List (Z × Nat)) (dfl : Nat) (k)
@@ -745,10 +739,7 @@ theorem swValid_of_keys (configuration : Config.CompilerConfig) :
 
 section SelStmt
 
-variable [BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-    [Bexact_inverse_certificate (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [Bexact_inverse_certificate (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
+variable
     [Backend.SplitLong.helper_functions]
 
 /-- `sel_stmt`'s only failures are the two `validate_switch` checks: on a statement

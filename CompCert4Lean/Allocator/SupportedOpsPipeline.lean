@@ -30,9 +30,6 @@ open CompCert4Lean.Driver.Compiler
 open CompCert4Lean.Allocator.BuiltinShapesPipeline
 open CompCert4Lean.Allocator.AsmgenReady (InternalIn NoCondOrSel RTLSupported)
 
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
 /-- `NoCondOrSel` of every internal function. -/
 def NoCondOrSelProgram (p : RTL.program) : Prop :=
@@ -50,8 +47,6 @@ theorem rtlSupported_of_program_ok (p : RTL.program) (h : NoUnsupportedOpsProgra
 
 section
 
-variable [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 /-- **Supported operations reach register allocation.** -/
 theorem rtlPrefix_supported (cfg) (inlineCfg : Inlining.InliningConfig) (f q : RTL.program)
@@ -86,12 +81,6 @@ end
 
 section Csyntax
 
-variable [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-  [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-  [binary64_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (zOfNat 53) (zOfNat 1024)]
-  [binary32_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (zOfNat 24) (zOfNat 128)]
 
 /-- **`RTLSupported` of every function reaching register allocation**, from Clight, with no
 premise. -/

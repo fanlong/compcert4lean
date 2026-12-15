@@ -89,10 +89,6 @@ theorem dests_makeseq_rec : ∀ (s : Clight.statement) (sl : List Clight.stateme
   simp [makeseq, dests_makeseq_rec, dests]
 
 section
-variable [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
 theorem dests_makeif (a : Clight.expr) (s1 s2 : Clight.statement) {x : ident}
     (h : x ∈ dests (makeif a s1 s2)) : x ∈ dests s1 ∨ x ∈ dests s2 := by
@@ -275,10 +271,7 @@ theorem Cov.single {D lo} {t : ident} (h : t ∈ D ∨ lo ≤ posToNat t) : Cov 
   simp only [List.mem_singleton] at hx
   subst hx; exact h
 
-theorem Cov.makeif [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
+theorem Cov.makeif 
     {D lo} {a : Clight.expr} {s1 s2 : Clight.statement}
     (h1 : Cov D lo (dests s1)) (h2 : Cov D lo (dests s2)) :
     Cov D lo (dests (makeif a s1 s2)) := by
@@ -343,10 +336,6 @@ macro "fin_dests" : tactic => `(tactic| (
 theorem Spec.nil (D : List ident) (g : generator) : Spec D g g [] := ⟨Ext.refl g, by simp⟩
 
 section
-variable [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
 mutual
 theorem transl_expr_spec (ce : Ctypes.composite_env) :
@@ -936,10 +925,6 @@ instance (ctx : FreshIdentContext) (p : Csyntax.program) : Decidable (FreshIdent
 /-- Every internal function of SimplExpr's output is the translation of an
 internal function of the source. -/
 theorem simplExpr_internal
-    [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     {ctx : FreshIdentContext} {p : Csyntax.program} {p1 : Clight.program}
     (H : SimplExpr.transl_program ctx p = .OK p1) :
     ∀ i tf, (i, Gfun (Ctypes.fundef.Internal tf)) ∈ p1.prog_defs →
@@ -968,10 +953,6 @@ theorem simplExpr_internal
 /-- §7.2: under `FreshIdents`, if SimplExpr succeeds then SimplLocals
 succeeds: neither the parameter/temporary assertion nor `check_temp` fires. -/
 theorem simplLocals_succeeds
-    [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (cfg : CompCert4Lean.Config.CompilerConfig) {ctx : FreshIdentContext}
     {p : Csyntax.program} {p1 : Clight.program} (hf : FreshIdents ctx p)
     (H : SimplExpr.transl_program ctx p = .OK p1) :

@@ -3,7 +3,6 @@ import CompCert4Lean.Foundation.Numbers
 import CompCert4Lean.Foundation.RocqString
 import CompCert4Lean.Foundation.Ordered
 import CompCert4Lean.Foundation.Recursion
-import CompCert4Lean.Foundation.FlocqReal
 
 /-!
 # Rocq standard-library facade

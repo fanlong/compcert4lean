@@ -183,7 +183,7 @@ are documented in [SUITE.md](tests/small-tests/SUITE.md). See
 | [CompCert4Lean/Driver/](CompCert4Lean/Driver/) | Compiler pass composition and correctness statements/proofs |
 | [CompCert4Lean/Cfrontend/](CompCert4Lean/Cfrontend/), [Backend/](CompCert4Lean/Backend/) | Source/intermediate languages, semantics, transformations, and proofs |
 | [CompCert4Lean/X86/](CompCert4Lean/X86/), [X86_64/](CompCert4Lean/X86_64/) | Target-specific definitions and proofs |
-| [CompCert4Lean/Foundation/](CompCert4Lean/Foundation/), [Lib/](CompCert4Lean/Lib/), [Common/](CompCert4Lean/Common/), [Flocq/](CompCert4Lean/Flocq/) | Shared infrastructure, arithmetic, and floating-point development |
+| [CompCert4Lean/Foundation/](CompCert4Lean/Foundation/), [Lib/](CompCert4Lean/Lib/), [Common/](CompCert4Lean/Common/) | Shared infrastructure, arithmetic, and floating-point (on lean-hardware-float) |
 | [CompCert4Lean/Allocator/](CompCert4Lean/Allocator/) | Lean-native register allocation |
 | [CompCert4Lean/Prototype/](CompCert4Lean/Prototype/), [bridge/](bridge/) | Native Lean entry point, interchange codecs, and OCaml integration |
 | [scripts/](scripts/), [tests/](tests/) | Compiler drivers, reusable test runners, fixtures, and trust checks |

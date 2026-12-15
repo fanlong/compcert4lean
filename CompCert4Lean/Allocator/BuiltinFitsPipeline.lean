@@ -242,18 +242,6 @@ theorem builtinFits_of_ready (context : AllocationContext) (hres : reservedAdmis
 
 /-! ## The pipeline -/
 
-variable [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53)
-      (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-    [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24)
-      (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)]
-    [CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53)
-      (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-    [CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24)
-      (Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)]
 
 /-- **`builtinFitsStrict` reduces to `inlineAsmFits` on the functions reaching allocation.**
 Given the builtin source premise `CsyntaxReadyProgram` and an admissible reservation, every

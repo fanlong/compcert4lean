@@ -1,4 +1,5 @@
 import CompCert4Lean.X86.SelectOp
+import CompCert4Lean.Lib.FloatsTheory
 
 /-!
 # Correctness surface for x86 instruction-selection smart constructors
@@ -29,176 +30,130 @@ private abbrev env := CompCert4Lean.Backend.Cminor.env
 private abbrev op_addressing := CompCert4Lean.X86.Op.addressing
 private abbrev z8 : Z := ZArith.BinInt.Z.of_nat 8
 private abbrev z16 : Z := ZArith.BinInt.Z.of_nat 16
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
 private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
 def unary_constructor_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val)
     (e : env) (m : mem) (cstr : expr → expr) (sem : val → val) : Prop :=
   ∀ (le : letenv) (a : expr) (x : val),
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a x →
-      ∃ v, eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le (cstr a) v ∧ Val.lessdef (sem x) v
+    eval_expr xi ge sp e m le a x →
+      ∃ v, eval_expr xi ge sp e m le (cstr a) v ∧ Val.lessdef (sem x) v
 
 def binary_constructor_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val)
     (e : env) (m : mem) (cstr : expr → expr → expr)
     (sem : val → val → val) : Prop :=
   ∀ (le : letenv) (a : expr) (x : val) (b : expr) (y : val),
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a x →
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le b y →
-      ∃ v, eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le (cstr a b) v ∧ Val.lessdef (sem x y) v
+    eval_expr xi ge sp e m le a x →
+    eval_expr xi ge sp e m le b y →
+      ∃ v, eval_expr xi ge sp e m le (cstr a b) v ∧ Val.lessdef (sem x y) v
 
 /-! ## Exact statement descriptors for later proof migration -/
 
-def eval_Olea_ptrStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_Olea_ptrStatement : Prop :=
   ∀ (ge : genv) (sp : val) (a : op_addressing) (el : List val) (m : mem),
-    eval_operation (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) ge sp (Olea_ptr a) el m = eval_addressing ge sp a el
+    eval_operation ge sp (Olea_ptr a) el m = eval_addressing ge sp a el
 
-def eval_addrsymbolStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_addrsymbolStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (ctx : RelocationContext) (le : letenv) (id : ident) (ofs : Ptrofs),
     ∃ v,
-      eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le (addrsymbol ctx id ofs) v ∧
+      eval_expr xi ge sp e m le (addrsymbol ctx id ofs) v ∧
       Val.lessdef (Genv.symbol_address ge id ofs) v
 
-def eval_addrstackStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_addrstackStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (le : letenv) (ofs : Ptrofs),
     ∃ v,
-      eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le (addrstack ofs) v ∧
+      eval_expr xi ge sp e m le (addrstack ofs) v ∧
       Val.lessdef (Val.offset_ptr sp ofs) v
 
-def eval_notintStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_notintStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m notint Val.notint
+    unary_constructor_sound xi ge sp e m notint Val.notint
 
-def eval_addimmStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_addimmStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (n : CCInt),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m (addimm n)
+    unary_constructor_sound xi ge sp e m (addimm n)
       (fun x => Val.add x (.Vint n))
 
-def eval_addStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_addStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m SelectOp.add Val.add
+    binary_constructor_sound xi ge sp e m SelectOp.add Val.add
 
-def eval_subStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_subStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m SelectOp.sub Val.sub
+    binary_constructor_sound xi ge sp e m SelectOp.sub Val.sub
 
-def eval_negintStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_negintStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m negint Val.neg
+    unary_constructor_sound xi ge sp e m negint Val.neg
 
-def eval_shlimmStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_shlimmStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (n : CCInt),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m (fun a => shlimm a n)
+    unary_constructor_sound xi ge sp e m (fun a => shlimm a n)
       (fun x => Val.shl x (.Vint n))
 
-def eval_shruimmStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_shruimmStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (n : CCInt),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m (fun a => shruimm a n)
+    unary_constructor_sound xi ge sp e m (fun a => shruimm a n)
       (fun x => Val.shru x (.Vint n))
 
-def eval_shrimmStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_shrimmStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (n : CCInt),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m (fun a => shrimm a n)
+    unary_constructor_sound xi ge sp e m (fun a => shrimm a n)
       (fun x => Val.shr x (.Vint n))
 
-def eval_mulimm_baseStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_mulimm_baseStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (n : CCInt),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m (mulimm_base n)
+    unary_constructor_sound xi ge sp e m (mulimm_base n)
       (fun x => Val.mul x (.Vint n))
 
-def eval_mulimmStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_mulimmStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (n : CCInt),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m (mulimm n)
+    unary_constructor_sound xi ge sp e m (mulimm n)
       (fun x => Val.mul x (.Vint n))
 
-def eval_mulStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_mulStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m SelectOp.mul Val.mul
+    binary_constructor_sound xi ge sp e m SelectOp.mul Val.mul
 
-def eval_mulhsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_mulhsStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m mulhs Val.mulhs
+    binary_constructor_sound xi ge sp e m mulhs Val.mulhs
 
-def eval_mulhuStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_mulhuStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m mulhu Val.mulhu
+    binary_constructor_sound xi ge sp e m mulhu Val.mulhu
 
-def eval_andimmStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_andimmStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (n : CCInt),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m (andimm n)
+    unary_constructor_sound xi ge sp e m (andimm n)
       (fun x => Val.and x (.Vint n))
 
-def eval_andStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_andStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m SelectOp.and Val.and
+    binary_constructor_sound xi ge sp e m SelectOp.and Val.and
 
-def eval_orimmStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_orimmStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (n : CCInt),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m (orimm n)
+    unary_constructor_sound xi ge sp e m (orimm n)
       (fun x => Val.or x (.Vint n))
 
-def eval_same_exprStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_same_exprStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (a1 a2 : expr) (le : letenv) (v1 v2 : val),
     same_expr_pure a1 a2 = true →
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a1 v1 →
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a2 v2 →
+    eval_expr xi ge sp e m le a1 v1 →
+    eval_expr xi ge sp e m le a2 v2 →
       a1 = a2 ∧ v1 = v2
 
 def int_add_sub_eqStatement : Prop :=
@@ -206,166 +161,122 @@ def int_add_sub_eqStatement : Prop :=
     CompCert4Lean.Lib.Integers.Int.add x y = z →
       CompCert4Lean.Lib.Integers.Int.sub z x = y
 
-def eval_orStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_orStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m SelectOp.or Val.or
+    binary_constructor_sound xi ge sp e m SelectOp.or Val.or
 
-def eval_xorimmStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_xorimmStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (n : CCInt),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m (xorimm n)
+    unary_constructor_sound xi ge sp e m (xorimm n)
       (fun x => Val.xor x (.Vint n))
 
-def eval_xorStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_xorStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m SelectOp.xor Val.xor
+    binary_constructor_sound xi ge sp e m SelectOp.xor Val.xor
 
-def eval_divs_baseStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_divs_baseStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (le : letenv) (a b : expr) (x y z : val),
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a x →
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le b y →
+    eval_expr xi ge sp e m le a x →
+    eval_expr xi ge sp e m le b y →
     Val.divs x y = some z →
       ∃ v,
-        eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le (divs_base a b) v ∧
+        eval_expr xi ge sp e m le (divs_base a b) v ∧
         Val.lessdef z v
 
-def eval_divu_baseStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_divu_baseStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (le : letenv) (a b : expr) (x y z : val),
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a x →
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le b y →
+    eval_expr xi ge sp e m le a x →
+    eval_expr xi ge sp e m le b y →
     Val.divu x y = some z →
       ∃ v,
-        eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le (divu_base a b) v ∧
+        eval_expr xi ge sp e m le (divu_base a b) v ∧
         Val.lessdef z v
 
-def eval_mods_baseStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_mods_baseStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (le : letenv) (a b : expr) (x y z : val),
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a x →
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le b y →
+    eval_expr xi ge sp e m le a x →
+    eval_expr xi ge sp e m le b y →
     Val.mods x y = some z →
       ∃ v,
-        eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le (mods_base a b) v ∧
+        eval_expr xi ge sp e m le (mods_base a b) v ∧
         Val.lessdef z v
 
-def eval_modu_baseStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_modu_baseStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (le : letenv) (a b : expr) (x y z : val),
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a x →
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le b y →
+    eval_expr xi ge sp e m le a x →
+    eval_expr xi ge sp e m le b y →
     Val.modu x y = some z →
       ∃ v,
-        eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le (modu_base a b) v ∧
+        eval_expr xi ge sp e m le (modu_base a b) v ∧
         Val.lessdef z v
 
-def eval_shrximmStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_shrximmStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (le : letenv) (a : expr) (n : CCInt) (x z : val),
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a x →
+    eval_expr xi ge sp e m le a x →
     Val.shrx x (.Vint n) = some z →
       ∃ v,
-        eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le (shrximm a n) v ∧
+        eval_expr xi ge sp e m le (shrximm a n) v ∧
         Val.lessdef z v
 
-def eval_shlStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_shlStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m shl Val.shl
+    binary_constructor_sound xi ge sp e m shl Val.shl
 
-def eval_shrStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_shrStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m shr Val.shr
+    binary_constructor_sound xi ge sp e m shr Val.shr
 
-def eval_shruStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_shruStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m shru Val.shru
+    binary_constructor_sound xi ge sp e m shru Val.shru
 
-def eval_negfStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_negfStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m negf Val.negf
+    unary_constructor_sound xi ge sp e m negf Val.negf
 
-def eval_absfStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_absfStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m absf Val.absf
+    unary_constructor_sound xi ge sp e m absf Val.absf
 
-def eval_addfStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_addfStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m addf Val.addf
+    binary_constructor_sound xi ge sp e m addf Val.addf
 
-def eval_subfStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_subfStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m subf Val.subf
+    binary_constructor_sound xi ge sp e m subf Val.subf
 
-def eval_mulfStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_mulfStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m mulf Val.mulf
+    binary_constructor_sound xi ge sp e m mulf Val.mulf
 
-def eval_negfsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_negfsStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m negfs Val.negfs
+    unary_constructor_sound xi ge sp e m negfs Val.negfs
 
-def eval_absfsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_absfsStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m absfs Val.absfs
+    unary_constructor_sound xi ge sp e m absfs Val.absfs
 
-def eval_addfsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_addfsStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m addfs Val.addfs
+    binary_constructor_sound xi ge sp e m addfs Val.addfs
 
-def eval_subfsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_subfsStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m subfs Val.subfs
+    binary_constructor_sound xi ge sp e m subfs Val.subfs
 
-def eval_mulfsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_mulfsStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m mulfs Val.mulfs
+    binary_constructor_sound xi ge sp e m mulfs Val.mulfs
 
-def eval_compimmStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_compimmStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (default : comparison → CCInt → condition)
       (intsem : comparison → CCInt → CCInt → Bool)
@@ -378,14 +289,12 @@ def eval_compimmStatement
       sem c v (.Vint n) =
         Val.of_optbool (eval_condition (default c n) [v] m)) →
     ∀ (le : letenv) (c : comparison) (a : expr) (n2 : CCInt) (x : val),
-      eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a x →
+      eval_expr xi ge sp e m le a x →
         ∃ v,
-          eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le (compimm default intsem c a n2) v ∧
+          eval_expr xi ge sp e m le (compimm default intsem c a n2) v ∧
           Val.lessdef (sem c x (.Vint n2)) v
 
-def eval_compimm_swapStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_compimm_swapStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (default : comparison → CCInt → condition)
       (intsem : comparison → CCInt → CCInt → Bool)
@@ -399,230 +308,182 @@ def eval_compimm_swapStatement
         Val.of_optbool (eval_condition (default c n) [v] m)) →
     (∀ c x y, sem (swap_comparison c) x y = sem c y x) →
     ∀ (le : letenv) (c : comparison) (a : expr) (n2 : CCInt) (x : val),
-      eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a x →
+      eval_expr xi ge sp e m le a x →
         ∃ v,
-          eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le
+          eval_expr xi ge sp e m le
             (compimm default intsem (swap_comparison c) a n2) v ∧
           Val.lessdef (sem c (.Vint n2) x) v
 
-def eval_compStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_compStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (c : comparison),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m (comp c) (Val.cmp c)
+    binary_constructor_sound xi ge sp e m (comp c) (Val.cmp c)
 
-def eval_compuStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_compuStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (c : comparison),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m (compu c)
+    binary_constructor_sound xi ge sp e m (compu c)
       (Val.cmpu (Mem.valid_pointer m) c)
 
-def eval_compfStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_compfStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (c : comparison),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m (compf c) (Val.cmpf c)
+    binary_constructor_sound xi ge sp e m (compf c) (Val.cmpf c)
 
-def eval_compfsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_compfsStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (c : comparison),
-    binary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m (compfs c) (Val.cmpfs c)
+    binary_constructor_sound xi ge sp e m (compfs c) (Val.cmpfs c)
 
-def eval_cast8signedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_cast8signedStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m cast8signed (Val.sign_ext z8)
+    unary_constructor_sound xi ge sp e m cast8signed (Val.sign_ext z8)
 
-def eval_cast8unsignedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_cast8unsignedStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m cast8unsigned (Val.zero_ext z8)
+    unary_constructor_sound xi ge sp e m cast8unsigned (Val.zero_ext z8)
 
-def eval_cast16signedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_cast16signedStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m cast16signed (Val.sign_ext z16)
+    unary_constructor_sound xi ge sp e m cast16signed (Val.sign_ext z16)
 
-def eval_cast16unsignedStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_cast16unsignedStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m cast16unsigned (Val.zero_ext z16)
+    unary_constructor_sound xi ge sp e m cast16unsigned (Val.zero_ext z16)
 
-def eval_selectStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_selectStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (le : letenv) (ty : typ) (cond : condition) (al : exprlist)
       (vl : List val) (a1 : expr) (v1 : val) (a2 : expr) (v2 : val),
     select_supported ty = true →
-    eval_exprlist (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le al vl →
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a1 v1 →
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a2 v2 →
+    eval_exprlist xi ge sp e m le al vl →
+    eval_expr xi ge sp e m le a1 v1 →
+    eval_expr xi ge sp e m le a2 v2 →
       ∃ v,
-        eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le (SelectOp.select ty cond al a1 a2) v ∧
+        eval_expr xi ge sp e m le (SelectOp.select ty cond al a1 a2) v ∧
         Val.lessdef (Val.select (eval_condition cond vl m) v1 v2 ty) v
 
-def eval_singleoffloatStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_singleoffloatStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m singleoffloat Val.singleoffloat
+    unary_constructor_sound xi ge sp e m singleoffloat Val.singleoffloat
 
-def eval_floatofsingleStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_floatofsingleStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem),
-    unary_constructor_sound (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m floatofsingle Val.floatofsingle
+    unary_constructor_sound xi ge sp e m floatofsingle Val.floatofsingle
 
-def eval_intoffloatStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_intoffloatStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (le : letenv) (a : expr) (x y : val),
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a x →
+    eval_expr xi ge sp e m le a x →
     Val.intoffloat x = some y →
       ∃ v,
-        eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le (SelectOp.intoffloat a) v ∧
+        eval_expr xi ge sp e m le (SelectOp.intoffloat a) v ∧
         Val.lessdef y v
 
-def eval_floatofintStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_floatofintStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (le : letenv) (a : expr) (x y : val),
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a x →
-    Val.floatofint (binary64_certificate := binary64_certificate) x = some y →
+    eval_expr xi ge sp e m le a x →
+    Val.floatofint x = some y →
       ∃ v,
-        eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le (SelectOp.floatofint (binary64_certificate := binary64_certificate) a) v ∧
+        eval_expr xi ge sp e m le (SelectOp.floatofint a) v ∧
         Val.lessdef y v
 
-def eval_intuoffloatStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_intuoffloatStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (le : letenv) (a : expr) (x y : val),
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a x →
+    eval_expr xi ge sp e m le a x →
     Val.intuoffloat x = some y →
       ∃ v,
-        eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le (SelectOp.intuoffloat (binary64_certificate := binary64_certificate) a) v ∧
+        eval_expr xi ge sp e m le (SelectOp.intuoffloat a) v ∧
         Val.lessdef y v
 
-def eval_floatofintuStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_floatofintuStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (le : letenv) (a : expr) (x y : val),
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a x →
-    Val.floatofintu (binary64_certificate := binary64_certificate) x = some y →
+    eval_expr xi ge sp e m le a x →
+    Val.floatofintu x = some y →
       ∃ v,
-        eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le (SelectOp.floatofintu (binary64_certificate := binary64_certificate) a) v ∧
+        eval_expr xi ge sp e m le (SelectOp.floatofintu a) v ∧
         Val.lessdef y v
 
-def eval_intofsingleStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_intofsingleStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (le : letenv) (a : expr) (x y : val),
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a x →
+    eval_expr xi ge sp e m le a x →
     Val.intofsingle x = some y →
       ∃ v,
-        eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le (SelectOp.intofsingle a) v ∧
+        eval_expr xi ge sp e m le (SelectOp.intofsingle a) v ∧
         Val.lessdef y v
 
-def eval_singleofintStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_singleofintStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (le : letenv) (a : expr) (x y : val),
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a x →
-    Val.singleofint (binary32_certificate := binary32_certificate) x = some y →
+    eval_expr xi ge sp e m le a x →
+    Val.singleofint x = some y →
       ∃ v,
-        eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le (SelectOp.singleofint (binary32_certificate := binary32_certificate) a) v ∧
+        eval_expr xi ge sp e m le (SelectOp.singleofint a) v ∧
         Val.lessdef y v
 
-def eval_intuofsingleStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_intuofsingleStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (le : letenv) (a : expr) (x y : val),
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a x →
+    eval_expr xi ge sp e m le a x →
     Val.intuofsingle x = some y →
       ∃ v,
-        eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le (SelectOp.intuofsingle (binary64_certificate := binary64_certificate) a) v ∧
+        eval_expr xi ge sp e m le (SelectOp.intuofsingle a) v ∧
         Val.lessdef y v
 
-def eval_singleofintuStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_singleofintuStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (le : letenv) (a : expr) (x y : val),
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a x →
-    Val.singleofintu (binary32_certificate := binary32_certificate) x = some y →
+    eval_expr xi ge sp e m le a x →
+    Val.singleofintu x = some y →
       ∃ v,
-        eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le (SelectOp.singleofintu (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) a) v ∧
+        eval_expr xi ge sp e m le (SelectOp.singleofintu a) v ∧
         Val.lessdef y v
 
-def eval_addressingStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_addressingStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (le : letenv) (chunk : memory_chunk) (a : expr) (v : val)
       (b : block) (ofs : Ptrofs),
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a v →
+    eval_expr xi ge sp e m le a v →
     v = .Vptr b ofs →
       match SelectOp.addressing chunk a with
       | (mode, args) =>
           ∃ vl,
-            eval_exprlist (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le args vl ∧
+            eval_exprlist xi ge sp e m le args vl ∧
             eval_addressing ge sp mode vl = some v
 
-def eval_builtin_arg_addrStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_builtin_arg_addrStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (addr : op_addressing) (al : exprlist) (vl : List val) (v : val),
-    eval_exprlist (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m [] al vl →
+    eval_exprlist xi ge sp e m [] al vl →
     eval_addressing ge sp addr vl = some v →
-      CompCert4Lean.Backend.CminorSel.eval_builtin_arg (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m
+      CompCert4Lean.Backend.CminorSel.eval_builtin_arg xi ge sp e m
         (builtin_arg_addr addr al) v
 
-def eval_builtin_argStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_builtin_argStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (a : expr) (v : val),
-    eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m [] a v →
-      CompCert4Lean.Backend.CminorSel.eval_builtin_arg (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m
+    eval_expr xi ge sp e m [] a v →
+      CompCert4Lean.Backend.CminorSel.eval_builtin_arg xi ge sp e m
         (SelectOp.builtin_arg a) v
 
-def eval_platform_builtinStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def eval_platform_builtinStatement : Prop :=
   ∀ (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
       (bf : CompCert4Lean.X86.Builtins1.platform_builtin) (al : exprlist)
       (a : expr) (vl : List val) (v : val) (le : letenv),
     platform_builtin bf al = some a →
-    eval_exprlist (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le al vl →
+    eval_exprlist xi ge sp e m le al vl →
     CompCert4Lean.X86.Builtins1.platform_builtin_sem bf vl = some v →
-      ∃ v', eval_expr (binary64_certificate := binary64_certificate) (binary32_certificate := binary32_certificate) xi ge sp e m le a v' ∧ Val.lessdef v v'
+      ∃ v', eval_expr xi ge sp e m le a v' ∧ Val.lessdef v v'
 
 end CompCert4Lean.X86.SelectOpproof
 
 namespace CompCert4Lean.X86.SelectOpproof
 
-theorem eval_Olea_ptr
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_Olea_ptr :
     eval_Olea_ptrStatement := by
   intro ge sp a el m
   rfl
@@ -636,9 +497,7 @@ open CompCert4Lean.Common.Values
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_addrstack
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_addrstack :
     eval_addrstackStatement := by
   intro xi ge sp e m le ofs
   refine ⟨Val.offset_ptr sp ofs, ?_, Val.lessdef_refl _⟩
@@ -689,9 +548,7 @@ private theorem not_xor_val_local (v : val) :
   | Vsingle _ => rfl
   | Vptr _ _ => rfl
 
-theorem eval_notint
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_notint :
     eval_notintStatement := by
   intro xi ge sp e m le a x h
   cases hcase : notint_match a with
@@ -745,9 +602,7 @@ open CompCert4Lean.Common.Values
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_negint
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_negint :
     eval_negintStatement := by
   intro xi ge sp e m le a x h
   cases hcase : negint_match a with
@@ -779,9 +634,7 @@ open CompCert4Lean.Common.Values
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_mulhs
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_mulhs :
     eval_mulhsStatement := by
   intro xi ge sp e m le a x b y hxa hxb
   refine ⟨Val.mulhs x y, ?_, Val.lessdef_refl _⟩
@@ -790,9 +643,7 @@ theorem eval_mulhs
     exact eval_exprlist.cons le b Enil y [] hxb (eval_exprlist.nil le)
   · rfl
 
-theorem eval_mulhu
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_mulhu :
     eval_mulhuStatement := by
   intro xi ge sp e m le a x b y hxa hxb
   refine ⟨Val.mulhu x y, ?_, Val.lessdef_refl _⟩
@@ -814,12 +665,9 @@ open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
 private theorem eval_intconst_value_local
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (le : letenv) (n : CCInt) (x : val)
-    (h : eval_expr (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge sp e m le
+    (h : eval_expr xi ge sp e m le
       (Eop (Ointconst n) Enil) x) :
     x = .Vint n := by
   cases h with
@@ -957,9 +805,7 @@ private theorem val_and_zero_ext16_local (v : val) (n : CCInt) :
       rw [ha, hc]
       rfl
 
-theorem eval_andimm
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_andimm :
     eval_andimmStatement := by
   intro xi ge sp e m n le a x h
   unfold andimm
@@ -1093,9 +939,7 @@ open CompCert4Lean.Common.Memory
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_and
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_and :
     eval_andStatement := by
   unfold eval_andStatement binary_constructor_sound
   intro xi ge sp e m le a x b y ha hb
@@ -1130,9 +974,7 @@ end CompCert4Lean.X86.SelectOpproof
 
 namespace CompCert4Lean.X86.SelectOpproof
 
-theorem eval_same_expr
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_same_expr :
     eval_same_exprStatement := by
   intro xi ge sp e m a1 a2 le v1 v2 hsame h1 h2
   cases a1 <;> cases a2 <;>
@@ -1221,9 +1063,7 @@ private theorem val_xor_zero_local (x : val) :
       exact Val.lessdef_refl _
   | _ => exact Val.lessdef_undef _
 
-theorem eval_xorimm
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_xorimm :
     eval_xorimmStatement := by
   intro xi ge sp e m n le a x h
   unfold xorimm
@@ -1338,9 +1178,7 @@ open CompCert4Lean.Common.Values
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_xor
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_xor :
     eval_xorStatement := by
   unfold eval_xorStatement binary_constructor_sound
   intro xi ge sp e m le a x b y ha hb
@@ -1452,8 +1290,6 @@ private theorem val_or_mone_local (x : val) :
   | _ => exact Val.lessdef_undef _
 
 private theorem eval_orimm_local
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
     (ge : CompCert4Lean.Backend.CminorSel.genv) (sp : val) (e : env)
     (m : CompCert4Lean.Common.Memory.mem)
@@ -1776,8 +1612,6 @@ private theorem val_or_shl_shru_ror_local
   | _ => exact Val.lessdef_undef _
 
 private theorem eval_shlimm_inv_local
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
     (ge : CompCert4Lean.Backend.CminorSel.genv) (sp : val) (e : env)
     (m : CompCert4Lean.Common.Memory.mem)
@@ -1797,8 +1631,6 @@ private theorem eval_shlimm_inv_local
               exact ⟨v, hhead, rfl⟩
 
 private theorem eval_shruimm_inv_local
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
     (ge : CompCert4Lean.Backend.CminorSel.genv) (sp : val) (e : env)
     (m : CompCert4Lean.Common.Memory.mem)
@@ -1817,9 +1649,7 @@ private theorem eval_shruimm_inv_local
               cases hop
               exact ⟨v, hhead, rfl⟩
 
-theorem eval_or
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_or :
     eval_orStatement := by
   unfold eval_orStatement binary_constructor_sound
   intro xi ge sp e m le a x b y ha hb
@@ -1965,9 +1795,7 @@ open CompCert4Lean.Common.Values
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_divs_base
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_divs_base :
     eval_divs_baseStatement := by
   intro xi ge sp e m le a b x y z ha hb hdiv
   refine ⟨z, ?_, Val.lessdef_refl _⟩
@@ -1977,9 +1805,7 @@ theorem eval_divs_base
       (eval_exprlist.cons le b Enil y [] hb (eval_exprlist.nil le))
   · exact hdiv
 
-theorem eval_divu_base
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_divu_base :
     eval_divu_baseStatement := by
   intro xi ge sp e m le a b x y z ha hb hdiv
   refine ⟨z, ?_, Val.lessdef_refl _⟩
@@ -1989,9 +1815,7 @@ theorem eval_divu_base
       (eval_exprlist.cons le b Enil y [] hb (eval_exprlist.nil le))
   · exact hdiv
 
-theorem eval_mods_base
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_mods_base :
     eval_mods_baseStatement := by
   intro xi ge sp e m le a b x y z ha hb hmod
   refine ⟨z, ?_, Val.lessdef_refl _⟩
@@ -2001,9 +1825,7 @@ theorem eval_mods_base
       (eval_exprlist.cons le b Enil y [] hb (eval_exprlist.nil le))
   · exact hmod
 
-theorem eval_modu_base
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_modu_base :
     eval_modu_baseStatement := by
   intro xi ge sp e m le a b x y z ha hb hmod
   refine ⟨z, ?_, Val.lessdef_refl _⟩
@@ -2116,9 +1938,7 @@ private theorem int_shrx_zero_local (x : CCInt) :
     have hmod := Int.emod_eq_of_lt (Int.natCast_nonneg _) hvalLt
     simpa using congrArg Int.toNat hmod
 
-theorem eval_shrximm
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_shrximm :
     eval_shrximmStatement := by
   intro xi ge sp e m le a n x z ha hz
   rw [CompCert4Lean.X86.SelectOp.shrximm]
@@ -2354,8 +2174,6 @@ private theorem val_shl_shl_eval_shl_local (x : val) (n1 n : CCInt)
   | Vptr _ _ => exact Val.lessdef_undef _
 
 private theorem eval_lea_indexed_inv_eval_shl_local
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (le : letenv) (t : expr)
     (ofs : CompCert4Lean.Foundation.Numbers.Rocq.Coq.Z) (x : val)
@@ -2376,8 +2194,6 @@ private theorem eval_lea_indexed_inv_eval_shl_local
               exact ⟨v, hhead, rfl⟩
 
 private theorem eval_shlimm_for_eval_shl_local
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (n : CCInt) :
     unary_constructor_sound xi ge sp e m (fun a => shlimm a n)
@@ -2548,9 +2364,7 @@ private theorem eval_shlimm_for_eval_shl_local
               (eval_exprlist.nil le) rfl)
             (eval_exprlist.nil le))) rfl
 
-theorem eval_shl
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_shl :
     eval_shlStatement := by
   unfold eval_shlStatement binary_constructor_sound
   intro xi ge sp e m le a x b y ha hb
@@ -2627,8 +2441,6 @@ private theorem val_shru_shru_local (x : val)
   | Vptr _ _ => exact Val.lessdef_undef _
 
 private theorem eval_shruimm_for_eval_shru_local
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (n : CompCert4Lean.Lib.Integers.int) :
     unary_constructor_sound xi ge sp e m (fun a => shruimm a n)
@@ -2722,9 +2534,7 @@ private theorem eval_shruimm_for_eval_shru_local
               (eval_exprlist.nil le) rfl)
             (eval_exprlist.nil le))) rfl
 
-theorem eval_shru
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_shru :
     eval_shruStatement := by
   unfold eval_shruStatement binary_constructor_sound
   intro xi ge sp e m le a x b y ha hb
@@ -2755,27 +2565,21 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Common.Values
 open CompCert4Lean.X86.Op
 
-theorem eval_negf
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_negf :
     eval_negfStatement := by
   intro xi ge sp e m le a x h
   refine ⟨Val.negf x, ?_, Val.lessdef_refl _⟩
   exact eval_expr.eval_Eop le Onegf (Econs a Enil) [x] (Val.negf x)
     (eval_exprlist.cons le a Enil x [] h (eval_exprlist.nil le)) rfl
 
-theorem eval_absf
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_absf :
     eval_absfStatement := by
   intro xi ge sp e m le a x h
   refine ⟨Val.absf x, ?_, Val.lessdef_refl _⟩
   exact eval_expr.eval_Eop le Oabsf (Econs a Enil) [x] (Val.absf x)
     (eval_exprlist.cons le a Enil x [] h (eval_exprlist.nil le)) rfl
 
-theorem eval_addf
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_addf :
     eval_addfStatement := by
   intro xi ge sp e m le a x b y ha hb
   refine ⟨Val.addf x y, ?_, Val.lessdef_refl _⟩
@@ -2784,9 +2588,7 @@ theorem eval_addf
     (eval_exprlist.cons le a (Econs b Enil) x [y] ha
       (eval_exprlist.cons le b Enil y [] hb (eval_exprlist.nil le))) rfl
 
-theorem eval_subf
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_subf :
     eval_subfStatement := by
   intro xi ge sp e m le a x b y ha hb
   refine ⟨Val.subf x y, ?_, Val.lessdef_refl _⟩
@@ -2804,9 +2606,7 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Common.Values
 open CompCert4Lean.X86.Op
 
-theorem eval_mulf
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_mulf :
     eval_mulfStatement := by
   intro xi ge sp e m le a x b y ha hb
   refine ⟨Val.mulf x y, ?_, Val.lessdef_refl _⟩
@@ -2815,27 +2615,21 @@ theorem eval_mulf
     (eval_exprlist.cons le a (Econs b Enil) x [y] ha
       (eval_exprlist.cons le b Enil y [] hb (eval_exprlist.nil le))) rfl
 
-theorem eval_negfs
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_negfs :
     eval_negfsStatement := by
   intro xi ge sp e m le a x h
   refine ⟨Val.negfs x, ?_, Val.lessdef_refl _⟩
   exact eval_expr.eval_Eop le Onegfs (Econs a Enil) [x] (Val.negfs x)
     (eval_exprlist.cons le a Enil x [] h (eval_exprlist.nil le)) rfl
 
-theorem eval_absfs
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_absfs :
     eval_absfsStatement := by
   intro xi ge sp e m le a x h
   refine ⟨Val.absfs x, ?_, Val.lessdef_refl _⟩
   exact eval_expr.eval_Eop le Oabsfs (Econs a Enil) [x] (Val.absfs x)
     (eval_exprlist.cons le a Enil x [] h (eval_exprlist.nil le)) rfl
 
-theorem eval_addfs
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_addfs :
     eval_addfsStatement := by
   intro xi ge sp e m le a x b y ha hb
   refine ⟨Val.addfs x y, ?_, Val.lessdef_refl _⟩
@@ -2860,8 +2654,6 @@ open CompCert4Lean.X86.SelectOp
 /-
 set_option maxHeartbeats 1000000 in
 private theorem eval_compimm_case1_local
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (default : comparison → CCInt → condition)
     (intsem : comparison → CCInt → CCInt → Bool)
@@ -2901,8 +2693,6 @@ open CompCert4Lean.X86.SelectOp
 
 set_option maxHeartbeats 1000000 in
 private theorem eval_compimm_case2_local
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (default : comparison → CCInt → condition)
     (intsem : comparison → CCInt → CCInt → Bool)
@@ -3030,9 +2820,7 @@ open CompCert4Lean.Common.Values
 open CompCert4Lean.X86.Op
 
 -/
-theorem eval_subfs
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_subfs :
     eval_subfsStatement := by
   intro xi ge sp e m le a x b y ha hb
   refine ⟨Val.subfs x y, ?_, Val.lessdef_refl _⟩
@@ -3041,9 +2829,7 @@ theorem eval_subfs
     (eval_exprlist.cons le a (Econs b Enil) x [y] ha
       (eval_exprlist.cons le b Enil y [] hb (eval_exprlist.nil le))) rfl
 
-theorem eval_mulfs
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_mulfs :
     eval_mulfsStatement := by
   intro xi ge sp e m le a x b y ha hb
   refine ⟨Val.mulfs x y, ?_, Val.lessdef_refl _⟩
@@ -3074,8 +2860,6 @@ private theorem int_eq_false_of_ne_for_compimm (x y : CCInt) (h : x ≠ y) :
   exact h (CompCert4Lean.Lib.Integers.WordCore.ext hxy)
 
 private theorem eval_compimm_for_swap_local
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (default : comparison → CCInt → condition)
     (intsem : comparison → CCInt → CCInt → Bool)
@@ -3450,9 +3234,7 @@ private theorem eval_compimm_for_swap_local
       · rw [hsem_default]
         exact Val.lessdef_refl _
 
-theorem eval_compimm_swap
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_compimm_swap :
     eval_compimm_swapStatement := by
   intro xi ge sp e m default intsem sem hsem_int hsem_undef hsem_eq hsem_ne
     hsem_default hsem_swap le c a n2 x h
@@ -3484,9 +3266,7 @@ private theorem eval_comp_swap_cmp_bool (c : comparison) (x y : val) :
     simp [Val.cmp_bool, swap_comparison, Int.cmp, WordCore.cmp,
       WordCore.eq, eq_comm]
 
-theorem eval_comp
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_comp :
     eval_compStatement := by
   unfold eval_compStatement binary_constructor_sound
   intro xi ge sp e m c le a x b y ha hb
@@ -3601,9 +3381,7 @@ private theorem eval_compu_swap_cmpu
       CompCert4Lean.Lib.Integers.WordCore.eq, eq_comm,
       CompCert4Lean.X86_64.Archi.ptr64]
 
-theorem eval_compu
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_compu :
     eval_compuStatement := by
   unfold eval_compuStatement binary_constructor_sound
   intro xi ge sp e m c le a x b y ha hb
@@ -3709,9 +3487,7 @@ open CompCert4Lean.Lib.Integers
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_compf
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_compf :
     eval_compfStatement := by
   intro xi ge sp e m c le a x b y ha hb
   refine ⟨Val.cmpf c x y, ?_, Val.lessdef_refl _⟩
@@ -3732,9 +3508,7 @@ open CompCert4Lean.Common.Memory
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_cast8signed
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_cast8signed :
     eval_cast8signedStatement := by
   intro xi ge sp e m le a x h
   cases hcase : cast8signed_match a with
@@ -3806,9 +3580,7 @@ private theorem val_zero_ext_and_mask8_local (v : val)
                     (CompCert4Lean.Lib.Integers.Int.and_commut_proof n
                       (CompCert4Lean.Lib.Integers.Int.repr (zOfNat 255)))
 
-theorem eval_cast8unsigned
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_cast8unsigned :
     eval_cast8unsignedStatement := by
   intro xi ge sp e m le a x h
   cases hcase : cast8unsigned_match a with
@@ -3858,9 +3630,7 @@ open CompCert4Lean.Common.Memory
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_cast16signed
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_cast16signed :
     eval_cast16signedStatement := by
   intro xi ge sp e m le a x h
   cases hcase : cast16signed_match a with
@@ -3932,9 +3702,7 @@ private theorem val_zero_ext_and_mask16_local (v : val)
                     (CompCert4Lean.Lib.Integers.Int.and_commut_proof n
                       (CompCert4Lean.Lib.Integers.Int.repr (zOfNat 65535)))
 
-theorem eval_cast16unsigned
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_cast16unsigned :
     eval_cast16unsignedStatement := by
   intro xi ge sp e m le a x h
   cases hcase : cast16unsigned_match a with
@@ -3983,9 +3751,7 @@ open CompCert4Lean.Common.Memory
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_singleoffloat
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_singleoffloat :
     eval_singleoffloatStatement := by
   intro xi ge sp e m le a x h
   refine ⟨Val.singleoffloat x, ?_, Val.lessdef_refl _⟩
@@ -3994,9 +3760,7 @@ theorem eval_singleoffloat
   · exact eval_exprlist.cons le a Enil x [] h (eval_exprlist.nil le)
   · rfl
 
-theorem eval_floatofsingle
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_floatofsingle :
     eval_floatofsingleStatement := by
   intro xi ge sp e m le a x h
   refine ⟨Val.floatofsingle x, ?_, Val.lessdef_refl _⟩
@@ -4005,9 +3769,7 @@ theorem eval_floatofsingle
   · exact eval_exprlist.cons le a Enil x [] h (eval_exprlist.nil le)
   · rfl
 
-theorem eval_intoffloat
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_intoffloat :
     eval_intoffloatStatement := by
   intro xi ge sp e m le a x y h hxy
   refine ⟨y, ?_, Val.lessdef_refl _⟩
@@ -4026,9 +3788,7 @@ open CompCert4Lean.Common.Memory
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_select
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_select :
     eval_selectStatement := by
   intro xi ge sp e m le ty cond al vl a1 v1 a2 v2 hs hAl h1 h2
   by_cases hswap : select_swap cond = true
@@ -4062,9 +3822,7 @@ open CompCert4Lean.Common.Memory
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_floatofint
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_floatofint :
     eval_floatofintStatement := by
   intro xi ge sp e m le a x y h hx
   cases hmatch : floatofint_match a with
@@ -4074,13 +3832,11 @@ theorem eval_floatofint
       subst x
       simp [Val.floatofint] at hx
       subst y
-      refine ⟨.Vfloat (CompCert4Lean.Lib.Floats.Float.of_int
-          (certificate := binary64_certificate) n), ?_,
+      refine ⟨.Vfloat (CompCert4Lean.Lib.Floats.Float.of_int n), ?_,
         Val.lessdef_refl _⟩
       simp only [CompCert4Lean.X86.SelectOp.floatofint, hmatch]
       exact eval_expr.eval_Eop le
-        (Ofloatconst (CompCert4Lean.Lib.Floats.Float.of_int
-          (certificate := binary64_certificate) n)) Enil [] _
+        (Ofloatconst (CompCert4Lean.Lib.Floats.Float.of_int n)) Enil [] _
         (eval_exprlist.nil le) rfl
   | floatofint_default e1 =>
       refine ⟨y, ?_, Val.lessdef_refl _⟩
@@ -4100,12 +3856,9 @@ open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
 private theorem eval_intconst_suffix
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (le : letenv) (n : CCInt) (x : val)
-    (h : eval_expr (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge sp e m le
+    (h : eval_expr xi ge sp e m le
       (Eop (Ointconst n) Enil) x) : x = .Vint n := by
   cases h with
   | eval_Eop _ _ _ _ _ hargs hop =>
@@ -4114,9 +3867,7 @@ private theorem eval_intconst_suffix
       cases hop
       rfl
 
-theorem eval_floatofintu
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_floatofintu :
     eval_floatofintuStatement := by
   intro xi ge sp e m le a x y h hx
   cases hmatch : floatofintu_match a with
@@ -4125,20 +3876,17 @@ theorem eval_floatofintu
       subst x
       simp [Val.floatofintu] at hx
       subst y
-      refine ⟨Vfloat (CompCert4Lean.Lib.Floats.Float.of_intu
-          (certificate := binary64_certificate) n), ?_, Val.lessdef_refl _⟩
+      refine ⟨Vfloat (CompCert4Lean.Lib.Floats.Float.of_intu n), ?_, Val.lessdef_refl _⟩
       simp only [CompCert4Lean.X86.SelectOp.floatofintu, hmatch]
       exact eval_expr.eval_Eop le
-        (Ofloatconst (CompCert4Lean.Lib.Floats.Float.of_intu
-          (certificate := binary64_certificate) n)) Enil [] _
+        (Ofloatconst (CompCert4Lean.Lib.Floats.Float.of_intu n)) Enil [] _
         (eval_exprlist.nil le) rfl
   | floatofintu_default a =>
       cases x with
       | Vint n =>
           simp [Val.floatofintu] at hx
           subst y
-          refine ⟨.Vfloat (CompCert4Lean.Lib.Floats.Float.of_intu
-              (certificate := binary64_certificate) n), ?_, Val.lessdef_refl _⟩
+          refine ⟨.Vfloat (CompCert4Lean.Lib.Floats.Float.of_intu n), ?_, Val.lessdef_refl _⟩
           simp only [CompCert4Lean.X86.SelectOp.floatofintu, hmatch,
             CompCert4Lean.X86_64.Archi.splitlong,
             CompCert4Lean.X86_64.Archi.ptr64]
@@ -4164,9 +3912,7 @@ open CompCert4Lean.Common.Memory
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_intofsingle
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_intofsingle :
     eval_intofsingleStatement := by
   intro xi ge sp e m le a x y h hxy
   refine ⟨y, ?_, Val.lessdef_refl _⟩
@@ -4184,9 +3930,7 @@ open CompCert4Lean.Common.Memory
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_singleofint
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_singleofint :
     eval_singleofintStatement := by
   intro xi ge sp e m le a x y h hx
   cases hmatch : singleofint_match a with
@@ -4196,12 +3940,10 @@ theorem eval_singleofint
       subst x
       simp [Val.singleofint] at hx
       subst y
-      refine ⟨.Vsingle (CompCert4Lean.Lib.Floats.Float32.of_int
-          (certificate := binary32_certificate) n), ?_, Val.lessdef_refl _⟩
+      refine ⟨.Vsingle (CompCert4Lean.Lib.Floats.Float32.of_int n), ?_, Val.lessdef_refl _⟩
       simp only [CompCert4Lean.X86.SelectOp.singleofint, hmatch]
       exact eval_expr.eval_Eop le
-        (Osingleconst (CompCert4Lean.Lib.Floats.Float32.of_int
-          (certificate := binary32_certificate) n)) Enil [] _
+        (Osingleconst (CompCert4Lean.Lib.Floats.Float32.of_int n)) Enil [] _
         (eval_exprlist.nil le) rfl
   | singleofint_default e1 =>
       refine ⟨y, ?_, Val.lessdef_refl _⟩
@@ -4221,9 +3963,7 @@ open CompCert4Lean.Common.Memory
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_builtin_arg_addr
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_builtin_arg_addr :
     eval_builtin_arg_addrStatement := by
   intro xi ge sp e m addr al vl v hargs haddr
   cases hmatch : builtin_arg_addr_match addr al with
@@ -4256,8 +3996,7 @@ theorem eval_builtin_arg_addr
       apply eval_builtin_arg.argument (Eop (Olea_ptr addr) al) v
       apply eval_expr.eval_Eop [] (Olea_ptr addr) al vl v
       · exact hargs
-      · exact (eval_Olea_ptr (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) ge sp addr vl m) ▸ haddr
+      · exact (eval_Olea_ptr ge sp addr vl m) ▸ haddr
 
 end CompCert4Lean.X86.SelectOpproof
 
@@ -4270,9 +4009,7 @@ open CompCert4Lean.Common.Memory
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
- theorem eval_addimm
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+ theorem eval_addimm :
     eval_addimmStatement := by
   unfold eval_addimmStatement unary_constructor_sound
   intro xi ge sp e mem0 n le a x h
@@ -4370,8 +4107,6 @@ private theorem eval_add_repr_sum_local (x y : Z) :
   exact (CompCert4Lean.Lib.Integers.Int.add_unsigned_proof _ _).symm
 
 private theorem eval_add_scaled_inv_local
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (le : letenv) (t : expr) (sc ofs : Z) (x : val)
     (h : eval_expr xi ge sp e m le
@@ -4392,8 +4127,6 @@ private theorem eval_add_scaled_inv_local
           exact ⟨v, hhead, rfl⟩
 
 private theorem eval_add_global_impossible_local
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (le : letenv) (id : CompCert4Lean.Common.AST.ident) (ofs : Ptrofs) (x : val)
     (h : eval_expr xi ge sp e m le (Eop (Olea (Aglobal id ofs)) Enil) x) :
@@ -4405,8 +4138,6 @@ private theorem eval_add_global_impossible_local
       cases hop
 
 private theorem eval_add_lea_pair_local
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (le : letenv) (addr : op_addressing) (t1 t2 : expr) (x y v : val)
     (hx : eval_expr xi ge sp e m le t1 x)
@@ -4425,9 +4156,7 @@ private theorem eval_add_zero_local (x y : val) :
   case Vint.Vint a b =>
     exact CompCert4Lean.Lib.Integers.Int.add_zero_proof _
 
-theorem eval_add
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_add :
     eval_addStatement := by
   intro xi ge sp e m le a x b y ha hb
   have hadd_assoc : ∀ u v w : val,
@@ -4551,8 +4280,6 @@ private theorem eval_sub_repr_diff_local (n1 n2 : Z) :
     CompCert4Lean.Lib.Integers.Int.sub_add_opp_proof]
 
 private theorem eval_sub_pair_local
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (le : letenv) (a b : expr) (x y : val)
     (ha : eval_expr xi ge sp e m le a x)
@@ -4563,9 +4290,7 @@ private theorem eval_sub_pair_local
     (eval_exprlist.cons le a _ x [y] ha
       (eval_exprlist.cons le b Enil y [] hb (eval_exprlist.nil le))) rfl
 
-theorem eval_sub
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_sub :
     eval_subStatement := by
   intro xi ge sp e m le a x b y ha hb
   unfold CompCert4Lean.X86.SelectOp.sub
@@ -4626,9 +4351,7 @@ open CompCert4Lean.Common.Memory
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_shlimm
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_shlimm :
     eval_shlimmStatement := by
   intro xi ge sp e m n
   exact eval_shlimm_for_eval_shl_local xi ge sp e m n
@@ -4637,9 +4360,7 @@ end CompCert4Lean.X86.SelectOpproof
 
 namespace CompCert4Lean.X86.SelectOpproof
 
-theorem eval_shruimm
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_shruimm :
     eval_shruimmStatement := by
   intro xi ge sp e m n
   exact eval_shruimm_for_eval_shru_local xi ge sp e m n
@@ -4863,8 +4584,6 @@ open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
 private theorem test_eval_shrimm_inv_local
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
     (ge : CompCert4Lean.Backend.CminorSel.genv) (sp : val) (e : env)
     (m : CompCert4Lean.Common.Memory.mem)
@@ -4918,8 +4637,6 @@ private theorem test_val_shr_shr_local (x : val)
   | Vptr _ _ => exact Val.lessdef_undef _
 
 private theorem test_eval_shrimm_for_eval_shr_local
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (ge : genv) (sp : val) (e : env) (m : mem)
     (n : CCInt) :
     unary_constructor_sound xi ge sp e m (fun a => shrimm a n)
@@ -5013,9 +4730,7 @@ private theorem test_eval_shrimm_for_eval_shr_local
               (eval_exprlist.nil le) rfl)
             (eval_exprlist.nil le))) rfl
 
-theorem eval_shrimm
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_shrimm :
     eval_shrimmStatement := by
   intro xi ge sp e m n
   exact test_eval_shrimm_for_eval_shr_local xi ge sp e m n
@@ -5033,9 +4748,7 @@ open CompCert4Lean.Lib.Integers
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
- theorem eval_mulimm_base
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+ theorem eval_mulimm_base :
     eval_mulimm_baseStatement := by
   unfold eval_mulimm_baseStatement unary_constructor_sound
   intro xi ge sp e m n le a x ha
@@ -5171,9 +4884,7 @@ private theorem int_eq_true_one_local (n : CCInt)
       CompCert4Lean.Lib.Integers.WordCore.eq] using h
   exact of_decide_eq_true hd
 
-theorem eval_mulimm
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_mulimm :
     eval_mulimmStatement := by
   unfold eval_mulimmStatement unary_constructor_sound
   intro xi ge sp e mem0 n le a x h
@@ -5305,9 +5016,7 @@ open CompCert4Lean.Common.Memory
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
- theorem eval_mul
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+ theorem eval_mul :
     eval_mulStatement := by
   intro xi ge sp e m le a x b y ha hb
   unfold CompCert4Lean.X86.SelectOp.mul
@@ -5341,9 +5050,7 @@ open CompCert4Lean.Common.Values
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_orimm
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_orimm :
     eval_orimmStatement := by
   intro xi ge sp e m n
   exact eval_orimm_local xi ge sp e m n
@@ -5358,9 +5065,7 @@ open CompCert4Lean.Common.Values
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_shr
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_shr :
     eval_shrStatement := by
   unfold eval_shrStatement binary_constructor_sound
   intro xi ge sp e m le a x b y ha hb
@@ -5395,9 +5100,7 @@ open CompCert4Lean.Lib.Integers
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_compimm
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_compimm :
     eval_compimmStatement := by
   intro xi ge sp e m default intsem sem hsem_int hsem_undef hsem_eq hsem_ne
     hsem_default le c a n2 x h
@@ -5470,9 +5173,7 @@ private theorem intu_loword_repr (n : CompCert4Lean.Lib.Integers.Int.int) :
   rw [← hz_eq]
   exact CompCert4Lean.Lib.Integers.Int.repr_unsigned_proof n
 
-theorem eval_intuoffloat
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_intuoffloat :
     eval_intuoffloatStatement := by
   intro xi ge sp e m le a x y h hxy
   cases x with
@@ -5600,9 +5301,7 @@ private theorem local_ptrofs_add_zero_left
   rw [Nat.zero_add, Nat.mod_eq_of_lt]
   exact x.toFin.isLt
 
-theorem eval_addrsymbol
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)] :
+theorem eval_addrsymbol :
     eval_addrsymbolStatement := by
   intro xi ge sp e m ctx le id ofs
   unfold addrsymbol
@@ -5681,9 +5380,7 @@ private theorem eval_addressing_indexed_zero_local
   rw [CompCert4Lean.Lib.Integers.Ptrofs.add_commut_proof_api]
   exact local_ptrofs_add_zero_left _
 
-theorem eval_addressing
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_addressing :
     eval_addressingStatement := by
   intro xi ge sp e m le chunk a v b ofs h heq
   have hdefault : ∀ (a : expr),
@@ -5724,9 +5421,7 @@ open CompCert4Lean.Backend.CminorSel
 open CompCert4Lean.Common.Values
 open CompCert4Lean.X86.Op
 
-theorem eval_compfs
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_compfs :
     eval_compfsStatement := by
   intro externalCalls globalEnv stackPointer environment memory comparison
     letEnvironment left leftValue right rightValue leftEval rightEval
@@ -5748,9 +5443,7 @@ open CompCert4Lean.Lib.Floats
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_intuofsingle
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_intuofsingle :
     eval_intuofsingleStatement := by
   intro externalCalls globalEnv stackPointer environment memory letEnvironment
     argument input output argumentEval conversion
@@ -5784,9 +5477,7 @@ open CompCert4Lean.Lib.Floats
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_singleofintu
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_singleofintu :
     eval_singleofintuStatement := by
   intro externalCalls globalEnv stackPointer environment memory letEnvironment
     argument input output argumentEval conversion
@@ -5833,9 +5524,7 @@ open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 open CompCert4Lean.X86.Builtins1
 
-theorem eval_platform_builtin
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_platform_builtin :
     eval_platform_builtinStatement := by
   intro externalCalls globalEnv stackPointer environment memory builtin arguments
     expression values result letEnvironment selection argumentsEval semantics
@@ -5883,9 +5572,7 @@ open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
 open CompCert4Lean.Backend in
-theorem eval_builtin_arg
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_builtin_arg :
     eval_builtin_argStatement := by
   intro externalCalls globalEnv stackPointer environment memory argument value argumentEval
   cases selected : builtin_arg_match argument with

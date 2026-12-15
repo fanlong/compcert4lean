@@ -5,7 +5,7 @@ import CompCert4Lean.Foundation.Logic
 # Rocq numerical standard-library facade
 
 This module is the checked definition-translation surface for the numerical
-parts of the Rocq standard library used by CompCert and Flocq.  The binary
+parts of the Rocq standard library used by CompCert.  The binary
 positive and signed integer representations are source-shaped; arithmetic is
 performed through Lean's checked `Nat`/`Int` primitives and converted back to
 the source representation.  In particular, `Z.div`/`Z.modulo` use Euclidean

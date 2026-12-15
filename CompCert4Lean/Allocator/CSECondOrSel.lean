@@ -23,9 +23,6 @@ open CompCert4Lean.Backend
 open CompCert4Lean.Backend.RTL
 open CompCert4Lean.X86.Op
 
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
 theorem condIsOr_negate_of_select_swap (c : condition)
     (h : CompCert4Lean.X86.SelectOp.select_swap c = true) :
@@ -105,8 +102,6 @@ theorem cse_transf_instr_condIsOr (dm : _) (n : CompCert4Lean.Backend.CSEdomain.
 
 /-- CSE keeps `NoCondOrSel`. -/
 theorem cse_transf_function_noCondOrSel
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompCert4Lean.Config.CompilerConfig) (dm : _) (rm : _) (f f' : function)
     (hf : CSE.transf_function cfg dm rm f = .OK f') (h : NoCondOrSel f) :
     NoCondOrSel f' := by

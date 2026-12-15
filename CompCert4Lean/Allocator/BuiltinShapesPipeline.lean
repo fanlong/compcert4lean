@@ -22,9 +22,6 @@ open CompCert4Lean.Allocator.BuiltinShapesPasses
 open CompCert4Lean.Allocator.BuiltinShapesInlining
 
 private abbrev Res := CompCert4Lean.Common.Errors.res
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
 /-! ## Driver combinators -/
 
@@ -136,8 +133,6 @@ theorem variadicNoinline_of_check (cfg : Inlining.InliningConfig) (p : RTL.progr
 
 section
 
-variable [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 /-- **Builtin shapes reach register allocation.** -/
 theorem rtlPrefix_ready (cfg) (inlineCfg : Inlining.InliningConfig) (f q : RTL.program)

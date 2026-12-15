@@ -11,11 +11,8 @@ SimplLocals succeed, Cshmgen succeeds too.
 namespace CompCert4Lean.Cfrontend.FrontendOk
 
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
-open CompCert4Lean.Flocq.IEEE754.Binary (BinaryNormalizeCertificate)
 
 theorem cshmgen_ok
-    [BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     {ctx cfg} {p : Csyntax.program} {p1 p2 : Clight.program}
     (h : CsyntaxOk.programOk p = true)
     (e1 : SimplExpr.transl_program ctx p = .OK p1)

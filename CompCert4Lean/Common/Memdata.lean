@@ -7,6 +7,7 @@ import CompCert4Lean.Lib.Integers
 import CompCert4Lean.Lib.Floats
 import CompCert4Lean.Lib.Zbits
 import CompCert4Lean.X86_64.Archi
+import CompCert4Lean.Lib.FloatsTheory
 
 /-!
 # In-memory representation of values

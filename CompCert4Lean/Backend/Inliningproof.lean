@@ -40,9 +40,6 @@ open CompCert4Lean.Lib.Integers
 open CompCert4Lean.Lib.Maps
 open CompCert4Lean.X86.Op
 
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 private abbrev zZero : Z := .Z0
 private abbrev zAdd := ZArith.BinInt.Z.add
 private abbrev zSub := ZArith.BinInt.Z.sub
@@ -518,20 +515,14 @@ def sig_function_translatedStatement : Prop :=
 def sreg_below_diffStatement : Prop :=
   ∀ ctx r r', Plt r' ctx.dreg → sreg ctx r ≠ r'
 
-def step_simulationStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def step_simulationStatement : Prop :=
   ∀ (xi : ExternalCalls) (cfg : InliningConfig) (prog tprog : program),
     match_prog cfg prog tprog →
     ∀ (S1 : RTL.state) (t : trace) (S2 : RTL.state),
       step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi (Genv.globalenv prog) S1 t S2 →
       ∀ S1', match_states cfg prog S1 S1' →
         (∃ S2', plus (step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           xi) (Genv.globalenv tprog) S1' t S2' ∧
           match_states cfg prog S2 S2') ∨
         (measure S2 < measure S1 ∧ t = E0 ∧ match_states cfg prog S2 S1')
@@ -567,9 +558,7 @@ def tr_funbody_invStatement : Prop :=
     PTree.get pc f.fn_code = some i →
     tr_instr fenv sz ctx pc i c
 
-def tr_moves_init_regsStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def tr_moves_init_regsStatement : Prop :=
   ∀ (xi : ExternalCalls) (tprog : program) F (stk : List stackframe) (f : function) (sp : val) (m : mem)
     ctx1 ctx2,
     context_below ctx1 ctx2 →
@@ -578,9 +567,7 @@ def tr_moves_init_regsStatement
       (∀ r, r ∈ rdsts → Ple r ctx2.mreg) →
       list_forall2 (val_reg_charact F ctx1 rs1) vl rsrcs →
       ∃ rs2,
-        star (step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi)
+        star (step xi)
           (Genv.globalenv tprog) (State stk f sp pc1 rs1 m) E0
           (State stk f sp pc2 rs2 m) ∧
         agree_regs F ctx2 (init_regs vl rdsts) rs2 ∧
@@ -594,18 +581,12 @@ def transf_initial_statesStatement : Prop :=
   ∀ cfg prog tprog, match_prog cfg prog tprog →
     ∀ st1, initial_state prog st1 → ∃ st2, initial_state tprog st2 ∧ match_states cfg prog st1 st2
 
-def transf_program_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def transf_program_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (cfg : InliningConfig) (prog tprog : program),
     match_prog cfg prog tprog →
     forward_simulation
-      (RTL.semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi prog)
-      (RTL.semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi tprog)
+      (RTL.semantics xi prog)
+      (RTL.semantics xi tprog)
 
 def transf_program_matchStatement : Prop :=
   ∀ cfg prog tprog, transf_program cfg prog = OK tprog → match_prog cfg prog tprog
@@ -1703,9 +1684,7 @@ private theorem tr_moves_nil_pc (c : code) (pc1 pc2 : node) (srcs : List reg) :
   cases h with
   | tr_moves_nil => rfl
 
-theorem tr_moves_init_regs
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem tr_moves_init_regs :
     tr_moves_init_regsStatement := by
   intro xi tprog F stk f sp m ctx1 ctx2 hctx
   intro rdsts
@@ -4075,8 +4054,6 @@ private theorem il_step_free_original (source : program) (injection : Val.meminj
       exact Plt_Ple _ _ valid
 
 private theorem il_step_alloc_original
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (providers : ExternalCalls) (configuration : InliningConfig) (source target unit : program)
     (stack targetStack : List stackframe) (sourceFunction : function) (targetDefinition : fundef)
     (args targetArgs : List val) (memory targetMemory after : mem) (sourceBlock : block)
@@ -4292,8 +4269,6 @@ private theorem il_step_range_join (injection : Val.meminj) (memory targetMemory
   · exact right offset ⟨Int.le_of_not_gt before, bounds.2⟩
 
 private theorem il_step_regular
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (providers : ExternalCalls) (configuration : InliningConfig) (source target : program)
     (matched : match_prog configuration source target)
     (stack targetStack : List stackframe) (func targetFunction : function)
@@ -4580,9 +4555,7 @@ private theorem il_step_regular
       | some register => exact agree_val_reg injection context registers targetRegisters register agreed
 
 
-theorem step_simulation
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem step_simulation :
     step_simulationStatement := by
   intro providers configuration source target matched initial trace after transition targetInitial states
   cases states with
@@ -4729,9 +4702,7 @@ end CompCert4Lean.Backend.Inliningproof
 
 namespace CompCert4Lean.Backend.Inliningproof
 
-theorem transf_program_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem transf_program_correct :
     transf_program_correctStatement := by
   intro providers configuration source target matched
   exact CompCert4Lean.Common.Smallstep.forward_simulation_star

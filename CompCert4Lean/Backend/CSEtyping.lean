@@ -611,20 +611,18 @@ theorem transfer_typed {cfg : Cfg} {f : function} {env : regenv} {dm : defmap}
       | wt_Ireturn_some _ _ _ _ _ => exact ⟨tv, h⟩
 
 theorem analyze_typed
-    [binary64_certificate : CompCert4Lean.Backend.CSE.Binary64NormalizeCertificate]
-    [binary32_certificate : CompCert4Lean.Backend.CSE.Binary32NormalizeCertificate]
     {cfg : Cfg} {f : function} {env : regenv} {dm : defmap}
     {approx : PMap.t VA.t} {approxs : PMap.t numbering}
     (hwt : wt_function cfg f env) (hca : RuntimeCallsAgree dm f)
-    (ha : analyze (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg f dm approx = some approxs)
+    (ha : analyze 
+      cfg f dm approx = some approxs)
     (pc : node) : ∃ tv, TNum env tv (PMap.get pc approxs) := by
   exact CompCert4Lean.Backend.Kildall.BBlock_solver.fixpoint_invariant
-    (Solver.L (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate))
+    (Solver.L 
+      )
     f.fn_entrypoint
-    (Solver.law_obligation_proof (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate))
+    (Solver.law_obligation_proof 
+      )
     f.fn_code successors_instr (transfer cfg f dm approx)
     (fun n => ∃ tv, TNum env tv n)
     ⟨fun _ => Tint, empty_typed env _⟩
@@ -1054,13 +1052,11 @@ theorem transf_instr_typed {cfg : Cfg} {g : function} {env : regenv} {dm : defma
 
 section
 
-variable [binary64_certificate : CompCert4Lean.Backend.CSE.Binary64NormalizeCertificate]
-variable [binary32_certificate : CompCert4Lean.Backend.CSE.Binary32NormalizeCertificate]
 
 theorem transf_function_wt {cfg : Cfg} {dm : defmap} {rm : romem} {f f' : function}
     {env : regenv} (hwt : wt_function cfg f env) (hca : RuntimeCallsAgree dm f)
-    (h : CSE.transf_function (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg dm rm f = OK f') :
+    (h : CSE.transf_function 
+      cfg dm rm f = OK f') :
     wt_function cfg f' env := by
   unfold CSE.transf_function at h
   dsimp only at h
@@ -1082,8 +1078,8 @@ def ProgramRuntimeCallsAgree (p : program) : Prop :=
   ∀ i f, (i, Gfun (Internal f)) ∈ p.prog_defs → RuntimeCallsAgree (prog_defmap p) f
 
 theorem transf_program_wt (cfg : Cfg) (p p' : program) (hrc : ProgramRuntimeCallsAgree p)
-    (h : CSE.transf_program (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg p = OK p')
+    (h : CSE.transf_program 
+      cfg p = OK p')
     (hp : wt_program cfg p) : wt_program cfg p' :=
   wt_program_transform_partial_mem cfg _ p p'
     (fun i f _ env hin hf hwt => ⟨env, transf_function_wt hwt (hrc i f hin) hf⟩) hp h

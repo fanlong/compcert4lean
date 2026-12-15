@@ -450,17 +450,17 @@ macro_rules | `(tactic| sel_apply) => `(tactic| first
   unfold CompCert4Lean.X86.SelectOp.intoffloat
   selok
 
-@[local simp] theorem SelectOp_floatofint_ok [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)] (e : CminorSel.expr) (h_e : exprOK e = true) :
+@[local simp] theorem SelectOp_floatofint_ok (e : CminorSel.expr) (h_e : exprOK e = true) :
     exprOK (CompCert4Lean.X86.SelectOp.floatofint e) = true := by
   unfold CompCert4Lean.X86.SelectOp.floatofint CompCert4Lean.X86.SelectOp.floatofint_match
   selok
 
-@[local simp] theorem SelectOp_intuoffloat_ok [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)] (e : CminorSel.expr) (h_e : exprOK e = true) :
+@[local simp] theorem SelectOp_intuoffloat_ok (e : CminorSel.expr) (h_e : exprOK e = true) :
     exprOK (CompCert4Lean.X86.SelectOp.intuoffloat e) = true := by
   unfold CompCert4Lean.X86.SelectOp.intuoffloat
   selok
 
-@[local simp] theorem SelectOp_floatofintu_ok [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)] (e : CminorSel.expr) (h_e : exprOK e = true) :
+@[local simp] theorem SelectOp_floatofintu_ok (e : CminorSel.expr) (h_e : exprOK e = true) :
     exprOK (CompCert4Lean.X86.SelectOp.floatofintu e) = true := by
   unfold CompCert4Lean.X86.SelectOp.floatofintu CompCert4Lean.X86.SelectOp.floatofintu_match
   selok
@@ -470,17 +470,17 @@ macro_rules | `(tactic| sel_apply) => `(tactic| first
   unfold CompCert4Lean.X86.SelectOp.intofsingle
   selok
 
-@[local simp] theorem SelectOp_singleofint_ok [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)] (e : CminorSel.expr) (h_e : exprOK e = true) :
+@[local simp] theorem SelectOp_singleofint_ok (e : CminorSel.expr) (h_e : exprOK e = true) :
     exprOK (CompCert4Lean.X86.SelectOp.singleofint e) = true := by
   unfold CompCert4Lean.X86.SelectOp.singleofint CompCert4Lean.X86.SelectOp.singleofint_match
   selok
 
-@[local simp] theorem SelectOp_intuofsingle_ok [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)] (e : CminorSel.expr) (h_e : exprOK e = true) :
+@[local simp] theorem SelectOp_intuofsingle_ok (e : CminorSel.expr) (h_e : exprOK e = true) :
     exprOK (CompCert4Lean.X86.SelectOp.intuofsingle e) = true := by
   unfold CompCert4Lean.X86.SelectOp.intuofsingle
   selok
 
-@[local simp] theorem SelectOp_singleofintu_ok [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)] [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)] (e : CminorSel.expr) (h_e : exprOK e = true) :
+@[local simp] theorem SelectOp_singleofintu_ok (e : CminorSel.expr) (h_e : exprOK e = true) :
     exprOK (CompCert4Lean.X86.SelectOp.singleofintu e) = true := by
   unfold CompCert4Lean.X86.SelectOp.singleofintu CompCert4Lean.X86.SelectOp.singleofintu_match
   selok
@@ -833,22 +833,22 @@ macro_rules | `(tactic| sel_apply) => `(tactic| first
   unfold CompCert4Lean.Backend.SelectDiv.modls
   selok
 
-@[local simp] theorem SelectDiv_divfimm_ok [certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)] (e : CminorSel.expr) (n) (h_e : exprOK e = true) :
+@[local simp] theorem SelectDiv_divfimm_ok (e : CminorSel.expr) (n) (h_e : exprOK e = true) :
     exprOK (CompCert4Lean.Backend.SelectDiv.divfimm e n) = true := by
   unfold CompCert4Lean.Backend.SelectDiv.divfimm
   selok
 
-@[local simp] theorem SelectDiv_divf_ok [certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)] (e1 : CminorSel.expr) (e2 : CminorSel.expr) (h_e1 : exprOK e1 = true) (h_e2 : exprOK e2 = true) :
+@[local simp] theorem SelectDiv_divf_ok (e1 : CminorSel.expr) (e2 : CminorSel.expr) (h_e1 : exprOK e1 = true) (h_e2 : exprOK e2 = true) :
     exprOK (CompCert4Lean.Backend.SelectDiv.divf e1 e2) = true := by
   unfold CompCert4Lean.Backend.SelectDiv.divf CompCert4Lean.Backend.SelectDiv.divf_match
   selok
 
-@[local simp] theorem SelectDiv_divfsimm_ok [certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)] (e : CminorSel.expr) (n) (h_e : exprOK e = true) :
+@[local simp] theorem SelectDiv_divfsimm_ok (e : CminorSel.expr) (n) (h_e : exprOK e = true) :
     exprOK (CompCert4Lean.Backend.SelectDiv.divfsimm e n) = true := by
   unfold CompCert4Lean.Backend.SelectDiv.divfsimm
   selok
 
-@[local simp] theorem SelectDiv_divfs_ok [certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)] (e1 : CminorSel.expr) (e2 : CminorSel.expr) (h_e1 : exprOK e1 = true) (h_e2 : exprOK e2 = true) :
+@[local simp] theorem SelectDiv_divfs_ok (e1 : CminorSel.expr) (e2 : CminorSel.expr) (h_e1 : exprOK e1 = true) (h_e2 : exprOK e2 = true) :
     exprOK (CompCert4Lean.Backend.SelectDiv.divfs e1 e2) = true := by
   unfold CompCert4Lean.Backend.SelectDiv.divfs CompCert4Lean.Backend.SelectDiv.divfs_match
   selok
@@ -894,13 +894,9 @@ section Sel
 
 open CompCert4Lean.Backend.Selection
 
-variable [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-variable [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)]
-variable [binary64_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-variable [binary32_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)]
 variable [hf : CompCert4Lean.Backend.SplitLong.helper_functions]
 
--- The lemmas share Selection's certificate and helper instances; not all use every one.
+-- The lemmas share Selection's helper instances; not all use every one.
 set_option linter.unusedSectionVars false
 
 theorem sel_constant_ok (cfg : CompCert4Lean.Config.CompilerConfig) (cst : Cminor.constant) :
@@ -1343,10 +1339,6 @@ section Prog
 
 open CompCert4Lean.Backend.Selection
 
-variable [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-variable [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)]
-variable [binary64_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 53) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 1024)]
-variable [binary32_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 24) (CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat 128)]
 
 theorem sel_function_ok (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : SelectionOracle)
     (dm) (hf : CompCert4Lean.Backend.SplitLong.helper_functions) (f : Cminor.function)

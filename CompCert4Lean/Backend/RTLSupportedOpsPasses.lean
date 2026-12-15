@@ -25,9 +25,6 @@ open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.ConstpropOp
 
 private abbrev Cfg := CompCert4Lean.Config.CompilerConfig
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
 /-! ## Lifting per-instruction preservation -/
 
@@ -111,8 +108,6 @@ theorem opOK_Osel_cond_strength_reduction (c : condition) (ty : typ) (args : Lis
   simp only [opOK, cond_strength_reduction_select_swap]
 
 theorem op_strength_reduction_ok
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (op : operation) (args : List _) (vl : List _) (hop : opOK op = true) :
     opOK (op_strength_reduction cfg op args vl).1 = true := by
   unfold op_strength_reduction
@@ -200,8 +195,6 @@ theorem cse_transf_instr_ok (dm : _) (n : CompCert4Lean.Backend.CSEdomain.number
   | _ => exact h
 
 theorem cse_transf_program_ok
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (p p' : program) (ht : CSE.transf_program cfg p = .OK p')
     (h : NoUnsupportedOpsProgram p) : NoUnsupportedOpsProgram p' := by
   refine transform_partial_program_ok _ ?_ p p' ht h
@@ -227,8 +220,6 @@ theorem cse_transf_program_ok
         exact cse_transf_instr_ok _ _ i (hok pc i hget)
 
 theorem constprop_transf_instr_ok
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (f : function) (an : _) (rm : _) (pc : node) (i : instruction)
     (h : instrOK i = true) :
     instrOK (Constprop.transf_instr cfg f an rm pc i) = true := by
@@ -277,8 +268,6 @@ theorem constprop_transf_instr_ok
     | Ireturn _ => rfl
 
 theorem constprop_transf_program_ok
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (p : program) (h : NoUnsupportedOpsProgram p) :
     NoUnsupportedOpsProgram (Constprop.transf_program cfg p) := by
   refine transform_program_ok _ (fun f hf => ?_) p h
@@ -300,8 +289,6 @@ theorem constprop_transf_program_ok
 /-! ## Deadcode -/
 
 theorem deadcode_transf_program_ok
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (p p' : program) (ht : Deadcode.transf_program cfg p = .OK p')
     (h : NoUnsupportedOpsProgram p) : NoUnsupportedOpsProgram p' := by
   refine transform_partial_program_ok _ ?_ p p' ht h

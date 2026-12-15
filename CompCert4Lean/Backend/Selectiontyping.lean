@@ -455,10 +455,6 @@ theorem select_ck (ty cond) {args : exprlist} {e1 e2 : expr}
     CK (intofsingle e) = some Tint := by sel_ctor intofsingle
 
 section Cert
-variable [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
 @[simp] theorem floatofint_ck {e : expr} (h : CK e = some Tint) :
     CK (floatofint e) = some Tfloat := by sel_ctor floatofint
@@ -624,10 +620,6 @@ variable [hf : CompCert4Lean.Backend.SplitLong.helper_functions]
 end
 
 section
-variable [i64 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [i32 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 @[simp] theorem divfimm_ck (n) {e : expr} (h : CK e = some Tfloat) :
     CK (divfimm e n) = some Tfloat := by sel_ctor divfimm
 @[simp] theorem divf_ck {e1 e2 : expr} (h1 : CK e1 = some Tfloat) (h2 : CK e2 = some Tfloat) :
@@ -784,14 +776,6 @@ theorem lowlong_ck {e : expr} (h : CK e = some Tlong) :
   sel_ctor CompCert4Lean.Backend.SplitLong.lowlong
 
 variable [hf : helper_functions]
-  [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-  [i64 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [i32 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
   (cfg : CompCert4Lean.Config.CompilerConfig)
 
 theorem sel_unop_ck (hx : HelpersOk ext) (op : Cminor.unary_operation) {e : expr} {t1 t2 : typ}
@@ -949,14 +933,6 @@ theorem sel_switch_long_wt {t : comptree} (hb : TreeBounded t) {le : List typ} {
     (fun _ _ h => lowlong_ck h) t hb ha
 
 variable [hf : helper_functions]
-  [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-  [i64 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [i32 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
   (cfg : CompCert4Lean.Config.CompilerConfig)
 
 omit hok hext in
@@ -1332,14 +1308,6 @@ variable {ok : ident → Bool} {ext : ident → signature → Bool} {H : ident �
 include hok hext
 
 variable
-  [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-  [i64 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [i32 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
   (cfg : CompCert4Lean.Config.CompilerConfig)
 
 theorem sel_function_wt {oracle : SelectionOracle} (hsw : SwitchOk oracle)
@@ -1483,14 +1451,6 @@ theorem transform_partial_var {A B V : Type} {tf : A → res B} {p : program (fu
       exact Inliningtyping.transf_globdefs_var_mem _ _ _ _ hd i w hm
 
 variable
-  [c64 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [c32 : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-  [i64 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [i32 : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
   (cfg : CompCert4Lean.Config.CompilerConfig)
 
 /-- Selection then RTLgen yield a well-typed RTL program whose runtime calls

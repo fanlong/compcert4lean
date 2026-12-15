@@ -25,9 +25,6 @@ open CompCert4Lean.Backend.RTLtyping
 open CompCert4Lean.Backend.RTLSupportedOps
 
 private abbrev Cfg := CompCert4Lean.Config.CompilerConfig
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 
 /-- Every instruction of `c` passes `instrNA`. -/
 def CodeNA (c : code) : Prop :=
@@ -117,8 +114,6 @@ theorem unusedglob_transf_program_na (p p' : program) (hp : SigsNAProgram p)
 /-! ## Constprop -/
 
 theorem constprop_transf_instr_na
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (f : function) (an : _) (rm : _) (pc : node) (i : instruction)
     (h : instrNA i = true) :
     instrNA (Constprop.transf_instr cfg f an rm pc i) = true := by
@@ -167,8 +162,6 @@ theorem constprop_transf_instr_na
     | Ireturn _ => rfl
 
 theorem constprop_transf_program_na
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (p : program) (h : SigsNAProgram p) :
     SigsNAProgram (Constprop.transf_program cfg p) := by
   refine transform_program_na _ (fun f hf => ?_) p h
@@ -198,8 +191,6 @@ theorem cse_transf_instr_na (dm : _) (n : CompCert4Lean.Backend.CSEdomain.number
     all_goals first | rfl | exact h | contradiction
 
 theorem cse_transf_program_na
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (p p' : program) (ht : CSE.transf_program cfg p = .OK p')
     (h : SigsNAProgram p) : SigsNAProgram p' := by
   refine transform_partial_program_na _ ?_ p p' ht h
@@ -227,8 +218,6 @@ theorem cse_transf_program_na
 /-! ## Deadcode -/
 
 theorem deadcode_transf_program_na
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : Cfg) (p p' : program) (ht : Deadcode.transf_program cfg p = .OK p')
     (h : SigsNAProgram p) : SigsNAProgram p' := by
   refine transform_partial_program_na _ ?_ p p' ht h

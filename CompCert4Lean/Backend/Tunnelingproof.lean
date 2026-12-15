@@ -565,23 +565,15 @@ def match_parent_locsetStatement : Prop :=
     list_forall2 match_stackframes s ts →
     locmap_lessdef (parent_locset s) (parent_locset ts)
 
-def tunnel_step_correctStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def tunnel_step_correctStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog tprog : program),
     match_prog prog tprog →
     ∀ (st1 : state) (t : trace) (st2 : state),
-      step (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
+      step
         cfg xi (Genv.globalenv prog) st1 t st2 →
       ∀ st1', match_states st1 st1' →
         (∃ st2',
-          step (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
+          step
             cfg xi (Genv.globalenv tprog) st1' t st2' ∧
           match_states st2 st2') ∨
         (measure st2 < measure st1 ∧ t = E0 ∧ match_states st2 st1')
@@ -595,20 +587,12 @@ def transf_final_statesStatement : Prop :=
   ∀ (st1 st2 : state) (r : CompCert4Lean.Lib.Integers.int),
     match_states st1 st2 → final_state st1 r → final_state st2 r
 
-def transf_program_correctStatement
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def transf_program_correctStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog tprog : program),
     match_prog prog tprog →
     forward_simulation
-      (semantics (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg xi prog)
-      (semantics (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) cfg xi tprog)
+      (semantics cfg xi prog)
+      (semantics cfg xi tprog)
 
 end CompCert4Lean.Backend.Tunnelingproof
 
@@ -2618,7 +2602,6 @@ open CompCert4Lean.X86.Op
 open CompCert4Lean.Lib.Coqlib
 open CompCert4Lean.Lib.Maps
 open CompCert4Lean.Lib.Integers
-open CompCert4Lean.Flocq.IEEE754.Binary (BinaryNormalizeCertificate)
 
 private theorem pgts_add_zero (x : Z) : zOfInt (intOfZ x + 0) = x := by
   simp [zOfInt_intOfZ]
@@ -2760,8 +2743,6 @@ private theorem pgts_lessdef_two {v w : val} {vs : List val}
     exact ⟨v2, w', rfl, hv, hl⟩
 
 private theorem pgts_call_extends
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) (ge : Senv.t)
     (vargs : List val) (m1 : mem) (t : trace) (vres : val) (m2 m1' : mem)
     (vargs' : List val)
@@ -2953,8 +2934,6 @@ private theorem pgts_addressing64_aux {F V : Type} (ge : Genv.t F V)
 
 set_option maxHeartbeats 2000000 in
 private theorem pgts_operation_aux
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     {F V : Type} (ge : Genv.t F V) (sp : val) (op : operation)
     (vl1 vl2 : List val) (v : val) (m1 m2 : mem)
     (hl : Val.lessdef_list vl1 vl2) (hext : Mem.extends m1 m2)
@@ -4016,7 +3995,7 @@ private theorem pgts_operation_aux
           | lessdef_list_cons => have hn : (none : Option val) = some v := heval; cases hn
           | lessdef_list_nil =>
               refine ⟨v, ?_, Val.lessdef_refl _⟩
-              exact pgts_unary_partial_aux (fun v1 => Val.floatofint (binary64_certificate := binary64_certificate) v1) rfl h1 heval
+              exact pgts_unary_partial_aux (fun v1 => Val.floatofint v1) rfl h1 heval
   | Ointofsingle =>
       cases hl with
       | lessdef_list_nil => have hn : (none : Option val) = some v := heval; cases hn
@@ -4034,7 +4013,7 @@ private theorem pgts_operation_aux
           | lessdef_list_cons => have hn : (none : Option val) = some v := heval; cases hn
           | lessdef_list_nil =>
               refine ⟨v, ?_, Val.lessdef_refl _⟩
-              exact pgts_unary_partial_aux (fun v1 => Val.singleofint (binary32_certificate := binary32_certificate) v1) rfl h1 heval
+              exact pgts_unary_partial_aux (fun v1 => Val.singleofint v1) rfl h1 heval
   | Olongoffloat =>
       cases hl with
       | lessdef_list_nil => have hn : (none : Option val) = some v := heval; cases hn
@@ -4052,7 +4031,7 @@ private theorem pgts_operation_aux
           | lessdef_list_cons => have hn : (none : Option val) = some v := heval; cases hn
           | lessdef_list_nil =>
               refine ⟨v, ?_, Val.lessdef_refl _⟩
-              exact pgts_unary_partial_aux (fun v1 => Val.floatoflong (binary64_certificate := binary64_certificate) v1) rfl h1 heval
+              exact pgts_unary_partial_aux (fun v1 => Val.floatoflong v1) rfl h1 heval
   | Olongofsingle =>
       cases hl with
       | lessdef_list_nil => have hn : (none : Option val) = some v := heval; cases hn
@@ -4070,7 +4049,7 @@ private theorem pgts_operation_aux
           | lessdef_list_cons => have hn : (none : Option val) = some v := heval; cases hn
           | lessdef_list_nil =>
               refine ⟨v, ?_, Val.lessdef_refl _⟩
-              exact pgts_unary_partial_aux (fun v1 => Val.singleoflong (binary32_certificate := binary32_certificate) v1) rfl h1 heval
+              exact pgts_unary_partial_aux (fun v1 => Val.singleoflong v1) rfl h1 heval
   | Ocmp c =>
       have hv : (Val.of_optbool (eval_condition c vl1 m1)) = v := Option.some.inj heval
       subst v
@@ -4149,8 +4128,6 @@ private theorem pgts_eval_builtin_args : eval_builtin_args_lessdefStatement := b
       exact ⟨v' :: vl', .cons _ _ hv' hvl', Val.lessdef_list_cons _ _ _ _ hd hdl⟩
 
 private theorem pgts_call_symbols
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ef : external_function) : external_call_symbols_preserved xi ef := by
   intro ge1 ge2 args m t v n heq hc
   cases ef with
@@ -4197,9 +4174,7 @@ private theorem pgts_call_symbols
   | EF_debug kind text targs => cases hc; constructor
 
 set_option maxHeartbeats 1000000 in
-theorem tunnel_step_correct
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem tunnel_step_correct :
     tunnel_step_correctStatement := by
   intro cfg xi prog tprog TRANSL st1 t st2 STEP st1' MS
   cases STEP with
@@ -4465,23 +4440,16 @@ end CompCert4Lean.Backend.Tunnelingproof
 namespace CompCert4Lean.Backend.Tunnelingproof
 
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
-open CompCert4Lean.Flocq.IEEE754.Binary (BinaryNormalizeCertificate)
 open CompCert4Lean.Backend.Tunneling
 open CompCert4Lean.Backend.LTL
 open CompCert4Lean.Common.Smallstep
 
-theorem transf_program_correct
-    [binary64_certificate : BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+theorem transf_program_correct :
     transf_program_correctStatement := by
   intro cfg xi prog tprog TRANSL
   refine CompCert4Lean.Common.Smallstep.forward_simulation_opt
-    (L1 := semantics (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg xi prog)
-    (L2 := semantics (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) cfg xi tprog)
+    (L1 := semantics cfg xi prog)
+    (L2 := semantics cfg xi tprog)
     ?_ match_states ?_ ?_ measure ?_
   · intro id
     exact (senv_preserved prog tprog TRANSL).2.1 id

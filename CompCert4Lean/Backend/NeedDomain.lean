@@ -45,8 +45,6 @@ private abbrev val := CompCert4Lean.Common.Values.val
 private abbrev block := CompCert4Lean.Common.Values.block
 private abbrev mem := CompCert4Lean.Common.Memory.mem
 private abbrev genv := CompCert4Lean.Backend.RTL.genv
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
 private abbrev zOfNat := ZArith.BinInt.Z.of_nat
 private abbrev z0 : Z := .Z0
 private abbrev z1 : Z := .Zpos .xH
@@ -603,15 +601,11 @@ def default_needs_of_condition_soundStatement : Prop :=
       vagree_list args1 args2 [] →
       eval_condition cond args2 m2 = some b
 
-def default_needs_of_operation_soundStatement
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] : Prop :=
+def default_needs_of_operation_soundStatement : Prop :=
   ∀ (ge : genv) (sp : block) (m1 m2 : mem),
     (∀ b ofs k p, Mem.perm m1 b ofs k p → Mem.perm m2 b ofs k p) →
     ∀ op args1 v1 args2 nv,
       eval_operation
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         ge (Vptr sp Ptrofs.zero) op args1 m1 = some v1 →
       (vagree_list args1 args2 [] ∨
        vagree_list args1 args2 (default nv :: []) ∨
@@ -619,8 +613,6 @@ def default_needs_of_operation_soundStatement
        vagree_list args1 args2 (default nv :: default nv :: default nv :: [])) →
       nv ≠ Nothing →
       ∃ v2, eval_operation
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         ge (Vptr sp Ptrofs.zero) op args2 m2 = some v2 ∧
         vagree v1 v2 nv
 
@@ -9337,9 +9329,7 @@ private theorem pg_vagree_3 (vl1 vl2 : List val) : vagree_list vl1 vl2 [All, All
       exact Val.lessdef_list_cons v1 v2 vl1 vl2 (vagree_lessdef v1 v2 All hhead)
         (pg_vagree_2 vl1 vl2 htail)
 
-theorem default_needs_of_operation_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem default_needs_of_operation_sound :
     default_needs_of_operation_soundStatement := by
   intro ge sp m1 m2 hperm op args1 v1 args2 nv heval hargs hnv
   have hdef : default nv = All := by cases nv <;> simp [default] at hnv ⊢

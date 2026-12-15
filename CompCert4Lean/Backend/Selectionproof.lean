@@ -13,6 +13,7 @@ import CompCert4Lean.Common.Values
 import CompCert4Lean.Foundation.Logic
 import CompCert4Lean.Lib.Coqlib
 import CompCert4Lean.Lib.Integers
+import CompCert4Lean.Lib.FloatsTheory
 
 /-!
 # Correctness surface for instruction selection
@@ -58,10 +59,6 @@ private abbrev HelperFunctions := CompCert4Lean.Backend.SplitLong.helper_functio
 private abbrev KnownIdents := CompCert4Lean.Backend.Cminortyping.known_idents
 private abbrev CompilerConfig := CompCert4Lean.Config.CompilerConfig
 private abbrev SelectionOracle := CompCert4Lean.Backend.Selection.SelectionOracle
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev BexactInverseCertificate :=
-  CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
 private abbrev RocqString :=
   CompCert4Lean.Foundation.RocqString.Rocq.Coq.Strings.String.string
 private abbrev zle := ZArith.BinInt.Z.le
@@ -76,38 +73,22 @@ private instance cminorProgramLinker : Linker CminorProgram :=
 /-! Relational specification of instruction selection. -/
 
 def match_fundef
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (oracle : SelectionOracle)
     (cunit : CminorProgram) (f : CminorFundef)
     (tf : CminorSelFundef) : Prop :=
   ∃ hf : HelperFunctions,
     CompCert4Lean.Backend.SplitLongproof.helper_functions_declared cunit hf ∧
     sel_fundef cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate)
       (prog_defmap cunit) hf f = .OK tf
 
 def match_prog
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (oracle : SelectionOracle) (p : CminorProgram)
     (tp : CminorSelProgram) : Prop :=
   @CompCert4Lean.Common.Linking.match_program
     CminorFundef Unit CminorSelFundef Unit
     (CompCert4Lean.Common.Linking.Linker_fundef Cminor.function)
     CompCert4Lean.Common.Linking.Linker_unit
-    (fun cu f tf => match_fundef cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) cu f tf) Eq p tp
+    (fun cu f tf => match_fundef cfg oracle cu f tf) Eq p tp
 
 /-! Local environment less-definedness. -/
 
@@ -134,14 +115,10 @@ abbrev Rlong_intro := @Rlong.intro
 /-! The eventual relation used by the simulation diagram. -/
 
 def eventually
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (prog : CminorProgram) (xi : ExternalCalls) (n : Nat) (s : Cminor.state)
     (P : Cminor.state → Prop) : Prop :=
   CompCert4Lean.Common.Smallstep.eventually
-    (fun ge => Cminor.step
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi ge)
+    (fun ge => Cminor.step xi ge)
     Cminor.final_state (Genv.globalenv prog) n s P
 
 /-! Semantic state matching.  The generated constructor names are part of the
@@ -149,10 +126,6 @@ source-facing API and are intentionally retained. -/
 
 mutual
 inductive match_cont
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (oracle : SelectionOracle)
     (prog : CminorProgram) :
     CminorProgram → HelperFunctions → KnownIdents → typenv →
@@ -161,68 +134,32 @@ inductive match_cont
       (ki : KnownIdents) (env : typenv) (s : Cminor.stmt) (kont : CminorSel.stmt)
       (s' : CminorSel.stmt) (k : Cminor.cont) (k' : CminorSel.cont)
       (hsel : sel_stmt cfg oracle
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         (prog_defmap cunit) ki env s kont = .OK s')
       (hcont : match_cont
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog cunit hf ki env k k') :
       match_cont
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog cunit hf ki env
         (Cminor.Kseq s k) (CminorSel.Kseq s' k')
   | match_cont_block (cunit : CminorProgram) (hf : HelperFunctions)
       (ki : KnownIdents) (env : typenv) (k : Cminor.cont) (k' : CminorSel.cont)
       (hcont : match_cont
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog cunit hf ki env k k') :
       match_cont
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog cunit hf ki env
         (Cminor.Kblock k) (CminorSel.Kblock k')
   | match_cont_other (cunit : CminorProgram) (hf : HelperFunctions)
       (ki : KnownIdents) (env : typenv) (k : Cminor.cont) (k' : CminorSel.cont)
       (hcall : match_call_cont
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog k k') :
       match_cont
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog cunit hf ki env k k'
 
 inductive match_call_cont
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (oracle : SelectionOracle)
     (prog : CminorProgram) :
     Cminor.cont → CminorSel.cont → Prop where
   | match_cont_stop :
       match_call_cont
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog Cminor.Kstop CminorSel.Kstop
   | match_cont_call (cunit : CminorProgram) (hf : HelperFunctions)
       (env : typenv) (id : Option ident) (f : Cminor.function) (sp : val)
@@ -231,34 +168,18 @@ inductive match_call_cont
       (hlink : linkorder cunit prog)
       (hhf : CompCert4Lean.Backend.SplitLongproof.helper_functions_declared cunit hf)
       (hsel : sel_function cfg oracle
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         (prog_defmap cunit) hf f = .OK f')
       (hty : type_function f = .OK env)
       (hcont : match_cont
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog cunit hf
         (CompCert4Lean.Backend.Selection.known_id f) env k k')
       (hld : env_lessdef e e') :
       match_call_cont
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog (Cminor.Kcall id f sp e k)
         (CminorSel.Kcall id f' sp e' k')
 end
 
 inductive match_states
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (oracle : SelectionOracle)
     (prog : CminorProgram) :
     Cminor.state → CminorSel.state → Prop where
@@ -270,32 +191,16 @@ inductive match_states
       (hlink : linkorder cunit prog)
       (hhf : CompCert4Lean.Backend.SplitLongproof.helper_functions_declared cunit hf)
       (hsel : sel_function cfg oracle
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         (prog_defmap cunit) hf f = .OK f')
       (hty : type_function f = .OK env)
       (hstmt : sel_stmt cfg oracle
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         (prog_defmap cunit)
         (CompCert4Lean.Backend.Selection.known_id f) env s k = .OK s')
       (hcont : match_cont
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog cunit hf
         (CompCert4Lean.Backend.Selection.known_id f) env kont k')
       (hld : env_lessdef e e') (hme : Mem.extends m m') :
       match_states
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog (Cminor.State f s kont sp e m)
         (CminorSel.State f' s' k' sp e' m')
   | match_callstate (cunit : CminorProgram) (f : CminorFundef)
@@ -303,39 +208,19 @@ inductive match_states
       (k : Cminor.cont) (k' : CminorSel.cont) (m m' : mem)
       (hlink : linkorder cunit prog)
       (hfun : match_fundef cfg oracle
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cunit f f')
       (hcont : match_call_cont
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog k k')
       (hld : Val.lessdef_list args args') (hme : Mem.extends m m') :
       match_states
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog (Cminor.Callstate f args k m)
         (CminorSel.Callstate f' args' k' m')
   | match_returnstate (v v' : val) (k : Cminor.cont) (k' : CminorSel.cont)
       (m m' : mem)
       (hcont : match_call_cont
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog k k')
       (hld : Val.lessdef v v') (hme : Mem.extends m m') :
       match_states
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog (Cminor.Returnstate v k m)
         (.Returnstate v' k' m')
   | match_builtin_1 (cunit : CminorProgram) (hf : HelperFunctions)
@@ -346,36 +231,19 @@ inductive match_states
       (hlink : linkorder cunit prog)
       (hhf : CompCert4Lean.Backend.SplitLongproof.helper_functions_declared cunit hf)
       (hsel : sel_function cfg oracle
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         (prog_defmap cunit) hf f = .OK f')
       (hty : type_function f = .OK env)
       (hcont : match_cont
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog cunit hf
         (CompCert4Lean.Backend.Selection.known_id f) env k k')
       (heval : @Cminor.eval_exprlist
-        binary64_certificate binary32_certificate
         (Genv.globalenv prog) sp e m al args)
       (hld : env_lessdef e e') (hme : Mem.extends m m') :
       match_states
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog
         (Cminor.Callstate (.External ef) args (Cminor.Kcall optid f sp e k) m)
         (CminorSel.State f'
           (sel_builtin cfg
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
-            (binary64_inverse_certificate := binary64_inverse_certificate)
-            (binary32_inverse_certificate := binary32_inverse_certificate)
             optid ef al) k' sp e' m')
   | match_builtin_2 (cunit : CminorProgram) (hf : HelperFunctions)
       (v v' : val) (optid : Option ident) (f : Cminor.function) (sp : val)
@@ -384,27 +252,15 @@ inductive match_states
       (hlink : linkorder cunit prog)
       (hhf : CompCert4Lean.Backend.SplitLongproof.helper_functions_declared cunit hf)
       (hsel : sel_function cfg oracle
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         (prog_defmap cunit) hf f = .OK f')
       (hty : type_function f = .OK env)
       (hcont : match_cont
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog cunit hf
         (CompCert4Lean.Backend.Selection.known_id f) env k k')
       (hld : Val.lessdef v v')
       (hlde : env_lessdef (Cminor.set_optvar optid v e) e')
       (hme : Mem.extends m m') :
       match_states
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog
         (Cminor.Returnstate v (Cminor.Kcall optid f sp e k) m)
         (CminorSel.State f' CminorSel.Sskip k' sp e' m')
@@ -428,10 +284,6 @@ def nolabel' (s : CminorSel.stmt) : Prop :=
 
 /-! Exact source declaration descriptors for later proof migration. -/
 
-variable [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-variable [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
 variable (cfg : CompilerConfig) (oracle : SelectionOracle)
 
 def record_globdefs_soundStatement : Prop :=
@@ -456,15 +308,7 @@ def get_helpers_correctStatement : Prop :=
 def transf_program_matchStatement : Prop :=
   ∀ (p : CminorProgram) (tp : CminorSelProgram),
     sel_program cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate)
-      p = .OK tp → match_prog cfg oracle
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate) p tp
+      p = .OK tp → match_prog cfg oracle p tp
 
 def helper_functions_declared_linkorderStatement : Prop :=
   ∀ (p p' : CminorProgram) (hf : HelperFunctions),
@@ -474,96 +318,56 @@ def helper_functions_declared_linkorderStatement : Prop :=
 
 def wt_progStatement : Prop :=
   ∀ (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog → wt_program prog
+    match_prog cfg oracle prog tprog → wt_program prog
 
 def symbols_preservedStatement : Prop :=
   ∀ (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog →
+    match_prog cfg oracle prog tprog →
       ∀ s : ident,
         Genv.find_symbol (Genv.globalenv tprog) s =
           Genv.find_symbol (Genv.globalenv prog) s
 
 def senv_preservedStatement : Prop :=
   ∀ (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog →
+    match_prog cfg oracle prog tprog →
       Senv.equiv (Genv.to_senv (Genv.globalenv prog))
         (Genv.to_senv (Genv.globalenv tprog))
 
 def function_ptr_translatedStatement : Prop :=
   ∀ (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog →
+    match_prog cfg oracle prog tprog →
       ∀ (b : block) (f : CminorFundef),
         Genv.find_funct_ptr (Genv.globalenv prog) b = some f →
           ∃ (cu : CminorProgram) (tf : CminorSelFundef),
             Genv.find_funct_ptr (Genv.globalenv tprog) b = some tf ∧
             match_fundef cfg oracle
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate)
-              (binary64_inverse_certificate := binary64_inverse_certificate)
-              (binary32_inverse_certificate := binary32_inverse_certificate)
               cu f tf ∧ linkorder cu prog
 
 def functions_translatedStatement : Prop :=
   ∀ (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog →
+    match_prog cfg oracle prog tprog →
       ∀ (v v' : val) (f : CminorFundef),
         Genv.find_funct (Genv.globalenv prog) v = some f →
         Val.lessdef v v' →
           ∃ (cu : CminorProgram) (tf : CminorSelFundef),
             Genv.find_funct (Genv.globalenv tprog) v' = some tf ∧
             match_fundef cfg oracle
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate)
-              (binary64_inverse_certificate := binary64_inverse_certificate)
-              (binary32_inverse_certificate := binary32_inverse_certificate)
               cu f tf ∧ linkorder cu prog
 
 def sig_function_translatedStatement : Prop :=
   ∀ (cu : CminorProgram) (f : CminorFundef) (tf : CminorSelFundef),
     match_fundef cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate)
       cu f tf → CminorSel.funsig tf = Cminor.funsig f
 
 def stackspace_function_translatedStatement : Prop :=
   ∀ (dm : PTree.t Globdef) (hf : HelperFunctions)
     (f : Cminor.function) (tf : CminorSel.function),
     sel_function cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate)
       dm hf f = .OK tf → tf.fn_stackspace = f.fn_stackspace
 
 def helper_functions_preservedStatement : Prop :=
   ∀ (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog →
+    match_prog cfg oracle prog tprog →
       ∀ hf : HelperFunctions,
         CompCert4Lean.Backend.SplitLongproof.helper_functions_declared prog hf →
           CompCert4Lean.Backend.SplitLongproof.helper_functions_declared tprog hf
@@ -572,27 +376,19 @@ def eval_condexpr_of_exprStatement
  : Prop :=
   ∀ (xi : ExternalCalls) (tprog : CminorSelProgram) (sp : val) (e : Env) (m : mem)
     (a : CminorSel.expr) (le : CminorSel.letenv) (v : val) (b : Bool),
-    CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le a v →
+    CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le a v →
     Val.bool_of_val v b →
-      CminorSel.eval_condexpr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le
+      CminorSel.eval_condexpr xi (Genv.globalenv tprog) sp e m le
         (condexpr_of_expr a) b
 
 def eval_condition_of_exprStatement
  : Prop :=
   ∀ (xi : ExternalCalls) (tprog : CminorSelProgram) (sp : val) (e : Env) (m : mem)
     (a : CminorSel.expr) (le : CminorSel.letenv) (v : val) (b : Bool),
-    CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le a v →
+    CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le a v →
     Val.bool_of_val v b →
       ∃ vl,
-        CminorSel.eval_exprlist
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le
+        CminorSel.eval_exprlist xi (Genv.globalenv tprog) sp e m le
           (condition_of_expr a).2 vl ∧
         eval_condition (condition_of_expr a).1 vl m = some b
 
@@ -601,88 +397,54 @@ def eval_loadStatement
   ∀ (xi : ExternalCalls) (tprog : CminorSelProgram) (sp : val) (e : Env) (m : mem)
     (le : CminorSel.letenv) (a : CminorSel.expr) (v : val) (chunk : memory_chunk)
     (v' : val),
-    CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le a v →
+    CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le a v →
     Mem.loadv chunk m v = some v' →
-      CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le (load chunk a) v'
+      CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le (load chunk a) v'
 
 def eval_storeStatement
  : Prop :=
   ∀ (xi : ExternalCalls) (tprog : CminorSelProgram) (sp : val) (e : Env) (m : mem)
     (chunk : memory_chunk) (a1 a2 : CminorSel.expr) (v1 v2 : val)
     (f : CminorSel.function) (k : CminorSel.cont) (m' : mem),
-    CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m [] a1 v1 →
-    CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m [] a2 v2 →
+    CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m [] a1 v1 →
+    CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m [] a2 v2 →
     Mem.storev chunk m v1 v2 = some m' →
-      CminorSel.step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog)
+      CminorSel.step xi (Genv.globalenv tprog)
         (CminorSel.State f (store chunk a1 a2) k sp e m) E0
         (CminorSel.State f CminorSel.Sskip k sp e m')
 
 def eval_sel_unopStatement
  : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog →
+    match_prog cfg oracle prog tprog →
     ∀ (cunit : CminorProgram) (hf : HelperFunctions),
       linkorder cunit prog →
       CompCert4Lean.Backend.SplitLongproof.helper_functions_declared cunit hf →
       ∀ (sp : val) (e : Env) (m : mem) (le : CminorSel.letenv)
         (op : Cminor.unary_operation) (a1 : CminorSel.expr) (v1 v : val),
-        CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le a1 v1 →
-        Cminor.eval_unop
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) op v1 = some v →
+        CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le a1 v1 →
+        Cminor.eval_unop op v1 = some v →
           ∃ v',
-            CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le
+            CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le
               (sel_unop
-                (binary64_certificate := binary64_certificate)
-                (binary32_certificate := binary32_certificate)
                 op a1) v' ∧ Val.lessdef v v'
 
 def eval_sel_binopStatement
  : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog →
+    match_prog cfg oracle prog tprog →
     ∀ (cunit : CminorProgram) (hf : HelperFunctions),
       linkorder cunit prog →
       CompCert4Lean.Backend.SplitLongproof.helper_functions_declared cunit hf →
       ∀ (sp : val) (e : Env) (m : mem) (le : CminorSel.letenv)
         (op : Cminor.binary_operation) (a1 a2 : CminorSel.expr)
         (v1 v2 v : val),
-        CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le a1 v1 →
-        CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le a2 v2 →
+        CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le a1 v1 →
+        CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le a2 v2 →
         Cminor.eval_binop op v1 v2 m = some v →
           ∃ v',
-            CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le
+            CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le
               (sel_binop cfg
-                (binary64_inverse_certificate := binary64_inverse_certificate)
-                (binary32_inverse_certificate := binary32_inverse_certificate)
                 op a1 a2) v' ∧ Val.lessdef v v'
 
 def eval_sel_selectStatement
@@ -690,20 +452,12 @@ def eval_sel_selectStatement
   ∀ (xi : ExternalCalls) (tprog : CminorSelProgram) (sp : val) (e : Env) (m : mem)
     (le : CminorSel.letenv) (a1 a2 a3 : CminorSel.expr) (v1 v2 v3 : val)
     (b : Bool) (ty : typ),
-    CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le a1 v1 →
-    CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le a2 v2 →
-    CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le a3 v3 →
+    CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le a1 v1 →
+    CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le a2 v2 →
+    CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le a3 v3 →
     Val.bool_of_val v1 b →
       ∃ v,
-        CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le
+        CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le
           (sel_select ty a1 a2 a3) v ∧
         Val.lessdef (Val.select (some b) v2 v3 ty) v
 
@@ -713,16 +467,10 @@ def eval_sel_known_builtinStatement
     (bf : builtin_function) (args : CminorSel.exprlist) (a : CminorSel.expr)
     (vl : List val) (v : val) (le : CminorSel.letenv),
     sel_known_builtin bf args = some a →
-    CminorSel.eval_exprlist
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le args vl →
-    builtin_function_sem
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) bf vl = some v →
+    CminorSel.eval_exprlist xi (Genv.globalenv tprog) sp e m le args vl →
+    builtin_function_sem bf vl = some v →
       ∃ v',
-        CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le a v' ∧
+        CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le a v' ∧
         Val.lessdef v v'
 
 def expr_is_addrof_ident_correctStatement : Prop :=
@@ -735,9 +483,7 @@ def classify_call_correctStatement
   ∀ (prog unit : CminorProgram) (sp : val) (e : Env) (m : mem)
       (a : Cminor.expr) (v : val) (fd : CminorFundef),
     linkorder unit prog →
-    Cminor.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) (Genv.globalenv prog) sp e m a v →
+    Cminor.eval_expr (Genv.globalenv prog) sp e m a v →
     Genv.find_funct (Genv.globalenv prog) v = some fd →
     match classify_call (prog_defmap unit) a with
     | Call_default => True
@@ -753,54 +499,36 @@ def sel_switch_correct_recStatement
     (R : Z → val → Prop),
     (∀ (sp : val) (e : Env) (m : mem) (le : CminorSel.letenv)
       (a : CminorSel.expr) (v : val) (i n : Z),
-      CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le a v →
+      CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le a v →
       R i v → zle .Z0 n ∧ ZArith.BinInt.Z.lt n modulus →
-      CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le (make_cmp_eq a n)
+      CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le (make_cmp_eq a n)
         (Val.of_bool (proj_sumbool (zeq i n)))) →
     (∀ (sp : val) (e : Env) (m : mem) (le : CminorSel.letenv)
       (a : CminorSel.expr) (v : val) (i n : Z),
-      CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le a v →
+      CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le a v →
       R i v → zle .Z0 n ∧ ZArith.BinInt.Z.lt n modulus →
-      CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le (make_cmp_ltu a n)
+      CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le (make_cmp_ltu a n)
         (Val.of_bool (proj_sumbool (CompCert4Lean.Lib.Coqlib.zlt i n)))) →
     (∀ (sp : val) (e : Env) (m : mem) (le : CminorSel.letenv)
       (a : CminorSel.expr) (v : val) (i n : Z),
-      CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le a v →
+      CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le a v →
       R i v → zle .Z0 n ∧ ZArith.BinInt.Z.lt n modulus →
       ∃ v',
-        CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le (make_sub a n) v' ∧
+        CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le (make_sub a n) v' ∧
         R (ZArith.BinInt.Z.modulo (ZArith.BinInt.Z.sub i n) modulus) v') →
     (∀ (sp : val) (e : Env) (m : mem) (le : CminorSel.letenv)
       (a : CminorSel.expr) (v : val) (i : Z),
-      CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le a v →
+      CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le a v →
       R i v →
       ∃ v',
-        CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le (make_to_int a) v' ∧
+        CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le (make_to_int a) v' ∧
         Rint (ZArith.BinInt.Z.modulo i Int.modulus) v') →
     ∀ (sp : val) (e : Env) (m : mem) (varg : val) (i : Z) (x : Nat),
       R i varg →
       ∀ (t : comptree) (arg : Nat) (le : CminorSel.letenv),
         wf_comptree modulus t → nth_error le arg = some varg →
         comptree_match modulus i t = some x →
-        CminorSel.eval_exitexpr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le
+        CminorSel.eval_exitexpr xi (Genv.globalenv tprog) sp e m le
           (sel_switch make_cmp_eq make_cmp_ltu make_sub make_to_int arg t) x
 
 def sel_switch_correctStatement
@@ -811,57 +539,37 @@ def sel_switch_correctStatement
     (R : Z → val → Prop),
     (∀ (sp : val) (e : Env) (m : mem) (le : CminorSel.letenv)
       (a : CminorSel.expr) (v : val) (i n : Z),
-      CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le a v →
+      CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le a v →
       R i v → zle .Z0 n ∧ ZArith.BinInt.Z.lt n modulus →
-      CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le (make_cmp_eq a n)
+      CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le (make_cmp_eq a n)
         (Val.of_bool (proj_sumbool (zeq i n)))) →
     (∀ (sp : val) (e : Env) (m : mem) (le : CminorSel.letenv)
       (a : CminorSel.expr) (v : val) (i n : Z),
-      CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le a v →
+      CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le a v →
       R i v → zle .Z0 n ∧ ZArith.BinInt.Z.lt n modulus →
-      CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le (make_cmp_ltu a n)
+      CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le (make_cmp_ltu a n)
         (Val.of_bool (proj_sumbool (CompCert4Lean.Lib.Coqlib.zlt i n)))) →
     (∀ (sp : val) (e : Env) (m : mem) (le : CminorSel.letenv)
       (a : CminorSel.expr) (v : val) (i n : Z),
-      CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le a v →
+      CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le a v →
       R i v → zle .Z0 n ∧ ZArith.BinInt.Z.lt n modulus →
       ∃ v',
-        CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le (make_sub a n) v' ∧
+        CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le (make_sub a n) v' ∧
         R (ZArith.BinInt.Z.modulo (ZArith.BinInt.Z.sub i n) modulus) v') →
     (∀ (sp : val) (e : Env) (m : mem) (le : CminorSel.letenv)
       (a : CminorSel.expr) (v : val) (i : Z),
-      CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le a v →
+      CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le a v →
       R i v →
       ∃ v',
-        CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le (make_to_int a) v' ∧
+        CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le (make_to_int a) v' ∧
         Rint (ZArith.BinInt.Z.modulo i Int.modulus) v') →
     ∀ (dfl : Nat) (cases : table) (arg : CminorSel.expr)
       (sp : val) (e : Env) (m : mem) (varg : val) (i : Z) (t : comptree)
       (le : CminorSel.letenv),
       validate_switch modulus dfl cases t = true →
-      CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le arg varg →
+      CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le arg varg →
       R i varg → zle .Z0 i ∧ ZArith.BinInt.Z.lt i modulus →
-      CminorSel.eval_exitexpr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le
+      CminorSel.eval_exitexpr xi (Genv.globalenv tprog) sp e m le
         (.XElet arg (sel_switch make_cmp_eq make_cmp_ltu make_sub make_to_int 0 t))
         (switch_target i dfl cases)
 
@@ -871,12 +579,8 @@ def sel_switch_int_correctStatement
     (arg : CminorSel.expr) (sp : val) (e : Env) (m : mem) (i : int)
     (t : comptree) (le : CminorSel.letenv),
     validate_switch Int.modulus dfl cases t = true →
-    CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le arg (.Vint i) →
-    CminorSel.eval_exitexpr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le
+    CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le arg (.Vint i) →
+    CminorSel.eval_exitexpr xi (Genv.globalenv tprog) sp e m le
       (.XElet arg (sel_switch_int 0 t))
       (switch_target (Int.unsigned i) dfl cases)
 
@@ -886,24 +590,16 @@ def sel_switch_long_correctStatement
     (arg : CminorSel.expr) (sp : val) (e : Env) (m : mem) (i : int64)
     (t : comptree) (le : CminorSel.letenv),
     validate_switch Int64.modulus dfl cases t = true →
-    CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le arg (.Vlong i) →
-    CminorSel.eval_exitexpr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e m le
+    CminorSel.eval_expr xi (Genv.globalenv tprog) sp e m le arg (.Vlong i) →
+    CminorSel.eval_exitexpr xi (Genv.globalenv tprog) sp e m le
       (.XElet arg (sel_switch_long 0 t))
       (switch_target (Int64.unsigned i) dfl cases)
 
 def eval_unop_lessdefStatement
  : Prop :=
   ∀ (op : Cminor.unary_operation) (v1 v1' v : val),
-    Cminor.eval_unop
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) op v1 = some v → Val.lessdef v1 v1' →
-      ∃ v2, Cminor.eval_unop
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) op v1' = some v2 ∧ Val.lessdef v v2
+    Cminor.eval_unop op v1 = some v → Val.lessdef v1 v1' →
+      ∃ v2, Cminor.eval_unop op v1' = some v2 ∧ Val.lessdef v v2
 
 def eval_binop_lessdefStatement : Prop :=
   ∀ (op : Cminor.binary_operation) (v1 v1' v2 v2' v : val) (m m' : mem),
@@ -927,68 +623,40 @@ def set_locals_lessdefStatement : Prop :=
 def sel_expr_correctStatement
  : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog →
+    match_prog cfg oracle prog tprog →
     ∀ (cunit : CminorProgram) (hf : HelperFunctions),
       linkorder cunit prog →
       CompCert4Lean.Backend.SplitLongproof.helper_functions_declared cunit hf →
       ∀ (sp : val) (e : Env) (m : mem) (a : Cminor.expr) (v : val),
-        Cminor.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) (Genv.globalenv prog) sp e m a v →
+        Cminor.eval_expr (Genv.globalenv prog) sp e m a v →
         ∀ (e' : Env) (le : CminorSel.letenv) (m' : mem),
           env_lessdef e e' → Mem.extends m m' →
             ∃ v',
-              CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e' m' le
+              CminorSel.eval_expr xi (Genv.globalenv tprog) sp e' m' le
                 (sel_expr cfg
-                  (binary64_certificate := binary64_certificate)
-                  (binary32_certificate := binary32_certificate)
-                  (binary64_inverse_certificate := binary64_inverse_certificate)
-                  (binary32_inverse_certificate := binary32_inverse_certificate)
                   a) v' ∧
               Val.lessdef v v'
 
 def sel_exprlist_correctStatement
  : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog →
+    match_prog cfg oracle prog tprog →
     ∀ (cunit : CminorProgram) (hf : HelperFunctions),
       linkorder cunit prog →
       CompCert4Lean.Backend.SplitLongproof.helper_functions_declared cunit hf →
       ∀ (sp : val) (e : Env) (m : mem) (a : List Cminor.expr) (v : List val),
-        Cminor.eval_exprlist
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) (Genv.globalenv prog) sp e m a v →
+        Cminor.eval_exprlist (Genv.globalenv prog) sp e m a v →
         ∀ (e' : Env) (le : CminorSel.letenv) (m' : mem),
           env_lessdef e e' → Mem.extends m m' →
             ∃ v',
-              CminorSel.eval_exprlist
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e' m' le
+              CminorSel.eval_exprlist xi (Genv.globalenv tprog) sp e' m' le
                 (sel_exprlist cfg
-                  (binary64_certificate := binary64_certificate)
-                  (binary32_certificate := binary32_certificate)
-                  (binary64_inverse_certificate := binary64_inverse_certificate)
-                  (binary32_inverse_certificate := binary32_inverse_certificate)
                   a) v' ∧ Val.lessdef_list v v'
 
 def sel_select_expr_correctStatement
  : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog →
+    match_prog cfg oracle prog tprog →
     ∀ (cunit : CminorProgram) (hf : HelperFunctions),
       linkorder cunit prog →
       CompCert4Lean.Backend.SplitLongproof.helper_functions_declared cunit hf →
@@ -996,84 +664,48 @@ def sel_select_expr_correctStatement
         (vcond v1 v2 : val) (b : Bool) (e' : Env) (m' : mem)
         (le : CminorSel.letenv),
         select_supported ty = true →
-        Cminor.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) (Genv.globalenv prog) sp e m cond vcond →
-        Cminor.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) (Genv.globalenv prog) sp e m a1 v1 →
-        Cminor.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) (Genv.globalenv prog) sp e m a2 v2 →
+        Cminor.eval_expr (Genv.globalenv prog) sp e m cond vcond →
+        Cminor.eval_expr (Genv.globalenv prog) sp e m a1 v1 →
+        Cminor.eval_expr (Genv.globalenv prog) sp e m a2 v2 →
         Val.bool_of_val vcond b → env_lessdef e e' → Mem.extends m m' →
           ∃ v',
-            CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e' m' le
+            CminorSel.eval_expr xi (Genv.globalenv tprog) sp e' m' le
               (sel_select_expr cfg
-                (binary64_certificate := binary64_certificate)
-                (binary32_certificate := binary32_certificate)
-                (binary64_inverse_certificate := binary64_inverse_certificate)
-                (binary32_inverse_certificate := binary32_inverse_certificate)
                 ty cond a1 a2) v' ∧
             Val.lessdef (Val.select (some b) v1 v2 ty) v'
 
 def sel_builtin_arg_correctStatement
  : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog →
+    match_prog cfg oracle prog tprog →
     ∀ (cunit : CminorProgram) (hf : HelperFunctions),
       linkorder cunit prog →
       CompCert4Lean.Backend.SplitLongproof.helper_functions_declared cunit hf →
       ∀ (sp : val) (e e' : Env) (m m' : mem) (a : Cminor.expr)
         (v : val) (c : builtin_arg_constraint),
         env_lessdef e e' → Mem.extends m m' →
-        Cminor.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) (Genv.globalenv prog) sp e m a v →
+        Cminor.eval_expr (Genv.globalenv prog) sp e m a v →
           ∃ v',
-            CminorSel.eval_builtin_arg
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e' m'
+            CminorSel.eval_builtin_arg xi (Genv.globalenv tprog) sp e' m'
               (sel_builtin_arg cfg
-                (binary64_certificate := binary64_certificate)
-                (binary32_certificate := binary32_certificate)
-                (binary64_inverse_certificate := binary64_inverse_certificate)
-                (binary32_inverse_certificate := binary32_inverse_certificate)
                 a c) v' ∧ Val.lessdef v v'
 
 def sel_builtin_args_correctStatement
  : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog →
+    match_prog cfg oracle prog tprog →
     ∀ (cunit : CminorProgram) (hf : HelperFunctions),
       linkorder cunit prog →
       CompCert4Lean.Backend.SplitLongproof.helper_functions_declared cunit hf →
       ∀ (sp : val) (e e' : Env) (m m' : mem),
         env_lessdef e e' → Mem.extends m m' →
         ∀ (al : List Cminor.expr) (vl : List val),
-          Cminor.eval_exprlist
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) (Genv.globalenv prog) sp e m al vl →
+          Cminor.eval_exprlist (Genv.globalenv prog) sp e m al vl →
           ∀ cl : List builtin_arg_constraint,
             ∃ vl',
               list_forall2
-                (CminorSel.eval_builtin_arg
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) sp e' m')
+                (CminorSel.eval_builtin_arg xi (Genv.globalenv tprog) sp e' m')
                 (sel_builtin_args cfg
-                  (binary64_certificate := binary64_certificate)
-                  (binary32_certificate := binary32_certificate)
-                  (binary64_inverse_certificate := binary64_inverse_certificate)
-                  (binary32_inverse_certificate := binary32_inverse_certificate)
                   al cl) vl' ∧ Val.lessdef_list vl vl'
 
 def sel_builtin_res_correctStatement : Prop :=
@@ -1085,11 +717,7 @@ def sel_builtin_res_correctStatement : Prop :=
 def sel_builtin_default_correctStatement
  : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog →
+    match_prog cfg oracle prog tprog →
     ∀ (cunit : CminorProgram) (hf : HelperFunctions),
       linkorder cunit prog →
       CompCert4Lean.Backend.SplitLongproof.helper_functions_declared cunit hf →
@@ -1097,23 +725,13 @@ def sel_builtin_default_correctStatement
         (sp : val) (e1 : Env) (m1 : mem) (vl : List val) (t : trace)
         (v : val) (m2 : mem) (e1' : Env) (m1' : mem) (f : CminorSel.function)
         (k : CminorSel.cont),
-        Cminor.eval_exprlist
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) (Genv.globalenv prog) sp e1 m1 al vl →
-        external_call
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ef (Genv.to_senv (Genv.globalenv prog)) vl m1 t v m2 →
+        Cminor.eval_exprlist (Genv.globalenv prog) sp e1 m1 al vl →
+        external_call xi ef (Genv.to_senv (Genv.globalenv prog)) vl m1 t v m2 →
         env_lessdef e1 e1' → Mem.extends m1 m1' →
           ∃ e2' m2',
-            plus (CminorSel.step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi) (Genv.globalenv tprog)
+            plus (CminorSel.step xi) (Genv.globalenv tprog)
               (CminorSel.State f
                 (sel_builtin_default cfg
-                  (binary64_certificate := binary64_certificate)
-                  (binary32_certificate := binary32_certificate)
-                  (binary64_inverse_certificate := binary64_inverse_certificate)
-                  (binary32_inverse_certificate := binary32_inverse_certificate)
                   optid ef al) k sp e1' m1') t
               (CminorSel.State f CminorSel.Sskip k sp e2' m2') ∧
             env_lessdef (Cminor.set_optvar optid v e1) e2' ∧ Mem.extends m2 m2'
@@ -1121,11 +739,7 @@ def sel_builtin_default_correctStatement
 def sel_builtin_correctStatement
  : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog →
+    match_prog cfg oracle prog tprog →
     ∀ (cunit : CminorProgram) (hf : HelperFunctions),
       linkorder cunit prog →
       CompCert4Lean.Backend.SplitLongproof.helper_functions_declared cunit hf →
@@ -1133,23 +747,13 @@ def sel_builtin_correctStatement
         (sp : val) (e1 : Env) (m1 : mem) (vl : List val) (t : trace)
         (v : val) (m2 : mem) (e1' : Env) (m1' : mem) (f : CminorSel.function)
         (k : CminorSel.cont),
-        Cminor.eval_exprlist
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) (Genv.globalenv prog) sp e1 m1 al vl →
-        external_call
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi ef (Genv.to_senv (Genv.globalenv prog)) vl m1 t v m2 →
+        Cminor.eval_exprlist (Genv.globalenv prog) sp e1 m1 al vl →
+        external_call xi ef (Genv.to_senv (Genv.globalenv prog)) vl m1 t v m2 →
         env_lessdef e1 e1' → Mem.extends m1 m1' →
           ∃ e2' m2',
-            plus (CminorSel.step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi) (Genv.globalenv tprog)
+            plus (CminorSel.step xi) (Genv.globalenv tprog)
               (CminorSel.State f
                 (sel_builtin cfg
-                  (binary64_certificate := binary64_certificate)
-                  (binary32_certificate := binary32_certificate)
-                  (binary64_inverse_certificate := binary64_inverse_certificate)
-                  (binary32_inverse_certificate := binary32_inverse_certificate)
                   optid ef al) k sp e1' m1') t
               (CminorSel.State f CminorSel.Sskip k sp e2' m2') ∧
             env_lessdef (Cminor.set_optvar optid v e1) e2' ∧ Mem.extends m2 m2'
@@ -1160,16 +764,10 @@ def eventually_stepStatement
     (s : Cminor.stmt) (k : Cminor.cont) (sp : val) (e : Env) (m : mem)
     (n : Nat) (P : Cminor.state → Prop),
     (∀ (t : trace) (s' : Cminor.state),
-      Cminor.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv prog)
+      Cminor.step xi (Genv.globalenv prog)
         (Cminor.State f s k sp e m) t s' →
-        t = E0 ∧ eventually
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) prog xi n s' P) →
-      eventually
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) prog xi (Nat.succ n) (Cminor.State f s k sp e m) P
+        t = E0 ∧ eventually prog xi n s' P) →
+      eventually prog xi (Nat.succ n) (Cminor.State f s k sp e m) P
 
 def classify_stmt_soundStatement
  : Prop :=
@@ -1177,19 +775,13 @@ def classify_stmt_soundStatement
     match classify_stmt s with
     | SCskip =>
         ∃ n, ∀ (f : Cminor.function) (k : Cminor.cont) (sp : val) (e : Env) (m : mem),
-          eventually
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) prog xi n (Cminor.State f s k sp e m)
+          eventually prog xi n (Cminor.State f s k sp e m)
             (Eq (Cminor.State f Cminor.Sskip k sp e m))
     | SCassign id a =>
         ∃ n, ∀ (f : Cminor.function) (k : Cminor.cont) (sp : val) (e : Env) (m : mem)
           (v : val),
-          Cminor.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) (Genv.globalenv prog) sp e m a v →
-            eventually
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) prog xi n (Cminor.State f s k sp e m)
+          Cminor.eval_expr (Genv.globalenv prog) sp e m a v →
+            eventually prog xi n (Cminor.State f s k sp e m)
               (Eq (Cminor.State f Cminor.Sskip k sp (PTree.set id v e) m))
     | SCother => True
 
@@ -1200,11 +792,7 @@ def classify_stmt_wtStatement : Prop :=
 def if_conversion_base_correctStatement
  : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog →
+    match_prog cfg oracle prog tprog →
     ∀ (cunit : CminorProgram) (hf : HelperFunctions),
       linkorder cunit prog →
       CompCert4Lean.Backend.SplitLongproof.helper_functions_declared cunit hf →
@@ -1213,39 +801,23 @@ def if_conversion_base_correctStatement
         (ty : typ) (vb : val) (b : Bool) (sp : val) (m : mem)
         (tf : CminorSel.function) (tk : CminorSel.cont) (e' : Env) (m' : mem),
         if_conversion_base cfg oracle
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
-          (binary64_inverse_certificate := binary64_inverse_certificate)
-          (binary32_inverse_certificate := binary32_inverse_certificate)
           (Selection.known_id f) env cond id ifso ifnot kont = some s →
         def_env f e → wt_env env e → env id = ty → wt_expr env ifso ty →
         wt_expr env ifnot ty →
-        Cminor.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) (Genv.globalenv prog) sp e m cond vb →
+        Cminor.eval_expr (Genv.globalenv prog) sp e m cond vb →
         Val.bool_of_val vb b → env_lessdef e e' → Mem.extends m m' →
           ∃ v1 v2 v',
-            Cminor.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) (Genv.globalenv prog) sp e m ifso v1 ∧
-            Cminor.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) (Genv.globalenv prog) sp e m ifnot v2 ∧
+            Cminor.eval_expr (Genv.globalenv prog) sp e m ifso v1 ∧
+            Cminor.eval_expr (Genv.globalenv prog) sp e m ifnot v2 ∧
             Val.lessdef (if b then v1 else v2) v' ∧
-            CminorSel.step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog)
+            CminorSel.step xi (Genv.globalenv tprog)
               (CminorSel.State tf s tk sp e' m') E0
               (CminorSel.State tf CminorSel.Sskip tk sp (PTree.set id v' e') m')
 
 def if_conversion_correctStatement
  : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog →
+    match_prog cfg oracle prog tprog →
     ∀ (cunit : CminorProgram) (hf : HelperFunctions),
       linkorder cunit prog →
       CompCert4Lean.Backend.SplitLongproof.helper_functions_declared cunit hf →
@@ -1254,26 +826,16 @@ def if_conversion_correctStatement
         (k : Cminor.cont) (f' : CminorSel.function) (k' : CminorSel.cont)
         (sp : val) (e : Env) (m : mem) (e' : Env) (m' : mem),
         if_conversion cfg oracle
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
-          (binary64_inverse_certificate := binary64_inverse_certificate)
-          (binary32_inverse_certificate := binary32_inverse_certificate)
           (Selection.known_id f) env cond ifso ifnot kont = some s →
         def_env f e → wt_env env e → wt_stmt env tyret ifso → wt_stmt env tyret ifnot →
-        Cminor.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) (Genv.globalenv prog) sp e m cond vb →
+        Cminor.eval_expr (Genv.globalenv prog) sp e m cond vb →
         Val.bool_of_val vb b → env_lessdef e e' → Mem.extends m m' →
         let s0 := if b then ifso else ifnot
         ∃ n e1 e1',
-          CminorSel.step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog)
+          CminorSel.step xi (Genv.globalenv tprog)
             (CminorSel.State f' s k' sp e' m') E0
             (CminorSel.State f' CminorSel.Sskip k' sp e1' m') ∧
-          eventually
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) prog xi n (Cminor.State f s0 k sp e m)
+          eventually prog xi n (Cminor.State f s0 k sp e m)
             (Eq (Cminor.State f Cminor.Sskip k sp e1 m)) ∧ env_lessdef e1 e1'
 
 def match_states_skipStatement
@@ -1285,23 +847,11 @@ def match_states_skipStatement
     linkorder cunit prog →
     CompCert4Lean.Backend.SplitLongproof.helper_functions_declared cunit hf →
     sel_function cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate)
       (prog_defmap cunit) hf f = .OK f' → type_function f = .OK env →
     match_cont
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate)
       cfg oracle prog cunit hf (Selection.known_id f) env k k' → env_lessdef e e' →
     Mem.extends m m' →
       match_states
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog (Cminor.State f Cminor.Sskip k sp e m)
         (CminorSel.State f' CminorSel.Sskip k' sp e' m')
 
@@ -1309,32 +859,16 @@ def call_cont_commutStatement : Prop :=
   ∀ (prog : CminorProgram) (cunit : CminorProgram) (hf : HelperFunctions)
     (ki : KnownIdents) (env : typenv) (k : Cminor.cont) (k' : CminorSel.cont),
     match_cont
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate)
       cfg oracle prog cunit hf ki env k k' →
       match_call_cont
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog (Cminor.call_cont k) (CminorSel.call_cont k')
 
 def match_is_call_contStatement : Prop :=
   ∀ (prog : CminorProgram) (cunit : CminorProgram) (hf : typenv)
     (ki : HelperFunctions) (env : KnownIdents) (k : Cminor.cont) (k' : CminorSel.cont),
     match_cont
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate)
       cfg oracle prog cunit ki env hf k k' → Cminor.is_call_cont k →
       match_call_cont
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog k k' ∧ CminorSel.is_call_cont k'
 
 def classify_stmt_nolabelStatement : Prop :=
@@ -1344,20 +878,12 @@ def if_conversion_base_nolabelStatement : Prop :=
   ∀ (hf : HelperFunctions) (ki : KnownIdents) (env : typenv) (a : Cminor.expr)
     (id : ident) (a1 a2 : Cminor.expr) (kont s : CminorSel.stmt),
     if_conversion_base cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate)
       ki env a id a1 a2 kont = some s → nolabel' s
 
 def if_conversion_nolabelStatement : Prop :=
   ∀ (hf : HelperFunctions) (ki : KnownIdents) (env : typenv) (a : Cminor.expr)
     (s1 s2 : Cminor.stmt) (kont s : CminorSel.stmt),
     if_conversion cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate)
       ki env a s1 s2 kont = some s →
       nolabel s1 ∧ nolabel s2 ∧ nolabel' s
 
@@ -1365,10 +891,6 @@ def sel_builtin_nolabelStatement : Prop :=
   ∀ (hf : HelperFunctions) (optid : Option ident) (ef : external_function)
     (args : List Cminor.expr), nolabel'
       (sel_builtin cfg
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         optid ef args)
 
 def find_label_commutStatement : Prop :=
@@ -1376,32 +898,16 @@ def find_label_commutStatement : Prop :=
     (ki : KnownIdents) (env : typenv) (lbl : ident) (s : Cminor.stmt)
     (kont : CminorSel.stmt) (k : Cminor.cont) (s' : CminorSel.stmt) (k' : CminorSel.cont),
     match_cont
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate)
       cfg oracle prog cunit hf ki env k k' →
     sel_stmt cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate)
       (prog_defmap cunit) ki env s kont = .OK s' →
     match Cminor.find_label lbl s k with
     | some (s1, k1) =>
         match CminorSel.find_label lbl s' k' with
         | some (s1', k1') =>
             ∃ kont1, sel_stmt cfg oracle
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate)
-              (binary64_inverse_certificate := binary64_inverse_certificate)
-              (binary32_inverse_certificate := binary32_inverse_certificate)
               (prog_defmap cunit) ki env s1 kont1 = .OK s1' ∧
               match_cont
-                (binary64_certificate := binary64_certificate)
-                (binary32_certificate := binary32_certificate)
-                (binary64_inverse_certificate := binary64_inverse_certificate)
-                (binary32_inverse_certificate := binary32_inverse_certificate)
                 cfg oracle prog cunit hf ki env k1 k1'
         | none => False
     | none =>
@@ -1412,87 +918,39 @@ def find_label_commutStatement : Prop :=
 def sel_step_correctStatement
  : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog →
+    match_prog cfg oracle prog tprog →
     ∀ (s1 : Cminor.state) (t : trace) (s2 : Cminor.state),
-      Cminor.step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi (Genv.globalenv prog) s1 t s2 →
+      Cminor.step xi (Genv.globalenv prog) s1 t s2 →
       ∀ t1 : CminorSel.state, match_states
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog s1 t1 → wt_state s1 →
-        (∃ t2, plus (CminorSel.step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi) (Genv.globalenv tprog) t1 t t2 ∧
+        (∃ t2, plus (CminorSel.step xi) (Genv.globalenv tprog) t1 t t2 ∧
           match_states
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog s2 t2) ∨
         (measure s2 < measure s1 ∧ t = E0 ∧ match_states
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog s2 t1) ∨
-        (∃ t2 n, CminorSel.step
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) xi (Genv.globalenv tprog) t1 t t2 ∧
-          eventually
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate) prog xi n s2 (fun s3 => match_states
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
+        (∃ t2 n, CminorSel.step xi (Genv.globalenv tprog) t1 t t2 ∧
+          eventually prog xi n s2 (fun s3 => match_states
         cfg oracle prog s3 t2))
 
 def sel_initial_statesStatement
  : Prop :=
   ∀ (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog →
+    match_prog cfg oracle prog tprog →
       ∀ s, Cminor.initial_state prog s →
         ∃ r, CminorSel.initial_state tprog r ∧ match_states
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog s r
 
 def sel_final_statesStatement
  : Prop :=
   ∀ (prog : CminorProgram) (s : Cminor.state) (r : CminorSel.state) (v : int),
     match_states
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         cfg oracle prog s r → Cminor.final_state s v → CminorSel.final_state r v
 
 def transf_program_correctStatement
  : Prop :=
   ∀ (xi : ExternalCalls) (prog : CminorProgram) (tprog : CminorSelProgram),
-    match_prog cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) prog tprog →
-      forward_simulation (Cminor.semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi prog) (CminorSel.semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi tprog)
+    match_prog cfg oracle prog tprog →
+      forward_simulation (Cminor.semantics xi prog) (CminorSel.semantics xi tprog)
 
 end CompCert4Lean.Backend.Selectionproof
 
@@ -1783,10 +1241,6 @@ private theorem list_forall2_mem_left
           rcases ih hx' with ⟨y, hy, hpy⟩
           exact ⟨y, by simp [hy], hpy⟩
 
-variable [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-variable [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem wt_prog
     (cfg : CompilerConfig) (oracle : SelectionOracle) :
@@ -1834,10 +1288,6 @@ open CompCert4Lean.Lib.Coqlib
 open CompCert4Lean.Lib.Integers
 open CompCert4Lean.Lib.Maps
 
-variable [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-variable [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
 variable (cfg : CompilerConfig) (oracle : SelectionOracle)
 
 private theorem selection_symbol_add_global
@@ -2062,10 +1512,6 @@ open CompCert4Lean.Common.Values
 open CompCert4Lean.Common.AST
 open CompCert4Lean.Lib.Integers
 
-variable [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-variable [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
 variable (cfg : CompilerConfig) (oracle : SelectionOracle)
 
 theorem functions_translated : functions_translatedStatement cfg oracle := by
@@ -2122,10 +1568,6 @@ end CompCert4Lean.Backend.Selectionproof
 
 namespace CompCert4Lean.Backend.Selectionproof
 
-variable [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-variable [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
 variable (cfg : CompilerConfig) (oracle : SelectionOracle)
 
 theorem sig_function_translated : sig_function_translatedStatement cfg oracle := by
@@ -2134,10 +1576,6 @@ theorem sig_function_translated : sig_function_translatedStatement cfg oracle :=
   rcases hmatch with ⟨hf, hhelpers, hsel⟩
   have sel_function_sig : ∀ (fn : Cminor.function) (tf' : CminorSel.function),
       CompCert4Lean.Backend.Selection.sel_function cfg oracle
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
         (CompCert4Lean.Common.AST.prog_defmap cu) hf fn = .OK tf' →
       tf'.fn_sig = fn.fn_sig := by
     intro fn tf' htrans
@@ -2146,10 +1584,6 @@ theorem sig_function_translated : sig_function_translatedStatement cfg oracle :=
     | Error msg => simp [ht] at htrans
     | OK env =>
         cases hs : CompCert4Lean.Backend.Selection.sel_stmt cfg oracle
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
-            (binary64_inverse_certificate := binary64_inverse_certificate)
-            (binary32_inverse_certificate := binary32_inverse_certificate)
             (CompCert4Lean.Common.AST.prog_defmap cu)
             (CompCert4Lean.Backend.Selection.known_id fn) env fn.fn_body .Sskip with
         | Error msg => simp [ht, hs] at htrans
@@ -2162,10 +1596,6 @@ theorem sig_function_translated : sig_function_translatedStatement cfg oracle :=
       unfold CompCert4Lean.Backend.Selection.sel_fundef
         CompCert4Lean.Common.AST.transf_partial_fundef at hsel
       cases htrans : CompCert4Lean.Backend.Selection.sel_function cfg oracle
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
-          (binary64_inverse_certificate := binary64_inverse_certificate)
-          (binary32_inverse_certificate := binary32_inverse_certificate)
           (CompCert4Lean.Common.AST.prog_defmap cu) hf fn with
       | Error msg => simp [htrans] at hsel
       | OK tf' =>
@@ -2183,27 +1613,15 @@ end CompCert4Lean.Backend.Selectionproof
 
 namespace CompCert4Lean.Backend.Selectionproof
 
-theorem stackspace_function_translated
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)] :
+theorem stackspace_function_translated :
     ∀ (cfg : CompilerConfig) (oracle : SelectionOracle),
-      stackspace_function_translatedStatement
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate) cfg oracle := by
+      stackspace_function_translatedStatement cfg oracle := by
   intro cfg oracle dm hf f tf h
   unfold CompCert4Lean.Backend.Selection.sel_function at h
   cases ht : CompCert4Lean.Backend.Cminortyping.type_function f with
   | Error msg => simp [ht] at h
   | OK env =>
       cases hs : CompCert4Lean.Backend.Selection.sel_stmt cfg oracle
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
-          (binary64_inverse_certificate := binary64_inverse_certificate)
-          (binary32_inverse_certificate := binary32_inverse_certificate)
           dm (CompCert4Lean.Backend.Selection.known_id f) env f.fn_body .Sskip with
       | Error msg => simp [ht, hs] at h
       | OK body' =>
@@ -2216,10 +1634,6 @@ end CompCert4Lean.Backend.Selectionproof
 namespace CompCert4Lean.Backend.Selectionproof
 
 private theorem helper_declared_preserved
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (oracle : SelectionOracle)
     (prog : CminorProgram) (tprog : CminorSelProgram)
     (hm : match_prog cfg oracle prog tprog)
@@ -2232,11 +1646,7 @@ private theorem helper_declared_preserved
   have hrel := @CompCert4Lean.Common.Linking.match_program_defmap
     CminorProgram CminorFundef Unit CminorSelFundef Unit
     cminorProgramLinker
-    (fun (cunit : CminorProgram) f tf => match_fundef cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) cunit f tf)
+    (fun (cunit : CminorProgram) f tf => match_fundef cfg oracle cunit f tf)
     (fun x y : Unit => x = y) prog prog tprog hm id
   generalize hsrc : CompCert4Lean.Lib.Maps.PTree.get id
       (CompCert4Lean.Common.AST.prog_defmap prog) = src at hrel
@@ -2260,17 +1670,9 @@ private theorem helper_declared_preserved
           cases hsel
           exact htgt
 
-theorem helper_functions_preserved
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)] :
+theorem helper_functions_preserved :
     ∀ (cfg : CompilerConfig) (oracle : SelectionOracle),
-      helper_functions_preservedStatement
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate) cfg oracle := by
+      helper_functions_preservedStatement cfg oracle := by
   intro cfg oracle prog tprog hm hf hdecl
   unfold CompCert4Lean.Backend.SplitLongproof.helper_functions_declared at hdecl ⊢
   rcases hdecl with ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15⟩
@@ -2302,21 +1704,15 @@ open CompCert4Lean.Backend.Selection
 open CompCert4Lean.X86.Op
 open CompCert4Lean.Lib.Integers
 
-theorem eval_condexpr_of_expr
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_condexpr_of_expr :
     eval_condexpr_of_exprStatement := by
   intro xi tprog sp e m a le v b
   let P : CminorSel.expr → CminorSel.condexpr → Prop := fun a ce =>
     ∀ (le : CminorSel.letenv) (v : val) (b : Bool),
       CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi (Genv.globalenv tprog) sp e m le a v →
       Val.bool_of_val v b →
       CminorSel.eval_condexpr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi (Genv.globalenv tprog) sp e m le ce b
   have hP : ∀ a : CminorSel.expr, P a (condexpr_of_expr a) := by
     apply CompCert4Lean.Backend.Selection.condexpr_of_expr_ind
@@ -2380,22 +1776,16 @@ open CompCert4Lean.Backend.Selection
 open CompCert4Lean.X86.Op
 open CompCert4Lean.Lib.Integers
 
-theorem eval_condition_of_expr
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_condition_of_expr :
     eval_condition_of_exprStatement := by
   intro xi tprog sp e m a le v b
   let P : CminorSel.expr -> Prod condition CminorSel.exprlist -> Prop := fun a c =>
     forall le' v' b',
       CminorSel.eval_expr
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi (Genv.globalenv tprog) sp e m le' a v' ->
       Val.bool_of_val v' b' ->
       exists vl,
         CminorSel.eval_exprlist
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
           xi (Genv.globalenv tprog) sp e m le' c.2 vl /\
         eval_condition c.1 vl m = some b'
   have hP : forall a : CminorSel.expr, P a (condition_of_expr a) := by
@@ -2492,9 +1882,7 @@ private theorem selection_ptrofs_add_zero
   rw [selection_wordcore_add_val, selection_wordcore_zero_val, Nat.add_zero]
   exact Nat.mod_eq_of_lt (selection_wordcore_val_lt ofs)
 
-theorem eval_store
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_store :
     eval_storeStatement := by
   intro xi tprog sp e m chunk a1 a2 v1 v2 f k m' h1 h2 hstore
   cases v1 with
@@ -2641,15 +2029,11 @@ private theorem selection_lessdef_normalize (v : val) (ty : typ) :
     simp [Val.normalize, CompCert4Lean.X86_64.Archi.ptr64] <;>
     first | exact Val.lessdef_refl _ | exact Val.lessdef_undef _
 
-theorem eval_sel_select
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_sel_select :
     eval_sel_selectStatement := by
   intro xi tprog sp e m le aCond aThen aElse vCond vThen vElse b ty
     hCond hThen hElse hb
   have hc := eval_condition_of_expr
-    (binary64_certificate := binary64_certificate)
-    (binary32_certificate := binary32_certificate)
     xi tprog sp e m aCond le vCond b hCond hb
   cases hshape : condition_of_expr aCond with
   | mk cond args =>
@@ -2692,8 +2076,6 @@ theorem eval_sel_select
           rw [hsel]
           apply eval_Econdition
           · exact eval_condexpr_of_expr
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate)
               xi tprog sp e m aCond le vCond b hCond hb
           · cases b
             · exact hElse
@@ -2723,9 +2105,7 @@ private theorem selection_Rint_inv (i : Z) (v : val) (h : Rint i v) :
   cases h
   exact ⟨_, rfl, rfl⟩
 
-theorem sel_switch_correct_rec
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem sel_switch_correct_rec :
     sel_switch_correct_recStatement := by
   intro xi tprog make_cmp_eq make_cmp_ltu make_sub make_to_int modulus R
     hEq hLt hSub hToInt sp e m varg i x hRi t
@@ -2860,9 +2240,7 @@ namespace CompCert4Lean.Backend.Selectionproof
 open CompCert4Lean.Common.Values
 open CompCert4Lean.Backend.Cminor
 
-theorem eval_unop_lessdef
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_unop_lessdef :
     eval_unop_lessdefStatement := by
   intro op v1 v1' v hEval hld
   cases hld with
@@ -3038,9 +2416,7 @@ end CompCert4Lean.Backend.Selectionproof
 
 namespace CompCert4Lean.Backend.Selectionproof
 
-theorem eventually_step
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eventually_step :
     eventually_stepStatement := by
   intro xi prog f s k sp e m n P hstep
   unfold eventually
@@ -3056,9 +2432,7 @@ end CompCert4Lean.Backend.Selectionproof
 
 namespace CompCert4Lean.Backend.Selectionproof
 
-theorem classify_stmt_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem classify_stmt_sound :
     classify_stmt_soundStatement := by
   intro xi prog s
   induction s with
@@ -3076,8 +2450,6 @@ theorem classify_stmt_sound
             (m : CompCert4Lean.Common.Memory.mem)
             (v : CompCert4Lean.Common.Values.val),
             CompCert4Lean.Backend.Cminor.eval_expr
-              (binary64_certificate := binary64_certificate)
-              (binary32_certificate := binary32_certificate)
               (CompCert4Lean.Common.Globalenvs.Genv.globalenv prog) sp e m a v →
             eventually prog xi n
               (CompCert4Lean.Backend.Cminor.State f (.Sassign id a) k sp e m)
@@ -3274,10 +2646,6 @@ end CompCert4Lean.Backend.Selectionproof
 
 namespace CompCert4Lean.Backend.Selectionproof
 
-variable [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-variable [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
 variable (cfg : CompilerConfig) (oracle : SelectionOracle)
 
 theorem if_conversion_base_nolabel : if_conversion_base_nolabelStatement cfg oracle := by
@@ -3292,10 +2660,6 @@ end CompCert4Lean.Backend.Selectionproof
 
 namespace CompCert4Lean.Backend.Selectionproof
 
-variable [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-variable [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
 variable (cfg : CompilerConfig) (oracle : SelectionOracle)
 
 theorem if_conversion_nolabel : if_conversion_nolabelStatement cfg oracle := by
@@ -3323,10 +2687,6 @@ end CompCert4Lean.Backend.Selectionproof
 
 namespace CompCert4Lean.Backend.Selectionproof
 
-variable [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-variable [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
 variable (cfg : CompilerConfig) (oracle : SelectionOracle)
 
 theorem sel_final_states : sel_final_statesStatement cfg oracle := by
@@ -3345,10 +2705,6 @@ end CompCert4Lean.Backend.Selectionproof
 
 namespace CompCert4Lean.Backend.Selectionproof
 
-variable [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-variable [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
 variable (cfg : CompilerConfig) (oracle : SelectionOracle)
 
 open CompCert4Lean.Common.Memory
@@ -3460,19 +2816,11 @@ open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Common.Linking
 open CompCert4Lean.Common.Switch
 
-variable [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-variable [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
 variable (cfg : CompilerConfig) (oracle : SelectionOracle)
 
 private theorem selection_sel_builtin_nolabel (hf : HelperFunctions) :
     ∀ (optid : Option ident) (ef : external_function) (args : List Cminor.expr),
-      nolabel' (sel_builtin cfg
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate) optid ef args) := by
+      nolabel' (sel_builtin cfg optid ef args) := by
   letI : HelperFunctions := hf
   intro optid ef args lbl k
   cases ef with
@@ -3484,11 +2832,7 @@ private theorem selection_sel_builtin_nolabel (hf : HelperFunctions) :
           | none => simp [sel_builtin, sel_builtin_default, Sno_op, hbf, CminorSel.find_label]
           | some id =>
               cases hknown : sel_known_builtin bf
-                  (sel_exprlist
-                    (binary64_certificate := binary64_certificate)
-                    (binary32_certificate := binary32_certificate)
-                    (binary64_inverse_certificate := binary64_inverse_certificate)
-                    (binary32_inverse_certificate := binary32_inverse_certificate) cfg args) with
+                  (sel_exprlist cfg args) with
               | none => simp [sel_builtin, sel_builtin_default, Sno_op, hbf, hknown, CminorSel.find_label]
               | some a => simp [sel_builtin, sel_builtin_default, Sno_op, hbf, hknown, CminorSel.find_label]
   | _ => simp [sel_builtin, sel_builtin_default, Sno_op, CminorSel.find_label]
@@ -3521,10 +2865,7 @@ theorem find_label_commut : find_label_commutStatement cfg oracle := by
         split at hsel
         · cases hsel
           simp only [Cminor.find_label]
-          have hn := selection_sel_builtin_nolabel (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
-            (binary64_inverse_certificate := binary64_inverse_certificate)
-            (binary32_inverse_certificate := binary32_inverse_certificate)
+          have hn := selection_sel_builtin_nolabel
             cfg hf optid ef args lbl k'
           simp [hn]
         · split at hsel <;> cases hsel <;> simp [Cminor.find_label, CminorSel.find_label]
@@ -3546,10 +2887,7 @@ theorem find_label_commut : find_label_commutStatement cfg oracle := by
       simp [Selection.sel_stmt] at hsel
       cases hsel
       simp only [Cminor.find_label]
-      have hn := selection_sel_builtin_nolabel (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
-        (binary64_inverse_certificate := binary64_inverse_certificate)
-        (binary32_inverse_certificate := binary32_inverse_certificate)
+      have hn := selection_sel_builtin_nolabel
         cfg hf optid ef args lbl k'
       simp [hn]
   | Sseq s1 s2 ih1 ih2 =>
@@ -3624,10 +2962,7 @@ theorem find_label_commut : find_label_commutStatement cfg oracle := by
           have hsf : s' = sf := by
             simpa [Selection.sel_stmt, hifc] using hsel.symm
           subst s'
-          have hn := if_conversion_nolabel (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
-            (binary64_inverse_certificate := binary64_inverse_certificate)
-            (binary32_inverse_certificate := binary32_inverse_certificate)
+          have hn := if_conversion_nolabel
             cfg oracle hf ki env cond ifso ifnot kont sf hifc
           rcases hn with ⟨hn1, hn2, hns⟩
           simp [Cminor.find_label, hn1 lbl k, hn2 lbl k, hns lbl k']
@@ -3778,10 +3113,6 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Backend.Selection
 
 theorem transf_program_match
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (oracle : SelectionOracle) :
     transf_program_matchStatement cfg oracle := by
   intro p tp h
@@ -3795,10 +3126,6 @@ theorem transf_program_match
         (match_fundef := fun cunit f tf =>
           match_fundef cfg oracle cunit f tf)
         (transf_fun := sel_fundef cfg oracle
-          (binary64_certificate := binary64_certificate)
-          (binary32_certificate := binary32_certificate)
-          (binary64_inverse_certificate := binary64_inverse_certificate)
-          (binary32_inverse_certificate := binary32_inverse_certificate)
           (prog_defmap p) hf)
       · exact h
       · intro f tf htf
@@ -3809,10 +3136,6 @@ end CompCert4Lean.Backend.Selectionproof
 namespace CompCert4Lean.Backend.Selectionproof
 
 theorem symbols_preserved
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (oracle : SelectionOracle) :
     symbols_preservedStatement cfg oracle := by
   intro prog tprog hm id
@@ -3825,21 +3148,13 @@ namespace CompCert4Lean.Backend.Selectionproof
 open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Common.Linking
 
-variable [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-variable [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
 variable (cfg : CompilerConfig) (oracle : SelectionOracle)
 
 theorem function_ptr_translated : function_ptr_translatedStatement cfg oracle := by
   intro prog tprog hmatch b f hfind
   unfold match_prog CompCert4Lean.Common.Linking.match_program at hmatch
   rcases Genv.find_funct_ptr_match CminorProgram CminorFundef Unit CminorSelFundef Unit
-    (fun cu f tf => match_fundef cfg oracle
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
-      (binary64_inverse_certificate := binary64_inverse_certificate)
-      (binary32_inverse_certificate := binary32_inverse_certificate) cu f tf) Eq
+    (fun cu f tf => match_fundef cfg oracle cu f tf) Eq
     prog prog tprog hmatch b f hfind with ⟨cu, tf, hfindtf, hmatchf, horder⟩
   exact ⟨cu, tf, hfindtf, hmatchf, horder⟩
 
@@ -3856,9 +3171,7 @@ open CompCert4Lean.Backend.Selection
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-theorem eval_load
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_load :
     eval_loadStatement := by
   intro xi tprog sp e m le a v chunk v' heval hload
   cases v with
@@ -3988,9 +3301,7 @@ open CompCert4Lean.Lib.Integers
 open CompCert4Lean.Lib.Maps
 open CompCert4Lean.Common.Linking
 
-theorem classify_call_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem classify_call_correct :
     classify_call_correctStatement := by
   intro prog unit sp e m a v fd hlink hev hfd
   cases hcall : CompCert4Lean.Backend.Selection.expr_is_addrof_ident a with
@@ -4135,9 +3446,7 @@ open CompCert4Lean.Backend.CminorSel
 open CompCert4Lean.Backend.Selection
 open CompCert4Lean.Common.Switch
 
-theorem sel_switch_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem sel_switch_correct :
     sel_switch_correctStatement := by
   intro xi tprog make_cmp_eq make_cmp_ltu make_sub make_to_int modulus R
     hEq hLt hSub hToInt
@@ -4150,8 +3459,6 @@ theorem sel_switch_correct
     varg (switch_target i dfl cases)
   · exact harg
   · apply sel_switch_correct_rec
-      (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate)
       xi tprog make_cmp_eq make_cmp_ltu make_sub make_to_int modulus R
       hEq hLt hSub hToInt sp e m varg i (switch_target i dfl cases) hRi t 0
       (varg :: le) hWF (by rfl) (hAgree i hRange)
@@ -4187,9 +3494,7 @@ private theorem switch_int_lessdef_bool_aux (b : Bool) (v : val)
   cases b <;> simp only [Val.of_bool, Bool.false_eq_true, if_false, if_true] at h ⊢ <;>
     cases h <;> rfl
 
-theorem sel_switch_int_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem sel_switch_int_correct :
     sel_switch_int_correctStatement := by
   intro xi tprog dfl cases arg sp e m i t le hvalid harg
   have hConst (n : int) (sp : val) (e : Env) (m : mem) (le : letenv) :
@@ -4310,8 +3615,6 @@ open CompCert4Lean.Lib.Integers
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 
 private theorem selection_is_longconst_sound
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (prog : CompCert4Lean.Backend.CminorSel.program)
     (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (le : letenv) (a : expr) (x : val) (n : CompCert4Lean.Lib.Integers.Int64.int) :
@@ -4358,8 +3661,6 @@ private theorem selection_swap_cmpl_bool
       WordCore.eq, eq_comm]
 
 private theorem selection_eval_cmpl
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (prog : CompCert4Lean.Backend.CminorSel.program)
     (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (c : CompCert4Lean.Lib.Integers.comparison) (le : letenv) (a : expr) (x : val)
@@ -4449,8 +3750,6 @@ private theorem selection_swap_cmplu_bool_long
         simp [Val.cmplu_bool, Val.cmp_different_blocks, swap_comparison]
 
 private theorem selection_eval_cmplu
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (prog : CompCert4Lean.Backend.CminorSel.program)
     (sp : val) (e : CompCert4Lean.Backend.Cminor.env) (m : mem)
     (c : CompCert4Lean.Lib.Integers.comparison) (le : letenv) (a : expr) (x : val)
@@ -4641,8 +3940,6 @@ open CompCert4Lean.X86.SelectLong
 open Lean Elab Tactic Meta
 
 private theorem selection_eval_addlimm_long
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
     (xi : ExternalCalls) (prog : CminorSelProgram)
     (sp : val) (e : Env) (m : mem) (le : letenv)
     (a : expr) (i n : int64)
@@ -4737,9 +4034,7 @@ open CompCert4Lean.Lib.Integers
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectLong
 
- theorem sel_switch_long_correct
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+ theorem sel_switch_long_correct :
     sel_switch_long_correctStatement := by
   intro xi tprog dfl cases arg sp e m i t le hvalid harg
   have hConst (n : int64) (sp : val) (e : Env) (m : mem) (le : letenv) :
@@ -4826,10 +4121,6 @@ end CompCert4Lean.Backend.Selectionproof
 namespace CompCert4Lean.Backend.Selectionproof
 
 theorem match_states_skip
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (oracle : SelectionOracle) :
     match_states_skipStatement cfg oracle := by
   intro prog cunit hf f f' k k' sp e m e' m' env
@@ -4843,10 +4134,6 @@ end CompCert4Lean.Backend.Selectionproof
 namespace CompCert4Lean.Backend.Selectionproof
 
 theorem call_cont_commut
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (oracle : SelectionOracle) :
     call_cont_commutStatement cfg oracle := by
   intro prog cunit hf ki env k k' hmatch
@@ -4881,9 +4168,7 @@ open CompCert4Lean.X86.SelectOp
 open CompCert4Lean.X86.SelectOpproof
 open CompCert4Lean.X86.Builtins1
 
-theorem eval_sel_known_builtin
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+theorem eval_sel_known_builtin :
     eval_sel_known_builtinStatement := by
   intro xi tprog sp e m bf args a vl v le hsel hargs hsem
   cases bf with
@@ -5184,10 +4469,6 @@ end CompCert4Lean.Backend.Selectionproof
 namespace CompCert4Lean.Backend.Selectionproof
 
 theorem match_is_call_cont
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) (oracle : SelectionOracle) :
     match_is_call_contStatement cfg oracle := by
   intro prog cunit types helpers known source target hmatch hcall
@@ -5200,10 +4481,6 @@ end CompCert4Lean.Backend.Selectionproof
 namespace CompCert4Lean.Backend.Selectionproof
 
 theorem sel_builtin_nolabel
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    [binary64_inverse_certificate : BexactInverseCertificate (zOfNat 53) (zOfNat 1024)]
-    [binary32_inverse_certificate : BexactInverseCertificate (zOfNat 24) (zOfNat 128)]
     (cfg : CompilerConfig) : sel_builtin_nolabelStatement cfg := by
   intro helpers
   exact selection_sel_builtin_nolabel cfg helpers
@@ -5226,15 +4503,7 @@ open CompCert4Lean.X86
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 
-private abbrev SelectionBinaryCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev SelectionInverseCertificate :=
-  CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-private abbrev selectionZOfNat := ZArith.BinInt.Z.of_nat
 
-variable
-    [binary64_certificate : SelectionBinaryCertificate (selectionZOfNat 53) (selectionZOfNat 1024)]
-    [binary32_certificate : SelectionBinaryCertificate (selectionZOfNat 24) (selectionZOfNat 128)]
 
 private theorem selection_eval_intuofsingle :
     CompCert4Lean.X86.SelectOpproof.eval_intuofsingleStatement := by
@@ -5323,8 +4592,6 @@ private theorem selection_eval_longuofsingle :
         rfl
 
 theorem eval_sel_unop
-    [binary64_inverse_certificate : SelectionInverseCertificate (selectionZOfNat 53) (selectionZOfNat 1024)]
-    [binary32_inverse_certificate : SelectionInverseCertificate (selectionZOfNat 24) (selectionZOfNat 128)]
     (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : SelectionOracle) :
     eval_sel_unopStatement cfg oracle := by
   intro externalCalls program targetProgram programsMatch compilationUnit helpers
@@ -5466,7 +4733,7 @@ section SelectionDivisionDependencies
 
 open Lean Elab Command
 run_cmd do
-  for shortName in #["CCInt64", "BinaryNormalizeCertificate", "BexactInverseCertificate", "env", "zSub", "zMul", "zDiv", "zShiftr", "z1", "z64", "intRepr", "int64Repr", "int64Unsigned", "int64Signed", "int64Divs", "int64Divu", "int64Add", "int64Sub", "int64Mul", "int64Shr'", "int64Shru'", "int64Mulhs", "boolOfSumbool", "zltBool", "zshiftr_div_two_p_local", "eval_longconst_local", "is_longconst_sound_local", "eval_binary_op_local", "eval_modlu_base_local", "eval_divls_base_local", "eval_shrluimm_local", "int_ltu_repr_64_local"] do
+  for shortName in #["CCInt64", "env", "zSub", "zMul", "zDiv", "zShiftr", "z1", "z64", "intRepr", "int64Repr", "int64Unsigned", "int64Signed", "int64Divs", "int64Divu", "int64Add", "int64Sub", "int64Mul", "int64Shr'", "int64Shru'", "int64Mulhs", "boolOfSumbool", "zltBool", "zshiftr_div_two_p_local", "eval_longconst_local", "is_longconst_sound_local", "eval_binary_op_local", "eval_modlu_base_local", "eval_divls_base_local", "eval_shrluimm_local", "int_ltu_repr_64_local"] do
     let reference := Name.str `CompCert4Lean.Backend.SelectDivproof shortName
     let declarations := (← getEnv).constants.toList.filter fun (name, _) =>
       privateToUserName? name == some reference
@@ -5487,11 +4754,7 @@ open CompCert4Lean.Backend.SelectDiv
 open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectLong
 
-private theorem selection_dependency_eval_modl_from_divl
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : eval_modl_from_divlStatement := by
+private theorem selection_dependency_eval_modl_from_divl : eval_modl_from_divlStatement := by
   intro xi prog hf hhelpers sp env memory lets quotient divisor dividend result
     hquotient hdividend
   have hconstant := eval_longconst_local xi (Genv.globalenv prog) sp env memory
@@ -5527,11 +4790,7 @@ private theorem selection_dependency_signed_high_mul_equiv (dividend multiplier 
   rw [zshiftr_div_two_p_local _ _ (by change (0 : Int) ≤ 64; omega)]
   rfl
 
-private theorem selection_dependency_eval_divls_mull
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : eval_divls_mullStatement := by
+private theorem selection_dependency_eval_divls_mull : eval_divls_mullStatement := by
   intro xi prog hf hhelpers sp env memory lets dividend divisor shift multiplier
     hparams hdividend
   obtain ⟨_, hshiftRange, _⟩ := divls_mul_params_sound
@@ -5602,11 +4861,7 @@ private theorem selection_dependency_eval_divls_mull
   rw [hidentity]
   exact hquotient
 
-private theorem selection_dependency_eval_divls
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : eval_divlsStatement := by
+private theorem selection_dependency_eval_divls : eval_divlsStatement := by
   intro cfg xi prog hf hhelpers sp env memory lets numerator denominator first second
     result hfirst hsecond hdivision
   cases first <;> cases second <;> try { solve | simp [Val.divls] at hdivision }
@@ -5664,11 +4919,7 @@ private theorem selection_dependency_eval_divls
                       exact ⟨_, eval_expr.eval_Elet lets numerator _ (.Vlong dividend)
                         (.Vlong (int64Divs dividend divisor)) hfirst hbody, Val.lessdef_refl _⟩
 
-private theorem selection_dependency_eval_modls
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : eval_modlsStatement := by
+private theorem selection_dependency_eval_modls : eval_modlsStatement := by
   intro cfg xi prog hf hhelpers sp env memory lets numerator denominator first second
     result hfirst hsecond hmodulus
   cases first <;> cases second <;> try { solve | simp [Val.modls] at hmodulus }
@@ -5748,11 +4999,7 @@ private theorem selection_dependency_eval_modls
                       exact ⟨_, eval_expr.eval_Elet lets numerator _ (.Vlong dividend)
                         _ hfirst hbody, Val.lessdef_refl _⟩
 
-private theorem selection_dependency_eval_modlu
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : eval_modluStatement := by
+private theorem selection_dependency_eval_modlu : eval_modluStatement := by
   intro cfg xi prog hf hhelpers sp env memory lets numerator denominator first second
     result hfirst hsecond hmodulus
   cases first <;> cases second <;> try { solve | simp [Val.modlu] at hmodulus }
@@ -5823,13 +5070,7 @@ private theorem selection_dependency_eval_modlu
                       exact ⟨_, eval_expr.eval_Elet lets numerator _ (.Vlong dividend)
                         _ hfirst hbody, Val.lessdef_refl _⟩
 
-private theorem selection_dependency_eval_divf
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)]
-    [certificate : BexactInverseCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)] : eval_divfStatement := by
+private theorem selection_dependency_eval_divf : eval_divfStatement := by
   intro xi prog sp env memory lets numerator denominator first second hfirst hsecond
   unfold divf
   cases hmatch : divf_match denominator with
@@ -5870,13 +5111,7 @@ private theorem selection_dependency_eval_divf
             rw [CompCert4Lean.Lib.Floats.Float.div_mul_inverse dividend divisor inverse hinverse]
             exact Val.lessdef_refl _
 
-private theorem selection_dependency_eval_divfs
-    [binary64_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 53)
-      (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)]
-    [certificate : BexactInverseCertificate (ZArith.BinInt.Z.of_nat 24)
-      (ZArith.BinInt.Z.of_nat 128)] : eval_divfsStatement := by
+private theorem selection_dependency_eval_divfs : eval_divfsStatement := by
   intro xi prog sp env memory lets numerator denominator first second hfirst hsecond
   unfold divfs
   cases hmatch : divfs_match denominator with
@@ -5931,11 +5166,6 @@ open CompCert4Lean.Backend.CminorSel
 open CompCert4Lean.Backend.Selection
 open CompCert4Lean.X86.Op
 
-variable
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
 private theorem selection_eval_compfs :
     CompCert4Lean.X86.SelectOpproof.eval_compfsStatement := by
@@ -5950,10 +5180,6 @@ private theorem selection_eval_compfs :
         (eval_exprlist.nil letEnvironment))) rfl
 
 theorem eval_sel_binop
-    [binary64_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : SelectionOracle) :
     eval_sel_binopStatement cfg oracle := by
   intro externalCalls program targetProgram programsMatch compilationUnit helpers
@@ -6138,14 +5364,6 @@ open CompCert4Lean.Backend.Selection
 open CompCert4Lean.X86.Op
 
 theorem sel_expr_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-    [binary64_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : SelectionOracle) :
     sel_expr_correctStatement cfg oracle := by
   intro externalCalls program targetProgram programsMatch compilationUnit helpers
@@ -6238,14 +5456,6 @@ open CompCert4Lean.Backend.CminorSel
 open CompCert4Lean.Backend.Selection
 
 theorem sel_exprlist_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-    [binary64_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : SelectionOracle) :
     sel_exprlist_correctStatement cfg oracle := by
   intro externalCalls program targetProgram programsMatch compilationUnit helpers
@@ -6279,14 +5489,6 @@ open CompCert4Lean.Backend.CminorSel
 open CompCert4Lean.Backend.Selection
 
 theorem sel_select_expr_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-    [binary64_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : SelectionOracle) :
     sel_select_expr_correctStatement cfg oracle := by
   intro externalCalls program targetProgram programsMatch compilationUnit helpers
@@ -6338,11 +5540,6 @@ open CompCert4Lean.X86.Op
 open CompCert4Lean.X86.SelectOp
 open CompCert4Lean.X86.SelectOpproof
 
-variable
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
 private theorem selection_builtin_intconst_value
     (externalCalls : ExternalCalls) (globalEnv : genv) (stackPointer : val)
@@ -6438,10 +5635,6 @@ private theorem selection_eval_builtin_arg :
       exact CminorSel.eval_builtin_arg.argument _ _ argumentEval
 
 theorem sel_builtin_arg_correct
-    [binary64_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : SelectionOracle) :
     sel_builtin_arg_correctStatement cfg oracle := by
   intro externalCalls program targetProgram programsMatch compilationUnit helpers
@@ -6469,14 +5662,6 @@ open CompCert4Lean.Backend.Selection
 open CompCert4Lean.Lib.Coqlib
 
 theorem sel_builtin_args_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-    [binary64_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : SelectionOracle) :
     sel_builtin_args_correctStatement cfg oracle := by
   intro externalCalls program targetProgram programsMatch compilationUnit helpers
@@ -6515,14 +5700,6 @@ open CompCert4Lean.X86.SelectOp
 open CompCert4Lean.X86.Machregs
 
 theorem sel_builtin_default_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-    [binary64_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : SelectionOracle) :
     sel_builtin_default_correctStatement cfg oracle := by
   intro externalCalls program targetProgram programsMatch compilationUnit helpers
@@ -6567,14 +5744,6 @@ open CompCert4Lean.Backend.CminorSel
 open CompCert4Lean.Backend.Selection
 
 theorem sel_builtin_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-    [binary64_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : SelectionOracle) :
     sel_builtin_correctStatement cfg oracle := by
   intro externalCalls program targetProgram programsMatch compilationUnit helpers
@@ -6642,14 +5811,6 @@ open CompCert4Lean.Backend.Cminortyping
 open CompCert4Lean.Backend.Selection
 
 theorem if_conversion_base_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-    [binary64_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : SelectionOracle) :
     if_conversion_base_correctStatement cfg oracle := by
   intro externalCalls program targetProgram programsMatch compilationUnit helpers linked helpersDeclared
@@ -6700,14 +5861,6 @@ open CompCert4Lean.Backend.Cminortyping
 open CompCert4Lean.Backend.Selection
 
 theorem if_conversion_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-    [binary64_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : SelectionOracle) :
     if_conversion_correctStatement cfg oracle := by
   intro externalCalls program targetProgram programsMatch compilationUnit helpers linked helpersDeclared
@@ -6830,14 +5983,6 @@ set_option maxRecDepth 4096
 set_option maxHeartbeats 1600000
 
 theorem sel_step_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-    [binary64_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : SelectionOracle) :
     sel_step_correctStatement cfg oracle := by
   intro externalCalls program targetProgram programsMatch source trace destination sourceStep target matched typed
@@ -7337,14 +6482,6 @@ open CompCert4Lean.Backend.Selection
 open CompCert4Lean.Common.Smallstep
 
 theorem transf_program_correct
-    [binary64_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
-    [binary64_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_inverse_certificate : CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (cfg : CompCert4Lean.Config.CompilerConfig) (oracle : SelectionOracle) :
     transf_program_correctStatement cfg oracle := by
   intro externalCalls program targetProgram programsMatch

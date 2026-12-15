@@ -106,12 +106,6 @@ def find_function (ge : genv) (ros : Sum reg ident) (rs : regset) : Option funde
       | some b => Genv.find_funct_ptr ge b
 
 inductive step
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (ge : genv) : state → trace → state → Prop where
   | exec_Inop
       (s : List stackframe) (f : function) (sp : val) (pc : node)
@@ -124,8 +118,6 @@ inductive step
       (res : reg) (pc' : node) (v : val)
       (hcode : PTree.get pc f.fn_code = some (Iop op args res pc'))
       (heval : eval_operation
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         ge sp op (args.map (fun r => Regmap.get r rs)) m = some v) :
       step xi ge (State s f sp pc rs m) E0
         (State s f sp pc' (Regmap.set res v rs) m)
@@ -175,8 +167,6 @@ inductive step
       (hargs : eval_builtin_args (Genv.to_senv ge) (fun r => Regmap.get r rs)
         sp m args vargs)
       (hcall : external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ef (Genv.to_senv ge) vargs m t vres m') :
       step xi ge (State s f sp pc rs m) t
         (State s f sp pc' (regmap_setres res vres rs) m')
@@ -215,8 +205,6 @@ inductive step
       (s : List stackframe) (ef : external_function) (args : List val)
       (res : val) (t : trace) (m m' : mem)
       (hcall : external_call
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi ef (Genv.to_senv ge) args m t res m') :
       step xi ge (Callstate s (External ef) args m) t (Returnstate s res m')
   | exec_return
@@ -242,17 +230,10 @@ inductive final_state : state → int → Prop where
   | intro (r : int) (m : mem) : final_state (Returnstate [] (Vint r) m) r
 
 def semantics
-    [binary64_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate :
-      CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-        (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
     (xi : ExternalCalls) (p : program) :
     CompCert4Lean.Common.Smallstep.semantics :=
   Semantics
-    (step (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi)
+    (step xi)
     (initial_state p)
     final_state
     (Genv.globalenv p)

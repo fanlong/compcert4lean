@@ -26,9 +26,6 @@ open CompCert4Lean.Lib.Coqlib
 open CompCert4Lean.Lib.Integers
 open CompCert4Lean.Lib.Maps
 
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-
 def match_prog (p tp : program) : Prop :=
   @match_program fundef Unit fundef Unit
     (Linker_fundef function) Linker_unit
@@ -143,22 +140,14 @@ inductive match_states : state → state → Prop where
 
 export match_states (match_regular_states match_callstates match_returnstates)
 
-def step_simulationStatement
-    [binary64_certificate : BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def step_simulationStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog tprog : program), match_prog prog tprog →
     ∀ (S1 : state) (t : trace) (S2 : state),
       step
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate)
         xi (Genv.globalenv prog) S1 t S2 →
       ∀ S1', match_states S1 S1' →
         ∃ S2',
           step
-            (binary64_certificate := binary64_certificate)
-            (binary32_certificate := binary32_certificate)
             xi (Genv.globalenv tprog) S1' t S2' ∧
           match_states S2 S2'
 
@@ -171,20 +160,12 @@ def transf_final_statesStatement : Prop :=
   ∀ (S1 S2 : state) (r : int),
     match_states S1 S2 → final_state S1 r → final_state S2 r
 
-def transf_program_correctStatement
-    [binary64_certificate : BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] : Prop :=
+def transf_program_correctStatement : Prop :=
   ∀ (xi : ExternalCalls) (prog tprog : program),
     match_prog prog tprog →
     forward_simulation
-      (semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi prog)
-      (semantics
-        (binary64_certificate := binary64_certificate)
-        (binary32_certificate := binary32_certificate) xi tprog)
+      (semantics xi prog)
+      (semantics xi tprog)
 
 end CompCert4Lean.Backend.Renumberproof
 
@@ -1029,11 +1010,7 @@ private theorem renumber_step_senv_eq (prog tprog : program)
     hm.1 _ _ hinit).2
 
 set_option maxHeartbeats 800000 in
- theorem step_simulation
-    [binary64_certificate : BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+ theorem step_simulation :
     step_simulationStatement := by
   intro xi prog tprog hprog S1 t S2 hstep S1' hmatch
   have hsym := symbols_preserved prog tprog hprog
@@ -1173,18 +1150,13 @@ namespace CompCert4Lean.Backend.Renumberproof
 
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 
- theorem transf_program_correct
-    [binary64_certificate : BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-    [binary32_certificate : BinaryNormalizeCertificate
-      (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)] :
+ theorem transf_program_correct :
     transf_program_correctStatement := by
   intro xi prog tprog hprog
   exact CompCert4Lean.Common.Smallstep.forward_simulation_step _ _
     (senv_preserved prog tprog hprog).2.1 match_states
     (transf_initial_states prog tprog hprog)
     transf_final_states
-    (step_simulation (binary64_certificate := binary64_certificate)
-      (binary32_certificate := binary32_certificate) xi prog tprog hprog)
+    (step_simulation xi prog tprog hprog)
 
 end CompCert4Lean.Backend.Renumberproof

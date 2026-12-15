@@ -37,9 +37,6 @@ open CompCert4Lean.Backend.RTLtypingNoAny32
 open CompCert4Lean.Allocator.BuiltinShapesPipeline
 open CompCert4Lean.Allocator.AsmgenReady (InternalIn)
 
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-private abbrev zOfNat := Foundation.Numbers.Rocq.Coq.ZArith.BinInt.Z.of_nat
 
 /-! ## Per function -/
 
@@ -70,8 +67,6 @@ theorem noAny32_of (cfg : Config.CompilerConfig) (f : RTL.function) (hok : NoUns
 
 section
 
-variable [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-variable [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
 
 theorem rtlPrefix_sigsNA (cfg) (inlineCfg : Inlining.InliningConfig) (f q : RTL.program)
     (hf : SigsNAProgram f)
@@ -103,10 +98,6 @@ end
 
 /-! ## From the source -/
 
-variable [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)]
-    [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)]
-    [CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate (zOfNat 53) (zOfNat 1024)]
-    [CompCert4Lean.Lib.IEEE754_extra.Bexact_inverse_certificate (zOfNat 24) (zOfNat 128)]
 
 /-- **No `Tany32` reaches allocation.** For a CompCert C program passing the source checks
 `programOk`, `programTy`, `FreshIdents` and `CsyntaxReadyProgram`, every function the RTL

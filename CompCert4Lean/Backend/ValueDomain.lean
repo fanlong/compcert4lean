@@ -45,9 +45,6 @@ private abbrev mem := CompCert4Lean.Common.Memory.mem
 private abbrev memval := CompCert4Lean.Common.Memdata.memval
 private abbrev meminj := CompCert4Lean.Common.Values.Val.meminj
 private abbrev comparison := CompCert4Lean.Lib.Integers.comparison
-private abbrev BinaryNormalizeCertificate :=
-  CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-
 private abbrev z0 : Z := .Z0
 private abbrev z1 : Z := .Zpos .xH
 private abbrev zOfNat := ZArith.BinInt.Z.of_nat
@@ -956,40 +953,36 @@ def intoffloat (cfg : CompilerConfig) : aval → aval
   | F f => match Float.to_int f with | some i => I i | none => failedConversion cfg
   | v => ntop1 v
 
-def floatofint
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)] :
+def floatofint :
     aval → aval
-  | I i => F (Float.of_int (certificate := binary64_certificate) i)
+  | I i => F (Float.of_int i)
   | v => ntop1 v
 
 def intofsingle (cfg : CompilerConfig) : aval → aval
   | FS f => match Float32.to_int f with | some i => I i | none => failedConversion cfg
   | v => ntop1 v
 
-def singleofint
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+def singleofint :
     aval → aval
-  | I i => FS (Float32.of_int (certificate := binary32_certificate) i)
+  | I i => FS (Float32.of_int i)
   | v => ntop1 v
 
 def longoffloat (cfg : CompilerConfig) : aval → aval
   | F f => match Float.to_long f with | some i => L i | none => failedConversion cfg
   | v => ntop1 v
 
-def floatoflong
-    [binary64_certificate : BinaryNormalizeCertificate (zOfNat 53) (zOfNat 1024)] :
+def floatoflong :
     aval → aval
-  | L i => F (Float.of_long (certificate := binary64_certificate) i)
+  | L i => F (Float.of_long i)
   | v => ntop1 v
 
 def longofsingle (cfg : CompilerConfig) : aval → aval
   | FS f => match Float32.to_long f with | some i => L i | none => failedConversion cfg
   | v => ntop1 v
 
-def singleoflong
-    [binary32_certificate : BinaryNormalizeCertificate (zOfNat 24) (zOfNat 128)] :
+def singleoflong :
     aval → aval
-  | L i => FS (Float32.of_long (certificate := binary32_certificate) i)
+  | L i => FS (Float32.of_long i)
   | v => ntop1 v
 
 def longofwords (x y : aval) : aval :=

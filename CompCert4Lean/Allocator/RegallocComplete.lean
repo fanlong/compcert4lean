@@ -367,10 +367,6 @@ open CompCert4Lean.Driver.Compiler CompCert4Lean.Driver.CompilerTyping
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Allocator.AsmgenReady (InternalIn FunctionHyps BridgeAccepts downstreamProgram)
 
-variable [binary64_certificate : Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-  (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-variable [binary32_certificate : Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-  (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
 /-- The Asmgen-side facts for the allocator's output (plan §5.11). -/
 structure AsmgenObligation (cfg : CompilerConfig) (context : AllocationContext)
@@ -386,7 +382,6 @@ structure AsmgenObligation (cfg : CompilerConfig) (context : AllocationContext)
   bridge : ∀ p', Allocation.transf_program cfg (regalloc cfg context) q = .OK p' →
     BridgeAccepts cfg service p'
 
-omit binary64_certificate binary32_certificate in
 theorem wt_of_internal {cfg : CompilerConfig} {q : RTL.program} (hq : wt_program cfg q)
     {f : RTL.function} (hf : InternalIn q f) : ∃ env, wt_function cfg f env := by
   obtain ⟨id, hm⟩ := hf

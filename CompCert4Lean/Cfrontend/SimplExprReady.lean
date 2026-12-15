@@ -156,10 +156,6 @@ theorem makeseq_flat {sl : List CStmt} (h : FlatL W sl) : FlatS W (makeseq sl) :
   fun R b c => makeseq_Q fun x hx => h x hx R b c
 
 section
-variable [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
 theorem makeif_Q {a s1 s2} (ha : TV W a) (h1 : Q W R b c s1) (h2 : Q W R b c s2) :
     Q W R b c (makeif a s1 s2) := by
@@ -256,10 +252,7 @@ theorem make_assign_flat {bf l r} (hl : TV W l) (hr : TV W r) :
     · simpa [TV, exprVars] using hl
     · exact hr
 
-variable [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
+variable
   {ce : Ctypes.composite_env}
 
 theorem temp_ready {ty sd g g' t hb} (h : temp_for_sd ty sd g = .Res t g' hb) :
@@ -733,10 +726,7 @@ theorem skip_eq : ∀ s : Csyntax.statement,
 
 section Stmts
 
-variable [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
+variable
   {ce : Ctypes.composite_env} {r : Bool} {R : Prop}
 
 /-- What a statement translation guarantees. -/
@@ -945,10 +935,6 @@ end Stmts
 
 section Fun
 
-variable [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 53) (ZArith.BinInt.Z.of_nat 1024)]
-  [CompCert4Lean.Flocq.IEEE754.Binary.BinaryNormalizeCertificate
-    (ZArith.BinInt.Z.of_nat 24) (ZArith.BinInt.Z.of_nat 128)]
 
 theorem transl_function_ready {ctx ce} {f : Csyntax.function} {f' : Clight.function}
     (hr : cxFunReady f = true) (e : transl_function ctx ce f = .OK f') : ClFunReady f' := by
