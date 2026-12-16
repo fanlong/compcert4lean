@@ -47,15 +47,13 @@ Known differences that the corpus does not show, or shows only as above
   parameters and typedefs; a mode that gives the declared type
   (`mode(SI)` on `int`) both read alike. A floating mode on an integer type
   is GCC's error for the frontend (`tests/gcc-extensions/cases.c`).
-- Constraint letters of extended `asm`: CompCert's ExtendedAsm reads only
-  `r`, `m`, `i` and `n`, the first of them present deciding, and rejects a
-  constraint with none. The profile's `machine-constraint` class rejects
-  every constraint with x86-64's `N` (an unsigned 8-bit immediate) or a
-  register class other than `r` (`a`, `b`, `c`, `d`, `S`, `D`, `q`, `x`):
-  so `"N"` and `"Nd"`, which CompCert rejects too, and `"Nr"`, `"Ni"`,
-  `"rd"` and the like, which CompCert reads as `r` or `i`. The frontend
-  rejects letters outside its subset (`"rg"`), which CompCert may read as
-  `r` (`tests/inline-asm/rejected.c`).
+- Constraint letters of extended `asm`: the translator applies CompCert's
+  ExtendedAsm rules (`r`, then `m`, then `i` or `n`; none of them is an
+  error) to the constraint as written (`AsmInput.written`), so x86-64's `N`
+  and register classes read as CompCert reads them: `"Nr"` and `"rd"` are
+  registers, `"Ni"` and `"nN"` constants, `"N"`, `"Nd"` and `"q"` errors.
+  The frontend rejects letters outside its subset (`"rg"`), which CompCert
+  may read as `r` (`tests/inline-asm/rejected.c`).
 - GCC's libc builtins (`__builtin_memset`, ...): the profile's
   `libc-builtin` class makes them unknown, as they are to CompCert's Elab,
   so a call is rejected by both; but `__has_builtin` is 0 for them, and 1

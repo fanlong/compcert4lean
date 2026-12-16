@@ -3,8 +3,8 @@
 equal, and each CASE of `rejected.c`, whose verdict must be the expected one: `equal`, `both
 rejected`, `lean rejected`, `ocaml rejected` or `different` (`compare_frontends.compare_unit`).
 
-A constraint with one of the machine letters that the profile's `machine-constraint` class
-rejects (lean-c-frontend #114) must also be rejected by the Lean frontend with its diagnostic.
+A constraint that CompCert's ExtendedAsm rejects for its letters must be rejected by the
+translator with ExtendedAsm's diagnostic (`unsupported feature: asm argument/result of kind`).
 
 Usage: python3 tests/inline-asm/frontends.py [--jobs N] [--artifacts DIR] [--verbose]
 """
@@ -24,12 +24,12 @@ E, B, L = "equal", "both rejected", "lean rejected"
 
 # CASE of rejected.c: expected verdict.
 EXPECTED = {n: B for n in range(1, 42)}
-EXPECTED.update({n: E for n in (11, 12, 35, 36, 37, 38)})
-# A machine letter with one CompCert reads: rejected by the class only.
-EXPECTED.update({n: L for n in (26, 27, 29, 30, 31, 32)})
+# Letters CompCert reads, alone, combined, or with `N` and x86-64's register classes.
+EXPECTED.update({n: E for n in (11, 12, 26, 27, 29, 30, 31, 32, 35, 36, 37, 38)})
 # `g`, outside the frontend's subset.
 EXPECTED[41] = L
-MACHINE = {3, 5, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34}
+# Constraints with none of `r`, `m`, `i` and `n`.
+KIND = {3, 5, 25, 28, 33, 34}
 
 
 def main():
@@ -57,9 +57,9 @@ def main():
         if record["verdict"] != verdict:
             failures += 1
             print(f"{name}: {record['verdict']}, expected {verdict}")
-        elif case in MACHINE and "[profile.machine-constraint]" not in (record.get("lean_error") or ""):
+        elif case in KIND and "unsupported feature: asm" not in (record.get("lean_error") or ""):
             failures += 1
-            print(f"{name}: rejected without [profile.machine-constraint]")
+            print(f"{name}: rejected without ExtendedAsm's diagnostic")
     print(f"{len(units)} comparisons, {failures} unexpected; artifacts: {folder}")
     return 1 if failures else 0
 
