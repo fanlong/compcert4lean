@@ -18,8 +18,8 @@ CompCert's partial emulation of GCC's extended `asm` (`cparser/ExtendedAsm.ml`),
 A kind is the constraint as written: `AsmOutput.written`/`AsmInput.written` where the
 frontend resolved or dropped a place (`"=ri"` is `"=r"`), and otherwise the rendering of the
 places, which the frontend keeps in order (`CFrontend.AsmConstraint.renderOutput`/
-`renderInput`); CompCert's tests apply to that text. The profile's `machine-constraint` class
-rejects `N` and the register classes other than `r` before the translator. A clobber's spelling is `AsmInfo.clobbers` with the `%` that
+`renderInput`); CompCert's tests apply to that text, so `"Nr"` and `"rd"` are registers and
+`"N"`, `"Nd"` and `"q"` are rejected, as for CompCert (`tests/inline-asm/rejected.c`). A clobber's spelling is `AsmInfo.clobbers` with the `%` that
 `AsmInfo.percentClobbers` records put back, so `"%rax"`, which GCC accepts, is rejected as
 CompCert rejects it.
 -/

@@ -8,12 +8,12 @@
    (20) an unused declaration; at block scope, (21) an extern object, (22) an extern function
    declaration; clobbers written with the `%` GCC accepts, which CompCert rejects: (23) "%rax",
    (24) "%xmm1" after clobbers CompCert accepts. GCC's `N` (an unsigned 8-bit immediate) and
-   x86-64's register classes other than `r`, which the frontend's `machine-constraint` class
-   rejects (lean-c-frontend #114) and CompCert's ExtendedAsm, which reads only the letters `r`,
-   `m`, `i` and `n`, rejects unless one of those is present: (25) "Nd" on a variable and (28)
-   "N" on a qualifying constant, which both reject; (26) "Nr", (27) "Ni", (29) "rd", (30) "=ra",
-   (31) "nN" and (32) "rx", which CompCert reads as `r`, `i`, `r`, `r`, `n` and `r`; (33) "q"
-   and (34) "S", which both reject. The letters CompCert reads, alone and combined: (35) "rm" and
+   x86-64's register classes other than `r`, which the frontend accepts and CompCert's
+   ExtendedAsm, which reads only the letters `r`, `m`, `i` and `n`, rejects unless one of those
+   is present; the translator applies its rules to the constraint as written
+   (`AsmInput.written`): (25) "Nd" on a variable and (28) "N" on a qualifying constant, which
+   both reject; (26) "Nr", (27) "Ni", (29) "rd", (30) "=ra", (31) "nN" and (32) "rx", which
+   both read as `r`, `i`, `r`, `r`, `n` and `r`; (33) "q" and (34) "S", which both reject. The letters CompCert reads, alone and combined: (35) "rm" and
    "mr" (a register for CompCert, as for the frontend, which chooses among them), (36) "ri" and
    "ir" on constants (a register), (37) "=mr" (a register), (38) "=ri" (a register; the
    frontend drops the immediate), (39) "n" on a variable, which both reject, (40) "N" on 300,

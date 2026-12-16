@@ -93,8 +93,7 @@ The four classes of lean-c-frontend #102 are GNU C that CompCert rejects
   `_Generic` of a bit-field value whose GCC type (that of the field's
   width) is not the declared one, which is the type CompCert gives it.
 
-The three classes of lean-c-frontend #114 likewise
-(`tests/gcc-extensions/cases.c`, `tests/inline-asm/rejected.c`):
+Two classes of lean-c-frontend #114 likewise (`tests/gcc-extensions/cases.c`):
 - `mode`: CompCert ignores GCC's `mode` attribute (`unknown attribute`), so
   a declaration has its declared type. The class rejects a `mode` that
   changes that type, which the frontend would otherwise apply as GCC does.
@@ -103,23 +102,25 @@ The three classes of lean-c-frontend #114 likewise
   the Csyntax is equal. Modes in system headers are not rejected; glibc's
   (`register_t`'s `mode(word)`, `_Float16`, `__cfloat128`) are behind
   `__GNUC__` or GCC-version tests, which fail without `__GNUC__`.
-- `machine-constraint`: CompCert's `ExtendedAsm` classifies a constraint
-  by the letters `r`, `m`, `i` and `n` only, and rejects one with none of
-  them, such as `"N"` or `"d"`. The class rejects every constraint with a
-  machine letter (`N`, `a`, `b`, `c`, `d`, `S`, `D`, `q`, `x`), so `"N"`
-  is rejected as CompCert rejects it; `"Nr"`, `"rd"` and the like, which
-  CompCert reads as `r` (or `i`, `m`), are rejected too.
 - `libc-builtin`: Elab has none of GCC's libc builtins
   (`__builtin_memset`, `__builtin_strlen`, ...) and rejects each use
   (`use of unknown builtin`); the class makes them unknown to the frontend
   too. `__has_builtin` is then 0 for them, where CompCert's preprocessor,
-  GCC's, says 1. -/
+  GCC's, says 1.
+
+The third, `machine-constraint`, is not used: CompCert's `ExtendedAsm`
+reads a constraint by the letters `r`, `m`, `i` and `n` alone, and rejects
+one with none of them (`"N"`, `"d"`), while the class rejects every
+constraint with a machine letter, `"Nr"` and `"rd"` among them, which
+CompCert reads as `r`. The translator applies `ExtendedAsm`'s rules to the
+constraint as written (`Asm.lean`), which agrees with CompCert on every
+constraint the frontend accepts (`tests/inline-asm/rejected.c`). -/
 def profileFor (req : FrontendRequest) : Profile :=
   Profile.ofList ((if req.unstructuredSwitch then [] else [.unstructuredSwitch]) ++
     [.stmtExpr, .vla, .atomics, .threadLocal, .complex, .int128] ++
     (if req.longDouble then [] else [.longDouble]) ++ [.bitInt, .memcpyNonConstant] ++
     [.asmLabel, .registerVariable, .nonscalarCast, .bitFieldType] ++
-    [.modeAttr, .machineConstraint, .libcBuiltin])
+    [.modeAttr, .libcBuiltin])
 
 def macroOption : String × String → Option MacroOption
   | ("D", arg) => some (.define arg)
