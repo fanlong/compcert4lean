@@ -102,7 +102,7 @@ a pass is `unexpected_pass`, which fails the run until the entry is removed.
 `report.md` lists the applicable entries with their reasons.
 
 With the default Lean frontend and printer, without `-fpic`, the list gives
-131 of 139 passes at O0 and at O2. The eight expected failures are:
+133 of 139 passes at O0 and at O2. The six expected failures are:
 
 | Case | Configurations | Category | Reason |
 | --- | --- | --- | --- |
@@ -111,13 +111,9 @@ With the default Lean frontend and printer, without `-fpic`, the list gives
 | `regression/aligned` | Lean frontend | incorrect output | CompCert puts a member's `aligned` into its type and lets `aligned(1)` lower a member's alignment; GCC and the Lean frontend do neither. |
 | `supplemental/charlit` | Lean frontend | incorrect output | For multi-byte UTF-8 in a character constant, CompCert takes the code point, GCC and the Lean frontend the bytes. |
 | `regression/extasm` | Lean printer; Lean frontend with the OCaml printer | assembly failure | The inline-assembly templates are placeholders (`"TEST0 out:%0 in:%1"`), which the Lean printer refuses; the bridge's named printer prints no inline assembly. |
-| `regression/extern2` | Lean printer, non-PIC | assembly failure | `preemptibleDirect`: the address of libc's `ungetc` is taken with a lone `leaq ungetc(%rip)`, which lean-verified-asm refuses under non-PIC. |
-| `spass/small_problem` | Lean printer, non-PIC | assembly failure | `preemptibleDirect`, as for `extern2`, in 15 of SPASS's files. |
 
-The last two are marked `"until": "extern-fn-address"`: the fix that stops
-the compiler from emitting a lone `leaq f(%rip)` for a possibly-external
-function removes them. `--frontend=ocaml --printer=ocaml` has no expected
-failures and passes 139 of 139.
+`--frontend=ocaml --printer=ocaml` has no expected failures and passes 139 of
+139.
 
 Historical run reports and archived failure investigations live in the separate
 `compcert-lean-meta` repository under `investigations/compiler-validation/`.

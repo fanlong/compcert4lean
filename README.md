@@ -214,11 +214,6 @@ for every program it accepts. What users can notice:
   - CompCert's warnings are not printed.
 - **Programs the Lean printer refuses**, because lean-verified-asm checks every
   instruction, relocation and symbol before printing:
-  - under non-PIC, taking the address of a function that a shared library may
-    define (`preemptibleDirect`), which the compiler does with a lone
-    `leaq f(%rip)`: a non-PIE link would give `f` a non-canonical PLT entry, so
-    `&f` would differ between the executable and the libraries. `-fpic` avoids
-    it, and a compiler fix that removes these refusals is in preparation;
   - inline-assembly templates that are not x86 instructions it knows, and the
     other unsupported forms listed in [tests/inline-asm](tests/inline-asm/).
 

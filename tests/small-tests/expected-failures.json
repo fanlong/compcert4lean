@@ -37,20 +37,6 @@
       "configurations": [{"printer": "lean"}, {"frontend": "lean", "printer": "ocaml"}],
       "category": "assembly_failure",
       "reason": "Its inline-assembly templates are placeholders such as \"TEST0 out:%0 in:%1\", not x86 instructions. The Lean printer refuses them, as the unknown instruction `test0` (#30, Documented refusals); the bridge's named printer, behind the Lean frontend with the OCaml printer, does not print inline assembly."
-    },
-    {
-      "id": "regression/extern2",
-      "configurations": [{"printer": "lean", "pic": false}],
-      "category": "assembly_failure",
-      "reason": "`preemptibleDirect` refusal under non-PIC: the compiler takes the address of `ungetc`, which libc defines, with a lone `leaq ungetc(%rip)`; a non-PIE link would give it a non-canonical PLT entry, so lean-verified-asm refuses it (#30, Documented refusals). Passes with `-fpic`. To be removed when the extern-fn-address fix is merged.",
-      "until": "extern-fn-address"
-    },
-    {
-      "id": "spass/small_problem",
-      "configurations": [{"printer": "lean", "pic": false}],
-      "category": "assembly_failure",
-      "reason": "`preemptibleDirect` refusal under non-PIC, in 15 of SPASS's files: the address of a function defined in another unit is taken with a lone `leaq f(%rip)`, which lean-verified-asm refuses (#30, Documented refusals). Passes with `-fpic`. To be removed when the extern-fn-address fix is merged.",
-      "until": "extern-fn-address"
     }
   ]
 }
