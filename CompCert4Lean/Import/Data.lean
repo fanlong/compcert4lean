@@ -64,6 +64,15 @@ partial def staticValue (e : AExpr) : M SVal := do
   | .conv k x _ _ =>
       match k with
       | .arrayDecay | .functionDecay => staticAddress x
+      | .toBool =>
+          -- A `_Bool` initialised from a pointer constant (lean-c-frontend
+          -- #68). `Initializers.do_cast` casts it in the empty memory:
+          -- an integer-valued pointer gives 0 or 1, and an address is
+          -- not a weakly valid pointer there, so the cast is undefined.
+          match ← staticValue x with
+          | .int n => return .int (if n == 0 then 0 else 1)
+          | .addr .. => fail "initializer element is not a compile-time constant (undefined cast)"
+          | .float _ => fail "internal error: a floating static initialiser converted to _Bool"
       | _ => staticValue x
   | .addrOf x => staticAddress x
   | .ptrAdd p i elemSize sub =>

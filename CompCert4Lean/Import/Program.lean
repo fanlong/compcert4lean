@@ -83,6 +83,24 @@ partial def staticInitExprs : StaticInit → List AExpr
   | .union _ i => staticInitExprs i
   | _ => []
 
+/-- The first call, in a walk of `e`, of a GCC builtin that CompCert does
+not have (`unknownBuiltin`), by the name written. -/
+partial def unknownBuiltinIn (e : AExpr) : Option String :=
+  match e.node with
+  | .builtin b _ name _ => if unknownBuiltin b then some name else (exprChildren e).findSome? unknownBuiltinIn
+  | _ => (exprChildren e).findSome? unknownBuiltinIn
+
+/-- Elab's `use of unknown builtin`, for every call of a builtin that is
+neither in C2C's `builtins_generic` nor in x86's `CBuiltins`. Elab reports
+it while elaborating, before Cleanup removes what is not used, so every
+function body and every static initialiser is checked, not only what the
+translator keeps. -/
+def checkUnknownBuiltins (p : CFrontend.Ast.Program) : M Unit := do
+  let bodies := p.functions.toList.filterMap (·.body) |>.flatMap (stmtExprs ·.body)
+  let inits := p.globals.toList.filterMap (·.init) |>.flatMap (staticInitExprs ·.typed)
+  if let some name := (bodies ++ inits).findSome? unknownBuiltinIn then
+    fail s!"use of unknown builtin '{name}'"
+
 /-- The composites a type refers to (`Cleanup.add_typ`). -/
 partial def typeComposites (acc : Array Nat) (q : QualType) : Array Nat :=
   match q.ty with
@@ -271,6 +289,9 @@ def initKindOf (data : List Common.AST.init_data) : String :=
 
 /-- Translate a program. -/
 def translate (p : CFrontend.Ast.Program) (flags : Flags) : M Output := do
+  let p := { p with functions := p.functions.map fun f =>
+    { f with body := f.body.map fun b => { b with body := dropDeclarationPoints b.body } } }
+  checkUnknownBuiltins p
   let tops := topDecls p
   modify fun s => { s with program := p, flags }
   -- Cleanup: what the externally visible definitions refer to.

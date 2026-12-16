@@ -37,7 +37,19 @@
    declaration before it: (15) an expression clause, (16) a comma expression, (17) an
    expression statement before a `for` without a clause, which stays before it, (18) a
    declaration with an initialiser, (19) a declaration of two objects, one uninitialised, (20)
-   a declaration whose initialiser is a compound literal, (21) nested loops of every kind. */
+   a declaration whose initialiser is a compound literal, (21) nested loops of every kind.
+
+   Declaration points (`Stmt.init` with no steps, lean-c-frontend #60), which Elab keeps as
+   declarations without an initialiser and Unblock drops: (35) uninitialised scalars, an array
+   and a structure among initialised ones, in nested blocks, (36) before the first `case` of a
+   `switch` body, (37) jumped over by a `goto` and in a loop, (38) `for (int i; ...)`.
+
+   `_Bool` initialised from a pointer constant in static data (`scalar (conv toBool p)`,
+   lean-c-frontend #68), which `Initializers.transl_init` casts in the empty memory: (39) null
+   and integer-valued pointers, 0 and 1, also as array elements, members and a block-scope
+   static; (40) an address, an undefined cast for CompCert, (41) a string literal and an array,
+   likewise, (42) an address in a `_Bool` bit-field, likewise, (43) an address in the dead arm
+   of a constant conditional, which the frontend drops. */
 
 int g1;
 int g2 = 2;
@@ -201,4 +213,55 @@ double f(double x) { return x / 3; }
 #elif CASE == 34
 #pragma STDC FENV_ROUND FE_UPWARD
 double f(double x) { return x / 3; }
+#elif CASE == 35
+struct p { int x, y; };
+int f(int n)
+{
+  int a; int b = n; struct p s; int arr[4];
+  a = b;
+  { double d; int e = a; d = e; s.x = (int)d; }
+  s.y = 1; arr[0] = s.x + s.y;
+  return arr[0] + a;
+}
+#elif CASE == 36
+int f(int n)
+{
+  switch (n) {
+    int w;
+  case 1: w = 2; return w;
+  default: return 0;
+  }
+}
+#elif CASE == 37
+int f(int n)
+{
+  int r = 0;
+  goto L;
+  {
+    int x;
+  L: x = n;
+    r = x;
+  }
+  while (n-- > 0) { int t; t = n; r += t; }
+  return r;
+}
+#elif CASE == 38
+int f(int n) { int s = 0; for (int i; s < n; s++) { i = s; s += i; } return s; }
+#elif CASE == 39
+_Bool b0 = (int *)0, b1 = (char *)4, bs[3] = { (void *)0, (char *)8, 0 };
+struct s { _Bool m; int k; } s = { (int *)12, 1 };
+int f(void) { static _Bool c = (long *)16; return c + b0 + b1 + bs[1] + s.m; }
+#elif CASE == 40
+int a[10];
+static _Bool b = &a[3];
+_Bool *g(void) { return &b; }
+#elif CASE == 41
+int a[10];
+_Bool b = "x", c = a;
+#elif CASE == 42
+int a[2];
+struct s { _Bool f : 1; int g; } s = { &a[1], 1 };
+#elif CASE == 43
+int a[2];
+_Bool b = 1 ? (int *)0 : &a[0];
 #endif
