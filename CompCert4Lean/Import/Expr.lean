@@ -330,6 +330,21 @@ partial def exprChildren (e : AExpr) : List AExpr :=
       | _ => none
   | _ => []
 
+/-- The frontend's builtins that CompCert does not have: neither C2C's
+`builtins_generic` nor x86's `CBuiltins` declares them, so Elab rejects
+each call (`use of unknown builtin`). That includes `__builtin_trap`,
+`__builtin_popcount`, `__builtin_memcpy`, the overflow builtins (typed or
+not, and the `_p` forms), `__builtin_object_size` and
+`__builtin_dynamic_object_size`, and `__builtin_va_arg_pack` and
+`__builtin_va_arg_pack_len` (lean-c-frontend #100, #110). GCC's checking
+builtins (`__builtin___memcpy_chk`, ...) are calls of glibc's functions in
+the AST, and the profile's `libc-builtin` class rejects them
+(`Api.profileFor`). -/
+def unknownBuiltin : CFrontend.Ast.Builtin → Bool
+  | .trap | .popcount _ | .memcpy | .overflow _ | .overflowP .. | .objectSize .. | .vaArgPack
+  | .vaArgPackLen => true
+  | _ => false
+
 /-- Elab's `nullconst`, `(void *) 0`, which replaces a literal `0`
 compared with a pointer or opposite one in a conditional
 (`Elab.elab_comparison`, `elab_conditional`); the frontend has a
@@ -676,10 +691,8 @@ partial def convBuiltin (b : Builtin) (args : Array AExpr) (name : String) (call
       builtinCall (if w == 32 then "__builtin_ctz" else suffixed "__builtin_ctzl" "__builtin_ctzll" name) args call
   | .sqrt => builtinCall "__builtin_sqrt" args call
   | .unreachable => builtinCall "__builtin_unreachable" args call
-  | .trap => unsupported "'__builtin_trap' (not a CompCert builtin)"
-  | .popcount _ => unsupported "'__builtin_popcount' (not a CompCert builtin)"
-  | .memcpy => unsupported "'__builtin_memcpy' (not a CompCert builtin)"
-  | .overflow _ => unsupported "overflow-checking builtins (not CompCert builtins)"
+  | .trap | .popcount _ | .memcpy | .overflow _ | .overflowP .. | .objectSize .. | .vaArgPack
+  | .vaArgPackLen => fail s!"use of unknown builtin '{name}'"
   | .complex => excluded "complex types"
   | .embedder =>
       match name, args.toList with
