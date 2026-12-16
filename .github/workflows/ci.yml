@@ -26,6 +26,8 @@ jobs:
           restore-keys: |
             lake-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'lake-manifest.json') }}-
 
+      # `lake build`: the library and the default driver's executables,
+      # leanFrontend, leanCompiler and leanPrinter.
       - uses: leanprover/lean-action@v1
         with:
           auto-config: false
@@ -86,11 +88,6 @@ jobs:
           lake env lean tests/typing/CSESignature.lean
           lake env lean tests/typing/ConstpropLea32.lean
 
-      # The opt-in Lean C frontend is not a default target; NoSorry below
-      # imports every tracked module, including CompCert4Lean/Import/.
-      - name: Lean C frontend
-        run: lake build leanFrontend
-
       # The fixed program of the pipeline smoke test through --frontend=lean:
       # its Csyntax must equal the fixture's, which the pinned CompCert
       # frontend wrote, after compare_frontends.py's normalisation of
@@ -140,9 +137,8 @@ jobs:
           lake env lean tests/prototype/Trust.lean 2>&1 | tee trust.log
           python3 tests/prototype/check_trust.py trust.log tests/prototype/Trust.lean
 
-      - name: Lean assembly printer (opt-in --printer=lean)
+      - name: Lean assembly printer (NoSorry and PrinterTrust)
         run: |
-          lake build leanPrinter
           lake env lean --run tests/prototype/NoSorry.lean \
             CompCert4LeanAsm.Library CompCert4LeanAsm.Expand CompCert4LeanAsm.Emit CompCert4LeanAsm.Main
           lake env lean tests/prototype/PrinterTrust.lean | tee printer-trust.log
@@ -159,3 +155,32 @@ jobs:
               print(f"{name}: {', '.join(axs)}")
           sys.exit(1 if bad else 0)
           PY
+
+      # The driver's default configuration, the Lean C frontend and the Lean
+      # printer, end to end on the small tests, with no OCaml: the runner has
+      # no opam, no ccomp and no CompCert build, and COMPCERT4LEAN_NO_BRIDGE
+      # makes any attempt to start the OCaml bridge fail. From CompCert only
+      # the v3.17 sources are fetched: runtime/include is the -stdlib, and the
+      # driver assembles runtime/x86_64 into its own libcompcert.a. Each case
+      # is checked against its upstream expected output (--reference=none);
+      # the ABI cases, whose fixtures OCaml generators write, and NaNs, whose
+      # oracle is `ccomp -interp`, are left out. The expected failures are
+      # those of tests/small-tests/expected-failures.json.
+      #
+      # The OCaml paths (--frontend=ocaml, --printer=ocaml) need a built
+      # CompCert and an opam switch, which this runner does not have; their
+      # comparison oracle here is the Csyntax fixtures of the pipeline smoke
+      # test, written by the pinned CompCert frontend, against which the Lean
+      # C frontend smoke test compares. The full OCaml comparisons
+      # (small_tests.py --frontend=ocaml --printer=ocaml, compare_frontends.py,
+      # printer_equality.py) run locally.
+      - name: Default driver on the small tests (Lean frontend and printer, no OCaml)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --quiet --depth 1 --branch v3.17 https://github.com/AbsInt/CompCert.git "$RUNNER_TEMP/CompCert"
+          export COMPCERT4LEAN_COMPCERT_ROOT="$RUNNER_TEMP/CompCert" COMPCERT4LEAN_NO_BRIDGE=1
+          for o in O0 O2; do
+            python3 scripts/small_tests.py --reference=none --exclude 'abi/*' --exclude regression/NaNs \
+              --jobs "$(( $(nproc) < 32 ? $(nproc) : 32 ))" --optimization $o --artifacts "$RUNNER_TEMP/small-tests-$o"
+          done
