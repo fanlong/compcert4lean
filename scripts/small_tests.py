@@ -21,6 +21,25 @@ from prototype import ALLOCATOR_PIPELINES, allocator_pipeline, compile_source, e
 
 CORPUS = REPO / "tests/small-tests"
 PIPELINES = ("lean", "reference")
+# The one list of the cases the Lean pipeline is expected to fail, with the
+# configurations, failure categories and reasons (tests/small-tests/SUITE.md).
+EXPECTED_FAILURES = CORPUS / "expected-failures.json"
+
+
+def configuration_of(options):
+    """The run's keys for `expected-failures.json`."""
+    return {"frontend": options.frontend, "printer": options.printer, "pic": "-fpic" in options.flag}
+
+
+def expected_failures(options):
+    """The entries of `expected-failures.json` that apply to this run, by case."""
+    data = json.loads(EXPECTED_FAILURES.read_text())
+    if data.get("format") != "compcert4lean-expected-failures-v1":
+        raise CompileError("unsupported expected-failures format", category="harness_failure")
+    configuration = configuration_of(options)
+    return {entry["id"]: entry for entry in data["failures"]
+            if any(all(configuration[key] == value for key, value in candidate.items())
+                   for candidate in entry["configurations"])}
 
 
 def digest(path):
@@ -250,10 +269,13 @@ def run_pipeline(case, pipeline, folder, root, options, fixtures):
     return result
 
 
-def run_case(case, folder, root, options, fixtures, setup_error=None):
+def run_case(case, folder, root, options, fixtures, setup_error=None, expected=None):
     results = {}
     for pipeline in PIPELINES:
-        if setup_error:
+        if pipeline == "reference" and options.reference == "none":
+            results[pipeline] = {"verdict": "skipped", "stages": [],
+                                 "stage_status": stage_status([], case["check"]["kind"] == "compile")}
+        elif setup_error:
             results[pipeline] = {"verdict": "unavailable", "category": "harness_failure", "error": setup_error,
                                  "stages": [], "stage_status": stage_status([], case["check"]["kind"] == "compile")}
         else:
@@ -261,33 +283,54 @@ def run_case(case, folder, root, options, fixtures, setup_error=None):
     verdicts = [result["verdict"] for result in results.values()]
     verdict = next((status for status in ["fail", "timeout", "unavailable"] if status in verdicts), "pass")
     result = {"id": case["id"], "verdict": verdict, "specification": case, **results}
+    if expected is not None:
+        # An expected failure is the Lean pipeline failing with the listed
+        # category while the reference passes (or is skipped); anything else,
+        # including a pass, is reported as unexpected.
+        result["expected_failure"] = expected
+        lean = results["lean"]
+        if (lean["verdict"] == "fail" and lean.get("category") == expected["category"]
+                and results["reference"]["verdict"] in ("pass", "skipped")):
+            result["verdict"] = verdict = "expected_fail"
+        elif verdict == "pass":
+            result["verdict"] = verdict = "unexpected_pass"
     print(f"{case['id']}: {verdict.upper()} (Lean {results['lean']['verdict']}, reference {results['reference']['verdict']})", flush=True)
     return result
 
 
 def write_report(folder, summary):
     summary["counts"] = {verdict: sum(case["verdict"] == verdict for case in summary["cases"])
-                         for verdict in ["pass", "fail", "timeout", "unavailable"]}
+                         for verdict in ["pass", "expected_fail", "unexpected_pass", "fail", "timeout", "unavailable"]}
     summary["counts"]["excluded"] = len(summary["exclusions"])
     summary["pipeline_counts"] = {pipeline: {verdict: sum(case[pipeline]["verdict"] == verdict for case in summary["cases"])
-                                            for verdict in ["pass", "fail", "timeout", "unavailable"]} for pipeline in PIPELINES}
+                                            for verdict in ["pass", "fail", "timeout", "unavailable", "skipped"]}
+                                  for pipeline in PIPELINES}
     summary["complete"] = "finished" in summary and len(summary["cases"]) == len(summary["selected"])
-    summary["success"] = summary["complete"] and all(case["verdict"] == "pass" for case in summary["cases"])
+    summary["success"] = summary["complete"] and all(case["verdict"] in ("pass", "expected_fail")
+                                                     for case in summary["cases"])
     optimization = summary.get("options", {}).get("optimization", "O0")
     lines = ["# Small-test correctness report", "", f"Target: Linux System V x86-64, {optimization}, iterated register coalescing allocator"
              + (", completeness pipeline." if allocator_pipeline() == "complete" else "."), "",
              "Run complete: " + str(summary["complete"]) + ".", "",
              "Counts: " + ", ".join(f"{name}={count}" for name, count in summary["counts"].items()), "",
              "Pipeline counts: " + json.dumps(summary["pipeline_counts"], sort_keys=True), "",
-             "Compiler failures remain failures. Reference/harness failures make a check unavailable.", "",
+             "Configuration: " + json.dumps(summary.get("configuration", {}), sort_keys=True) + ".", "",
+             "Compiler failures remain failures, except the expected failures of "
+             "`tests/small-tests/expected-failures.json`, which must fail as listed. "
+             "Reference/harness failures make a check unavailable.", "",
              "| Case | Verdict | Lean | CompCert |", "| --- | --- | --- | --- |"]
     for case in summary["cases"]:
         lines.append(f"| {case['id']} | {case['verdict']} | {case['lean']['verdict']} | {case['reference']['verdict']} |")
+    lines.extend(["", "## Expected failures", ""])
+    for case in summary["cases"]:
+        if "expected_failure" in case:
+            lines.append(f"- {case['id']} ({case['verdict']}, expected category "
+                         f"{case['expected_failure']['category']}): {case['expected_failure']['reason']}")
     lines.extend(["", "## Failures and unavailable checks", ""])
     for case in summary["cases"]:
         for pipeline in PIPELINES:
             result = case[pipeline]
-            if result["verdict"] != "pass":
+            if result["verdict"] not in ("pass", "skipped"):
                 lines.extend([f"### {case['id']} / {pipeline}", "", f"Category: {result.get('category')}", "",
                               "```text", result.get("error", ""), "```", ""])
     lines.extend(["## Justified exclusions", ""])
@@ -302,6 +345,7 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--suite", action="append", default=[], help="group (repeatable)")
     parser.add_argument("--test", action="append", default=[], help="case ID glob (repeatable)")
+    parser.add_argument("--exclude", action="append", default=[], help="case ID glob to leave out (repeatable)")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--optimization", choices=["O0", "O2"], default="O0")
@@ -319,6 +363,11 @@ def parse_args(argv=None):
                         help="assembly printer of the Lean pipeline (see compile_c.py --printer; default lean)")
     parser.add_argument("--allocator", choices=ALLOCATOR_PIPELINES,
                         help="Lean pipeline (default: COMPCERT4LEAN_ALLOCATOR or default)")
+    parser.add_argument("--reference", choices=["compcert", "none"], default="compcert",
+                        help="compcert (default): also run every case through the pinned ccomp, which needs "
+                             "the built CompCert; none: run only the Lean pipeline against the upstream "
+                             "expected outputs (cases whose oracle is ccomp or the OCaml ABI generators "
+                             "are then unavailable)")
     parser.add_argument("--case-flag", action="append", default=[],
                         help="flag added to every case's flags, for every pipeline and the reference "
                              "(repeatable), e.g. --case-flag=-flongdouble")
@@ -333,7 +382,8 @@ def main(argv=None):
     select_allocator(options.allocator)
     manifest = json.loads((CORPUS / "manifest.json").read_text())
     selected = [case for case in manifest["cases"] if (not options.suite or case["group"] in options.suite)
-                and (not options.test or any(fnmatch.fnmatchcase(case["id"], pattern) for pattern in options.test))]
+                and (not options.test or any(fnmatch.fnmatchcase(case["id"], pattern) for pattern in options.test))
+                and not any(fnmatch.fnmatchcase(case["id"], pattern) for pattern in options.exclude)]
     exclusions = [item for item in manifest["exclusions"] if (not options.suite or item["id"].split("/")[0] in options.suite)
                   and (not options.test or any(fnmatch.fnmatchcase(item["id"], pattern) for pattern in options.test))]
     if not selected and not exclusions:
@@ -354,11 +404,13 @@ def main(argv=None):
     summary = {"format": "compcert4lean-small-test-results-v1", "started": datetime.now(timezone.utc).isoformat(),
                "options": {name: str(value) if isinstance(value, Path) else value for name, value in vars(options).items()},
                "manifest_sha256": digest(CORPUS / "manifest.json"), "selected": [case["id"] for case in selected],
-               "cases": [], "exclusions": exclusions}
+               "cases": [], "exclusions": exclusions, "configuration": configuration_of(options)}
     setup_error = None
     fixture_error = None
     fixtures = folder / "fixtures"
+    expected = {}
     try:
+        expected = expected_failures(options)
         summary["provenance"] = verify_corpus()
         summary["versions"] = prepare(root, frontend=options.frontend, printer=options.printer)
     except (CompileError, OSError) as error:
@@ -372,7 +424,7 @@ def main(argv=None):
             summary["fixture_error"] = fixture_error
     def run(case):
         return run_case(case, folder, root, options, fixtures,
-                        setup_error or (fixture_error if case["group"] == "abi" else None))
+                        setup_error or (fixture_error if case["group"] == "abi" else None), expected.get(case["id"]))
     with ThreadPoolExecutor(max_workers=options.jobs) as executor:
         for result in executor.map(run, selected):
             summary["cases"].append(result)

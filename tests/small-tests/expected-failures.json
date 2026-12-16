@@ -1,0 +1,56 @@
+{
+  "format": "compcert4lean-expected-failures-v1",
+  "description": "The small-test cases that the Lean pipeline is expected to fail, and why. Read by scripts/small_tests.py and documented in tests/small-tests/SUITE.md. An entry applies to a run when every key of one of its `configurations` matches the run: `frontend` and `printer` as selected, `pic` true exactly when `--flag=-fpic` is given. Each applies at O0 and at O2. The Lean pipeline's failure must have the listed `category`; any other failure, and a pass, are unexpected. The reference (CompCert) pipeline must still pass.",
+  "failures": [
+    {
+      "id": "regression/packedstruct1",
+      "configurations": [{"frontend": "lean"}],
+      "category": "frontend_rejection",
+      "reason": "Uses `struct __packed__(N)`, CompCert-only syntax that GCC does not accept either; the Lean C frontend rejects it (#33, Remaining differences: CompCert-only syntax)."
+    },
+    {
+      "id": "regression/packedstruct2",
+      "configurations": [{"frontend": "lean"}],
+      "category": "frontend_rejection",
+      "reason": "Uses `struct __packed__(N)`, CompCert-only syntax that GCC does not accept either; the Lean C frontend rejects it (#33, Remaining differences: CompCert-only syntax)."
+    },
+    {
+      "id": "regression/alignas",
+      "configurations": [{"frontend": "lean"}],
+      "category": "frontend_rejection",
+      "reason": "Uses `struct _Alignas(N) tag`, CompCert-only syntax that GCC does not accept either; the Lean C frontend rejects it (#33, Remaining differences: CompCert-only syntax)."
+    },
+    {
+      "id": "regression/aligned",
+      "configurations": [{"frontend": "lean"}],
+      "category": "incorrect_output",
+      "reason": "`aligned` on structure members: CompCert puts a member's `aligned` into its type, so a `sizeof` of that type carries it, and lets `aligned(1)` lower a member's alignment; GCC and the Lean C frontend do neither, so the printed sizes differ from CompCert's expected output (#33, Remaining differences: different Csyntax)."
+    },
+    {
+      "id": "supplemental/charlit",
+      "configurations": [{"frontend": "lean"}],
+      "category": "incorrect_output",
+      "reason": "Multi-byte UTF-8 in character constants: CompCert takes the code point, GCC and the Lean C frontend take the bytes (or the last UTF-16 unit), so the printed values differ from CompCert's expected output (#33, Remaining differences: different Csyntax)."
+    },
+    {
+      "id": "regression/extasm",
+      "configurations": [{"printer": "lean"}, {"frontend": "lean", "printer": "ocaml"}],
+      "category": "assembly_failure",
+      "reason": "Its inline-assembly templates are placeholders such as \"TEST0 out:%0 in:%1\", not x86 instructions. The Lean printer refuses them, as the unknown instruction `test0` (#30, Documented refusals); the bridge's named printer, behind the Lean frontend with the OCaml printer, does not print inline assembly."
+    },
+    {
+      "id": "regression/extern2",
+      "configurations": [{"printer": "lean", "pic": false}],
+      "category": "assembly_failure",
+      "reason": "`preemptibleDirect` refusal under non-PIC: the compiler takes the address of `ungetc`, which libc defines, with a lone `leaq ungetc(%rip)`; a non-PIE link would give it a non-canonical PLT entry, so lean-verified-asm refuses it (#30, Documented refusals). Passes with `-fpic`. To be removed when the extern-fn-address fix is merged.",
+      "until": "extern-fn-address"
+    },
+    {
+      "id": "spass/small_problem",
+      "configurations": [{"printer": "lean", "pic": false}],
+      "category": "assembly_failure",
+      "reason": "`preemptibleDirect` refusal under non-PIC, in 15 of SPASS's files: the address of a function defined in another unit is taken with a lone `leaq f(%rip)`, which lean-verified-asm refuses (#30, Documented refusals). Passes with `-fpic`. To be removed when the extern-fn-address fix is merged.",
+      "until": "extern-fn-address"
+    }
+  ]
+}
