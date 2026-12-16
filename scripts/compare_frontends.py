@@ -78,6 +78,14 @@ Known differences that the corpus does not show, or shows only as above
   (regression/aligned.c). CompCert lets `aligned(1)` lower a member's
   alignment; GCC and the frontend do not, so such a structure's layout
   differs (regression/aligned.c, `struct t2`).
+- A reference to a global object has the alignment of the declaration in
+  scope, combined with the earlier ones (Elab), and its definition that of
+  the declaration C2C keeps; the translator reads both from the frontend's
+  per-declaration alignments (lean-c-frontend #111). The AST does not record
+  where a block-scope declaration's scope ends, so a reference whose
+  alignment that would decide (an aligned block-scope `extern`, then a
+  reference where the file-scope declaration may be the one in scope) is
+  rejected (`tests/alignment/cases.c`).
 - Elab's `nullconst` replaces only the literal `0` (`Cutil.is_literal_0`);
   the translator replaces any null pointer constant of type `int` that the
   frontend folded to `0` and did not cast, e.g. an enumeration constant

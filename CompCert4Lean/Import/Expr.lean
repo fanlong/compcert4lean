@@ -463,10 +463,11 @@ partial def convLV (e : AExpr) : M expr := do
         | .function (.mk _ _ _ false), some (ofs, t) =>
             if ofs < offsetOf e then convType t else convType e.ty
         | _, _ => convType e.ty
-      let ty := match (← get).globalAlignas.get? sym with
+      let name ← globalName sym
+      let ty := match ← useAlignas sym name (offsetOf e) with
         | some l => setAlignas l ty
         | none => ty
-      return .Evar (← intern (← globalName sym)) ty
+      return .Evar (← intern name) ty
   | .deref x _ =>
       -- `*f` for a function designator `f` is `f` (`Elab`, unary `*` on a
       -- function).

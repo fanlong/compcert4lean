@@ -320,11 +320,21 @@ def translate (p : CFrontend.Ast.Program) (flags : Flags) : M Output := do
   nameComposites reserved keptComposites
   let compDefs ← convComposites
   checkLayouts
-  -- The globals' explicit alignments, which their references carry.
+  -- The globals' explicit alignments, which their references carry, as
+  -- the declaration in scope gives them (`Types.useAlignas`).
+  let functionOffsets := (p.functions.filterMap fun f =>
+    if f.body.isNone then none
+    else (f.declLocs.find? (·.status == .definition)).map (·.loc.offset)).qsort (· < ·)
+  modify fun s => { s with functionOffsets }
   for g in p.globals do
     if kept.contains g.symbol then
-      if let some n := g.explicitAlign then
-        modify fun s => { s with globalAlignas := s.globalAlignas.insert g.symbol (log2 n) }
+      if let some ds := alignDecls functionOffsets g.declLocs then
+        -- Every declaration's alignment is among them (lean-c-frontend #111).
+        unless (ds.back?.bind (·.alignas)) == g.explicitAlign.map log2 do
+          fail s!"internal error: the alignments of the declarations of '{g.name}'"
+        modify fun s => { s with globalAlignas := s.globalAlignas.insert g.symbol ds }
+      else if g.explicitAlign.isSome && !g.declLocs.isEmpty then
+        fail s!"internal error: the alignments of the declarations of '{g.name}'"
   let compositeNames := (← get).compositeNames
   let mut used := reserved
   for i in [0:compositeNames.size] do
@@ -450,7 +460,11 @@ def translate (p : CFrontend.Ast.Program) (flags : Flags) : M Output := do
     | .var g =>
         let name ← globalName g.symbol
         let x ← intern name
-        let (ty, _) ← objectType g.type g.explicitAlign
+        -- The alignment of the declaration C2C keeps (`Types.keptDecl`).
+        let ty0 ← convType g.type
+        let ty := match definitionAlignas functionOffsets g.declLocs with
+          | some l => setAlignas l ty0
+          | none => ty0
         let size ← sizeofT ty
         let align ← alignofT ty
         let complete ← isComplete g.type

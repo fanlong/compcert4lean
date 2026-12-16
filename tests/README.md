@@ -24,6 +24,7 @@ python3 tests/permissive/run.py
 python3 tests/source-facts/run.py
 python3 tests/reject-classes/run.py
 python3 tests/gcc-extensions/run.py
+python3 tests/alignment/run.py
 python3 scripts/benchmarks.py
 ```
 
