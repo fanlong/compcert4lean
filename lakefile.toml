@@ -33,7 +33,7 @@ root = "tests.prototype.CSEReproducer"
 [[require]]
 name = "CFrontend"
 git = "https://github.com/kim-em/lean-c-frontend"
-rev = "884c64bce08c07278ab7a9678bde1fc59ddc76dc"
+rev = "6198c5bb2b7a90d873aee95f485bbec8aae481fb"
 
 [[lean_exe]]
 name = "leanFrontend"
