@@ -24,7 +24,23 @@
    member, (17) on a parameter, (18) on a K&R parameter, (20) a vector mode, `V4SF`.
 
    (23) An attribute after a parameter's declarator (`int p __attribute__((unused))`), which GCC
-   and CompCert accept and the frontend's parser does not (`parse.expected`). */
+   and CompCert accept and the frontend's parser does not (`parse.expected`).
+
+   GCC's builtins for overflow and fortification (lean-c-frontend #100, #104, #110), none of
+   which C2C's or x86's builtin tables declare, so that Elab rejects every call (`use of unknown
+   builtin`), and the translator too, wherever the call is: (24) `__builtin_add_overflow_p`, (25)
+   `__builtin_object_size` and `__builtin_dynamic_object_size`, (26) `__builtin_va_arg_pack` and
+   `__builtin_va_arg_pack_len` in a `gnu_inline` definition, (27) a typed overflow builtin,
+   `__builtin_sadd_overflow`, (29) `__builtin_trap` in an unused static function, which
+   Cleanup would remove; (28) `__builtin___memcpy_chk`, a call of glibc's `__memcpy_chk` for
+   the frontend, which `libc-builtin` rejects. (33) `<string.h>` with `-D_FORTIFY_SOURCE=2
+   -D__OPTIMIZE__`: glibc's fortification wrappers need `__GNUC__`, which the driver undefines,
+   as CompCert's preprocessor does, so neither frontend sees them.
+
+   `bswap`, `clz`, `ctz` and `popcount` of a constant, which the frontend folds where an integer
+   constant expression is required and CompCert does not (a known difference,
+   compare_frontends.py): (30) `__builtin_popcount` in an array bound, (31) `__builtin_bswap32`
+   in a `case` label, (32) `__builtin_clz` in a static initialiser. */
 #if CASE == 1
 char buf[16];
 unsigned long f(const char *s) { __builtin_memset(buf, 0, sizeof buf); return __builtin_strlen(s); }
@@ -100,4 +116,32 @@ void f(void) {
 }
 #elif CASE == 23
 int f(int p __attribute__((unused))) { return 0; }
+#elif CASE == 24
+int f(int a, int b) { return __builtin_add_overflow_p(a, b, (short)0); }
+#elif CASE == 25
+unsigned long f(char *p) { return __builtin_object_size(p, 0) + __builtin_dynamic_object_size(p, 2); }
+#elif CASE == 26
+int printf(const char *, ...);
+extern inline __attribute__((gnu_inline)) int logf_(const char *fmt, ...)
+{ return __builtin_va_arg_pack_len() + printf(fmt, __builtin_va_arg_pack()); }
+int g(void) { return logf_("%d", 1); }
+#elif CASE == 27
+int f(int a, int b, int *r) { return __builtin_sadd_overflow(a, b, r); }
+#elif CASE == 28
+#include <string.h>
+char d[8];
+void f(const char *s) { __builtin___memcpy_chk(d, s, 4, sizeof d); }
+#elif CASE == 29
+static void die(void) { __builtin_trap(); }
+int f(void) { return 0; }
+#elif CASE == 30
+int a[__builtin_popcount(7)];
+#elif CASE == 31
+int f(unsigned n) { switch (n) { case __builtin_bswap32(1): return 1; } return 0; }
+#elif CASE == 32
+int x = __builtin_clz(1);
+#elif CASE == 33
+#include <string.h>
+char d[8];
+void f(const char *s) { memcpy(d, s, 4); strcpy(d, s); }
 #endif

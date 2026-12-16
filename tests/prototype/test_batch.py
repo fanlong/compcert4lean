@@ -12,18 +12,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import compile_batch
 import prototype
 from compile_c import parse_args
-from prototype import BUILD, LEAN, CompileError, LeanSession, compile_source, execute, prepare
+from prototype import BUILD, LEAN, lean_prefix, CompileError, LeanSession, compile_source, execute, prepare
 
 
 class BatchTests(unittest.TestCase):
     def test_preparation_reuses_version_process_and_cleans_up_failures(self):
-        root = prototype.REPO.parent / "CompCert"
+        root = prototype.COMPCERT_ROOT
         BUILD.mkdir(parents=True, exist_ok=True)
         folder = Path(tempfile.mkdtemp(prefix="prepare-session-test-", dir=BUILD))
         session = LeanSession(folder)
         try:
             prepare(root)
-            expected = execute([LEAN, "--version"]).decode().strip()
+            expected = execute([*lean_prefix(), "--version"]).decode().strip()
             self.assertEqual(session.version(deadline=time.monotonic() + 30), expected)
             previous = session.process
             versions = prepare(root, lean_session=session)
@@ -65,7 +65,7 @@ class BatchTests(unittest.TestCase):
             session.close()
         requests = [{"operation": "version"}, {"operation": "version", "input": "unused"},
                     {"operation": "version"}]
-        responses = execute([LEAN, "--server"], stdin=("\n".join(map(json.dumps, requests)) + "\n").encode(), timeout=30)
+        responses = execute([*lean_prefix(), "--server"], stdin=("\n".join(map(json.dumps, requests)) + "\n").encode(), timeout=30)
         decoded = list(map(json.loads, responses.splitlines()))
         self.assertEqual([response["ok"] for response in decoded], [True, False, True])
         self.assertEqual([decoded[index]["version"] for index in [0, 2]], [expected, expected])
@@ -87,7 +87,7 @@ class BatchTests(unittest.TestCase):
 
     def test_preparation_reports_compiler_runtime_and_rejects_probe_failures(self):
         from prototype import REPO
-        versions = prepare(REPO.parent / "CompCert")
+        versions = prepare(prototype.COMPCERT_ROOT)
         installed_version = execute(["lake", "env", "lean", "--version"], cwd=REPO).decode().strip()
         # Both report version, target and source commit. The Lean shell also
         # includes its own build-mode label, which is not public runtime data.
@@ -95,13 +95,13 @@ class BatchTests(unittest.TestCase):
         original_execute = prototype.execute
 
         def changed_version(command, **kwargs):
-            if list(map(str, command)) == [str(LEAN), "--version"]:
+            if list(map(str, command)) == [*map(str, lean_prefix()), "--version"]:
                 return b"Lean (version incompatible)\n"
             return original_execute(command, **kwargs)
 
         with patch.object(prototype, "execute", side_effect=changed_version):
             with self.assertRaisesRegex(CompileError, "expected Lean"):
-                prepare(REPO.parent / "CompCert")
+                prepare(prototype.COMPCERT_ROOT)
 
         def failed_ocaml_probe(command, **kwargs):
             if command[0] == "opam":
@@ -110,7 +110,7 @@ class BatchTests(unittest.TestCase):
 
         with patch.object(prototype, "execute", side_effect=failed_ocaml_probe):
             with self.assertRaisesRegex(CompileError, "OCaml probe failed"):
-                prepare(REPO.parent / "CompCert")
+                prepare(prototype.COMPCERT_ROOT)
 
     def test_objects_flags_link_and_failed_job(self):
         BUILD.mkdir(parents=True, exist_ok=True)
@@ -153,7 +153,7 @@ class BatchTests(unittest.TestCase):
 
     def test_server_matches_standalone_and_recovers(self):
         from prototype import REPO
-        prepare(REPO.parent / "CompCert")
+        prepare(prototype.COMPCERT_ROOT)
         folder = Path(tempfile.mkdtemp(prefix="server-test-", dir=BUILD))
         source = folder / "source.c"
         source.write_text("static int next(int value) { return value + 1; }\n"
@@ -189,7 +189,7 @@ class BatchTests(unittest.TestCase):
         finally:
             session.close()
         requests = ["not-json", json.dumps({"input": str(inputs[0] / "csyntax.json"), "output": str(target)})]
-        responses = execute([LEAN, "--server"], stdin=("\n".join(requests) + "\n").encode(), timeout=30)
+        responses = execute([*lean_prefix(), "--server"], stdin=("\n".join(requests) + "\n").encode(), timeout=30)
         self.assertEqual([json.loads(line)["ok"] for line in responses.splitlines()], [False, True])
         self.assertEqual(target.read_bytes(), (inputs[0] / "asm.json").read_bytes())
 

@@ -160,6 +160,10 @@ abbrev IfConversionHeuristic :=
 structure SelectionOracle where
   compileSwitch : CompileSwitchOracle
   ifConversionHeuristic : IfConversionHeuristic
+  /-- Select a builtin called at a signature other than its own (through a
+  cast of its address) as an ordinary call, so that the result stays well
+  typed. CompCert, and the default pipeline, select the builtin. -/
+  builtinCastsAsCalls : Bool := false
 
 def compile_switch (oracle : SelectionOracle) : CompileSwitchOracle :=
   oracle.compileSwitch
@@ -497,7 +501,12 @@ def sel_stmt
           (sel_exprlist cfg args)
       | Call_imm id => .Scall optid sg (.inr id)
           (sel_exprlist cfg args)
-      | Call_builtin ef => sel_builtin cfg optid ef args)
+      | Call_builtin ef =>
+          -- See `SelectionOracle.builtinCastsAsCalls`.
+          if !oracle.builtinCastsAsCalls || ef_sig ef = sg then sel_builtin cfg optid ef args
+          else match expr_is_addrof_ident fn with
+            | some id => .Scall optid sg (.inr id) (sel_exprlist cfg args)
+            | none => .Scall optid sg (.inl (sel_expr cfg fn)) (sel_exprlist cfg args))
   | .Sbuiltin optid ef args, _ => .OK (sel_builtin cfg optid ef args)
   | .Stailcall sg fn args, _ =>
       .OK (match classify_call defmap fn with

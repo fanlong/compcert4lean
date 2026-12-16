@@ -35,13 +35,14 @@ def switchTree : Nat → Nat → table → Int → Int → comptree
               (switchTree fuel default (cases.take middle) minimum (intOfZ pivot - 1))
               (switchTree fuel default (cases.drop middle) (intOfZ pivot) maximum)
 
-def compileSwitch (modulus : Z) (default : Nat) (cases : table) : comptree :=
+/-- Switch compilation, emitting a jump table only for spans below `spanLimit`. -/
+def compileSwitchWith (spanLimit : Int) (modulus : Z) (default : Nat) (cases : table) : comptree :=
   let cases := (normalizeSwitch cases).mergeSort (fun left right => intOfZ left.1 ≤ intOfZ right.1)
   match cases.head?, cases.getLast? with
   | some (minimum, _), some (maximum, _) =>
       let span := intOfZ maximum - intOfZ minimum
       if cases.length ≥ 7 && span ≥ 0 && 8 + span ≤ 4 * (cases.length : Int) &&
-          span < (2 : Int)^54 - 1 then
+          span < spanLimit then
         let targets := cases.foldl (fun (targets : Std.HashMap Int Nat) (key, target) =>
           targets.insert (intOfZ key) target) {}
         .CTjumptable minimum (zOfInt (span + 1))
@@ -49,6 +50,15 @@ def compileSwitch (modulus : Z) (default : Nat) (cases : table) : comptree :=
             (targets.get? (intOfZ minimum + (index : Nat))).getD default)) (.CTaction default)
       else switchTree cases.length default cases 0 (intOfZ modulus)
   | _, _ => .CTaction default
+
+/-- The default pipeline's switch compilation. -/
+def compileSwitch (modulus : Z) (default : Nat) (cases : table) : comptree :=
+  compileSwitchWith ((2 : Int)^54 - 1) modulus default cases
+
+/-- The completeness pipeline's switch compilation: jump tables have fewer
+than `2^30 - 1` entries, so every table fits the target (`SwitchBound.lean`). -/
+def compileSwitchComplete (modulus : Z) (default : Nat) (cases : table) : comptree :=
+  compileSwitchWith ((2 : Int)^30 - 1) modulus default cases
 
 def unaryCost : Cminor.unary_operation → Nat
   | .Ocast8unsigned | .Ocast8signed | .Ocast16unsigned | .Ocast16signed

@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 
-from prototype import BUILD, REPO, CompileError, execute, prepare
+from prototype import BUILD, COMPCERT_ROOT, REPO, CompileError, execute, prepare
 from small_tests import CORPUS, Stages, compare_bytes, digest, verify_corpus
 
 PIPELINES = ("lean", "reference", "gcc")
@@ -154,7 +154,7 @@ def report(folder, summary):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", type=Path)
-    parser.add_argument("--compcert-root", type=Path, default=REPO.parent / "CompCert")
+    parser.add_argument("--compcert-root", type=Path, default=COMPCERT_ROOT)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--cpu", type=int)
     parser.add_argument("--report-only", type=Path)

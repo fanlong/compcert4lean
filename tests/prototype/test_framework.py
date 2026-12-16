@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from compile_c import parse_args
-from prototype import BUILD, LEAN, REPO, Bridge, CompileError, compile_source, execute, prepare
+from prototype import BUILD, COMPCERT_ROOT, LEAN, lean_prefix, REPO, Bridge, CompileError, compile_source, execute, prepare
 from small_tests import Stages, compare_bytes, parse_args as suite_options, run_pipeline, write_report
 import time
 
@@ -18,7 +18,7 @@ import time
 class FrameworkTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = REPO.parent / "CompCert"
+        cls.root = COMPCERT_ROOT
         prepare(cls.root)
         cls.artifacts = Path(tempfile.mkdtemp(prefix="framework-", dir=BUILD))
         print(f"Artifacts: {cls.artifacts}", flush=True)
@@ -153,11 +153,11 @@ class FrameworkTests(unittest.TestCase):
             mutate(value)
             malformed.write_text(json.dumps(value))
             with self.assertRaises(CompileError):
-                execute([LEAN, malformed, target], timeout=30)
+                execute([*lean_prefix(), malformed, target], timeout=30)
         data.pop("configuration")
         data["format"] = "compcert4lean-prototype-v1"
         malformed.write_text(json.dumps(data))
-        execute([LEAN, malformed, target], timeout=30)
+        execute([*lean_prefix(), malformed, target], timeout=30)
         self.assertEqual(json.loads(target.read_text())["format"], data["format"])
         printer = self.folder / "printer"
         printer.mkdir()
@@ -165,7 +165,7 @@ class FrameworkTests(unittest.TestCase):
         try:
             bridge.request({"root": str(self.root), "source": str(source), "preprocessor": [],
                             "preprocessed": str(printer / "input.i"), "csyntax": str(printer / "csyntax.json")})
-            execute([LEAN, printer / "csyntax.json", target], timeout=30)
+            execute([*lean_prefix(), printer / "csyntax.json", target], timeout=30)
             data = json.loads(target.read_text())
             data["configuration"]["pic"] = True
             target.write_text(json.dumps(data))
@@ -184,7 +184,7 @@ class FrameworkTests(unittest.TestCase):
             data["format"] = "compcert4lean-prototype-v1"
             data.pop("configuration")
             malformed.write_text(json.dumps(data))
-            execute([LEAN, malformed, target], timeout=30)
+            execute([*lean_prefix(), malformed, target], timeout=30)
             bridge.request({"operation": "print", "input": str(target), "output": str(legacy / "output.s")})
         finally:
             bridge.close()

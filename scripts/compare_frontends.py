@@ -60,6 +60,17 @@ Known differences that the corpus does not show, or shows only as above
   for CompCert's preprocessor (GCC's), so code testing it takes another
   branch, which CompCert would not have accepted
   (`tests/gcc-extensions/cases.c`).
+- `__builtin_bswap*`, `__builtin_clz*`, `__builtin_ctz*` and
+  `__builtin_popcount*` of a constant are integer constant expressions for
+  the frontend, as for GCC (lean-c-frontend #104), folded where one is
+  required: an array bound, a `case` label, a static initialiser. The AST
+  keeps only the value there, so the translator cannot see the call.
+  CompCert does not fold calls (`Ceval`), and rejects the program; it has
+  no `__builtin_popcount` at all (`tests/gcc-extensions/cases.c`). Every
+  other call of a builtin CompCert does not declare (`__builtin_trap`,
+  `__builtin_popcount`, `__builtin_memcpy`, the overflow, object-size and
+  `va_arg_pack` builtins) is Elab's `use of unknown builtin` for both,
+  wherever it is, also in a function that Cleanup would remove.
 - A GNU attribute after a parameter's declarator (`int p
   __attribute__((unused))`), which GCC and CompCert accept, is a syntax
   error for the frontend (`tests/gcc-extensions/cases.c`).

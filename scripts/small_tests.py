@@ -15,8 +15,8 @@ import tempfile
 import time
 
 from compile_c import parse_args as compiler_options
-from prototype import BUILD, PRINTERS, REPO, SWITCH, CompileError, reference_flags
-from prototype import compile_source, execute, prepare, tool_environment
+from prototype import BUILD, COMPCERT_ROOT, PRINTERS, REPO, SWITCH, CompileError, reference_flags
+from prototype import ALLOCATOR_PIPELINES, allocator_pipeline, compile_source, execute, prepare, select_allocator, tool_environment
 
 CORPUS = REPO / "tests/small-tests"
 PIPELINES = ("lean", "reference")
@@ -271,7 +271,8 @@ def write_report(folder, summary):
     summary["complete"] = "finished" in summary and len(summary["cases"]) == len(summary["selected"])
     summary["success"] = summary["complete"] and all(case["verdict"] == "pass" for case in summary["cases"])
     optimization = summary.get("options", {}).get("optimization", "O0")
-    lines = ["# Small-test correctness report", "", f"Target: Linux System V x86-64, {optimization}, iterated register coalescing allocator.", "",
+    lines = ["# Small-test correctness report", "", f"Target: Linux System V x86-64, {optimization}, iterated register coalescing allocator"
+             + (", completeness pipeline." if allocator_pipeline() == "complete" else "."), "",
              "Run complete: " + str(summary["complete"]) + ".", "",
              "Counts: " + ", ".join(f"{name}={count}" for name, count in summary["counts"].items()), "",
              "Pipeline counts: " + json.dumps(summary["pipeline_counts"], sort_keys=True), "",
@@ -305,7 +306,7 @@ def parse_args(argv=None):
     parser.add_argument("--link-timeout", type=float, default=300)
     parser.add_argument("--run-timeout", type=float, default=300)
     parser.add_argument("--seed", type=int, default=20260922)
-    parser.add_argument("--compcert-root", type=Path, default=REPO.parent / "CompCert")
+    parser.add_argument("--compcert-root", type=Path, default=COMPCERT_ROOT)
     parser.add_argument("--frontend", choices=["ocaml", "lean"], default="ocaml",
                         help="C frontend of the Lean pipeline")
     parser.add_argument("--artifacts", type=Path)
@@ -313,6 +314,8 @@ def parse_args(argv=None):
                         help="extra code-generation flag for the Lean pipeline only (repeatable)")
     parser.add_argument("--printer", choices=PRINTERS, default="ocaml",
                         help="assembly printer of the Lean pipeline (see compile_c.py --printer)")
+    parser.add_argument("--allocator", choices=ALLOCATOR_PIPELINES,
+                        help="Lean pipeline (default: COMPCERT4LEAN_ALLOCATOR or default)")
     parser.add_argument("--case-flag", action="append", default=[],
                         help="flag added to every case's flags, for every pipeline and the reference "
                              "(repeatable), e.g. --case-flag=-flongdouble")
@@ -324,6 +327,7 @@ def parse_args(argv=None):
 
 def main(argv=None):
     options = parse_args(argv)
+    select_allocator(options.allocator)
     manifest = json.loads((CORPUS / "manifest.json").read_text())
     selected = [case for case in manifest["cases"] if (not options.suite or case["group"] in options.suite)
                 and (not options.test or any(fnmatch.fnmatchcase(case["id"], pattern) for pattern in options.test))]

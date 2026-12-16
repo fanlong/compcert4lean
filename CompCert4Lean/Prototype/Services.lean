@@ -23,6 +23,13 @@ def selectionFor (configuration : Config.CompilerConfig) : Selection.SelectionOr
 
 def selectionOracle : Selection.SelectionOracle := selectionFor cfg
 
+/-- The completeness pipeline's selection oracle: switches with bounded jump
+tables, and builtins called at a foreign signature selected as ordinary calls. -/
+def selectionForComplete (configuration : Config.CompilerConfig) : Selection.SelectionOracle :=
+  { compileSwitch := compileSwitchComplete
+    ifConversionHeuristic := ifConversion configuration.options.optimConstprop
+    builtinCastsAsCalls := true }
+
 def inlineCfg : Inlining.InliningConfig :=
   { enabled := false, functionsCalledOnce := false,
     inlineStatus := fun _ => .noinline, isStatic := fun _ => false }

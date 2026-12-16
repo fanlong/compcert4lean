@@ -65,6 +65,32 @@ def sseq : IStmt → IStmt → IStmt
 
 /-! ## Unblock -/
 
+/-- The body without the declaration points of uninitialised objects
+(lean-c-frontend #60): an `init` with no steps, which only marks where a
+declaration without an initialiser is (C11 6.7.9p10). Elab keeps such a
+declaration as `Sdecl` with no initialiser, and `Unblock.process_decl`
+makes it nothing, neither an assignment nor a statement; so does the
+translator. An `init` with steps is an initialiser (the frontend gives
+every initialiser at least one step), and stays. A declaration point
+where a statement is expected (after a label, which C99 does not allow
+and CompCert's parser rejects) becomes the null statement. -/
+partial def dropDeclarationPoints : AStmt → AStmt
+  | .block ls body =>
+      .block ls (body.filterMap fun
+        | .init _ #[] => none
+        | s => some (dropDeclarationPoints s))
+  | .init _ #[] => .null
+  | .ite c t e => .ite c (dropDeclarationPoints t) (dropDeclarationPoints e)
+  | .while c b => .while c (dropDeclarationPoints b)
+  | .doWhile b c => .doWhile (dropDeclarationPoints b) c
+  | .for c st b i => .for c st (dropDeclarationPoints b) i
+  | .switch e b => .switch e (dropDeclarationPoints b)
+  | .case lo hi s => .case lo hi (dropDeclarationPoints s)
+  | .default s => .default (dropDeclarationPoints s)
+  | .label n s => .label n (dropDeclarationPoints s)
+  | .vlaExit ns j => .vlaExit ns (dropDeclarationPoints j)
+  | s => s
+
 /-! ## SwitchNorm -/
 
 inductive SwItem where

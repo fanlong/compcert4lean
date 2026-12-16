@@ -22,7 +22,7 @@ from compare_frontends import REPO, SCRATCH, compare_unit  # noqa: E402
 
 E, B, L, O = "equal", "both rejected", "lean rejected", "ocaml rejected"
 
-EXPECTED = {n: E for n in range(1, 35)}
+EXPECTED = {n: E for n in range(1, 44)}
 # An ill-formed `section` pragma, an unknown section name.
 EXPECTED.update({7: B, 8: B})
 # `scalar_storage_order` and `pack`: CompCert ignores them, the frontend rejects them.
@@ -34,6 +34,8 @@ EXPECTED.update({23: O, 24: O, 25: O, 26: O})
 # `FENV_ACCESS` where C11 7.6.1 does not allow it, malformed, and `FENV_ROUND`: CompCert ignores
 # them, the frontend rejects them.
 EXPECTED.update({32: L, 33: L, 34: L})
+# A `_Bool` initialised from an address in static data: an undefined cast for CompCert.
+EXPECTED.update({40: B, 41: B, 42: B})
 
 
 def main():

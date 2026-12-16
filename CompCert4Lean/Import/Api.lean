@@ -22,6 +22,21 @@ translator reads everything from the elaborated AST.
 
 The profile rejects every feature class that CompCert does not support
 (lean-c-frontend #40, #102), so the translator never sees them.
+
+**The interface.** The translator reads the Lean `Ast.Program`, not its
+JSON encoding, so the AST's version 1 stability (lean-c-frontend #39,
+`docs/AST.md`, *Versioning*), a promise about the JSON, does not cover it;
+the frontend announces every change to its public Lean types in
+`STATUS.md`, *Notes for consumers*, before it lands (`docs/INTERFACE.md`,
+*Versioning*), and the pin moves only after reading them. Besides the
+documented `Env` (`Env.forTarget`, the fields, `Profile`), this file calls
+three functions that `docs/INTERFACE.md`, *The Lean API*, does not list:
+`InternalCpp.runEnvIO`, `InternalCpp.dateAndTime` and
+`elaboratePreprocessed` (with `Env.toOptions` and `displayName`). They are
+exactly the body of the documented `elaborateIO`, which takes the main file
+as a `String`: several sources of the corpus (`spass`) are not UTF-8, and
+CompCert reads them as bytes, so the bytes are given to the preprocessor
+directly.
 -/
 
 namespace CompCert4Lean.Import
