@@ -138,13 +138,91 @@ end
 (a log2) that CompCert's Elab gives the type of an object declared with an
 explicit alignment (`_Alignas`, or `aligned` on the declaration: the
 largest, as `Cutil.alignas_attribute` takes), even when it is the
-alignment the object would have anyway (`GlobalVar.explicitAlign`,
-`LocalVar.explicitAlign`). -/
+alignment the object would have anyway (`LocalVar.explicitAlign`; a
+global's depends on the declaration, `definitionAlignas`, `useAlignas`). -/
 def objectType (q : QualType) (explicitAlign : Option Nat) : M (type × Option Nat) := do
   let t ← convType q
   match explicitAlign with
   | some n => let l := log2 n; return (setAlignas l t, some l)
   | none => return (t, none)
+
+/-- The alignment one declaration specifies (lean-c-frontend #111): the
+largest of its `_Alignas` and its `aligned` attribute, which Elab both
+makes `_Alignas` attributes of the declared type. -/
+def ownAlign (d : CFrontend.Ast.DeclLoc) : Option Nat :=
+  match d.alignas, d.gnuAligned with
+  | some a, some b => some (max a b)
+  | a, b => a <|> b
+
+/-- The function definition containing `offset`: the last one starting
+before it. -/
+def functionAt (offsets : Array Nat) (offset : Nat) : Option Nat :=
+  offsets.foldl (fun acc o => if o ≤ offset then some o else acc) none
+
+/-- The declarations of a global object, in source order, with the
+`_Alignas` attribute each has in Elab's environment (`AlignDecl`); none
+when no declaration specifies an alignment. -/
+def alignDecls (functionOffsets : Array Nat) (ds : Array CFrontend.Ast.DeclLoc) :
+    Option (Array AlignDecl) := Id.run do
+  if ds.all (ownAlign · |>.isNone) then return none
+  let sorted := ds.qsort (·.loc.offset < ·.loc.offset)
+  let mut out : Array AlignDecl := #[]
+  let mut acc : Option Nat := none
+  for d in sorted do
+    acc := match acc, ownAlign d with
+      | some a, some b => some (max a b)
+      | a, b => a <|> b
+    out := out.push { offset := d.loc.offset, alignas := acc.map log2,
+                      fn := if d.scope == .block then functionAt functionOffsets d.loc.offset else none }
+  return some out
+
+/-- The declaration of a global object whose type C2C gives its definition
+(`C2C.cleanupGlobals`, which keeps one of Elab's declarations of each
+object): the last with an initialiser; otherwise the last without one and
+without `extern`, or `extern` after a `static` one, whose storage it keeps
+(`Elab.combine_toplevel_definitions`); otherwise the last. -/
+def keptDecl (ds : Array CFrontend.Ast.DeclLoc) : Option CFrontend.Ast.DeclLoc := Id.run do
+  let sorted := ds.qsort (·.loc.offset < ·.loc.offset)
+  let mut strong := none
+  let mut weak := none
+  let mut static := false
+  for d in sorted do
+    if d.status == .definition then strong := some d
+    else if d.storage != .extern || static then weak := some d
+    if d.storage == .static then static := true
+  return strong <|> weak <|> sorted.back?
+
+/-- The `_Alignas` attribute (a log2) of the type of a global object's
+definition (`keptDecl`): the largest alignment that it or an earlier
+declaration specifies. -/
+def definitionAlignas (functionOffsets : Array Nat) (ds : Array CFrontend.Ast.DeclLoc) :
+    Option Nat := do
+  let k ← keptDecl ds
+  let decls ← alignDecls functionOffsets ds
+  (decls.filter (·.offset ≤ k.loc.offset)).back? >>= (·.alignas)
+
+/-- The `_Alignas` attribute (a log2) of the type of a reference at
+`offset` to the global object `sym`, `name` in CompCert: that of the
+declaration in scope there, in Elab's environment (`alignDecls`). That is
+the last file-scope declaration before the reference, unless a block-scope
+one before it, in the same function, is still in scope. The AST does not
+record where a block-scope declaration's scope ends (C11 6.2.1p4); as the
+declarations' alignments only grow in source order, the candidates agree
+when the first and the last do, and otherwise the reference is rejected. -/
+def useAlignas (sym name : String) (offset : Nat) : M (Option Nat) := do
+  let st ← get
+  let some ds := st.globalAlignas.get? sym | return none
+  let before := ds.filter (·.offset < offset)
+  if before.isEmpty then fail s!"internal error: a reference to '{name}' before its declarations"
+  let fn := functionAt st.functionOffsets offset
+  let file := (before.filter (·.fn.isNone)).back?
+  let blocks := before.filter fun d => d.fn.isSome && d.fn == fn
+  let some last := blocks.back? | return file.bind (·.alignas)
+  let first := match file with
+    | some f => f.alignas
+    | none => blocks[0]!.alignas
+  if first == last.alignas then return last.alignas
+  fail s!"unsupported feature: a reference to '{name}' whose alignment depends on which of its block-scope declarations is in scope"
 
 /-- The integer kind and signedness of a bit-field's declared type, as C2C
 gives them (`convertTyp ~bitwidth`): an enumerated bit-field is unsigned

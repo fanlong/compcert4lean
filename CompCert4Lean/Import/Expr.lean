@@ -463,10 +463,11 @@ partial def convLV (e : AExpr) : M expr := do
         | .function (.mk _ _ _ false), some (ofs, t) =>
             if ofs < offsetOf e then convType t else convType e.ty
         | _, _ => convType e.ty
-      let ty := match (← get).globalAlignas.get? sym with
+      let name ← globalName sym
+      let ty := match ← useAlignas sym name (offsetOf e) with
         | some l => setAlignas l ty
         | none => ty
-      return .Evar (← intern (← globalName sym)) ty
+      return .Evar (← intern name) ty
   | .deref x _ =>
       -- `*f` for a function designator `f` is `f` (`Elab`, unary `*` on a
       -- function).
@@ -695,9 +696,7 @@ partial def convBuiltin (b : Builtin) (args : Array AExpr) (name : String) (call
           return .Ebuiltin (.EF_builtin (rocqString name) sg) [type_bool, ty, ty] (exprList [r1, r2, r3]) ty
       | "__builtin_annot", _ => convAnnot args call
       | "__builtin_ais_annot", _ => unsupported s!"'{name}' with the Lean C frontend"
-      | _, _ =>
-          if libcBuiltins.any (·.name == name) then fail s!"use of unknown builtin '{name}'"
-          else fail s!"internal error: embedder builtin {name}"
+      | _, _ => fail s!"internal error: embedder builtin {name}"
 
 /-- `clzl` or `clzll`, by the name the source wrote. -/
 partial def suffixed (l ll name : String) : String :=

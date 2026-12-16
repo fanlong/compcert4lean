@@ -15,9 +15,11 @@ CompCert's partial emulation of GCC's extended `asm` (`cparser/ExtendedAsm.ml`),
   (`%M`, or `0(%M)` for a memory operand, or the constant's decimal value); a reference that
   designates no operand is an error.
 
-A kind is the constraint as written: the frontend keeps its places in order
-(`CFrontend.AsmConstraint.renderOutput`/`renderInput` give the text back), and CompCert's
-tests apply to that text. A clobber's spelling is `AsmInfo.clobbers` with the `%` that
+A kind is the constraint as written: `AsmOutput.written`/`AsmInput.written` where the
+frontend resolved or dropped a place (`"=ri"` is `"=r"`), and otherwise the rendering of the
+places, which the frontend keeps in order (`CFrontend.AsmConstraint.renderOutput`/
+`renderInput`); CompCert's tests apply to that text. The profile's `machine-constraint` class
+rejects `N` and the register classes other than `r` before the translator. A clobber's spelling is `AsmInfo.clobbers` with the `%` that
 `AsmInfo.percentClobbers` records put back, so `"%rax"`, which GCC accepts, is rejected as
 CompCert rejects it.
 -/
@@ -60,7 +62,7 @@ def asmTransfOutputs (info : AsmInfo) (outs : Array AExpr) :
   match info.outputs.toList, outs.toList with
   | [], _ => return (none, [], [], 0)
   | [o], [e] =>
-      let cstr := CFrontend.AsmConstraint.renderOutput o.mode o.constraint
+      let cstr := o.written.getD (CFrontend.AsmConstraint.renderOutput o.mode o.constraint)
       let valid := cstr.startsWith "=" && asmLetters (cstr.drop 1).toString
       if valid && cstr.contains 'r' then
         return (some e, [], [(asmLabelName "" o.name 0, "%0")], 1)
@@ -79,7 +81,7 @@ def asmTransfInputs (info : AsmInfo) (ins : Array AExpr) (start : Nat) (subst : 
   let mut subst := subst
   let mut args : Array AsmArg := #[]
   for (i, e) in info.inputs.toList.zip ins.toList do
-    let cstr := i.constraint.renderInput
+    let cstr := i.written.getD i.constraint.renderInput
     let valid := asmLetters cstr
     let key := asmLabelName "" i.name pos
     if valid && cstr.contains 'r' then

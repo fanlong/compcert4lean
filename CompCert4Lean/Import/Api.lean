@@ -91,12 +91,35 @@ The four classes of lean-c-frontend #102 are GNU C that CompCert rejects
   of a structure or union to its own type is an error for it.
 - `bit-field-type`: `sizeof`, `_Alignof`, `typeof`, `__auto_type` and
   `_Generic` of a bit-field value whose GCC type (that of the field's
-  width) is not the declared one, which is the type CompCert gives it. -/
+  width) is not the declared one, which is the type CompCert gives it.
+
+The three classes of lean-c-frontend #114 likewise
+(`tests/gcc-extensions/cases.c`, `tests/inline-asm/rejected.c`):
+- `mode`: CompCert ignores GCC's `mode` attribute (`unknown attribute`), so
+  a declaration has its declared type. The class rejects a `mode` that
+  changes that type, which the frontend would otherwise apply as GCC does.
+  A `mode` that gives the declared type (`mode(SI)` on `int`, `mode(DF)` on
+  `double`) is kept: the AST then has the declared type, as CompCert, and
+  the Csyntax is equal. Modes in system headers are not rejected; glibc's
+  (`register_t`'s `mode(word)`, `_Float16`, `__cfloat128`) are behind
+  `__GNUC__` or GCC-version tests, which fail without `__GNUC__`.
+- `machine-constraint`: CompCert's `ExtendedAsm` classifies a constraint
+  by the letters `r`, `m`, `i` and `n` only, and rejects one with none of
+  them, such as `"N"` or `"d"`. The class rejects every constraint with a
+  machine letter (`N`, `a`, `b`, `c`, `d`, `S`, `D`, `q`, `x`), so `"N"`
+  is rejected as CompCert rejects it; `"Nr"`, `"rd"` and the like, which
+  CompCert reads as `r` (or `i`, `m`), are rejected too.
+- `libc-builtin`: Elab has none of GCC's libc builtins
+  (`__builtin_memset`, `__builtin_strlen`, ...) and rejects each use
+  (`use of unknown builtin`); the class makes them unknown to the frontend
+  too. `__has_builtin` is then 0 for them, where CompCert's preprocessor,
+  GCC's, says 1. -/
 def profileFor (req : FrontendRequest) : Profile :=
   Profile.ofList ((if req.unstructuredSwitch then [] else [.unstructuredSwitch]) ++
     [.stmtExpr, .vla, .atomics, .threadLocal, .complex, .int128] ++
     (if req.longDouble then [] else [.longDouble]) ++ [.bitInt, .memcpyNonConstant] ++
-    [.asmLabel, .registerVariable, .nonscalarCast, .bitFieldType])
+    [.asmLabel, .registerVariable, .nonscalarCast, .bitFieldType] ++
+    [.modeAttr, .machineConstraint, .libcBuiltin])
 
 def macroOption : String × String → Option MacroOption
   | ("D", arg) => some (.define arg)

@@ -19,6 +19,22 @@ abbrev Ident := Common.AST.ident
 
 instance : Inhabited type := ⟨.Tvoid⟩
 
+/-- A declaration of a global object that some declaration of it gives an
+explicit alignment (`Types.declAlignas`). -/
+structure AlignDecl where
+  /-- The offset of the declarator's identifier (`DeclLoc.loc`). -/
+  offset : Nat
+  /-- The offset of the function definition a block-scope declaration is
+  in; none at file scope. -/
+  fn : Option Nat
+  /-- The `_Alignas` attribute (a log2) of the declaration's type in
+  CompCert's Elab, which combines it with the earlier declarations'
+  (`Cutil.combine_types` adds the attributes, `Cutil.alignas_attribute`
+  takes the largest): the largest alignment this declaration or an earlier
+  one specifies. -/
+  alignas : Option Nat
+  deriving Inhabited
+
 /-- A string literal object, numbered in order of first use. -/
 structure StringLit where
   /-- The CompCert name, `__stringlit_N`. -/
@@ -66,9 +82,11 @@ structure St where
   compounds : Array (String × type) := #[]
   /-- CompCert's name for each global symbol of the frontend. -/
   globalNames : Std.HashMap String String := {}
-  /-- The `_Alignas` attribute (a log2) of the globals with an explicit
-  alignment, by symbol (`Types.objectType`). -/
-  globalAlignas : Std.HashMap String Nat := {}
+  /-- The declarations, in source order, of the globals that one of them
+  gives an explicit alignment, by symbol (`Types.useAlignas`). -/
+  globalAlignas : Std.HashMap String (Array AlignDecl) := {}
+  /-- The offsets of the function definitions, in source order. -/
+  functionOffsets : Array Nat := #[]
   /-- CompCert's member names, per composite of the frontend's table. -/
   memberNames : Std.HashMap Nat (Array String) := {}
   /-- The struct-return temporaries of the current function: call offset ↦
