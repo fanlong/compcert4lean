@@ -1,8 +1,11 @@
 import CompCert4Lean.Prototype.Codecs
 import CompCert4Lean.Prototype.Services
+import CompCert4Lean.Prototype.Pipeline
 import CompCert4Lean.Prototype.AllocationReport
 import CompCert4Lean.Driver.Diagnostics
 import CompCert4Lean.Prototype.AllocationTrace
+import CompCert4Lean.Prototype.AllocationReportComplete
+import CompCert4Lean.Prototype.AllocationTraceComplete
 
 namespace CompCert4Lean.Prototype
 
@@ -192,24 +195,25 @@ def encodeHeader (header : TargetHeader) (target : X86.Asm.program) : CodecResul
     header.configuration ++ header.allocationContext)
 
 -- Keep this boundary so input JSON is consumed before the compiler passes run.
-@[noinline] def compileDecoded (header : TargetHeader)
+/-- Compile a decoded program with `pipeline complete` (`Prototype/Pipeline.lean`);
+`complete` is set by `--allocator=complete`. -/
+@[noinline] def compileDecoded (complete : Bool) (header : TargetHeader)
     (configuration : Config.CompilerConfig) (allocationContext : AllocationContext)
     (inlining : Backend.Inlining.InliningConfig)
     (fresh : Cfrontend.SimplExpr.FreshIdentContext) (source : Cfrontend.Csyntax.program) :
     CodecResult Json := do
-  match Driver.Compiler.transf_c_program configuration (selectionFor configuration) inlining
-      (Allocator.regalloc configuration allocationContext) enumeration fresh source with
+  match pipeline complete configuration allocationContext inlining fresh source with
   | .Error errors => throw ("Lean compiler: " ++ errorText errors)
   | .OK target => encodeHeader header target
 
-def compileJson (value : Json) : CodecResult Json := do
+def compileJson (complete : Bool) (value : Json) : CodecResult Json := do
   let (source, fresh) ← decodeSource value
   let configuration ← decodeConfiguration value
   let allocationContext ← decodeAllocationContext value
   let inlining ← decodeInlining value
-  compileDecoded (targetHeader value) configuration allocationContext inlining fresh source
+  compileDecoded complete (targetHeader value) configuration allocationContext inlining fresh source
 
-def diagnoseJson (value : Json) (folder : System.FilePath) (allocation : Bool := false) : IO (CodecResult Json) := do
+def diagnoseJson (complete : Bool) (value : Json) (folder : System.FilePath) (allocation : Bool := false) : IO (CodecResult Json) := do
   let decoded := do
     let source ← decodeSource value
     let configuration ← decodeConfiguration value
@@ -237,18 +241,20 @@ def diagnoseJson (value : Json) (folder : System.FilePath) (allocation : Bool :=
                     ("nodes", toJson (Lib.Maps.PTree.elements function.fn_code).length)])
                 | _ => none)).toArray))
             if allocation && intOfZ tag == 8 then
-              traceAllocation configuration context program (fun stage => emit stage)
+              if complete then
+                Complete.traceAllocation configuration context program (fun stage => emit stage)
+              else
+                traceAllocation configuration context program (fun stage => emit stage)
           ltl := fun _ => emit "ltl"
           mach := fun _ => emit "mach" }
       emit "start" ((value.getObjVal? "configuration").toOption.getD .null)
-      match ← Driver.Diagnostics.transf_c_program sink configuration (selectionFor configuration) inlining
-          (Allocator.regalloc configuration context) enumeration fresh source with
+      match ← diagnosticPipeline complete sink configuration context inlining fresh source with
       | .Error errors => return .error ("Lean compiler: " ++ errorText errors)
       | .OK target => emit "assembly"; return encodeTarget value target
 
-def compileFiles (input output : System.FilePath) : IO (CodecResult Unit) := do
+def compileFiles (complete : Bool) (input output : System.FilePath) : IO (CodecResult Unit) := do
   let text ← IO.FS.readFile input
-  match Json.parse text >>= compileJson with
+  match Json.parse text >>= compileJson complete with
   | .error message => return .error message
   | .ok value =>
       IO.FS.writeFile output (value.compress ++ "\n")
@@ -257,7 +263,7 @@ def compileFiles (input output : System.FilePath) : IO (CodecResult Unit) := do
 def runtimeVersion : String :=
   s!"Lean (version {Lean.versionString}, {System.Platform.target}, commit {Lean.githash})"
 
-def serve : IO UInt32 := do
+def serve (complete : Bool) : IO UInt32 := do
   let input ← IO.getStdin
   let output ← IO.getStdout
   repeat
@@ -273,7 +279,7 @@ def serve : IO UInt32 := do
       | .error message => pure (.error message)
       | .ok none => pure (.ok (some runtimeVersion))
       | .ok (some (source, target)) => do
-          let compiled ← compileFiles source target
+          let compiled ← compileFiles complete source target
           pure (compiled.map (fun _ => none))
     catch error => pure (.error ("leanCompiler: " ++ error.toString))
     let response := match result with
@@ -284,27 +290,46 @@ def serve : IO UInt32 := do
     output.flush
   return 0
 
-def run (args : List String) : IO UInt32 := do
+/-- The leading `--allocator=default` or `--allocator=complete` option: whether to
+run the completeness pipeline, and the remaining arguments. -/
+def allocatorOption : List String → Option (Bool × List String)
+  | "--allocator=default" :: rest => some (false, rest)
+  | "--allocator=complete" :: rest => some (true, rest)
+  | arg :: rest => if arg.startsWith "--allocator=" then none else some (false, arg :: rest)
+  | [] => some (false, [])
+
+def runWith (complete : Bool) (args : List String) : IO UInt32 := do
   match args with
   | ["--version"] =>
       IO.println runtimeVersion
       return 0
-  | ["--server"] => serve
+  | ["--server"] => serve complete
   | [mode, input, output, folder] =>
       unless mode == "--diagnose" || mode == "--diagnose-allocation" do return 2
       let text ← IO.FS.readFile input
       match Json.parse text with
       | .error message => IO.eprintln message; return 1
       | .ok value =>
-          match ← diagnoseJson value folder (mode == "--diagnose-allocation") with
+          match ← diagnoseJson complete value folder (mode == "--diagnose-allocation") with
           | .error message => IO.eprintln message; return 1
           | .ok target => IO.FS.writeFile output (target.compress ++ "\n"); return 0
+  | ["--unspillable-demand", input, output] =>
+      let text ← IO.FS.readFile input
+      let result := do
+        let input ← Json.parse text
+        let (source, fresh) ← decodeSource input
+        Complete.demandReport (← decodeConfiguration input) (← decodeInlining input)
+          (← decodeAllocationContext input) source fresh
+      match result with
+      | .error message => (← IO.getStderr).putStrLn message; return 1
+      | .ok report => IO.FS.writeFile output (report.compress ++ "\n"); return 0
   | ["--allocator-report", input, output] =>
       let text ← IO.FS.readFile input
       let result := do
         let input ← Json.parse text
         let (source, fresh) ← decodeSource input
-        allocationReport (← decodeConfiguration input) (← decodeInlining input)
+        (if complete then Complete.allocationReport else allocationReport)
+          (← decodeConfiguration input) (← decodeInlining input)
           (← decodeAllocationContext input) source fresh
       match result with
       | .error message => (← IO.getStderr).putStrLn message; return 1
@@ -318,9 +343,9 @@ def run (args : List String) : IO UInt32 := do
         let allocationContext ← decodeAllocationContext input
         let inlining ← decodeInlining input
         let corrupt : Backend.Allocation.RegallocOracle := fun function => do
-          let proposed ← Allocator.regalloc configuration allocationContext function
+          let proposed ← regallocOf complete configuration allocationContext function
           .OK { proposed with fn_stacksize := ZArith.BinInt.Z.add function.fn_stacksize (z 1) }
-        match Driver.Compiler.transf_c_program configuration (selectionFor configuration) inlining corrupt enumeration fresh source with
+        match pipelineWith complete configuration inlining corrupt fresh source with
         | .Error errors => throw (errorText errors)
         | .OK _ => pure ()
       match result with
@@ -342,7 +367,7 @@ def run (args : List String) : IO UInt32 := do
       | .ok () => return 0
   | [input, output] =>
       let text ← IO.FS.readFile input
-      match Json.parse text >>= compileJson with
+      match Json.parse text >>= compileJson complete with
       | .error message =>
           (← IO.getStderr).putStrLn message
           return 1
@@ -350,7 +375,14 @@ def run (args : List String) : IO UInt32 := do
           IO.FS.writeFile output (value.compress ++ "\n")
           return 0
   | _ =>
-      (← IO.getStderr).putStrLn "usage: leanCompiler input.json output.json"
+      (← IO.getStderr).putStrLn "usage: leanCompiler [--allocator=default|complete] input.json output.json"
+      return 2
+
+def run (args : List String) : IO UInt32 := do
+  match allocatorOption args with
+  | some (complete, rest) => runWith complete rest
+  | none =>
+      (← IO.getStderr).putStrLn "leanCompiler: --allocator must be default or complete"
       return 2
 
 end CompCert4Lean.Prototype

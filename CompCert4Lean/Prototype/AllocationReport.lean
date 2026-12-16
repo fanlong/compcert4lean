@@ -22,7 +22,7 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
   let rtl ← reportResult (Inlining.transf_program inlining rtl)
   let rtl := Renumber.transf_program rtl
   let rtl := if options.optimConstprop then
-    Renumber.transf_program (Constprop.transf_program configuration rtl) else rtl
+    Renumber.transf_program (Constprop.transf_program false configuration rtl) else rtl
   let rtl ← reportResult (if options.optimCSE then CSE.transf_program configuration rtl else .OK rtl)
   let rtl ← reportResult (if options.optimRedundancy then Deadcode.transf_program configuration rtl else .OK rtl)
   let rtl ← reportResult (Unusedglob.transform_program rtl)
@@ -31,7 +31,7 @@ def allocationReport (configuration : Config.CompilerConfig) (inlining : Inlinin
     if let .Gfun (.Internal function) := definition then
       let (target, stats) ← Allocator.allocate configuration context function
       let types ← reportResult (RTLtyping.type_function configuration function)
-      let _ ← reportResult (Allocation.check_function configuration function target types)
+      let _ ← reportResult (Allocation.check_function false configuration function target types)
       let moves := (Lib.Maps.PTree.elements target.fn_code).foldl (fun count (_, block) =>
         block.foldl (fun count instruction => match instruction with
           | .Lop .Omove _ _ => count + 1

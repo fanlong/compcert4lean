@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from compile_c import parse_args as compiler_options
-from prototype import ALLOCATOR, BUILD, Bridge, CompileError, LEAN, REFERENCE_FLAGS, REPO
+from prototype import ALLOCATOR, BUILD, Bridge, CompileError, LEAN, lean_prefix, REFERENCE_FLAGS, REPO, COMPCERT_ROOT
 from prototype import compile_source, execute, prepare, tool_environment
 from small_tests import verify_corpus
 
@@ -70,20 +70,20 @@ def integration_checks(root, folder, compile_timeout, run_timeout):
     require(protected_output.read_bytes() == b"previous output\n", "failed compilation damaged previous output")
     malformed = folder / "malformed.json"
     malformed.write_text('{"format":"wrong"}\n')
-    expect_failure([LEAN, malformed, folder / "bad-output.json"], folder / "bad-format")
+    expect_failure([*lean_prefix(), malformed, folder / "bad-output.json"], folder / "bad-format")
     original = json.loads((folder.parent / "for2" / "lean" / "csyntax.json").read_text())
     original["fresh"] = "0"
     malformed.write_text(json.dumps(original))
-    expect_failure([LEAN, malformed, folder / "bad-output.json"], folder / "bad-identifier")
+    expect_failure([*lean_prefix(), malformed, folder / "bad-output.json"], folder / "bad-identifier")
     original["fresh"] = "1e6"
     malformed.write_text(json.dumps(original))
-    expect_failure([LEAN, malformed, folder / "bad-output.json"], folder / "bad-number")
+    expect_failure([*lean_prefix(), malformed, folder / "bad-output.json"], folder / "bad-number")
     malformed.write_text('{"format":')
-    expect_failure([LEAN, malformed, folder / "bad-output.json"], folder / "invalid-json")
+    expect_failure([*lean_prefix(), malformed, folder / "bad-output.json"], folder / "invalid-json")
     original = json.loads((folder.parent / "for2" / "lean" / "csyntax.json").read_text())
     original["definitions"][0][1] = ["Gfun"]
     malformed.write_text(json.dumps(original))
-    expect_failure([LEAN, malformed, folder / "bad-output.json"], folder / "bad-arity")
+    expect_failure([*lean_prefix(), malformed, folder / "bad-output.json"], folder / "bad-arity")
     assembly_check = folder / "malformed-assembly"
     assembly_check.mkdir()
     malformed.write_text('{"format":"wrong","target":"x86_64-linux-sysv-O0"}\n')
@@ -100,16 +100,16 @@ def integration_checks(root, folder, compile_timeout, run_timeout):
             raise CompileError("malformed assembly interchange was accepted")
     finally:
         bridge.close()
-    expect_failure([LEAN, "--test-invalid-allocation", folder.parent / "for2" / "lean" / "csyntax.json"],
+    expect_failure([*lean_prefix(), "--test-invalid-allocation", folder.parent / "for2" / "lean" / "csyntax.json"],
                    folder / "corrupt-allocation")
     require(b"invalid register allocation" in (folder / "corrupt-allocation.stderr").read_bytes().lower(),
             "allocation corruption did not reach Lean validator")
-    execute([LEAN, "--test-codecs"], log=folder / "codecs", timeout=run_timeout)
+    execute([*lean_prefix(), "--test-codecs"], log=folder / "codecs", timeout=run_timeout)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--compcert-root", type=Path, default=REPO.parent / "CompCert")
+    parser.add_argument("--compcert-root", type=Path, default=COMPCERT_ROOT)
     parser.add_argument("--compile-timeout", type=float, default=120)
     parser.add_argument("--run-timeout", type=float, default=10)
     options = parser.parse_args()

@@ -37,6 +37,42 @@ jobs:
           lake build allocatorTests
           .lake/build/bin/allocatorTests
 
+      - name: Allocator tests (completeness allocator)
+        run: |
+          lake build allocatorTestsComplete
+          .lake/build/bin/allocatorTestsComplete
+
+      # Both pipelines on a fixed program (tests/prototype/fixtures/pressure.c,
+      # converted by the pinned CompCert frontend): compilation, --diagnose and
+      # --server agree, the default needs no flag, and the allocation validator
+      # rejects a corrupted proposal in each.
+      - name: Pipeline smoke test (default and --allocator=complete)
+        shell: bash
+        run: |
+          set -euo pipefail
+          lean=.lake/build/bin/leanCompiler
+          out="$RUNNER_TEMP/pipelines"
+          rm -rf "$out"; mkdir -p "$out"
+          for o in O0 O2; do
+            src=tests/prototype/fixtures/pressure-$o.csyntax.json
+            "$lean" "$src" "$out/$o.json"
+            for m in default complete; do
+              "$lean" --allocator=$m "$src" "$out/$o-$m.json"
+              "$lean" --allocator=$m --diagnose "$src" "$out/$o-$m-diagnose.json" "$out/$o-$m-passes" 2> /dev/null
+              cmp "$out/$o-$m.json" "$out/$o-$m-diagnose.json"
+              printf '{"input": "%s", "output": "%s"}\n' "$src" "$out/$o-$m-server.json" |
+                "$lean" --allocator=$m --server | grep -q '"ok":true'
+              cmp "$out/$o-$m.json" "$out/$o-$m-server.json"
+              if "$lean" --allocator=$m --test-invalid-allocation "$src" 2> "$out/$o-$m.err"; then
+                echo "$o $m: corrupt allocation accepted"; exit 1
+              fi
+              grep -q "invalid register allocation" "$out/$o-$m.err"
+            done
+            cmp "$out/$o.json" "$out/$o-default.json"
+          done
+          if "$lean" --allocator=other --version 2> /dev/null; then echo "unknown --allocator accepted"; exit 1; fi
+          echo "pipeline smoke test: PASS"
+
       - name: Float differential test (Lib/Floats against lean-hardware-float)
         run: |
           lake build floatDiff
@@ -47,6 +83,8 @@ jobs:
           lake env lean --run tests/prototype/RuntimeHelpers.lean
           lake env lean tests/prototype/TargetHeader.lean
           lake env lean tests/prototype/CodecDecoding.lean
+          lake env lean tests/typing/CSESignature.lean
+          lake env lean tests/typing/ConstpropLea32.lean
 
       - name: Reject admitted declarations in CompCert4Lean
         shell: bash
@@ -61,39 +99,18 @@ jobs:
           lake env lean --run tests/prototype/NoSorry.lean "${modules[@]}"
 
       - name: Trust check (only propext, Classical.choice, Quot.sound)
+        shell: bash
         run: |
-          lake env lean tests/prototype/Trust.lean | tee trust.log
-          python3 - <<'PY'
-          import re, sys
-          allowed = {"propext", "Classical.choice", "Quot.sound"}
-          text = open("trust.log").read()
-          reports = re.findall(r"'([^']+)' (?:depends on axioms: \[([^\]]*)\]|does not depend on any axioms)", text)
-          if not reports:
-              sys.exit("no axiom reports found in Trust.lean output")
-          bad = {name: sorted(set(a.strip() for a in axs.split(",") if a.strip()) - allowed)
-                 for name, axs in reports}
-          bad = {k: v for k, v in bad.items() if v}
-          for name, axs in bad.items():
-              print(f"{name}: {', '.join(axs)}")
-          sys.exit(1 if bad else 0)
-          PY
+          set -o pipefail
+          lake env lean tests/prototype/Trust.lean 2>&1 | tee trust.log
+          python3 tests/prototype/check_trust.py trust.log tests/prototype/Trust.lean
 
       - name: Lean assembly printer (opt-in --printer=lean)
+        shell: bash
         run: |
+          set -o pipefail
           lake build leanPrinter
           lake env lean --run tests/prototype/NoSorry.lean \
             CompCert4LeanAsm.Library CompCert4LeanAsm.Expand CompCert4LeanAsm.Emit CompCert4LeanAsm.Main
-          lake env lean tests/prototype/PrinterTrust.lean | tee printer-trust.log
-          python3 - <<'PY'
-          import re, sys
-          allowed = {"propext", "Classical.choice", "Quot.sound"}
-          reports = re.findall(r"'([^']+)' (?:depends on axioms: \[([^\]]*)\]|does not depend on any axioms)",
-                               open("printer-trust.log").read())
-          if not reports:
-              sys.exit("no axiom reports found in PrinterTrust.lean output")
-          bad = {name: sorted(set(a.strip() for a in axs.split(",") if a.strip()) - allowed) for name, axs in reports}
-          bad = {k: v for k, v in bad.items() if v}
-          for name, axs in bad.items():
-              print(f"{name}: {', '.join(axs)}")
-          sys.exit(1 if bad else 0)
-          PY
+          lake env lean tests/prototype/PrinterTrust.lean 2>&1 | tee printer-trust.log
+          python3 tests/prototype/check_trust.py printer-trust.log tests/prototype/PrinterTrust.lean

@@ -38,16 +38,16 @@ private abbrev CompilerConfig := CompCert4Lean.Config.CompilerConfig
 
 /-! ## Relational characterization of the transformation -/
 
-def match_prog (cfg : CompilerConfig) (p tp : program) : Prop :=
+def match_prog (complete : Bool) (cfg : CompilerConfig) (p tp : program) : Prop :=
   @match_program fundef Unit fundef Unit
     (Linker_fundef function) Linker_unit
-    (fun _ f tf => CompCert4Lean.Backend.Debugvar.transf_fundef cfg f = .OK tf)
+    (fun _ f tf => CompCert4Lean.Backend.Debugvar.transf_fundef complete cfg f = .OK tf)
     (fun x y : Unit => x = y) p tp
 
 def transf_program_matchStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (p tp : program),
-    CompCert4Lean.Backend.Debugvar.transf_program cfg p = .OK tp →
-      match_prog cfg p tp
+  ∀ (complete : Bool) (cfg : CompilerConfig) (p tp : program),
+    CompCert4Lean.Backend.Debugvar.transf_program complete cfg p = .OK tp →
+      match_prog complete cfg p tp
 
 inductive match_code : code → code → Prop where
   | nil : match_code [] []
@@ -74,8 +74,8 @@ inductive match_function : function → function → Prop where
           fn_code := c }
 
 def transf_function_matchStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (f : function) (tf : function),
-    CompCert4Lean.Backend.Debugvar.transf_function cfg f = .OK tf →
+  ∀ (complete : Bool) (cfg : CompilerConfig) (f : function) (tf : function),
+    CompCert4Lean.Backend.Debugvar.transf_function complete cfg f = .OK tf →
       match_function f tf
 
 def find_label_add_delta_rangesStatement : Prop :=
@@ -101,50 +101,50 @@ def find_label_matchStatement : Prop :=
 /-! ## Preserved global-environment observations -/
 
 def symbols_preservedStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (prog tprog : program),
-    match_prog cfg prog tprog →
+  ∀ (complete : Bool) (cfg : CompilerConfig) (prog tprog : program),
+    match_prog complete cfg prog tprog →
       ∀ s : ident,
         Genv.find_symbol (Genv.globalenv tprog) s =
           Genv.find_symbol (Genv.globalenv prog) s
 
 def senv_preservedStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (prog tprog : program),
-    match_prog cfg prog tprog →
+  ∀ (complete : Bool) (cfg : CompilerConfig) (prog tprog : program),
+    match_prog complete cfg prog tprog →
       Senv.equiv
         (Genv.to_senv (Genv.globalenv prog))
         (Genv.to_senv (Genv.globalenv tprog))
 
 def functions_translatedStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (prog tprog : program),
-    match_prog cfg prog tprog →
+  ∀ (complete : Bool) (cfg : CompilerConfig) (prog tprog : program),
+    match_prog complete cfg prog tprog →
       ∀ (v : val) (f : fundef),
         Genv.find_funct (Genv.globalenv prog) v = some f →
           ∃ tf,
             Genv.find_funct (Genv.globalenv tprog) v = some tf ∧
-              CompCert4Lean.Backend.Debugvar.transf_fundef cfg f = .OK tf
+              CompCert4Lean.Backend.Debugvar.transf_fundef complete cfg f = .OK tf
 
 def function_ptr_translatedStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (prog tprog : program),
-    match_prog cfg prog tprog →
+  ∀ (complete : Bool) (cfg : CompilerConfig) (prog tprog : program),
+    match_prog complete cfg prog tprog →
       ∀ (b : block) (f : fundef),
         Genv.find_funct_ptr (Genv.globalenv prog) b = some f →
           ∃ tf,
             Genv.find_funct_ptr (Genv.globalenv tprog) b = some tf ∧
-              CompCert4Lean.Backend.Debugvar.transf_fundef cfg f = .OK tf
+              CompCert4Lean.Backend.Debugvar.transf_fundef complete cfg f = .OK tf
 
 def sig_preservedStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (f tf : fundef),
-    CompCert4Lean.Backend.Debugvar.transf_fundef cfg f = .OK tf →
+  ∀ (complete : Bool) (cfg : CompilerConfig) (f tf : fundef),
+    CompCert4Lean.Backend.Debugvar.transf_fundef complete cfg f = .OK tf →
       funsig tf = funsig f
 
 def find_function_translatedStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (prog tprog : program),
-    match_prog cfg prog tprog →
+  ∀ (complete : Bool) (cfg : CompilerConfig) (prog tprog : program),
+    match_prog complete cfg prog tprog →
       ∀ (ros : Sum mreg ident) (ls : locset) (f : fundef),
         find_function (Genv.globalenv prog) ros ls = some f →
           ∃ tf,
             find_function (Genv.globalenv tprog) ros ls = some tf ∧
-              CompCert4Lean.Backend.Debugvar.transf_fundef cfg f = .OK tf
+              CompCert4Lean.Backend.Debugvar.transf_fundef complete cfg f = .OK tf
 
 /-! ## Evaluation and state matching -/
 
@@ -174,23 +174,23 @@ inductive match_stackframes : stackframe → stackframe → Prop where
         (Stackframe f sp rs c)
         (Stackframe tf sp rs (add_delta_ranges before after tc))
 
-inductive match_states (cfg : CompilerConfig) : state → state → Prop where
+inductive match_states (complete : Bool) (cfg : CompilerConfig) : state → state → Prop where
   | instr (s : List stackframe) (f : function) (sp : val) (c : code)
       (rs : locset) (m : mem) (tf : function) (ts : List stackframe)
       (tc : code) :
       list_forall2 match_stackframes s ts →
       match_function f tf →
       match_code c tc →
-      match_states cfg (State s f sp c rs m) (State ts tf sp tc rs m)
+      match_states complete cfg (State s f sp c rs m) (State ts tf sp tc rs m)
   | call (s : List stackframe) (f : fundef) (rs : locset) (m : mem)
       (tf : fundef) (ts : List stackframe) :
       list_forall2 match_stackframes s ts →
-      CompCert4Lean.Backend.Debugvar.transf_fundef cfg f = .OK tf →
-      match_states cfg (Callstate s f rs m) (Callstate ts tf rs m)
+      CompCert4Lean.Backend.Debugvar.transf_fundef complete cfg f = .OK tf →
+      match_states complete cfg (Callstate s f rs m) (Callstate ts tf rs m)
   | return (s : List stackframe) (rs : locset) (m : mem)
       (ts : List stackframe) :
       list_forall2 match_stackframes s ts →
-      match_states cfg (Returnstate s rs m) (Returnstate ts rs m)
+      match_states complete cfg (Returnstate s rs m) (Returnstate ts rs m)
 
 def parent_locset_matchStatement : Prop :=
   ∀ (s ts : List stackframe),
@@ -198,31 +198,31 @@ def parent_locset_matchStatement : Prop :=
       parent_locset ts = parent_locset s
 
 def transf_step_correctStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog tprog : program),
-    match_prog cfg prog tprog →
+  ∀ (complete : Bool) (cfg : CompilerConfig) (xi : ExternalCalls) (prog tprog : program),
+    match_prog complete cfg prog tprog →
       ∀ (s1 : state) (t : trace) (s2 : state),
         Linear.step
           cfg xi (Genv.globalenv prog) s1 t s2 →
-          ∀ ts1, match_states cfg s1 ts1 →
+          ∀ ts1, match_states complete cfg s1 ts1 →
             ∃ ts2,
               plus
                 (fun ge => Linear.step cfg xi ge)
                 (Genv.globalenv tprog) ts1 t ts2 ∧
-                match_states cfg s2 ts2
+                match_states complete cfg s2 ts2
 
 def transf_initial_statesStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (prog tprog : program),
-    match_prog cfg prog tprog →
+  ∀ (complete : Bool) (cfg : CompilerConfig) (prog tprog : program),
+    match_prog complete cfg prog tprog →
       ∀ st1, initial_state prog st1 →
-        ∃ st2, initial_state tprog st2 ∧ match_states cfg st1 st2
+        ∃ st2, initial_state tprog st2 ∧ match_states complete cfg st1 st2
 
 def transf_final_statesStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (st1 st2 : state) (r : int),
-    match_states cfg st1 st2 → final_state st1 r → final_state st2 r
+  ∀ (complete : Bool) (cfg : CompilerConfig) (st1 st2 : state) (r : int),
+    match_states complete cfg st1 st2 → final_state st1 r → final_state st2 r
 
 def transf_program_correctStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (prog tprog : program),
-    match_prog cfg prog tprog →
+  ∀ (complete : Bool) (cfg : CompilerConfig) (xi : ExternalCalls) (prog tprog : program),
+    match_prog complete cfg prog tprog →
       forward_simulation
         (Linear.semantics cfg xi prog)
         (Linear.semantics cfg xi tprog)
@@ -246,7 +246,7 @@ theorem transf_program_match : transf_program_matchStatement := by
     exact @Linker_prog
       (CompCert4Lean.Common.AST.fundef CompCert4Lean.Backend.Linear.function) Unit
       (Linker_fundef CompCert4Lean.Backend.Linear.function) Linker_unit
-  intro cfg p tp h
+  intro complete cfg p tp h
   unfold match_prog
   unfold CompCert4Lean.Backend.Debugvar.transf_program at h
   unfold CompCert4Lean.Common.AST.transform_partial_program at h
@@ -254,11 +254,11 @@ theorem transf_program_match : transf_program_matchStatement := by
   have hlist : ∀ (defs : List (ident × globdef CompCert4Lean.Backend.Linear.fundef Unit))
       (tdefs : List (ident × globdef CompCert4Lean.Backend.Linear.fundef Unit)),
       CompCert4Lean.Common.AST.transf_globdefs
-        (fun _ f => CompCert4Lean.Backend.Debugvar.transf_fundef cfg f)
+        (fun _ f => CompCert4Lean.Backend.Debugvar.transf_fundef complete cfg f)
         (fun _ v => .OK v) defs = .OK tdefs →
       CompCert4Lean.Lib.Coqlib.list_forall2
         (match_ident_globdef
-          (fun _ f tf => CompCert4Lean.Backend.Debugvar.transf_fundef cfg f = .OK tf)
+          (fun _ f tf => CompCert4Lean.Backend.Debugvar.transf_fundef complete cfg f = .OK tf)
           (fun x y : Unit => x = y) p) defs tdefs := by
     intro defs
     induction defs with
@@ -273,11 +273,11 @@ theorem transf_program_match : transf_program_matchStatement := by
             cases gd with
             | Gfun f =>
                 intro tdefs hdefs
-                cases htf : CompCert4Lean.Backend.Debugvar.transf_fundef cfg f with
+                cases htf : CompCert4Lean.Backend.Debugvar.transf_fundef complete cfg f with
                 | Error msg => simp [CompCert4Lean.Common.AST.transf_globdefs, htf] at hdefs
                 | OK tf =>
                     cases htail : CompCert4Lean.Common.AST.transf_globdefs
-                        (fun _ f => CompCert4Lean.Backend.Debugvar.transf_fundef cfg f)
+                        (fun _ f => CompCert4Lean.Backend.Debugvar.transf_fundef complete cfg f)
                         (fun _ v => .OK v) tl with
                     | Error msg => simp [CompCert4Lean.Common.AST.transf_globdefs, htf, htail] at hdefs
                     | OK ttail =>
@@ -297,7 +297,7 @@ theorem transf_program_match : transf_program_matchStatement := by
             | Gvar v =>
                 intro tdefs hdefs
                 cases htail : CompCert4Lean.Common.AST.transf_globdefs
-                    (fun _ f => CompCert4Lean.Backend.Debugvar.transf_fundef cfg f)
+                    (fun _ f => CompCert4Lean.Backend.Debugvar.transf_fundef complete cfg f)
                     (fun _ v => .OK v) tl with
                 | Error msg =>
                     simp [CompCert4Lean.Common.AST.transf_globdefs,
@@ -318,7 +318,7 @@ theorem transf_program_match : transf_program_matchStatement := by
                         · apply ih
                           exact htail
   cases hdefs : CompCert4Lean.Common.AST.transf_globdefs
-      (fun _ f => CompCert4Lean.Backend.Debugvar.transf_fundef cfg f)
+      (fun _ f => CompCert4Lean.Backend.Debugvar.transf_fundef complete cfg f)
           (fun _ v => CompCert4Lean.Common.Errors.OK v) p.prog_defs with
   | Error msg =>
       rw [hdefs] at h
@@ -424,9 +424,9 @@ open CompCert4Lean.Backend.Debugvar
 open CompCert4Lean.Backend.Linear
 
 theorem transf_function_match : transf_function_matchStatement := by
-  intro cfg f tf h
+  intro complete cfg f tf h
   unfold CompCert4Lean.Backend.Debugvar.transf_function at h
-  cases hfun : CompCert4Lean.Backend.Debugvar.ana_function cfg f with
+  cases hfun : CompCert4Lean.Backend.Debugvar.ana_function complete cfg f with
   | none =>
       simp [hfun] at h
   | some lm =>
@@ -561,7 +561,7 @@ private theorem debugvar_symbol_add_globals
       · exact congrArg PArith.BinPos.Pos.succ hn
 
 theorem symbols_preserved : symbols_preservedStatement := by
-  intro cfg prog tprog hm id
+  intro complete cfg prog tprog hm id
   letI : Linker CompCert4Lean.Backend.Linear.fundef :=
     Linker_fundef CompCert4Lean.Backend.Linear.function
   letI : Linker (CompCert4Lean.Common.AST.program
@@ -575,7 +575,7 @@ theorem symbols_preserved : symbols_preservedStatement := by
         CompCert4Lean.Backend.Linear.fundef Unit
         CompCert4Lean.Backend.Linear.fundef Unit
         (Linker_prog CompCert4Lean.Backend.Linear.fundef Unit)
-        (fun _ f tf => CompCert4Lean.Backend.Debugvar.transf_fundef cfg f = .OK tf)
+        (fun _ f tf => CompCert4Lean.Backend.Debugvar.transf_fundef complete cfg f = .OK tf)
         (fun x y : Unit => x = y) prog) xs ys →
       list_forall2 (fun a b => a.1 = b.1) xs ys := by
     intro xs ys h
@@ -674,15 +674,15 @@ private theorem debugvar_add_globals_public
       simpa [Genv.add_globals, Genv.add_global] using ih (Genv.add_global ge idg)
 
 private theorem debugvar_globalenvs_match
-    (cfg : CompilerConfig)
+    (complete : Bool) (cfg : CompilerConfig)
     (prog tprog : CompCert4Lean.Common.AST.program fundef Unit)
-    (hm : match_prog cfg prog tprog) :
+    (hm : match_prog complete cfg prog tprog) :
     Genv.match_genvs
       (@match_globdef (CompCert4Lean.Common.AST.program fundef Unit)
         fundef Unit fundef Unit
         (@Linker_prog fundef Unit (Linker_fundef function) Linker_unit)
         (fun (_ : CompCert4Lean.Common.AST.program fundef Unit) f tf =>
-          CompCert4Lean.Backend.Debugvar.transf_fundef cfg f = .OK tf)
+          CompCert4Lean.Backend.Debugvar.transf_fundef complete cfg f = .OK tf)
         (fun _ _ : Unit => True) prog)
       (Genv.globalenv prog) (Genv.globalenv tprog) := by
   letI : Linker fundef := Linker_fundef function
@@ -692,7 +692,7 @@ private theorem debugvar_globalenvs_match
   let R : globdef fundef Unit → globdef fundef Unit → Prop :=
     match_globdef
       (fun (_ : CompCert4Lean.Common.AST.program fundef Unit) f tf =>
-        CompCert4Lean.Backend.Debugvar.transf_fundef cfg f = .OK tf)
+        CompCert4Lean.Backend.Debugvar.transf_fundef complete cfg f = .OK tf)
       (fun _ _ : Unit => True) prog
   have hempty : Genv.match_genvs R
       (Genv.empty_genv fundef Unit prog.prog_public)
@@ -706,7 +706,7 @@ private theorem debugvar_globalenvs_match
   have hlist_of : ∀ (xs ys : List (ident × globdef fundef Unit)),
       list_forall2 (match_ident_globdef
         (fun (_ : CompCert4Lean.Common.AST.program fundef Unit) f tf =>
-          CompCert4Lean.Backend.Debugvar.transf_fundef cfg f = .OK tf)
+          CompCert4Lean.Backend.Debugvar.transf_fundef complete cfg f = .OK tf)
         (fun x y : Unit => x = y) prog) xs ys →
       list_forall2 (fun a b => a.1 = b.1 ∧ R a.2 b.2) xs ys := by
     intro xs ys h
@@ -723,8 +723,8 @@ private theorem debugvar_globalenvs_match
     hlist _ _ hempty
 
 theorem function_ptr_translated : function_ptr_translatedStatement := by
-  intro cfg prog tprog hm b f hfind
-  have hg := debugvar_globalenvs_match cfg prog tprog hm
+  intro complete cfg prog tprog hm b f hfind
+  have hg := debugvar_globalenvs_match complete cfg prog tprog hm
   unfold Genv.find_funct_ptr Genv.find_def at hfind ⊢
   cases h1 : CompCert4Lean.Lib.Maps.PTree.get b (Genv.globalenv prog).genv_defs with
   | none => simp [h1] at hfind
@@ -756,7 +756,7 @@ theorem function_ptr_translated : function_ptr_translatedStatement := by
       | Gvar v1 => simp [h1] at hfind
 
 theorem functions_translated : functions_translatedStatement := by
-  intro cfg prog tprog hm v f hfind
+  intro complete cfg prog tprog hm v f hfind
   unfold Genv.find_funct at hfind ⊢
   cases v with
   | Vundef => simp at hfind
@@ -770,14 +770,14 @@ theorem functions_translated : functions_translatedStatement := by
       | false => simp [hzero] at hfind
       | true =>
           simp [hzero] at hfind ⊢
-          exact function_ptr_translated cfg prog tprog hm b f hfind
+          exact function_ptr_translated complete cfg prog tprog hm b f hfind
 
 theorem senv_preserved : senv_preservedStatement := by
-  intro cfg prog tprog hm
+  intro complete cfg prog tprog hm
   unfold Senv.equiv
   constructor
   · intro id
-    exact symbols_preserved cfg prog tprog hm id
+    exact symbols_preserved complete cfg prog tprog hm id
   constructor
   · intro id
     change Genv.public_symbol (Genv.globalenv tprog) id =
@@ -789,13 +789,13 @@ theorem senv_preserved : senv_preservedStatement := by
       unfold Genv.globalenv
       exact debugvar_add_globals_public _ _
     unfold Genv.public_symbol
-    rw [symbols_preserved cfg prog tprog hm id]
+    rw [symbols_preserved complete cfg prog tprog hm id]
     unfold match_prog match_program match_program_gen at hm
     rw [ht, hp, hm.2.2]
   · intro b
     change Genv.block_is_volatile (Genv.globalenv tprog) b =
       Genv.block_is_volatile (Genv.globalenv prog) b
-    have hg := debugvar_globalenvs_match cfg prog tprog hm
+    have hg := debugvar_globalenvs_match complete cfg prog tprog hm
     unfold Genv.block_is_volatile Genv.find_var_info Genv.find_def
     cases h1 : CompCert4Lean.Lib.Maps.PTree.get b (Genv.globalenv prog).genv_defs with
     | none =>
@@ -823,17 +823,17 @@ theorem senv_preserved : senv_preservedStatement := by
                     rfl
 
 theorem sig_preserved : sig_preservedStatement := by
-  intro cfg f tf h
+  intro complete cfg f tf h
   unfold CompCert4Lean.Backend.Debugvar.transf_fundef
     CompCert4Lean.Common.AST.transf_partial_fundef at h
   cases f with
   | Internal f =>
-      cases hfun : CompCert4Lean.Backend.Debugvar.transf_function cfg f with
+      cases hfun : CompCert4Lean.Backend.Debugvar.transf_function complete cfg f with
       | Error msg => simp [hfun] at h
       | OK tf' =>
           simp [hfun] at h
           cases h
-          cases hAna : CompCert4Lean.Backend.Debugvar.ana_function cfg f with
+          cases hAna : CompCert4Lean.Backend.Debugvar.ana_function complete cfg f with
           | none => simp [CompCert4Lean.Backend.Debugvar.transf_function, hAna] at hfun
           | some lm =>
               simp [CompCert4Lean.Backend.Debugvar.transf_function, hAna] at hfun
@@ -855,11 +855,11 @@ open CompCert4Lean.Backend.Linear
 open CompCert4Lean.Common.Smallstep
 
 theorem find_function_translated : find_function_translatedStatement := by
-  intro cfg prog tprog hm ros ls f hfind
+  intro complete cfg prog tprog hm ros ls f hfind
   unfold CompCert4Lean.Backend.Linear.find_function at hfind ⊢
   cases ros with
   | inl r =>
-      exact functions_translated cfg prog tprog hm
+      exact functions_translated complete cfg prog tprog hm
         (ls (CompCert4Lean.Backend.Locations.R r)) f hfind
   | inr symb =>
       change
@@ -870,9 +870,9 @@ theorem find_function_translated : find_function_translatedStatement := by
       cases hs : Genv.find_symbol (Genv.globalenv prog) symb with
       | none => simp [hs] at hfind
       | some b =>
-          have hs' := symbols_preserved cfg prog tprog hm symb
+          have hs' := symbols_preserved complete cfg prog tprog hm symb
           rw [hs', hs]
-          exact function_ptr_translated cfg prog tprog hm b f
+          exact function_ptr_translated complete cfg prog tprog hm b f
             (by simpa [hs] using hfind)
 
 theorem parent_locset_match : parent_locset_matchStatement := by
@@ -1052,7 +1052,7 @@ private theorem debugvar_initial_store_init_data_list
           exact ih m' b (ZArith.BinInt.Z.add p (init_data_size i))
 
 private theorem debugvar_initial_alloc_global
-    (cfg : CompilerConfig)
+    (complete : Bool) (cfg : CompilerConfig)
     [Linker program]
     {prog tprog : program}
     (hsymb : ∀ id,
@@ -1061,7 +1061,7 @@ private theorem debugvar_initial_alloc_global
     {id : ident} {gd tg : globdef fundef Unit}
     (hgd : match_globdef
       (fun _ f tf =>
-        CompCert4Lean.Backend.Debugvar.transf_fundef cfg f = .OK tf)
+        CompCert4Lean.Backend.Debugvar.transf_fundef complete cfg f = .OK tf)
       (fun x y : Unit => x = y) prog gd tg)
     (m : mem) :
     Genv.alloc_global (Genv.globalenv prog) m (id, gd) =
@@ -1077,7 +1077,7 @@ private theorem debugvar_initial_alloc_global
           simp [debugvar_initial_store_init_data_list hsymb]
 
 private theorem debugvar_initial_alloc_globals
-    (cfg : CompilerConfig)
+    (complete : Bool) (cfg : CompilerConfig)
     [Linker program]
     {prog tprog : program}
     (hsymb : ∀ id,
@@ -1087,7 +1087,7 @@ private theorem debugvar_initial_alloc_globals
     (hlist : list_forall2
       (match_ident_globdef
         (fun _ f tf =>
-          CompCert4Lean.Backend.Debugvar.transf_fundef cfg f = .OK tf)
+          CompCert4Lean.Backend.Debugvar.transf_fundef complete cfg f = .OK tf)
         (fun x y : Unit => x = y) prog) gl tgl) :
     ∀ (m m' : mem),
       Genv.alloc_globals (Genv.globalenv prog) m gl = some m' →
@@ -1106,7 +1106,7 @@ private theorem debugvar_initial_alloc_globals
             Genv.alloc_global (Genv.globalenv tprog) m (tid, tgd) := by
         change id = tid at hid
         subst tid
-        exact debugvar_initial_alloc_global cfg hsymb hgd m
+        exact debugvar_initial_alloc_global complete cfg hsymb hgd m
       simp only [Genv.alloc_globals] at h ⊢
       rw [halloc] at h
       cases ha : Genv.alloc_global (Genv.globalenv tprog) m (tid, tgd) with
@@ -1119,24 +1119,24 @@ theorem transf_initial_states : transf_initial_statesStatement := by
   letI : Linker fundef := Linker_fundef function
   letI : Linker Unit := Linker_unit
   letI : Linker program := Linker_prog fundef Unit
-  intro cfg prog tprog hmatch st1 hinit
+  intro complete cfg prog tprog hmatch st1 hinit
   cases hinit with
   | initial_state_intro b f m0 hmem hsymb hfun hsig =>
-      rcases function_ptr_translated cfg prog tprog hmatch b f hfun with ⟨tf, htf, htrans⟩
+      rcases function_ptr_translated complete cfg prog tprog hmatch b f hfun with ⟨tf, htf, htrans⟩
       refine ⟨Callstate [] tf
         (CompCert4Lean.Backend.Locations.Locmap.init
           CompCert4Lean.Common.Values.Vundef) m0, ?_, ?_⟩
       · apply initial_state.initial_state_intro b tf m0
         · unfold Genv.init_mem at hmem ⊢
-          exact debugvar_initial_alloc_globals cfg
-            (fun id => symbols_preserved cfg prog tprog hmatch id)
+          exact debugvar_initial_alloc_globals complete cfg
+            (fun id => symbols_preserved complete cfg prog tprog hmatch id)
             prog.prog_defs tprog.prog_defs hmatch.1 Mem.empty m0 hmem
         · change Genv.find_symbol (Genv.globalenv tprog) tprog.prog_main = some b
           rw [hmatch.2.1]
-          rw [symbols_preserved cfg prog tprog hmatch prog.prog_main]
+          rw [symbols_preserved complete cfg prog tprog hmatch prog.prog_main]
           exact hsymb
         · exact htf
-        · exact (sig_preserved cfg f tf htrans).trans hsig
+        · exact (sig_preserved complete cfg f tf htrans).trans hsig
       · exact match_states.call [] f
           (CompCert4Lean.Backend.Locations.Locmap.init
             CompCert4Lean.Common.Values.Vundef) m0 tf []
@@ -1149,7 +1149,7 @@ namespace CompCert4Lean.Backend.Debugvarproof
 open CompCert4Lean.Backend.Linear
 
 theorem transf_final_states : transf_final_statesStatement := by
-  intro cfg st1 st2 r hmatch hfinal
+  intro complete cfg st1 st2 r hmatch hfinal
   cases hfinal
   cases hmatch
   case final_state_intro.return rs m hresult ts stacks =>
@@ -1175,11 +1175,11 @@ open CompCert4Lean.Lib.Coqlib
 open CompCert4Lean.X86.Op
 
 private theorem debugvar_correct_senv_eq
-    (cfg : CompilerConfig) (prog tprog : program)
-    (hm : match_prog cfg prog tprog) :
+    (complete : Bool) (cfg : CompilerConfig) (prog tprog : program)
+    (hm : match_prog complete cfg prog tprog) :
     Genv.to_senv (Genv.globalenv tprog) = Genv.to_senv (Genv.globalenv prog) := by
-  have heq := senv_preserved cfg prog tprog hm
-  have hn := (debugvar_globalenvs_match cfg prog tprog hm).mge_next
+  have heq := senv_preserved complete cfg prog tprog hm
+  have hn := (debugvar_globalenvs_match complete cfg prog tprog hm).mge_next
   have extensionality : ∀ (se1 se2 : Senv.t),
       Senv.equiv se1 se2 → se2.nextblock = se1.nextblock → se2 = se1 := by
     intro se1 se2 ⟨hs, hp, hv⟩ hn
@@ -1234,9 +1234,9 @@ section
 
 
 private theorem debugvar_correct_step : transf_step_correctStatement := by
-  intro cfg xi prog tprog hp s1 t s2 hs ts1 hm
-  have hsym := symbols_preserved cfg prog tprog hp
-  have hse := debugvar_correct_senv_eq cfg prog tprog hp
+  intro complete cfg xi prog tprog hp s1 t s2 hs ts1 hm
+  have hsym := symbols_preserved complete cfg prog tprog hp
+  have hse := debugvar_correct_senv_eq complete cfg prog tprog hp
   have advance : ∀ (st : Linear.state) (t : trace) (s : List stackframe)
       (f : function) (sp : val) (c : code) (rs : locset) (m : mem)
       (before after : Option avail),
@@ -1311,13 +1311,13 @@ private theorem debugvar_correct_step : transf_step_correctStatement := by
           cases hc with
           | cons _ before after _ tc hcode =>
               obtain ⟨tf', htfind, htrans⟩ :=
-                find_function_translated cfg prog tprog hp ros rs f' hfind
+                find_function_translated complete cfg prog tprog hp ros rs f' hfind
               refine ⟨Callstate (Stackframe tf sp rs
                 (add_delta_ranges before after tc) :: ts) tf' rs m, ?_, ?_⟩
               · apply plus_one
                 apply Linear.step.exec_Lcall
                 · exact htfind
-                · exact hsig.trans (sig_preserved cfg f' tf' htrans).symm
+                · exact hsig.trans (sig_preserved complete cfg f' tf' htrans).symm
               · apply match_states.call
                 · exact list_forall2.cons _ _
                     (match_stackframes.intro _ _ _ _ _ _ _ _ hf hcode) hst
@@ -1328,7 +1328,7 @@ private theorem debugvar_correct_step : transf_step_correctStatement := by
           cases hc with
           | cons _ before after _ tc hcode =>
               obtain ⟨tf', htfind, htrans⟩ :=
-                find_function_translated cfg prog tprog hp ros rs' f' hfind
+                find_function_translated complete cfg prog tprog hp ros rs' f' hfind
               refine ⟨Callstate ts tf' rs' m', ?_,
                 match_states.call _ _ _ _ _ _ hst htrans⟩
               apply plus_one
@@ -1336,7 +1336,7 @@ private theorem debugvar_correct_step : transf_step_correctStatement := by
               · rw [parent_locset_match s ts hst]
                 exact hrs
               · exact htfind
-              · exact hsig.trans (sig_preserved cfg f' tf' htrans).symm
+              · exact hsig.trans (sig_preserved complete cfg f' tf' htrans).symm
               · cases hf
                 exact hfree
   | exec_Lbuiltin s f sp rs m ef args res b vargs t vres rs' m' hargs hcall hrs =>
@@ -1420,7 +1420,7 @@ private theorem debugvar_correct_step : transf_step_correctStatement := by
   | exec_function_internal s f rs m rs' m' stk halloc hrs =>
       cases hm with
       | call _ _ _ _ tf ts hst htrans =>
-          cases htf : CompCert4Lean.Backend.Debugvar.transf_function cfg f with
+          cases htf : CompCert4Lean.Backend.Debugvar.transf_function complete cfg f with
           | Error msg =>
               simp [CompCert4Lean.Backend.Debugvar.transf_fundef,
                 CompCert4Lean.Common.AST.transf_partial_fundef, htf] at htrans
@@ -1428,7 +1428,7 @@ private theorem debugvar_correct_step : transf_step_correctStatement := by
               simp [CompCert4Lean.Backend.Debugvar.transf_fundef,
                 CompCert4Lean.Common.AST.transf_partial_fundef, htf] at htrans
               cases htrans
-              have hf := transf_function_match cfg f tf' htf
+              have hf := transf_function_match complete cfg f tf' htf
               cases hf with
               | intro tc hcode =>
                   refine ⟨State ts { fn_sig := f.fn_sig, fn_stacksize := f.fn_stacksize, fn_code := tc }
@@ -1472,14 +1472,14 @@ open CompCert4Lean.Common.Smallstep
 
 theorem transf_program_correct :
     transf_program_correctStatement := by
-  intro cfg xi prog tprog hm
+  intro complete cfg xi prog tprog hm
   apply forward_simulation_plus
     (CompCert4Lean.Backend.Linear.semantics cfg xi prog)
     (CompCert4Lean.Backend.Linear.semantics cfg xi tprog)
-    (senv_preserved cfg prog tprog hm).2.1 (match_states cfg)
-  · exact transf_initial_states cfg prog tprog hm
-  · exact transf_final_states cfg
-  · exact debugvar_correct_step cfg xi prog tprog hm
+    (senv_preserved complete cfg prog tprog hm).2.1 (match_states complete cfg)
+  · exact transf_initial_states complete cfg prog tprog hm
+  · exact transf_final_states complete cfg
+  · exact debugvar_correct_step complete cfg xi prog tprog hm
 
 end CompCert4Lean.Backend.Debugvarproof
 

@@ -9,7 +9,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from compile_c import parse_args
-from prototype import BUILD, LEAN, REFERENCE_FLAGS, REPO, compile_source, execute, prepare, tool_environment
+from prototype import BUILD, COMPCERT_ROOT, LEAN, lean_prefix, REFERENCE_FLAGS, REPO, compile_source, execute, prepare, tool_environment
 
 
 def reference_metrics(dump):
@@ -25,7 +25,7 @@ def reference_metrics(dump):
 
 
 def main():
-    root = REPO.parent / "CompCert"
+    root = COMPCERT_ROOT
     versions = prepare(root)
     folder = Path(tempfile.mkdtemp(prefix="allocator-comparison-", dir=BUILD))
     print(f"Artifacts: {folder}", flush=True)
@@ -45,7 +45,7 @@ def main():
         compile_source(parse_args([str(source), "-S", "-o", str(case / "lean.s")]),
                        prepared=True, artifact_dir=case / "lean", timeout=300)
         lean_seconds = time.monotonic() - started
-        execute([LEAN, "--allocator-report", case / "lean/csyntax.json", case / "allocation.json"], timeout=30)
+        execute([*lean_prefix(), "--allocator-report", case / "lean/csyntax.json", case / "allocation.json"], timeout=30)
         functions = json.loads((case / "allocation.json").read_text())
         metrics = {field: sum(function[field] for function in functions)
                    for field in ["spills", "reloads", "moves"]}
