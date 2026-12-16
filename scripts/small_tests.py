@@ -15,7 +15,8 @@ import tempfile
 import time
 
 from compile_c import parse_args as compiler_options
-from prototype import BUILD, COMPCERT_ROOT, PRINTERS, REPO, SWITCH, CompileError, reference_flags
+from prototype import BUILD, COMPCERT_ROOT, FRONTENDS, PRINTERS, REPO, SWITCH, CompileError, reference_flags
+from prototype import default_frontend, default_printer, runtime_library
 from prototype import ALLOCATOR_PIPELINES, allocator_pipeline, compile_source, execute, prepare, select_allocator, tool_environment
 
 CORPUS = REPO / "tests/small-tests"
@@ -124,12 +125,14 @@ class Stages:
                                  category="assembly_failure")
             objects.append(target)
         if not assembly:
-            self.link(objects, output, shared=shared, libraries=libraries)
+            self.link(objects, output, shared=shared, libraries=libraries, pipeline=pipeline)
         return output
 
-    def link(self, objects, output, *, shared=False, libraries=()):
+    def link(self, objects, output, *, shared=False, libraries=(), pipeline="reference"):
+        runtime = (runtime_library(self.root, self.options.frontend, self.options.printer) if pipeline == "lean"
+                   else self.root / "runtime/libcompcert.a")
         self.command("link", ["gcc", "-m64", "-shared" if shared else "-no-pie", *objects,
-                              *libraries, self.root / "runtime/libcompcert.a", "-o", output], category="link_failure")
+                              *libraries, runtime, "-o", output], category="link_failure")
 
 
 def gcc_flags(flags):
@@ -197,7 +200,7 @@ def run_pipeline(case, pipeline, folder, root, options, fixtures):
                 obj = target.with_suffix(".o")
                 stages.command("assemble", ["gcc", "-m64", "-c", generated, "-o", obj], category="assembly_failure")
                 objects.append(obj)
-            stages.link(objects, output)
+            stages.link(objects, output, pipeline=pipeline)
         else:
             stages.compile(pipeline, sources, output, flags, assembly=kind == "compile", libraries=["-lm"])
         if kind == "compile":
@@ -307,13 +310,13 @@ def parse_args(argv=None):
     parser.add_argument("--run-timeout", type=float, default=300)
     parser.add_argument("--seed", type=int, default=20260922)
     parser.add_argument("--compcert-root", type=Path, default=COMPCERT_ROOT)
-    parser.add_argument("--frontend", choices=["ocaml", "lean"], default="ocaml",
-                        help="C frontend of the Lean pipeline")
+    parser.add_argument("--frontend", choices=FRONTENDS, default=default_frontend(),
+                        help="C frontend of the Lean pipeline (see compile_c.py --frontend; default lean)")
     parser.add_argument("--artifacts", type=Path)
     parser.add_argument("--flag", action="append", default=[], choices=["-fpic", "-fcommon"],
                         help="extra code-generation flag for the Lean pipeline only (repeatable)")
-    parser.add_argument("--printer", choices=PRINTERS, default="ocaml",
-                        help="assembly printer of the Lean pipeline (see compile_c.py --printer)")
+    parser.add_argument("--printer", choices=PRINTERS, default=default_printer(),
+                        help="assembly printer of the Lean pipeline (see compile_c.py --printer; default lean)")
     parser.add_argument("--allocator", choices=ALLOCATOR_PIPELINES,
                         help="Lean pipeline (default: COMPCERT4LEAN_ALLOCATOR or default)")
     parser.add_argument("--case-flag", action="append", default=[],

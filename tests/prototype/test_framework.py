@@ -13,6 +13,11 @@ from compile_c import parse_args
 from prototype import BUILD, COMPCERT_ROOT, LEAN, lean_prefix, REPO, Bridge, CompileError, compile_source, execute, prepare
 from small_tests import Stages, compare_bytes, parse_args as suite_options, run_pipeline, write_report
 import time
+import prototype
+
+# These checks exercise the OCaml bridge, so they select `--frontend=ocaml
+# --printer=ocaml` as the defaults of this process.
+prototype.select_ocaml_bridge()
 
 
 class FrameworkTests(unittest.TestCase):

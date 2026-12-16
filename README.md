@@ -8,16 +8,20 @@ that path's semantic-preservation proofs in Lean's kernel; proof completion is
 still in progress.
 
 The repository also provides a working C compiler driver for **Linux x86-64
-(System V ABI)**. It combines CompCert's existing frontend and assembly printer
-with the Lean compiler core and a Lean-native register allocator:
+(System V ABI)**. By default every compiler stage is Lean, and no OCaml is
+built or run:
 
 ```text
 C source
-  → CompCert frontend → typed Csyntax
+  → Lean C frontend (lean-c-frontend, then CompCert4Lean/Import) → typed Csyntax
   → Lean compiler passes and allocation validator → assembly AST
-  → CompCert assembly expansion/printer → assembly text
+  → Lean assembly expansion and printer, checked by lean-verified-asm → assembly text
   → GCC assembler/linker → executable
 ```
+
+CompCert's OCaml frontend and printer, run through the OCaml bridge, are still
+available with `--frontend=ocaml` and `--printer=ocaml` for one release; see
+[Changes when switching to the Lean frontend and printer](#changes-when-switching-to-the-lean-frontend-and-printer).
 
 The executable pipeline supports assembly, object, executable, and shared-library
 output. Passing compiler tests demonstrates behavior on the exercised programs;
@@ -60,40 +64,63 @@ For a complete example including the C source, see
 
 Commands below run from the `compcert4lean` repository root using Bash.
 
-To build the Lean library and native compiler, install Lean/Lake through
-[elan](https://github.com/leanprover/elan) and use the checked-in
-[lean-toolchain](lean-toolchain), which pins **Lean 4.33.0**:
+To build the Lean library and the native executables, install Lean/Lake
+through [elan](https://github.com/leanprover/elan); the checked-in
+[lean-toolchain](lean-toolchain) selects the Lean version:
 
 ```bash
 lake build
 ```
 
-The default targets are `CompCert4Lean` and `leanCompiler`; the native compiler
-is written to `.lake/build/bin/leanCompiler`. For the C command-line interface,
-use `scripts/compile_c.py`, which handles the frontend and other external tools.
+The default targets are the `CompCert4Lean` library and the three executables
+of the driver: `leanFrontend` (C to Csyntax), `leanCompiler` (Csyntax to the
+assembly AST) and `leanPrinter` (assembly text), all in `.lake/build/bin/`. For
+the C command-line interface, use `scripts/compile_c.py`, which runs them and
+the external tools.
 
-Compiling C and running the integration suites additionally require:
+Compiling C with the default Lean frontend and printer additionally requires:
 
-- Linux x86-64, Python **3.10+**, GCC/binutils, Git, and opam.
-- An opam switch named **`compcert-3.17`**, using **OCaml 4.14.2**, with
-  `ocamlfind`, `zarith`, `menhirLib`, and **`yojson.2.2.2`** installed.
-- A prepared CompCert checkout at `../CompCert` (or wherever
-  `COMPCERT4LEAN_COMPCERT_ROOT` points), pinned to
-  **`7b1f02b09954b9b916eb2a91d283c9b5355bf172`**. It must already be built for
-  Linux x86-64, including `ccomp`, the native OCaml objects, `.depend.extr`,
-  `tools/modorder`, `compcert.ini`, runtime headers, and `runtime/libcompcert.a`.
+- Linux x86-64, Python **3.10+**, GCC and binutils (`gcc`, `as`, `ld`, `ar`),
+  and Git.
+- A **source checkout** of CompCert at `../CompCert` (or wherever
+  `COMPCERT4LEAN_COMPCERT_ROOT` or `--compcert-root` points), pinned to
+  **`7b1f02b09954b9b916eb2a91d283c9b5355bf172`** (tag `v3.17`). It must be a Git
+  checkout, since the driver checks its revision, but it does not need to be
+  configured or built:
 
-With that switch and upstream build prepared, install the JSON dependency if
-needed:
+  ```bash
+  git clone --depth 1 --branch v3.17 https://github.com/AbsInt/CompCert.git ../CompCert
+  ```
 
-```bash
-opam install --switch=compcert-3.17 yojson.2.2.2
-```
+  Two things are needed from it. Its `runtime/include` headers
+  (`stdarg.h`, `stddef.h`, `float.h` and the other freestanding headers) come
+  first on the include path, as CompCert's `-stdlib` puts them. Its four x86-64
+  runtime sources, `runtime/x86_64/*.S` (`vararg.S` and the unsigned
+  int↔float helpers), are assembled with `gcc` into
+  `.lake/prototype/runtime/libcompcert.a`, which every executable is linked
+  with. The libc headers and libraries are the host's. If the checkout has a
+  `compcert.ini`, its `prepro` gives the preprocessor whose system include
+  directories are used; otherwise `gcc`'s are.
 
-The driver checks tool versions and incrementally builds the Lean executable
-and OCaml bridge. It reads the prepared CompCert checkout without rebuilding
-it. Use `--compcert-root /path/to/CompCert` to select another checkout at the
-same revision. See [the setup details](PROTOTYPE.md#setup) before a first run.
+The OCaml paths (`--frontend=ocaml` or `--printer=ocaml`) and the test suites
+that compare with CompCert additionally require:
+
+- opam, with a switch named **`compcert-3.17`**, using **OCaml 4.14.2**, with
+  `ocamlfind`, `zarith`, `menhirLib`, and **`yojson.2.2.2`** installed:
+
+  ```bash
+  opam install --switch=compcert-3.17 yojson.2.2.2
+  ```
+
+- the CompCert checkout above, **built** for Linux x86-64: `ccomp`, the native
+  OCaml objects, `.depend.extr`, `tools/modorder`, `compcert.ini` and
+  `runtime/libcompcert.a`.
+
+The driver checks tool versions and incrementally builds what the selected
+configuration needs: the Lean executables always, and the OCaml bridge only
+when `--frontend=ocaml` or `--printer=ocaml` asks for it. It never modifies or
+rebuilds the CompCert checkout. See [the setup details](PROTOTYPE.md#setup)
+before a first run.
 
 ## Compile and run one C file
 
@@ -132,12 +159,26 @@ failed compilations retain diagnostics and preserve any previous output file.
 For multiple inputs, batch manifests, shared libraries, supported flags, and
 timeouts, see [compiler commands](PROTOTYPE.md#commands).
 
+To compile with CompCert's OCaml frontend and printer instead, as before this
+release, add both options, or set the environment variables to make them the
+defaults of every driver and test runner:
+
+```bash
+python3 scripts/compile_c.py --frontend=ocaml --printer=ocaml hello.c -o hello
+export COMPCERT4LEAN_FRONTEND=ocaml COMPCERT4LEAN_PRINTER=ocaml
+```
+
 ## Run tests
 
-Start with the smoke suite after preparing the toolchain:
+The test runners compare the Lean compiler with CompCert's own `ccomp`, so
+they need the built CompCert checkout and the opam switch even though the
+driver's default configuration does not. They compile through the defaults,
+the Lean frontend and printer, and accept `--frontend=ocaml --printer=ocaml` for
+the OCaml configuration. Start with the smoke suite:
 
 ```bash
 python3 scripts/smoke_test.py
+python3 scripts/smoke_test.py --frontend=ocaml --printer=ocaml
 ```
 
 It compiles and runs three upstream programs independently through Lean and
@@ -185,7 +226,9 @@ are documented in [SUITE.md](tests/small-tests/SUITE.md). See
 | [CompCert4Lean/X86/](CompCert4Lean/X86/), [X86_64/](CompCert4Lean/X86_64/) | Target-specific definitions and proofs |
 | [CompCert4Lean/Foundation/](CompCert4Lean/Foundation/), [Lib/](CompCert4Lean/Lib/), [Common/](CompCert4Lean/Common/) | Shared infrastructure, arithmetic, and floating-point (on lean-hardware-float) |
 | [CompCert4Lean/Allocator/](CompCert4Lean/Allocator/) | Lean-native register allocation |
-| [CompCert4Lean/Prototype/](CompCert4Lean/Prototype/), [bridge/](bridge/) | Native Lean entry point, interchange codecs, and OCaml integration |
+| [CompCert4Lean/Import/](CompCert4Lean/Import/), [LeanFrontend.lean](LeanFrontend.lean) | The Lean C frontend's translation to Csyntax (`leanFrontend`) |
+| [CompCert4LeanAsm/](CompCert4LeanAsm/) | Lean assembly expansion and printer on lean-verified-asm (`leanPrinter`) |
+| [CompCert4Lean/Prototype/](CompCert4Lean/Prototype/), [bridge/](bridge/) | Native Lean entry point, interchange codecs, and the OCaml bridge (`--frontend=ocaml`, `--printer=ocaml`) |
 | [scripts/](scripts/), [tests/](tests/) | Compiler drivers, reusable test runners, fixtures, and trust checks |
 
 ## Contributors and coding agents
@@ -206,7 +249,8 @@ the formal compiler. Build and test artifacts belong under `.lake/`.
 | [CompCert4Lean/Allocator/README.md](CompCert4Lean/Allocator/README.md) | Allocation algorithm, validation, target limits, and focused tests |
 | [tests/optimization/README.md](tests/optimization/README.md) | Runtime optimization proofs, trust audits, and recorded performance |
 
-The OCaml bridge links upstream CompCert components, whose licensing terms
-remain those of the pinned CompCert checkout. The imported small-test corpus
+The OCaml bridge, used only by `--frontend=ocaml` and `--printer=ocaml`, links
+upstream CompCert components, whose licensing terms remain those of the pinned
+CompCert checkout. The imported small-test corpus
 retains its own [license](tests/small-tests/LICENSE) and
 [upstream README](tests/small-tests/README.md).

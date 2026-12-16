@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Compare the objects of the OCaml and Lean assembly printers over the small-tests corpus.
 
-Each C source of the corpus is compiled once to `csyntax.json` and `asm.json` (OCaml printer
-path, `-S`). The same `asm.json` is then printed by `leanPrinter`. Both `.s` files are assembled
+Each C source of the corpus is compiled once to `csyntax.json` and `asm.json` through the
+OCaml configuration (`--frontend=ocaml --printer=ocaml -S`, whatever the driver's defaults). The same `asm.json` is then printed by `leanPrinter`. Both `.s` files are assembled
 with `gcc -m64 -c`. The comparison is byte for byte: byte-equal objects are `identical`, anything
 else is a `mismatch`, described section by section (names and order, type, flags, size,
 alignment, entry size, info; contents; relocations as offset, symbol name, type and addend;
@@ -15,7 +15,7 @@ so `as` creates the symbols in the same order.
 
 With `--frontend=lean` the Lean side is instead the whole all-Lean configuration,
 `compile_c.py --frontend=lean --printer=lean -S` (leanFrontend, leanCompiler, leanPrinter), and
-the OCaml side stays the default configuration (CompCert's frontend, leanCompiler, CompCert's
+the OCaml side stays the OCaml configuration (CompCert's frontend, leanCompiler, CompCert's
 printer). A Lean-side failure is then `lean_frontend_rejected` (the Lean frontend), `lean_rejected`
 (leanCompiler) or `lean_refused` (leanPrinter). The two frontends agree on the numbering of the
 string literals `__stringlit_N` but not on their order: C2C emits them in the iteration order of
@@ -241,7 +241,7 @@ def run_unit(unit, variant, folder, options):
     work.mkdir(parents=True, exist_ok=True)
     result = {"unit": identifier, "optimization": optimization, "flags": extra, "work": str(work)}
     arguments = [str(source), "-" + optimization, "-S", *flags, *extra, "-o", str(work / "ocaml.s"),
-                 "--compcert-root", str(options.compcert_root)]
+                 "--compcert-root", str(options.compcert_root), "--frontend", "ocaml", "--printer", "ocaml"]
     try:
         compile_source(compiler_options(arguments), prepared=True, artifact_dir=work / "compile",
                        timeout=options.compile_timeout)

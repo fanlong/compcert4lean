@@ -13,6 +13,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from compile_batch import working_directory
 from compile_c import parse_args
 from prototype import BUILD, REPO, BridgeServer, CompileError, LeanSession, compile_source, prepare
+import prototype
+
+# These checks exercise the OCaml bridge, so they select `--frontend=ocaml
+# --printer=ocaml` as the defaults of this process.
+prototype.select_ocaml_bridge()
 
 SOURCE = r"""
 #include <stdarg.h>

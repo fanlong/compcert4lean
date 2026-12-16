@@ -22,7 +22,15 @@ BUILD = REPO / ".lake" / "prototype"
 LEAN = REPO / ".lake" / "build" / "bin" / "leanCompiler"
 LEAN_FRONTEND = REPO / ".lake" / "build" / "bin" / "leanFrontend"
 LEAN_PRINTER = REPO / ".lake" / "build" / "bin" / "leanPrinter"
+FRONTENDS = ("ocaml", "lean")
 PRINTERS = ("ocaml", "lean")
+# The C frontend and the assembly printer when no option selects one: the Lean
+# C frontend (`leanFrontend`) and the Lean printer (`leanPrinter`), which run no
+# OCaml. `--frontend=ocaml` and `--printer=ocaml` (or COMPCERT4LEAN_FRONTEND and
+# COMPCERT4LEAN_PRINTER) select CompCert's OCaml frontend and printer through the
+# bridge; they are kept for one release and then removed with the bridge.
+DEFAULT_FRONTEND = "lean"
+DEFAULT_PRINTER = "lean"
 _SYSTEM_INCLUDE_DIRS = {}
 
 
@@ -48,6 +56,37 @@ def system_include_dirs(root):
         end = lines.index("End of search list.")
         _SYSTEM_INCLUDE_DIRS[root] = [line.strip() for line in lines[start:end]]
     return _SYSTEM_INCLUDE_DIRS[root]
+
+
+def default_frontend():
+    """The frontend when no option selects one: COMPCERT4LEAN_FRONTEND, or Lean."""
+    value = os.environ.get("COMPCERT4LEAN_FRONTEND") or DEFAULT_FRONTEND
+    if value not in FRONTENDS:
+        raise ValueError(f"COMPCERT4LEAN_FRONTEND must be one of {', '.join(FRONTENDS)}")
+    return value
+
+
+def default_printer():
+    """The printer when no option selects one: COMPCERT4LEAN_PRINTER, or Lean."""
+    value = os.environ.get("COMPCERT4LEAN_PRINTER") or DEFAULT_PRINTER
+    if value not in PRINTERS:
+        raise ValueError(f"COMPCERT4LEAN_PRINTER must be one of {', '.join(PRINTERS)}")
+    return value
+
+
+def select_ocaml_bridge():
+    """Make CompCert's OCaml frontend and printer the defaults of this process,
+    for the suites that test the bridge itself."""
+    os.environ["COMPCERT4LEAN_FRONTEND"] = "ocaml"
+    os.environ["COMPCERT4LEAN_PRINTER"] = "ocaml"
+
+
+def options_frontend(options):
+    return getattr(options, "frontend", None) or default_frontend()
+
+
+def options_printer(options):
+    return getattr(options, "printer", None) or default_printer()
 
 
 def lean_frontend_includes(root):
@@ -162,12 +201,54 @@ def check_bridge_allowed():
         raise CompileError(f"the OCaml bridge is disabled ({NO_BRIDGE} is set)")
 
 
-def prepare(root, *, lean_session=None, frontend="ocaml", printer="ocaml", configurations=None):
+def runtime_library(root, frontend, printer):
+    """The `libcompcert.a` linked into executables: CompCert's prebuilt one when
+    the configuration uses the bridge (as before), otherwise the copy `prepare`
+    assembles from the pinned checkout's sources."""
+    return Path(root) / "runtime/libcompcert.a" if uses_ocaml(frontend, printer) else RUNTIME / "libcompcert.a"
+
+
+# CompCert's x86-64 runtime library (`runtime/Makefile`, `ARCH=x86_64`): four
+# assembly files, assembled with CompCert's `CASMRUNTIME` (`gcc -m64 -c`) and the
+# configuration's macros. No OCaml or CompCert build is involved.
+RUNTIME = BUILD / "runtime"
+RUNTIME_OBJECTS = ("i64_dtou", "i64_utod", "i64_utof", "vararg")
+RUNTIME_MACROS = ("-DMODEL_64", "-DABI_standard", "-DENDIANNESS_little", "-DSYS_linux")
+
+
+def build_runtime(root):
+    sources = [root / "runtime/x86_64" / (name + ".S") for name in RUNTIME_OBJECTS]
+    digest = hashlib.sha256(" ".join(RUNTIME_MACROS).encode())
+    for path in [*sources, root / "runtime/x86_64/sysdeps.h"]:
+        digest.update(path.name.encode() + b"\0" + path.read_bytes())
+    stamp = RUNTIME / "fingerprint"
+    library = RUNTIME / "libcompcert.a"
+    if library.exists() and stamp.exists() and stamp.read_text() == digest.hexdigest():
+        return
+    RUNTIME.mkdir(parents=True, exist_ok=True)
+    # Built aside and renamed into place, so concurrent drivers never link a
+    # partial archive.
+    work = Path(tempfile.mkdtemp(prefix="build-", dir=RUNTIME))
+    try:
+        objects = []
+        for name, source in zip(RUNTIME_OBJECTS, sources):
+            objects.append(work / (name + ".o"))
+            execute(["gcc", "-m64", "-c", *RUNTIME_MACROS, "-o", objects[-1], source], log=work / ("build-" + name))
+        execute(["ar", "rcsD", work / library.name, *objects], log=work / "build-archive")
+        (work / stamp.name).write_text(digest.hexdigest())
+        os.replace(work / library.name, library)
+        os.replace(work / stamp.name, stamp)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def prepare(root, *, lean_session=None, frontend=None, printer=None, configurations=None):
     """Build and check the toolchain for `configurations`, the (frontend,
-    printer) pairs to be compiled with (by default only `(frontend, printer)`)."""
-    configurations = list(configurations or [(frontend, printer)])
+    printer) pairs to be compiled with (by default only `(frontend, printer)`,
+    each defaulting to `default_frontend()` and `default_printer()`)."""
+    configurations = list(configurations or [(frontend or default_frontend(), printer or default_printer())])
     for frontend, printer in configurations:
-        if frontend not in ("ocaml", "lean"):
+        if frontend not in FRONTENDS:
             raise CompileError(f"unknown frontend: {frontend}")
         if printer not in PRINTERS:
             raise CompileError(f"unknown printer: {printer}")
@@ -186,10 +267,14 @@ def prepare_toolchain(root, lean_session, configurations):
     if revision(root) != PIN:
         raise CompileError(f"CompCert must be pinned at {PIN}")
     BUILD.mkdir(parents=True, exist_ok=True)
-    # The all-Lean configuration neither builds nor runs any OCaml program (the
-    # bridge, `ccomp`, `modorder`, opam): it uses the CompCert checkout only for
-    # its `runtime/` (headers and the prebuilt `libcompcert.a`) and `compcert.ini`.
+    # The all-Lean configuration (the default) neither builds nor runs any
+    # OCaml program (the bridge, `ccomp`, `modorder`, opam), and needs no
+    # CompCert build: it reads the pinned checkout's `runtime/include` headers
+    # (`-stdlib`) and assembles `runtime/x86_64` into its own `libcompcert.a`.
+    # `compcert.ini`, if present, gives the preprocessor for the system headers.
     ocaml = any(uses_ocaml(*configuration) for configuration in configurations)
+    if not all(uses_ocaml(*configuration) for configuration in configurations):
+        build_runtime(root)
     frontends = {frontend for frontend, _ in configurations}
     printers = {printer for _, printer in configurations}
     version_commands = {
@@ -532,7 +617,10 @@ def publish_output(source, output):
 def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, lean_session=None,
                    bridge_session=None):
     root = options.compcert_root.resolve()
-    printer = getattr(options, "printer", "ocaml")
+    printer = options_printer(options)
+    frontend = options_frontend(options)
+    if frontend not in FRONTENDS:
+        raise CompileError(f"unknown frontend: {frontend}")
     if printer not in PRINTERS:
         raise CompileError(f"unknown printer: {printer}")
     inputs, outputs = validate_inputs(options)
@@ -545,8 +633,7 @@ def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, 
         lean_session = LeanSession(folder)
     try:
         if not prepared:
-            prepare(root, lean_session=lean_session, frontend=getattr(options, "frontend", "ocaml"),
-                    printer=printer)
+            prepare(root, lean_session=lean_session, frontend=frontend, printer=printer)
         timeout = options.compile_timeout if timeout is None else timeout
         if timeout <= 0:
             raise CompileError("compilation timeout must be positive")
@@ -558,7 +645,7 @@ def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, 
                                       "optimization": options.optimization},
                     "standard": options.std, "printer": printer,
                     "language": options.language, "preprocessor": options.preprocessor, "stages": [],
-                    "frontend": getattr(options, "frontend", "ocaml"),
+                    "frontend": frontend,
                     "versions": versions, "success": False}
     except BaseException:
         if owns_session:
@@ -590,7 +677,7 @@ def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, 
             generated = source
             if source.suffix == ".c":
                 deadline = time.monotonic() + timeout
-                lean_frontend = getattr(options, "frontend", "ocaml") == "lean"
+                lean_frontend = frontend == "lean"
                 # The bridge process starts at its first request: the all-Lean
                 # configuration makes none.
                 bridge = bridge_session or LazyBridge(root, unit, deadline)
@@ -654,7 +741,7 @@ def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, 
             arguments = [str(next(compiled)) if kind == "input" else value for kind, value in options.inputs]
             generated = folder / "output"
             mode = "-shared" if options.shared else "-r" if options.relocatable else "-no-pie"
-            runtime = [] if options.relocatable else [root / "runtime/libcompcert.a"]
+            runtime = [] if options.relocatable else [runtime_library(root, frontend, printer)]
             record("link", lambda: execute(["gcc", "-m64", mode, *arguments, *runtime, "-o", generated],
                    timeout=options.link_timeout, log=folder / "link"))
             publications = [(generated, outputs[0])]

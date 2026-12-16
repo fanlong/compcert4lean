@@ -1,6 +1,9 @@
 name = "compcert4lean"
 version = "0.1.0"
-defaultTargets = ["CompCert4Lean", "leanCompiler"]
+# The library and the three executables of the default driver configuration:
+# `leanFrontend` (C to Csyntax), `leanCompiler` (Csyntax to Asm) and
+# `leanPrinter` (Asm to assembly text). No OCaml is built.
+defaultTargets = ["CompCert4Lean", "leanCompiler", "leanFrontend", "leanPrinter"]
 
 # lean-hardware-float (Apache-2.0).  Lib/Floats.lean runs every float
 # operation on its X86Float library.
@@ -28,8 +31,8 @@ root = "tests.allocator.Complete"
 name = "coreDiagnostics"
 root = "tests.prototype.CSEReproducer"
 
-# The Lean C frontend (Apache-2.0), used only by the opt-in `--frontend=lean`
-# driver path. The compiler library does not import it.
+# The Lean C frontend (Apache-2.0), behind the driver's default
+# `--frontend=lean`. The compiler library and `leanCompiler` do not import it.
 [[require]]
 name = "CFrontend"
 git = "https://github.com/kim-em/lean-c-frontend"
@@ -51,17 +54,15 @@ root = "tests.allocator.keytypes.KeyTypesProbe"
 name = "floatDiff"
 root = "tests.floats.Main"
 
-# The assembly library behind the opt-in `--printer=lean` path. Only the
+# The assembly library behind the driver's default `--printer=lean`. Only the
 # `CompCert4LeanAsm` library and the `leanPrinter` executable import it; the
-# compiler library and `leanCompiler` do not, so the default targets never
-# build it.
+# compiler library and `leanCompiler` do not.
 [[require]]
 name = "lean-verified-asm"
 git = "https://github.com/kim-em/lean-verified-asm.git"
 rev = "99df66977de91878371825e9585cc6afbc5447c6"
 
-# The Lean assembly expansion and printer (`--printer=lean`). Not a default
-# target: build it with `lake build leanPrinter`.
+# The Lean assembly expansion and printer (`--printer=lean`, the default).
 [[lean_lib]]
 name = "CompCert4LeanAsm"
 

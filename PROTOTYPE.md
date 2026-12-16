@@ -1,8 +1,15 @@
 # Linux compiler framework
 
-`scripts/compile_c.py` compiles each C source file through the pinned CompCert
-frontend, the existing Lean `Compiler.transf_c_program`, CompCert's assembly
-expansion/printer, and GCC's assembler/linker. The result is an x86-64 Linux
+`scripts/compile_c.py` compiles each C source file through a C frontend, the
+existing Lean `Compiler.transf_c_program`, an assembly expansion/printer, and
+GCC's assembler/linker. By default the frontend is the Lean C frontend
+(`leanFrontend`: lean-c-frontend, then `CompCert4Lean/Import`) and the printer
+is the Lean one (`leanPrinter`: `CompCert4LeanAsm`, checked by
+lean-verified-asm), and no OCaml runs. `--frontend=ocaml` and `--printer=ocaml`
+select the pinned CompCert's OCaml frontend and printer through the OCaml
+bridge instead; they are kept for one release, and the bridge will then be
+removed. `COMPCERT4LEAN_FRONTEND` and `COMPCERT4LEAN_PRINTER` change the
+defaults of every driver and runner. The result is an x86-64 Linux
 ELF executable, shared library, assembly source, or relocatable object. It accepts
 C and assembly sources, objects, archives and shared libraries in link order.
 All compiler passes and
@@ -10,13 +17,27 @@ the Lean typing/allocation validators remain in the pipeline.
 
 ## Setup
 
-Use Linux x86-64, Python 3.10 or newer, GCC/binutils, opam, and Lean **4.33.0**
-(the checked-in `lean-toolchain`). The OCaml **4.14.2** switch must be named
+The default configuration (`--frontend=lean --printer=lean`) needs Linux
+x86-64, Python 3.10 or newer, GCC/binutils (including `ar`), Git, Lean (the
+checked-in `lean-toolchain`), and a Git checkout of CompCert at
+`7b1f02b09954b9b916eb2a91d283c9b5355bf172` (tag `v3.17`), which need not be
+configured or built. The driver reads its `runtime/include` headers as
+CompCert's `-stdlib`, assembles its `runtime/x86_64/*.S` with `gcc -m64 -c` and
+CompCert's x86-64 Linux macros into `.lake/prototype/runtime/libcompcert.a`,
+and links every executable with that archive. It runs neither opam nor `ccomp`
+nor `tools/modorder`. If the checkout has a `compcert.ini`, its `prepro` and
+`prepro_options` give the preprocessor whose `#include <...>` directories the
+Lean frontend searches; otherwise `gcc -m64`'s are used.
+
+The OCaml configurations (`--frontend=ocaml` or `--printer=ocaml`), and the
+reference compilations of the test runners, need opam and a built CompCert as
+follows. The OCaml **4.14.2** switch must be named
 `compcert-3.17` and contain `ocamlfind`, `zarith`, `menhirLib`, and
 **yojson.2.2.2**. The prepared sibling `../CompCert` must be at
 `7b1f02b09954b9b916eb2a91d283c9b5355bf172`, with its native OCaml objects,
 `.depend.extr`, `tools/modorder`, `ccomp`, `compcert.ini`, runtime headers, and
-`runtime/libcompcert.a` already built for standard Linux x86-64. The prototype
+`runtime/libcompcert.a` already built for standard Linux x86-64; the OCaml
+configurations link with that `runtime/libcompcert.a`. The prototype
 reads this checkout without modifying or rebuilding it. `--compcert-root`
 selects another prepared checkout of that exact revision.
 The bridge links upstream CompCert components; their licensing terms remain
@@ -37,7 +58,11 @@ compute containment are maintained in the separate `compcert-lean-meta`
 repository; its contributors should follow that repository's execution rules.
 
 `compile_c.py` and `smoke_test.py` check versions and incrementally build the
-native `leanCompiler` Lake target and OCaml bridge before compiling C. Initial
+native Lake targets the configuration uses (`leanCompiler`, and `leanFrontend`
+and `leanPrinter` for the Lean frontend and printer) and, only for an OCaml
+configuration, the OCaml bridge before compiling C. Setting
+`COMPCERT4LEAN_NO_BRIDGE` makes every attempt to start the bridge fail, which
+shows that the default configuration never uses it. Initial
 helper builds are excluded from compilation deadlines. Bridge build outputs,
 helper logs, and version records live under `.lake/prototype/`; native Lean
 outputs stay under `.lake/build/`. No Coq extraction or upstream build is run.
@@ -45,8 +70,8 @@ The fresh incremental native build overlaps independent tool probes. The Lean
 version, target and source commit come from the freshly built executable after
 the build succeeds. Batches and multi-source commands start its server for this
 query and reuse that process for compilation; single-source commands use
-`leanCompiler --version`. Both OCaml tool versions are queried in one selected-switch
-invocation. Every preparation checks these versions again.
+`leanCompiler --version`. In an OCaml configuration, both OCaml tool versions are queried in
+one selected-switch invocation. Every preparation checks these versions again.
 
 ## Commands
 
@@ -96,7 +121,8 @@ input; `verify_o2.py` checks these proofs and their axiom dependencies.
 
 Accepted options include `-o`, `-S`, `-c`, `-r`, `-shared`, `-I`, `-D`, `-U`,
 `-L`, `-l`, `-Wl,...`, `-O0`, `-O`/`-O1`/`-O2`/`-O3`, `-fpic`/`-fno-pic`, `-fcommon`/`-fno-common`,
-`--compcert-root`, and `--keep-temps`. CompCert language flags include `-fall`,
+`--compcert-root`, `--frontend {lean,ocaml}`, `--printer {lean,ocaml}`, `--allocator`, and
+`--keep-temps`. CompCert language flags include `-fall`,
 `-fnone`, and positive/negative forms of `-fstruct-passing`, `-flongdouble`,
 `-fvararg-calls`, `-funprototyped`, `-fpacked-structs`,
 `-funstructured-switch`, and `-finline-asm`. Both attached and separate values

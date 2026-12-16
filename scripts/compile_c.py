@@ -5,7 +5,8 @@ import argparse
 from pathlib import Path
 import sys
 
-from prototype import ALLOCATOR_PIPELINES, COMPCERT_ROOT, CompileError, PRINTERS, REPO, compile_source, select_allocator
+from prototype import ALLOCATOR_PIPELINES, COMPCERT_ROOT, CompileError, FRONTENDS, PRINTERS, REPO, compile_source
+from prototype import default_frontend, default_printer, select_allocator
 
 
 class PreprocessorOption(argparse.Action):
@@ -52,10 +53,12 @@ def parse_args(argv=None):
                    *("no-" + name for name in LANGUAGE_OPTIONS)]:
         parser.add_argument("-f" + option, dest="language", action="append_const", const="-f" + option)
     parser.add_argument("--compcert-root", type=Path, default=COMPCERT_ROOT)
-    parser.add_argument("--frontend", choices=["ocaml", "lean"], default="ocaml",
-                        help="C frontend: CompCert's (default) or the Lean C frontend (leanFrontend)")
-    parser.add_argument("--printer", choices=PRINTERS, default="ocaml",
-                        help="assembly expansion and printing: CompCert's OCaml printer or the Lean one")
+    parser.add_argument("--frontend", choices=FRONTENDS, default=default_frontend(),
+                        help="C frontend: the Lean C frontend (leanFrontend; the default, or "
+                             "COMPCERT4LEAN_FRONTEND), or CompCert's OCaml frontend through the bridge")
+    parser.add_argument("--printer", choices=PRINTERS, default=default_printer(),
+                        help="assembly expansion and printing: the Lean printer (leanPrinter; the default, or "
+                             "COMPCERT4LEAN_PRINTER), or CompCert's OCaml printer through the bridge")
     parser.add_argument("--keep-temps", action="store_true")
     parser.add_argument("--allocator", choices=ALLOCATOR_PIPELINES,
                         help="Lean pipeline (default: COMPCERT4LEAN_ALLOCATOR or default)")

@@ -49,8 +49,8 @@ def refused(case, folder, root, timeout, frontend):
     common = [str(HERE / "refused.c"), "-finline-asm", f"-DCASE={case}", "-O2", "-S",
               "--compcert-root", str(root)]
     try:
-        compile_source(compiler_options([*common, "-o", str(work / "ocaml.s")]), prepared=True,
-                       artifact_dir=work / "ocaml", timeout=timeout)
+        compile_source(compiler_options([*common, "--frontend=ocaml", "--printer=ocaml", "-o", str(work / "ocaml.s")]),
+                       prepared=True, artifact_dir=work / "ocaml", timeout=timeout)
     except CompileError as error:
         return f"refused.c CASE={case}: the OCaml printer fails: {str(error).splitlines()[0]}"
     try:

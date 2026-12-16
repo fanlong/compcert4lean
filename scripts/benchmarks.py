@@ -16,7 +16,8 @@ import sys
 import tempfile
 import time
 
-from prototype import BUILD, COMPCERT_ROOT, REPO, CompileError, execute, prepare
+from prototype import BUILD, COMPCERT_ROOT, FRONTENDS, PRINTERS, REPO, CompileError, default_frontend, default_printer
+from prototype import execute, prepare
 from small_tests import CORPUS, Stages, compare_bytes, digest, verify_corpus
 
 PIPELINES = ("lean", "reference", "gcc")
@@ -160,8 +161,13 @@ def main():
     parser.add_argument("--report-only", type=Path)
     parser.add_argument("--observations", type=Path)
     parser.add_argument("--retry-from", type=Path)
+    parser.add_argument("--frontend", choices=FRONTENDS, default=default_frontend(),
+                        help="C frontend of the Lean pipeline (see compile_c.py --frontend; default lean)")
+    parser.add_argument("--printer", choices=PRINTERS, default=default_printer(),
+                        help="assembly printer of the Lean pipeline (see compile_c.py --printer; default lean)")
     for stage in ["compile", "link", "run"]:
         parser.add_argument("--" + stage + "-timeout", type=float, default=300)
+    parser.set_defaults(flag=[], case_flag=[])
     options = parser.parse_args()
     if options.report_only:
         folder = options.report_only.resolve()
@@ -203,7 +209,7 @@ def main():
                "options": {name: str(value) if isinstance(value, Path) else value for name, value in vars(options).items()},
                "cpu": cpu, "available_cpus": available, "platform": platform.platform(),
                "cpuinfo": Path("/proc/cpuinfo").read_text(), "provenance": verify_corpus(),
-               "versions": prepare(root), "cases": []}
+               "versions": prepare(root, frontend=options.frontend, printer=options.printer), "cases": []}
     print(f"Artifacts: {folder}", flush=True)
     cases = workloads()
     previous_cases = {case["id"]: case for case in previous["cases"]} if previous else {}
