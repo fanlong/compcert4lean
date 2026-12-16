@@ -5,7 +5,7 @@ import argparse
 from pathlib import Path
 import sys
 
-from prototype import CompileError, REPO, compile_source
+from prototype import ALLOCATOR_PIPELINES, COMPCERT_ROOT, CompileError, REPO, compile_source, select_allocator
 
 
 class PreprocessorOption(argparse.Action):
@@ -51,10 +51,12 @@ def parse_args(argv=None):
     for option in ["all", "none", *LANGUAGE_OPTIONS,
                    *("no-" + name for name in LANGUAGE_OPTIONS)]:
         parser.add_argument("-f" + option, dest="language", action="append_const", const="-f" + option)
-    parser.add_argument("--compcert-root", type=Path, default=REPO.parent / "CompCert")
+    parser.add_argument("--compcert-root", type=Path, default=COMPCERT_ROOT)
     parser.add_argument("--frontend", choices=["ocaml", "lean"], default="ocaml",
                         help="C frontend: CompCert's (default) or the Lean C frontend (leanFrontend)")
     parser.add_argument("--keep-temps", action="store_true")
+    parser.add_argument("--allocator", choices=ALLOCATOR_PIPELINES,
+                        help="Lean pipeline (default: COMPCERT4LEAN_ALLOCATOR or default)")
     parser.add_argument("--compile-timeout", type=float, default=300)
     parser.add_argument("--link-timeout", type=float, default=300)
     normalized = []
@@ -69,7 +71,7 @@ def parse_args(argv=None):
         elif argument.startswith("-"):
             normalized.append(argument)
             if argument in {"-o", "-I", "-D", "-U", "-L", "-l", "-std", "--compcert-root", "--frontend",
-                            "--compile-timeout", "--link-timeout"}:
+                            "--compile-timeout", "--link-timeout", "--allocator"}:
                 value = next(arguments, None)
                 if value is None:
                     parser.error(f"{argument} requires a value")
@@ -96,6 +98,7 @@ def parse_args(argv=None):
 def main():
     try:
         options = parse_args()
+        select_allocator(options.allocator)
         folder = compile_source(options)
         if options.keep_temps:
             print(f"Artifacts: {folder}")

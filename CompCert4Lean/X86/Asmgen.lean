@@ -53,7 +53,7 @@ private def ofString (s : String) :
 
 private def fail {A : Type} (s : String) : res A := .Error (msg (ofString s))
 
-private def bindRes {A B : Type} (x : res A) (f : A → res B) : res B :=
+def bindRes {A B : Type} (x : res A) (f : A → res B) : res B :=
   CompCert4Lean.Common.Errors.bind x f
 
 private def sumboolBool {P Q : Prop}
@@ -71,7 +71,7 @@ private def mreg_eq (x y : mreg) : Bool :=
   | .left _ => true
   | .right _ => false
 
-private def assertMregEq {A : Type} (x y : mreg) (k : res A) : res A :=
+def assertMregEq {A : Type} (x y : mreg) (k : res A) : res A :=
   match CompCert4Lean.Backend.Mach.RegEq.eq x y with
   | .left _ => k
   | .right _ => CompCert4Lean.Common.Errors.assertion_failed

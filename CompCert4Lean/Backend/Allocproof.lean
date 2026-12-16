@@ -793,11 +793,11 @@ def FSetLogicalFacts :
 
 end ESD2
 
-def match_prog (cfg : CompilerConfig) (oracle : RegallocOracle)
+def match_prog (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle)
     (p : RTL.program) (tp : LTL.program) : Prop :=
   @match_program RTL.fundef Unit LTL.fundef Unit
     (Linker_fundef RTL.function) Linker_unit
-    (fun _ f tf => CompCert4Lean.Backend.Allocation.transf_fundef cfg oracle f = .OK tf)
+    (fun _ f tf => CompCert4Lean.Backend.Allocation.transf_fundef complete cfg oracle f = .OK tf)
     Eq p tp
 
 def expand_move (m : move) : LTL.instruction :=
@@ -984,12 +984,12 @@ def satisf (rs : RTL.regset) (ls : LTL.locset) (e : eqs) : Prop :=
   ∀ q, EqSet.In q e →
     Val.lessdef (sel_val (ekind q) (Regmap.get (ereg q) rs)) (ls (eloc q))
 
-inductive transf_function_spec (cfg : CompilerConfig) (oracle : RegallocOracle)
+inductive transf_function_spec (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle)
     (f : RTL.function) (tf : LTL.function) : Prop where
   | transf_function_spec_intro (env : regenv) (an : PMap.t (res eqs)) (mv : moves)
       (k : LTL.bblock) (e1 e2 : eqs)
       (hwt : wt_function cfg f env)
-      (hanalyze : analyze cfg f env (pair_codes f tf) = some an)
+      (hanalyze : analyze complete cfg f env (pair_codes f tf) = some an)
       (hentry : PTree.get tf.fn_entrypoint tf.fn_code =
         some (expand_moves mv (Lbranch f.fn_entrypoint :: k)))
       (hmoves : wf_moves mv)
@@ -1000,25 +1000,25 @@ inductive transf_function_spec (cfg : CompilerConfig) (oracle : RegallocOracle)
       (hundef : can_undef destroyed_at_function_entry e2 = true)
       (hstack : f.fn_stacksize = tf.fn_stacksize)
       (hsig : f.fn_sig = tf.fn_sig) :
-      transf_function_spec cfg oracle f tf
+      transf_function_spec complete cfg oracle f tf
 
 export transf_function_spec (transf_function_spec_intro)
 
 inductive match_stackframes
-    (cfg : CompilerConfig) (oracle : RegallocOracle)
+    (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle)
     (xi : ExternalCalls) (tprog : LTL.program) :
     List RTL.stackframe → List LTL.stackframe → signature → Prop where
   | match_stackframes_nil (sg : signature) (hres : sg.sig_res = Xint) :
       match_stackframes
-        cfg oracle xi tprog [] [] sg
+        complete cfg oracle xi tprog [] [] sg
   | match_stackframes_cons (resultReg : reg) (f : RTL.function) (sp : val) (pc : RTL.node)
       (rs : RTL.regset) (s : List RTL.stackframe) (tf : LTL.function)
       (bb : LTL.bblock) (ls : LTL.locset) (ts : List LTL.stackframe)
       (sg : signature) (an : PMap.t (res eqs)) (e : eqs) (env : regenv)
       (hstacks : match_stackframes
-        cfg oracle xi tprog s ts tf.fn_sig)
-      (hfun : transf_function cfg oracle f = .OK tf)
-      (hanalyze : analyze cfg f env (pair_codes f tf) = some an)
+        complete cfg oracle xi tprog s ts tf.fn_sig)
+      (hfun : transf_function complete cfg oracle f = .OK tf)
+      (hanalyze : analyze complete cfg f env (pair_codes f tf) = some an)
       (heq : transfer cfg f env (pair_codes f tf) pc (PMap.get pc an) = .OK e)
       (hwtf : wt_function cfg f env)
       (hwtrs : wt_regset env rs)
@@ -1032,54 +1032,54 @@ inductive match_stackframes
             (LTL.Block ts tf sp bb ls1 m) E0 (LTL.State ts tf sp pc ls2 m) ∧
           satisf (Regmap.set resultReg v rs) ls2 e) :
       match_stackframes
-        cfg oracle xi tprog
+        complete cfg oracle xi tprog
         (RTL.Stackframe resultReg f sp pc rs :: s)
         (LTL.Stackframe tf sp ls bb :: ts) sg
 
 export match_stackframes (match_stackframes_nil match_stackframes_cons)
 
 inductive match_states
-    (cfg : CompilerConfig) (oracle : RegallocOracle)
+    (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle)
     (xi : ExternalCalls) (tprog : LTL.program) : RTL.state → LTL.state → Prop where
   | match_states_intro (s : List RTL.stackframe) (f : RTL.function) (sp : val)
       (pc : RTL.node) (rs : RTL.regset) (m : mem) (ts : List LTL.stackframe)
       (tf : LTL.function) (ls : LTL.locset) (m' : mem)
       (an : PMap.t (res eqs)) (e : eqs) (env : regenv)
       (hstacks : match_stackframes
-        cfg oracle xi tprog s ts tf.fn_sig)
-      (hfun : transf_function cfg oracle f = .OK tf)
-      (hanalyze : analyze cfg f env (pair_codes f tf) = some an)
+        complete cfg oracle xi tprog s ts tf.fn_sig)
+      (hfun : transf_function complete cfg oracle f = .OK tf)
+      (hanalyze : analyze complete cfg f env (pair_codes f tf) = some an)
       (heq : transfer cfg f env (pair_codes f tf) pc (PMap.get pc an) = .OK e)
       (hsat : satisf rs ls e) (hmem : Mem.extends m m')
       (hwtf : wt_function cfg f env) (hwtrs : wt_regset env rs) :
       match_states
-        cfg oracle xi tprog (RTL.State s f sp pc rs m)
+        complete cfg oracle xi tprog (RTL.State s f sp pc rs m)
         (LTL.State ts tf sp pc ls m')
   | match_states_call (s : List RTL.stackframe) (f : RTL.fundef) (args : List val)
       (m : mem) (ts : List LTL.stackframe) (tf : LTL.fundef)
       (ls : LTL.locset) (m' : mem)
       (hstacks : match_stackframes
-        cfg oracle xi tprog s ts (LTL.funsig tf))
-      (hfun : transf_fundef cfg oracle f = .OK tf)
+        complete cfg oracle xi tprog s ts (LTL.funsig tf))
+      (hfun : transf_fundef complete cfg oracle f = .OK tf)
       (hargs : Val.lessdef_list args
         ((loc_arguments cfg (LTL.funsig tf)).map (fun p => Locmap.getpair p ls)))
       (hag : agree_callee_save cfg (LTL.parent_locset ts) ls)
       (hmem : Mem.extends m m')
       (hwtargs : Val.has_type_list args (proj_sig_args (LTL.funsig tf))) :
       match_states
-        cfg oracle xi tprog (RTL.Callstate s f args m)
+        complete cfg oracle xi tprog (RTL.Callstate s f args m)
         (LTL.Callstate ts tf ls m')
   | match_states_return (s : List RTL.stackframe) (result : val) (m : mem)
       (ts : List LTL.stackframe) (ls : LTL.locset) (m' : mem) (sg : signature)
       (hstacks : match_stackframes
-        cfg oracle xi tprog s ts sg)
+        complete cfg oracle xi tprog s ts sg)
       (hres : Val.lessdef result
         (Locmap.getpair (map_rpair R (loc_result sg)) ls))
       (hag : agree_callee_save cfg (LTL.parent_locset ts) ls)
       (hmem : Mem.extends m m')
       (hwtres : Val.has_type result (proj_sig_res sg)) :
       match_states
-        cfg oracle xi tprog (RTL.Returnstate s result m)
+        complete cfg oracle xi tprog (RTL.Returnstate s result m)
         (LTL.Returnstate ts ls m')
 
 export match_states (match_states_intro match_states_call match_states_return)
@@ -1087,9 +1087,9 @@ export match_states (match_states_intro match_states_call match_states_return)
 /-! ## Exact statement descriptors -/
 
 def transf_program_matchStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (oracle : RegallocOracle)
+  ∀ (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle)
     (p : RTL.program) (tp : LTL.program),
-    transf_program cfg oracle p = .OK tp → match_prog cfg oracle p tp
+    transf_program complete cfg oracle p = .OK tp → match_prog complete cfg oracle p tp
 
 def expand_moves_consStatement : Prop :=
   ∀ (m : move) (accu : List move) (b : LTL.bblock),
@@ -1574,30 +1574,30 @@ def parallel_set_builtin_res_satisfStatement : Prop :=
       satisf (regmap_setres resultReg v rs) (Locmap.setres resultLoc v' ls) e0
 
 def analyze_successorsStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (f : RTL.function) (env : regenv)
+  ∀ (complete : Bool) (cfg : CompilerConfig) (f : RTL.function) (env : regenv)
     (bsh : PTree.t block_shape) (an : PMap.t (res eqs)) (pc : positive)
     (bs : block_shape) (s : LTL.node) (e : eqs),
-    analyze cfg f env bsh = some an → PTree.get pc bsh = some bs →
+    analyze complete cfg f env bsh = some an → PTree.get pc bsh = some bs →
     s ∈ successors_block_shape bs → PMap.get pc an = .OK e →
     ∃ e', transfer cfg f env bsh s (PMap.get s an) = .OK e' ∧
       EqSet.Subset e' e
 
 def satisf_successorsStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (f : RTL.function) (env : regenv)
+  ∀ (complete : Bool) (cfg : CompilerConfig) (f : RTL.function) (env : regenv)
     (bsh : PTree.t block_shape) (an : PMap.t (res eqs)) (pc : positive)
     (bs : block_shape) (s : LTL.node) (e : eqs)
     (rs : RTL.regset) (ls : LTL.locset),
-    analyze cfg f env bsh = some an → PTree.get pc bsh = some bs →
+    analyze complete cfg f env bsh = some an → PTree.get pc bsh = some bs →
     s ∈ successors_block_shape bs → PMap.get pc an = .OK e →
     satisf rs ls e →
     ∃ e', transfer cfg f env bsh s (PMap.get s an) = .OK e' ∧
       satisf rs ls e'
 
 def transf_function_invStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (oracle : RegallocOracle)
+  ∀ (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle)
     (f : RTL.function) (tf : LTL.function),
-    transf_function cfg oracle f = .OK tf →
-      transf_function_spec cfg oracle f tf
+    transf_function complete cfg oracle f = .OK tf →
+      transf_function_spec complete cfg oracle f tf
 
 def invert_codeStatement : Prop :=
   ∀ (cfg : CompilerConfig) (f : RTL.function) (env : regenv)
@@ -1614,55 +1614,55 @@ def invert_codeStatement : Prop :=
       wt_instr cfg f env i
 
 def symbols_preservedStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (oracle : RegallocOracle)
+  ∀ (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle)
     (prog : RTL.program) (tprog : LTL.program),
-    match_prog cfg oracle prog tprog → ∀ id,
+    match_prog complete cfg oracle prog tprog → ∀ id,
       Genv.find_symbol (Genv.globalenv tprog) id =
         Genv.find_symbol (Genv.globalenv prog) id
 
 def senv_preservedStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (oracle : RegallocOracle)
+  ∀ (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle)
     (prog : RTL.program) (tprog : LTL.program),
-    match_prog cfg oracle prog tprog →
+    match_prog complete cfg oracle prog tprog →
       Senv.equiv (Genv.to_senv (Genv.globalenv prog))
         (Genv.to_senv (Genv.globalenv tprog))
 
 def functions_translatedStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (oracle : RegallocOracle)
+  ∀ (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle)
     (prog : RTL.program) (tprog : LTL.program),
-    match_prog cfg oracle prog tprog →
+    match_prog complete cfg oracle prog tprog →
     ∀ (v : val) (f : RTL.fundef),
       Genv.find_funct (Genv.globalenv prog) v = some f →
       ∃ tf : LTL.fundef,
         Genv.find_funct (Genv.globalenv tprog) v = some tf ∧
-        transf_fundef cfg oracle f = .OK tf
+        transf_fundef complete cfg oracle f = .OK tf
 
 def function_ptr_translatedStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (oracle : RegallocOracle)
+  ∀ (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle)
     (prog : RTL.program) (tprog : LTL.program),
-    match_prog cfg oracle prog tprog →
+    match_prog complete cfg oracle prog tprog →
     ∀ (b : block) (f : RTL.fundef),
       Genv.find_funct_ptr (Genv.globalenv prog) b = some f →
       ∃ tf : LTL.fundef,
         Genv.find_funct_ptr (Genv.globalenv tprog) b = some tf ∧
-        transf_fundef cfg oracle f = .OK tf
+        transf_fundef complete cfg oracle f = .OK tf
 
 def sig_function_translatedStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (oracle : RegallocOracle)
+  ∀ (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle)
     (f : RTL.fundef) (tf : LTL.fundef),
-    transf_fundef cfg oracle f = .OK tf → LTL.funsig tf = RTL.funsig f
+    transf_fundef complete cfg oracle f = .OK tf → LTL.funsig tf = RTL.funsig f
 
 def find_function_translatedStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (oracle : RegallocOracle)
+  ∀ (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle)
     (prog : RTL.program) (tprog : LTL.program),
-    match_prog cfg oracle prog tprog →
+    match_prog complete cfg oracle prog tprog →
     ∀ (ros : Sum reg ident) (rs : RTL.regset) (fd : RTL.fundef)
       (ros' : Sum mreg ident) (e e' : eqs) (ls : LTL.locset),
       RTL.find_function (Genv.globalenv prog) ros rs = some fd →
       add_equation_ros ros ros' e = some e' → satisf rs ls e' →
       ∃ tfd : LTL.fundef,
         LTL.find_function (Genv.globalenv tprog) ros' ls = some tfd ∧
-        transf_fundef cfg oracle fd = .OK tfd
+        transf_fundef complete cfg oracle fd = .OK tfd
 
 def exec_movesStatement : Prop :=
   ∀ (cfg : CompilerConfig) (xi : ExternalCalls) (tprog : LTL.program)
@@ -1677,14 +1677,14 @@ def exec_movesStatement : Prop :=
       (LTL.Block s f sp bb ls' m) ∧ satisf rs ls' e
 
 def match_stackframes_change_sigStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (oracle : RegallocOracle) (xi : ExternalCalls)
+  ∀ (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle) (xi : ExternalCalls)
     (tprog : LTL.program) (s : List RTL.stackframe)
     (ts : List LTL.stackframe) (sg sg' : signature),
     match_stackframes
-      cfg oracle xi tprog s ts sg →
+      complete cfg oracle xi tprog s ts sg →
     sg'.sig_res = sg.sig_res →
       match_stackframes
-        cfg oracle xi tprog s ts sg'
+        complete cfg oracle xi tprog s ts sg'
 
 def addressing_not_longStatement : Prop :=
   ∀ (cfg : CompilerConfig) (env : regenv) (f : RTL.function)
@@ -1693,45 +1693,45 @@ def addressing_not_longStatement : Prop :=
     CompCert4Lean.X86_64.Archi.splitlong = true → r ∈ args → r ≠ dst
 
 def step_simulationStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (oracle : RegallocOracle) (xi : ExternalCalls)
+  ∀ (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle) (xi : ExternalCalls)
     (prog : RTL.program) (tprog : LTL.program),
-    match_prog cfg oracle prog tprog →
+    match_prog complete cfg oracle prog tprog →
     ∀ (S1 : RTL.state) (t : trace) (S2 : RTL.state),
       RTL.step
         xi (Genv.globalenv prog) S1 t S2 → wt_state cfg S1 →
       ∀ S1', match_states
-        cfg oracle xi tprog S1 S1' →
+        complete cfg oracle xi tprog S1 S1' →
       ∃ S2', plus (LTL.step
         cfg xi) (Genv.globalenv tprog) S1' t S2' ∧
         match_states
-          cfg oracle xi tprog S2 S2'
+          complete cfg oracle xi tprog S2 S2'
 
 def initial_states_simulationStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (oracle : RegallocOracle) (xi : ExternalCalls)
+  ∀ (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle) (xi : ExternalCalls)
     (prog : RTL.program) (tprog : LTL.program),
-    match_prog cfg oracle prog tprog →
+    match_prog complete cfg oracle prog tprog →
     ∀ st1, RTL.initial_state prog st1 →
       ∃ st2, LTL.initial_state tprog st2 ∧
         match_states
-          cfg oracle xi tprog st1 st2
+          complete cfg oracle xi tprog st1 st2
 
 def final_states_simulationStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (oracle : RegallocOracle) (xi : ExternalCalls)
+  ∀ (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle) (xi : ExternalCalls)
     (tprog : LTL.program) (st1 : RTL.state) (st2 : LTL.state)
     (r : CompCert4Lean.Lib.Integers.Int.int),
     match_states
-      cfg oracle xi tprog st1 st2 →
+      complete cfg oracle xi tprog st1 st2 →
       RTL.final_state st1 r → LTL.final_state st2 r
 
 def wt_progStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (oracle : RegallocOracle)
+  ∀ (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle)
     (prog : RTL.program) (tprog : LTL.program),
-    match_prog cfg oracle prog tprog → wt_program cfg prog
+    match_prog complete cfg oracle prog tprog → wt_program cfg prog
 
 def transf_program_correctStatement : Prop :=
-  ∀ (cfg : CompilerConfig) (oracle : RegallocOracle) (xi : ExternalCalls)
+  ∀ (complete : Bool) (cfg : CompilerConfig) (oracle : RegallocOracle) (xi : ExternalCalls)
     (prog : RTL.program) (tprog : LTL.program),
-    match_prog cfg oracle prog tprog →
+    match_prog complete cfg oracle prog tprog →
       forward_simulation
         (RTL.semantics
           xi prog)
@@ -1748,7 +1748,7 @@ open CompCert4Lean.Common.Linking
 open CompCert4Lean.Lib.Coqlib
 
 theorem transf_program_match : transf_program_matchStatement := by
-  intro cfg oracle p tp h
+  intro complete cfg oracle p tp h
   letI : Linker RTL.program := by
     change Linker (CompCert4Lean.Common.AST.program
       (CompCert4Lean.Common.AST.fundef RTL.function) Unit)
@@ -1760,11 +1760,11 @@ theorem transf_program_match : transf_program_matchStatement := by
   have hlist :
       ∀ (xs : List (ident × globdef RTL.fundef Unit))
         (ys : List (ident × globdef LTL.fundef Unit)),
-        transf_globdefs (fun _ f => transf_fundef cfg oracle f)
+        transf_globdefs (fun _ f => transf_fundef complete cfg oracle f)
             (fun _ v => .OK v) xs = .OK ys →
           list_forall2
             (match_ident_globdef
-              (fun _ f tf => transf_fundef cfg oracle f = .OK tf)
+              (fun _ f tf => transf_fundef complete cfg oracle f = .OK tf)
               (fun x y : Unit => x = y) p) xs ys := by
     intro xs
     induction xs with
@@ -1778,10 +1778,10 @@ theorem transf_program_match : transf_program_matchStatement := by
         | mk id gd =>
             cases gd with
             | Gfun f =>
-                cases hf : transf_fundef cfg oracle f with
+                cases hf : transf_fundef complete cfg oracle f with
                 | Error msg => simp [transf_globdefs, hf] at hys
                 | OK tf =>
-                    cases ht : transf_globdefs (fun _ f => transf_fundef cfg oracle f)
+                    cases ht : transf_globdefs (fun _ f => transf_fundef complete cfg oracle f)
                       (fun _ v => .OK v) tl with
                     | Error msg => simp [transf_globdefs, hf, ht] at hys
                     | OK ysTail =>
@@ -1795,7 +1795,7 @@ theorem transf_program_match : transf_program_matchStatement := by
                             · exact hf
                         · exact ih ysTail ht
             | Gvar v =>
-                cases ht : transf_globdefs (fun _ f => transf_fundef cfg oracle f)
+                cases ht : transf_globdefs (fun _ f => transf_fundef complete cfg oracle f)
                   (fun _ v => .OK v) tl with
                 | Error msg => simp [transf_globdefs, transf_globvar, ht] at hys
                 | OK ysTail =>
@@ -1807,7 +1807,7 @@ theorem transf_program_match : transf_program_matchStatement := by
                       · apply match_globdef.match_globdef_var
                         exact match_globvar.match_globvar_intro _ _ _ _ _ _ rfl
                     · exact ih ysTail ht
-  cases hdefs : transf_globdefs (fun _ f => transf_fundef cfg oracle f)
+  cases hdefs : transf_globdefs (fun _ f => transf_fundef complete cfg oracle f)
       (fun _ v => .OK v) p.prog_defs with
   | Error msg => simp [hdefs] at h
   | OK defs =>
@@ -6486,19 +6486,36 @@ open CompCert4Lean.Common.Errors
 open CompCert4Lean.Lib.Maps
 
 theorem analyze_successors : analyze_successorsStatement := by
-  intro cfg f env bsh an pc bs s e hAnalyze hBsh hSucc hAn
-  unfold analyze at hAnalyze
-  have hsol :=
-    CompCert4Lean.Backend.Kildall.Backward_Dataflow_Solver.fixpoint_allnodes_solution
-      (LAT := CompCert4Lean.Backend.Allocation.DS.L)
-      (NS := CompCert4Lean.Backend.Kildall.NodeSetBackward)
-      (CompCert4Lean.Backend.Allocation.DS.law_obligation_proof.1)
-      CompCert4Lean.Backend.Kildall.NodeSetBackward.law_obligation_proof
-      bsh successors_block_shape (transfer cfg f env bsh) an pc bs s hAnalyze hBsh hSucc
-  change (match PMap.get pc an, transfer cfg f env bsh s (PMap.get s an) with
-    | .OK a, .OK b => EqSet.Subset b a
-    | .Error _, _ => True
-    | _, .Error _ => False) at hsol
+  intro complete cfg f env bsh an pc bs s e hAnalyze hBsh hSucc hAn
+  have hsol : match PMap.get pc an, transfer cfg f env bsh s (PMap.get s an) with
+      | .OK a, .OK b => EqSet.Subset b a
+      | .Error _, _ => True
+      | _, .Error _ => False := by
+    unfold analyze at hAnalyze
+    cases complete with
+    | false =>
+        -- CompCert's fuel-bounded solver
+        exact CompCert4Lean.Backend.Kildall.Backward_Dataflow_Solver.fixpoint_allnodes_solution
+          (LAT := CompCert4Lean.Backend.Allocation.DS.L)
+          (NS := CompCert4Lean.Backend.Kildall.NodeSetBackward)
+          (CompCert4Lean.Backend.Allocation.DS.law_obligation_proof.1)
+          CompCert4Lean.Backend.Kildall.NodeSetBackward.law_obligation_proof
+          bsh successors_block_shape (transfer cfg f env bsh) an pc bs s hAnalyze hBsh hSucc
+    | true =>
+        -- the fuel-free solver
+        simp only [↓reduceIte, analyzeWF] at hAnalyze
+        injection hAnalyze with hAnalyze
+        have h :=
+          CompCert4Lean.Backend.KildallWF.Backward.fixpoint_allnodes_solution
+            CompCert4Lean.Backend.Allocation.DS.L
+            CompCert4Lean.Backend.Kildall.NodeSetBackward
+            (CompCert4Lean.Backend.Allocation.DS.law_obligation_proof.1)
+            CompCert4Lean.Backend.Kildall.NodeSetBackward.law_obligation_proof
+            bsh successors_block_shape (transfer cfg f env bsh)
+            (analysisPotential cfg f env bsh)
+            CompCert4Lean.Backend.KildallWF.nodeSetBackwardSize pc bs s hBsh hSucc
+        rw [hAnalyze] at h
+        exact h
   rw [hAn] at hsol
   cases htransfer : transfer cfg f env bsh s (PMap.get s an) with
   | Error msg =>
@@ -6516,9 +6533,9 @@ open CompCert4Lean.Common.Errors
 open CompCert4Lean.Lib.Maps
 
 theorem satisf_successors : satisf_successorsStatement := by
-  intro cfg f env bsh an pc bs s e rs ls hAnalyze hBsh hSucc hAn hSat
+  intro complete cfg f env bsh an pc bs s e rs ls hAnalyze hBsh hSucc hAn hSat
   obtain ⟨e', hTransfer, hSubset⟩ :=
-    analyze_successors cfg f env bsh an pc bs s e hAnalyze hBsh hSucc hAn
+    analyze_successors complete cfg f env bsh an pc bs s e hAnalyze hBsh hSucc hAn
   exact ⟨e', hTransfer, satisf_incr rs ls e' e hSat hSubset⟩
 
 end CompCert4Lean.Backend.Allocproof
@@ -6533,13 +6550,13 @@ open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Common.Linking
 
 theorem symbols_preserved : symbols_preservedStatement := by
-  intro cfg oracle prog tprog hmatch id
+  intro complete cfg oracle prog tprog hmatch id
   letI : Linker RTL.fundef := Linker_fundef RTL.function
   letI : Linker Unit := Linker_unit
   letI : Linker RTL.program := Linker_prog RTL.fundef Unit
   unfold match_prog CompCert4Lean.Common.Linking.match_program at hmatch
   exact Genv.find_symbol_match RTL.program RTL.fundef Unit LTL.fundef Unit
-    (fun _ f tf => transf_fundef cfg oracle f = .OK tf) Eq
+    (fun _ f tf => transf_fundef complete cfg oracle f = .OK tf) Eq
     prog prog tprog hmatch id
 
 end CompCert4Lean.Backend.Allocproof
@@ -6554,13 +6571,13 @@ open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Common.Linking
 
 theorem senv_preserved : senv_preservedStatement := by
-  intro cfg oracle prog tprog hmatch
+  intro complete cfg oracle prog tprog hmatch
   letI : Linker RTL.fundef := Linker_fundef RTL.function
   letI : Linker Unit := Linker_unit
   letI : Linker RTL.program := Linker_prog RTL.fundef Unit
   unfold match_prog CompCert4Lean.Common.Linking.match_program at hmatch
   exact Genv.senv_match RTL.program RTL.fundef Unit LTL.fundef Unit
-    (fun _ f tf => transf_fundef cfg oracle f = .OK tf) Eq
+    (fun _ f tf => transf_fundef complete cfg oracle f = .OK tf) Eq
     prog prog tprog hmatch
 
 end CompCert4Lean.Backend.Allocproof
@@ -6575,13 +6592,13 @@ open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Common.Linking
 
 theorem functions_translated : functions_translatedStatement := by
-  intro cfg oracle prog tprog hmatch v f hfind
+  intro complete cfg oracle prog tprog hmatch v f hfind
   letI : Linker RTL.fundef := Linker_fundef RTL.function
   letI : Linker Unit := Linker_unit
   letI : Linker RTL.program := Linker_prog RTL.fundef Unit
   unfold match_prog CompCert4Lean.Common.Linking.match_program at hmatch
   rcases Genv.find_funct_match RTL.program RTL.fundef Unit LTL.fundef Unit
-    (fun _ f tf => transf_fundef cfg oracle f = .OK tf) Eq
+    (fun _ f tf => transf_fundef complete cfg oracle f = .OK tf) Eq
     prog prog tprog hmatch v f hfind with ⟨_, tf, hfindtf, htrans, _⟩
   exact ⟨tf, hfindtf, htrans⟩
 
@@ -6597,13 +6614,13 @@ open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Common.Linking
 
 theorem function_ptr_translated : function_ptr_translatedStatement := by
-  intro cfg oracle prog tprog hmatch b f hfind
+  intro complete cfg oracle prog tprog hmatch b f hfind
   letI : Linker RTL.fundef := Linker_fundef RTL.function
   letI : Linker Unit := Linker_unit
   letI : Linker RTL.program := Linker_prog RTL.fundef Unit
   unfold match_prog CompCert4Lean.Common.Linking.match_program at hmatch
   rcases Genv.find_funct_ptr_match RTL.program RTL.fundef Unit LTL.fundef Unit
-    (fun _ f tf => transf_fundef cfg oracle f = .OK tf) Eq
+    (fun _ f tf => transf_fundef complete cfg oracle f = .OK tf) Eq
     prog prog tprog hmatch b f hfind with ⟨_, tf, hfindtf, htrans, _⟩
   exact ⟨tf, hfindtf, htrans⟩
 
@@ -6617,12 +6634,12 @@ open CompCert4Lean.Backend.LTL
 open CompCert4Lean.Common.AST
 
 theorem sig_function_translated : sig_function_translatedStatement := by
-  intro cfg oracle f tf h
+  intro complete cfg oracle f tf h
   cases f with
   | Internal fn =>
       unfold CompCert4Lean.Backend.Allocation.transf_fundef
         CompCert4Lean.Common.AST.transf_partial_fundef at h
-      cases htr : CompCert4Lean.Backend.Allocation.transf_function cfg oracle fn with
+      cases htr : CompCert4Lean.Backend.Allocation.transf_function complete cfg oracle fn with
       | Error msg => simp [htr] at h
       | OK tf' =>
           simp [htr] at h
@@ -6634,13 +6651,13 @@ theorem sig_function_translated : sig_function_translatedStatement := by
               cases ho : CompCert4Lean.Backend.Allocation.regalloc oracle fn with
               | Error msg => simp [ht, ho] at htr
               | OK tf0 =>
-                  cases hc : CompCert4Lean.Backend.Allocation.check_function cfg fn tf0 env with
+                  cases hc : CompCert4Lean.Backend.Allocation.check_function complete cfg fn tf0 env with
                   | Error msg => simp [ht, ho, hc] at htr
                   | OK u =>
                       simp [ht, ho, hc] at htr
                       cases htr
                       unfold CompCert4Lean.Backend.Allocation.check_function at hc
-                      cases ha : CompCert4Lean.Backend.Allocation.analyze cfg fn env
+                      cases ha : CompCert4Lean.Backend.Allocation.analyze complete cfg fn env
                           (CompCert4Lean.Backend.Allocation.pair_codes fn tf') with
                       | none => simp [ha] at hc
                       | some an =>
@@ -6690,7 +6707,7 @@ open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Common.Linking
 
 theorem find_function_translated : find_function_translatedStatement := by
-  intro cfg oracle prog tprog hmatch ros rs fd ros' e e' ls hfind hros hsat
+  intro complete cfg oracle prog tprog hmatch ros rs fd ros' e e' ls hfind hros hsat
   cases ros with
   | inl r =>
       cases ros' with
@@ -6713,7 +6730,7 @@ theorem find_function_translated : find_function_translatedStatement := by
           generalize htgt : ls (CompCert4Lean.Backend.Locations.R mr) = vt at hld'
           cases hld' with
           | lessdef_refl v =>
-              rcases functions_translated cfg oracle prog tprog hmatch
+              rcases functions_translated complete cfg oracle prog tprog hmatch
                   vs fd hfind' with
                 ⟨tf, hfindtf, htrans⟩
               refine ⟨tf, ?_, htrans⟩
@@ -6739,12 +6756,12 @@ theorem find_function_translated : find_function_translatedStatement := by
               cases heq
               rcases hros with ⟨_, rfl⟩
               simp only [RTL.find_function, LTL.find_function] at hfind ⊢
-              rw [symbols_preserved cfg oracle prog tprog hmatch id]
+              rw [symbols_preserved complete cfg oracle prog tprog hmatch id]
               cases hs : Genv.find_symbol (Genv.globalenv prog) id with
               | none => simp [hs] at hfind
               | some b =>
                   simp only [hs] at hfind ⊢
-                  exact function_ptr_translated cfg oracle prog tprog hmatch b fd hfind
+                  exact function_ptr_translated complete cfg oracle prog tprog hmatch b fd hfind
           | right hne =>
               have hb := hros.1
               rw [hEq] at hb
@@ -6926,7 +6943,7 @@ namespace CompCert4Lean.Backend.Allocproof
 
 theorem match_stackframes_change_sig :
     match_stackframes_change_sigStatement := by
-  intro cfg oracle xi tprog s ts sg sg' hmatch hres
+  intro complete cfg oracle xi tprog s ts sg sg' hmatch hres
   cases hmatch with
   | match_stackframes_nil sg0 hsg0 =>
       exact match_stackframes_nil sg' (hres.trans hsg0)
@@ -7053,10 +7070,10 @@ theorem initial_states_simulation :
   letI : Linker RTL.fundef := Linker_fundef RTL.function
   letI : Linker Unit := Linker_unit
   letI : Linker RTL.program := Linker_prog RTL.fundef Unit
-  intro cfg oracle xi prog tprog hmatch st1 hinit
+  intro complete cfg oracle xi prog tprog hmatch st1 hinit
   cases hinit with
   | intro b f m0 hmem hsymb hfun hsig =>
-      rcases function_ptr_translated cfg oracle prog tprog hmatch b f hfun with
+      rcases function_ptr_translated complete cfg oracle prog tprog hmatch b f hfun with
         ⟨tf, hfindtf, htrans⟩
       refine ⟨LTL.Callstate [] tf
         (CompCert4Lean.Backend.Locations.Locmap.init
@@ -7065,24 +7082,24 @@ theorem initial_states_simulation :
         · unfold Genv.init_mem at hmem ⊢
           exact Genv.init_mem_transf_partial
             RTL.fundef LTL.fundef Unit
-            (fun f => CompCert4Lean.Backend.Allocation.transf_fundef cfg oracle f)
+            (fun f => CompCert4Lean.Backend.Allocation.transf_fundef complete cfg oracle f)
             prog tprog hmatch m0 hmem
         · change Genv.find_symbol (Genv.globalenv tprog) tprog.prog_main = some b
           have hmatch' := hmatch
           unfold match_prog CompCert4Lean.Common.Linking.match_program at hmatch'
           rw [hmatch'.2.1]
-          rw [symbols_preserved cfg oracle prog tprog hmatch prog.prog_main]
+          rw [symbols_preserved complete cfg oracle prog tprog hmatch prog.prog_main]
           exact hsymb
         · exact hfindtf
-        · rw [sig_function_translated cfg oracle f tf htrans]
+        · rw [sig_function_translated complete cfg oracle f tf htrans]
           exact hsig
       · apply match_states_call
         · apply match_stackframes_nil
-          rw [sig_function_translated cfg oracle f tf htrans]
+          rw [sig_function_translated complete cfg oracle f tf htrans]
           rw [hsig]
           rfl
         · exact htrans
-        · rw [sig_function_translated cfg oracle f tf htrans, hsig]
+        · rw [sig_function_translated complete cfg oracle f tf htrans, hsig]
           have hloc : CompCert4Lean.X86.Conventions1.loc_arguments cfg
               CompCert4Lean.Common.AST.signature_main = [] := by
             unfold CompCert4Lean.X86.Conventions1.loc_arguments
@@ -7098,7 +7115,7 @@ theorem initial_states_simulation :
         · intro l hl
           rfl
         · exact allocproof_mem_extends_refl m0
-        · rw [sig_function_translated cfg oracle f tf htrans, hsig]
+        · rw [sig_function_translated complete cfg oracle f tf htrans, hsig]
           simp [CompCert4Lean.Common.AST.proj_sig_args,
             CompCert4Lean.Common.AST.signature_main]
           trivial
@@ -7114,7 +7131,7 @@ open CompCert4Lean.Lib.Coqlib
 open CompCert4Lean.Backend.RTLtyping
 
 theorem wt_prog : wt_progStatement := by
-  intro cfg oracle prog tprog hmatch
+  intro complete cfg oracle prog tprog hmatch
   letI : Linker RTL.fundef := Linker_fundef RTL.function
   letI : Linker Unit := Linker_unit
   letI : Linker RTL.program := Linker_prog RTL.fundef Unit
@@ -7150,7 +7167,7 @@ theorem wt_prog : wt_progStatement := by
                   | OK tf0 =>
                       simp only [horacle] at hfun
                       cases hcheck : CompCert4Lean.Backend.Allocation.check_function
-                          cfg f tf0 env with
+                          complete cfg f tf0 env with
                       | Error msg =>
                           simp only [hcheck] at hfun
                           cases hfun
@@ -7191,7 +7208,7 @@ private theorem allocproof_lessdef_vint
 
 theorem final_states_simulation :
     final_states_simulationStatement := by
-  intro cfg oracle xi tprog st1 st2 r hmatch hfinal
+  intro complete cfg oracle xi tprog st1 st2 r hmatch hfinal
   cases hfinal
   cases hmatch with
   | match_states_return s result m ts ls m' sg hstacks hres hag hmem hwtres =>
@@ -8198,7 +8215,7 @@ open CompCert4Lean.Common.AST
 open CompCert4Lean.Lib.Maps
 
 theorem transf_function_inv : transf_function_invStatement := by
-  intro cfg oracle f tf h
+  intro complete cfg oracle f tf h
   unfold CompCert4Lean.Backend.Allocation.transf_function at h
   cases ht : CompCert4Lean.Backend.RTLtyping.type_function cfg f with
   | Error msg => simp [ht] at h
@@ -8206,13 +8223,13 @@ theorem transf_function_inv : transf_function_invStatement := by
       cases ho : CompCert4Lean.Backend.Allocation.regalloc oracle f with
       | Error msg => simp [ht, ho] at h
       | OK tf0 =>
-          cases hc : CompCert4Lean.Backend.Allocation.check_function cfg f tf0 env with
+          cases hc : CompCert4Lean.Backend.Allocation.check_function complete cfg f tf0 env with
           | Error msg => simp [ht, ho, hc] at h
           | OK u =>
               simp [ht, ho, hc] at h
               cases h
               unfold CompCert4Lean.Backend.Allocation.check_function at hc
-              cases ha : CompCert4Lean.Backend.Allocation.analyze cfg f env
+              cases ha : CompCert4Lean.Backend.Allocation.analyze complete cfg f env
                   (CompCert4Lean.Backend.Allocation.pair_codes f tf) with
               | none => simp [ha] at hc
               | some an =>
@@ -8368,10 +8385,10 @@ private theorem sprint_successor
     {targetStack : List LTL.stackframe} {targetFunction : LTL.function}
     {locations : LTL.locset} {targetMemory : mem} {analysis : PMap.t (res eqs)}
     {environment : regenv} {afterEquations : eqs} {shape : block_shape} {next : RTL.node}
-    (stacks : match_stackframes cfg oracle providers targetProgram
+    (stacks : match_stackframes complete cfg oracle providers targetProgram
       sourceStack targetStack targetFunction.fn_sig)
-    (translated : transf_function cfg oracle sourceFunction = .OK targetFunction)
-    (analyzed : analyze cfg sourceFunction environment (pair_codes sourceFunction targetFunction) = some analysis)
+    (translated : transf_function complete cfg oracle sourceFunction = .OK targetFunction)
+    (analyzed : analyze complete cfg sourceFunction environment (pair_codes sourceFunction targetFunction) = some analysis)
     (shape_found : PTree.get counter (pair_codes sourceFunction targetFunction) = some shape)
     (successor : next ∈ successors_block_shape shape)
     (after_found : PMap.get counter analysis = .OK afterEquations)
@@ -8379,10 +8396,10 @@ private theorem sprint_successor
     (extended : Mem.extends memory targetMemory)
     (typed_function : wt_function cfg sourceFunction environment)
     (typed_registers : wt_regset environment registers) :
-    match_states cfg oracle providers targetProgram
+    match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction pointer next registers memory)
       (LTL.State targetStack targetFunction pointer next locations targetMemory) := by
-  obtain ⟨equations, transferred, satisfies⟩ := satisf_successors cfg sourceFunction environment
+  obtain ⟨equations, transferred, satisfies⟩ := satisf_successors complete cfg sourceFunction environment
     _ analysis counter shape next afterEquations registers locations analyzed shape_found
     successor after_found satisfied
   exact match_states_intro _ _ _ _ _ _ _ _ _ _ _ _ _ stacks translated analyzed
@@ -8390,10 +8407,10 @@ private theorem sprint_successor
 
 private theorem sprint_nop {next : RTL.node}
     (source_code : PTree.get counter sourceFunction.fn_code = some (.Inop next))
-    (matched : match_states cfg oracle providers targetProgram
+    (matched : match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction pointer counter registers memory) targetBefore) :
     ∃ targetAfter, plus (LTL.step cfg providers) (Genv.globalenv targetProgram)
-      targetBefore E0 targetAfter ∧ match_states cfg oracle providers targetProgram
+      targetBefore E0 targetAfter ∧ match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction pointer next registers memory) targetAfter := by
   cases matched with
   | match_states_intro _ _ _ _ _ _ targetStack targetFunction locations targetMemory
@@ -8413,15 +8430,15 @@ private theorem sprint_nop {next : RTL.node}
 
 set_option maxHeartbeats 4000000 in
 private theorem sprint_operation
-    (translated_program : match_prog cfg oracle program targetProgram)
+    (translated_program : match_prog complete cfg oracle program targetProgram)
     {operation : operation} {arguments : List reg} {result : reg} {next : RTL.node} {value : val}
     (source_code : PTree.get counter sourceFunction.fn_code = some (.Iop operation arguments result next))
     (evaluated : eval_operation (Genv.globalenv program) pointer operation
       (arguments.map (fun register => Regmap.get register registers)) memory = some value)
-    (matched : match_states cfg oracle providers targetProgram
+    (matched : match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction pointer counter registers memory) targetBefore) :
     ∃ targetAfter, plus (LTL.step cfg providers) (Genv.globalenv targetProgram)
-      targetBefore E0 targetAfter ∧ match_states cfg oracle providers targetProgram
+      targetBefore E0 targetAfter ∧ match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction pointer next (Regmap.set result value registers) memory)
       targetAfter := by
   cases matched with
@@ -8468,7 +8485,7 @@ private theorem sprint_operation
           have target_evaluated' : eval_operation (Genv.globalenv targetProgram) pointer operation
               (LTL.reglist beforeLocations targetArguments) targetMemory = some targetValue :=
             (eval_operation_preserved _ _ _ _ _ _
-              (symbols_preserved cfg oracle program targetProgram translated_program) _ _ _ _).trans target_evaluated
+              (symbols_preserved complete cfg oracle program targetProgram translated_program) _ _ _ _).trans target_evaluated
           obtain ⟨afterLocations, after_run, after_satisfied⟩ := exec_moves cfg providers targetProgram
             afterMoves environment (Regmap.set result value registers) targetStack targetFunction pointer
             (.Lbranch next :: tail) targetMemory afterEquations middleEquations
@@ -8495,17 +8512,17 @@ private theorem sprint_operation
       next => contradiction
 
 private theorem sprint_load
-    (translated_program : match_prog cfg oracle program targetProgram)
+    (translated_program : match_prog complete cfg oracle program targetProgram)
     {chunk : memory_chunk} {address : addressing} {arguments : List reg}
     {result : reg} {next : RTL.node} {location value : val}
     (source_code : PTree.get counter sourceFunction.fn_code = some (.Iload chunk address arguments result next))
     (addressed : eval_addressing (Genv.globalenv program) pointer address
       (arguments.map (fun register => Regmap.get register registers)) = some location)
     (loaded : Mem.loadv chunk memory location = some value)
-    (matched : match_states cfg oracle providers targetProgram
+    (matched : match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction pointer counter registers memory) targetBefore) :
     ∃ targetAfter, plus (LTL.step cfg providers) (Genv.globalenv targetProgram)
-      targetBefore E0 targetAfter ∧ match_states cfg oracle providers targetProgram
+      targetBefore E0 targetAfter ∧ match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction pointer next (Regmap.set result value registers) memory)
       targetAfter := by
   cases matched with
@@ -8539,7 +8556,7 @@ private theorem sprint_load
           have target_addressed' : eval_addressing (Genv.globalenv targetProgram) pointer address
               (LTL.reglist beforeLocations targetArguments) = some targetLocation :=
             (eval_addressing_preserved _ _ _ _ _ _
-              (symbols_preserved cfg oracle program targetProgram translated_program) _ _ _).trans target_addressed
+              (symbols_preserved complete cfg oracle program targetProgram translated_program) _ _ _).trans target_addressed
           obtain ⟨afterLocations, after_run, after_satisfied⟩ := exec_moves cfg providers targetProgram
             afterMoves environment (Regmap.set result value registers) targetStack targetFunction pointer
             (.Lbranch next :: tail) targetMemory afterEquations middleEquations
@@ -8569,17 +8586,17 @@ private theorem sprint_load
       next => contradiction
 
 private theorem sprint_store
-    (translated_program : match_prog cfg oracle program targetProgram)
+    (translated_program : match_prog complete cfg oracle program targetProgram)
     {chunk : memory_chunk} {address : addressing} {arguments : List reg}
     {source : reg} {next : RTL.node} {location : val} {afterMemory : mem}
     (source_code : PTree.get counter sourceFunction.fn_code = some (.Istore chunk address arguments source next))
     (addressed : eval_addressing (Genv.globalenv program) pointer address
       (arguments.map (fun register => Regmap.get register registers)) = some location)
     (stored : Mem.storev chunk memory location (Regmap.get source registers) = some afterMemory)
-    (matched : match_states cfg oracle providers targetProgram
+    (matched : match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction pointer counter registers memory) targetBefore) :
     ∃ targetAfter, plus (LTL.step cfg providers) (Genv.globalenv targetProgram)
-      targetBefore E0 targetAfter ∧ match_states cfg oracle providers targetProgram
+      targetBefore E0 targetAfter ∧ match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction pointer next registers afterMemory) targetAfter := by
   cases matched with
   | match_states_intro _ _ _ _ _ _ targetStack targetFunction locations targetMemory
@@ -8609,7 +8626,7 @@ private theorem sprint_store
             have target_addressed' : eval_addressing (Genv.globalenv targetProgram) pointer address
                 (LTL.reglist beforeLocations targetArguments) = some targetLocation :=
               (eval_addressing_preserved _ _ _ _ _ _
-                (symbols_preserved cfg oracle program targetProgram translated_program) _ _ _).trans target_addressed
+                (symbols_preserved complete cfg oracle program targetProgram translated_program) _ _ _).trans target_addressed
             have after_satisfied := can_undef_satisf _ _ _ _ undef_ok
               (add_equations_satisf _ _ _ _ _ _ arguments_added before_satisfied)
             refine ⟨_, plus_left _ E0 (LTL.step.exec_start_block _ _ _ _ _ _ _ target_code)
@@ -8627,10 +8644,10 @@ private theorem sprint_condition {condition : condition} {arguments : List reg}
     (evaluated : eval_condition condition
       (arguments.map (fun register => Regmap.get register registers)) memory = some result)
     (next_eq : next = if result then ifso else ifnot)
-    (matched : match_states cfg oracle providers targetProgram
+    (matched : match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction pointer counter registers memory) targetBefore) :
     ∃ targetAfter, plus (LTL.step cfg providers) (Genv.globalenv targetProgram)
-      targetBefore E0 targetAfter ∧ match_states cfg oracle providers targetProgram
+      targetBefore E0 targetAfter ∧ match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction pointer next registers memory) targetAfter := by
   cases matched with
   | match_states_intro _ _ _ _ _ _ targetStack targetFunction locations targetMemory
@@ -8667,10 +8684,10 @@ private theorem sprint_jumptable {argument : reg} {table : List RTL.node}
     (source_code : PTree.get counter sourceFunction.fn_code = some (.Ijumptable argument table))
     (argument_eq : Regmap.get argument registers = Vint index)
     (selected : list_nth_z table (Int.unsigned index) = some next)
-    (matched : match_states cfg oracle providers targetProgram
+    (matched : match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction pointer counter registers memory) targetBefore) :
     ∃ targetAfter, plus (LTL.step cfg providers) (Genv.globalenv targetProgram)
-      targetBefore E0 targetAfter ∧ match_states cfg oracle providers targetProgram
+      targetBefore E0 targetAfter ∧ match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction pointer next registers memory) targetAfter := by
   cases matched with
   | match_states_intro _ _ _ _ _ _ targetStack targetFunction locations targetMemory
@@ -8703,7 +8720,7 @@ private theorem sprint_jumptable {argument : reg} {table : List RTL.node}
       next => contradiction
 
 private theorem sprint_builtin
-    (translated_program : match_prog cfg oracle program targetProgram)
+    (translated_program : match_prog complete cfg oracle program targetProgram)
     {external : external_function} {arguments : List (builtin_arg reg)}
     {result : builtin_res reg} {next : RTL.node} {values : List val}
     {events : trace} {value : val} {afterMemory : mem}
@@ -8712,10 +8729,10 @@ private theorem sprint_builtin
       (fun register => Regmap.get register registers) pointer memory arguments values)
     (called : external_call providers external (Genv.to_senv (Genv.globalenv program))
       values memory events value afterMemory)
-    (matched : match_states cfg oracle providers targetProgram
+    (matched : match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction pointer counter registers memory) targetBefore) :
     ∃ targetAfter, plus (LTL.step cfg providers) (Genv.globalenv targetProgram)
-      targetBefore events targetAfter ∧ match_states cfg oracle providers targetProgram
+      targetBefore events targetAfter ∧ match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction pointer next (regmap_setres result value registers) afterMemory)
       targetAfter := by
   cases matched with
@@ -8774,9 +8791,9 @@ private theorem sprint_builtin
               after_wf after_satisfied updated_typed
             have target_arguments' := eval_builtin_args_preserved _ _ _ _ _
               (Genv.globalenv program) (Genv.globalenv targetProgram) beforeLocations pointer targetMemory
-              (symbols_preserved cfg oracle program targetProgram translated_program) _ _ target_arguments
+              (symbols_preserved complete cfg oracle program targetProgram translated_program) _ _ target_arguments
             have target_call' := external_call_symbols_preserved_proof providers external _ _ _ _ _ _ _
-              (senv_preserved cfg oracle program targetProgram translated_program) target_call
+              (senv_preserved complete cfg oracle program targetProgram translated_program) target_call
             refine ⟨_, plus_left _ E0 (LTL.step.exec_start_block _ _ _ _ _ _ _ target_code)
               (sprint_quiet_prefix before_run (sprint_step_suffix
                 (by apply LTL.step.exec_Lbuiltin; exact target_arguments'; exact target_call'; rfl)
@@ -8786,10 +8803,10 @@ private theorem sprint_builtin
           next => contradiction
 
 private theorem sprint_layout {targetFunction : LTL.function}
-    (translated : transf_function cfg oracle sourceFunction = .OK targetFunction) :
+    (translated : transf_function complete cfg oracle sourceFunction = .OK targetFunction) :
     sourceFunction.fn_stacksize = targetFunction.fn_stacksize ∧
       sourceFunction.fn_sig = targetFunction.fn_sig := by
-  cases transf_function_inv cfg oracle sourceFunction targetFunction translated with
+  cases transf_function_inv complete cfg oracle sourceFunction targetFunction translated with
   | transf_function_spec_intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ stack_eq signature_eq =>
       exact ⟨stack_eq, signature_eq⟩
 
@@ -8810,10 +8827,10 @@ private theorem sprint_return_result (cfg : CompCert4Lean.Config.CompilerConfig)
 private theorem sprint_return {block : block} {result : Option reg} {afterMemory : mem}
     (source_code : PTree.get counter sourceFunction.fn_code = some (.Ireturn result))
     (freed : Mem.free memory block .Z0 sourceFunction.fn_stacksize = some afterMemory)
-    (matched : match_states cfg oracle providers targetProgram
+    (matched : match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction (Vptr block Ptrofs.zero) counter registers memory) targetBefore) :
     ∃ targetAfter, plus (LTL.step cfg providers) (Genv.globalenv targetProgram)
-      targetBefore E0 targetAfter ∧ match_states cfg oracle providers targetProgram
+      targetBefore E0 targetAfter ∧ match_states complete cfg oracle providers targetProgram
       (RTL.Returnstate sourceStack (regmap_optget result Vundef registers) afterMemory) targetAfter := by
   cases matched with
   | match_states_intro _ _ _ _ _ _ targetStack targetFunction locations targetMemory
@@ -8862,16 +8879,16 @@ private theorem sprint_return {block : block} {result : Option reg} {afterMemory
 
 set_option maxHeartbeats 4000000 in
 private theorem sprint_call
-    (translated_program : match_prog cfg oracle program targetProgram)
+    (translated_program : match_prog complete cfg oracle program targetProgram)
     {signature : signature} {target : Sum reg ident} {arguments : List reg}
     {result : reg} {next : RTL.node} {callee : RTL.fundef}
     (source_code : PTree.get counter sourceFunction.fn_code = some (.Icall signature target arguments result next))
     (found : RTL.find_function (Genv.globalenv program) target registers = some callee)
     (signature_eq : RTL.funsig callee = signature)
-    (matched : match_states cfg oracle providers targetProgram
+    (matched : match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction pointer counter registers memory) targetBefore) :
     ∃ targetAfter, plus (LTL.step cfg providers) (Genv.globalenv targetProgram)
-      targetBefore E0 targetAfter ∧ match_states cfg oracle providers targetProgram
+      targetBefore E0 targetAfter ∧ match_states complete cfg oracle providers targetProgram
       (RTL.Callstate (RTL.Stackframe result sourceFunction pointer next registers :: sourceStack)
         callee (arguments.map (fun register => Regmap.get register registers)) memory) targetAfter := by
   cases matched with
@@ -8912,9 +8929,9 @@ private theorem sprint_call
                 have target_satisfied := add_equations_args_satisf _ _ _ _ _ _ _ arguments_added before_satisfied
                 have saved_satisfied := add_equation_ros_satisf _ _ _ _ _ _ target_added target_satisfied
                 obtain ⟨targetCallee, target_found, translated_callee⟩ := find_function_translated
-                  cfg oracle program targetProgram translated_program target registers callee targetTarget
+                  complete cfg oracle program targetProgram translated_program target registers callee targetTarget
                   savedEquations targetEquations beforeLocations found target_added target_satisfied
-                have target_signature := (sig_function_translated _ _ _ _ translated_callee).trans signature_eq
+                have target_signature := (sig_function_translated _ _ _ _ _ translated_callee).trans signature_eq
                 have argument_types : arguments.map environment = proj_sig_args signature := by
                   cases typed_instruction; assumption
                 have result_type : environment result = proj_sig_res signature := by
@@ -8922,7 +8939,7 @@ private theorem sprint_call
                 have arguments_typed : Val.has_type_list
                     (arguments.map (fun register => Regmap.get register registers)) (proj_sig_args signature) :=
                   argument_types ▸ wt_regset_list environment registers typed_registers arguments
-                obtain ⟨nextEquations, next_transfer, next_subset⟩ := analyze_successors cfg sourceFunction
+                obtain ⟨nextEquations, next_transfer, next_subset⟩ := analyze_successors complete cfg sourceFunction
                   environment _ analysis counter _ next afterEquations analyzed shape_found
                   (by exact _root_.List.Mem.head _) after_found
                 refine ⟨_, plus_left _ E0 (LTL.step.exec_start_block _ _ _ _ _ _ _ target_code)
@@ -8956,17 +8973,17 @@ private theorem sprint_call
 
 set_option maxHeartbeats 4000000 in
 private theorem sprint_tailcall
-    (translated_program : match_prog cfg oracle program targetProgram)
+    (translated_program : match_prog complete cfg oracle program targetProgram)
     {block : block} {signature : signature} {target : Sum reg ident} {arguments : List reg}
     {callee : RTL.fundef} {afterMemory : mem}
     (source_code : PTree.get counter sourceFunction.fn_code = some (.Itailcall signature target arguments))
     (found : RTL.find_function (Genv.globalenv program) target registers = some callee)
     (signature_eq : RTL.funsig callee = signature)
     (freed : Mem.free memory block .Z0 sourceFunction.fn_stacksize = some afterMemory)
-    (matched : match_states cfg oracle providers targetProgram
+    (matched : match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction (Vptr block Ptrofs.zero) counter registers memory) targetBefore) :
     ∃ targetAfter, plus (LTL.step cfg providers) (Genv.globalenv targetProgram)
-      targetBefore E0 targetAfter ∧ match_states cfg oracle providers targetProgram
+      targetBefore E0 targetAfter ∧ match_states complete cfg oracle providers targetProgram
       (RTL.Callstate sourceStack callee (arguments.map (fun register => Regmap.get register registers)) afterMemory)
       targetAfter := by
   cases matched with
@@ -9001,10 +9018,10 @@ private theorem sprint_tailcall
               moves environment registers targetStack targetFunction (Vptr block Ptrofs.zero) _ targetMemory
               beforeEquations equations locations transfer_ok well_formed satisfied typed_registers
             obtain ⟨targetCallee, target_found, translated_callee⟩ := find_function_translated
-              cfg oracle program targetProgram translated_program target registers callee targetTarget
+              complete cfg oracle program targetProgram translated_program target registers callee targetTarget
               empty_eqs targetEquations beforeLocations found target_added
               (add_equations_args_satisf _ _ _ _ _ _ _ arguments_added before_satisfied)
-            have target_signature := (sig_function_translated _ _ _ _ translated_callee).trans signature_eq
+            have target_signature := (sig_function_translated _ _ _ _ _ translated_callee).trans signature_eq
             have returned_found := (find_function_tailcall cfg (Genv.globalenv targetProgram) targetTarget
               (LTL.parent_locset targetStack) beforeLocations conditions'.2.2).trans target_found
             have argument_types : arguments.map environment = proj_sig_args signature := by
@@ -9016,7 +9033,7 @@ private theorem sprint_tailcall
               (sprint_quiet_suffix before_run
                 (LTL.step.exec_Ltailcall _ _ _ _ _ _ _ _ _ _ _ rfl returned_found target_signature target_freed)) rfl, ?_⟩
             refine match_states_call _ _ _ _ _ _ _ _ ?_ translated_callee ?_ ?_ ?_ ?_
-            · apply match_stackframes_change_sig cfg oracle providers targetProgram _ _ _ _ stacks
+            · apply match_stackframes_change_sig complete cfg oracle providers targetProgram _ _ _ _ stacks
               exact (congrArg CompCert4Lean.Common.AST.signature.sig_res target_signature).trans
                 (conditions'.2.1.trans (congrArg CompCert4Lean.Common.AST.signature.sig_res function_signature))
             · rw [target_signature, return_regs_arg_values cfg signature _ _ conditions'.1]
@@ -9028,16 +9045,16 @@ private theorem sprint_tailcall
 
 private theorem sprint_internal {arguments : List val} {block : block} {afterMemory : mem}
     (allocated : Mem.alloc memory .Z0 sourceFunction.fn_stacksize = (afterMemory, block))
-    (matched : match_states cfg oracle providers targetProgram
+    (matched : match_states complete cfg oracle providers targetProgram
       (RTL.Callstate sourceStack (.Internal sourceFunction) arguments memory) targetBefore) :
     ∃ targetAfter, plus (LTL.step cfg providers) (Genv.globalenv targetProgram)
-      targetBefore E0 targetAfter ∧ match_states cfg oracle providers targetProgram
+      targetBefore E0 targetAfter ∧ match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction (Vptr block Ptrofs.zero) sourceFunction.fn_entrypoint
         (RTL.init_regs arguments sourceFunction.fn_params) afterMemory) targetAfter := by
   cases matched with
   | match_states_call _ _ _ _ targetStack targetCallee locations targetMemory
       stacks translated arguments_less saved extended arguments_typed =>
-    cases translated_function : transf_function cfg oracle sourceFunction with
+    cases translated_function : transf_function complete cfg oracle sourceFunction with
     | Error message => simp [Allocation.transf_fundef, transf_partial_fundef, translated_function] at translated
     | OK targetFunction =>
       have callee_eq : targetCallee = .Internal targetFunction := by
@@ -9045,7 +9062,7 @@ private theorem sprint_internal {arguments : List val} {block : block} {afterMem
         rw [translated_function] at translated
         exact (res.OK.inj translated).symm
       subst targetCallee
-      cases transf_function_inv cfg oracle sourceFunction targetFunction translated_function with
+      cases transf_function_inv complete cfg oracle sourceFunction targetFunction translated_function with
       | transf_function_spec_intro environment analysis moves tail entryEquations beforeEquations
           typed_function analyzed target_code well_formed transferred tracked compatible undef_ok stack_eq signature_eq =>
         have typed_registers : wt_regset environment (RTL.init_regs arguments sourceFunction.fn_params) := by
@@ -9083,15 +9100,15 @@ private theorem sprint_set_result (signature : signature) (value : val) (locatio
   exact Locmap.gss (R register) value locations
 
 private theorem sprint_external
-    (translated_program : match_prog cfg oracle program targetProgram)
+    (translated_program : match_prog complete cfg oracle program targetProgram)
     {external : external_function} {arguments : List val} {value : val}
     {events : trace} {afterMemory : mem}
     (called : external_call providers external (Genv.to_senv (Genv.globalenv program))
       arguments memory events value afterMemory)
-    (matched : match_states cfg oracle providers targetProgram
+    (matched : match_states complete cfg oracle providers targetProgram
       (RTL.Callstate sourceStack (.External external) arguments memory) targetBefore) :
     ∃ targetAfter, plus (LTL.step cfg providers) (Genv.globalenv targetProgram)
-      targetBefore events targetAfter ∧ match_states cfg oracle providers targetProgram
+      targetBefore events targetAfter ∧ match_states complete cfg oracle providers targetProgram
       (RTL.Returnstate sourceStack value afterMemory) targetAfter := by
   cases matched with
   | match_states_call _ _ _ _ targetStack targetCallee locations targetMemory
@@ -9103,7 +9120,7 @@ private theorem sprint_external
       external_call_mem_extends_proof providers external (Genv.to_senv (Genv.globalenv program))
         arguments memory events value afterMemory targetMemory _ called extended arguments_less
     have target_call' := external_call_symbols_preserved_proof providers external _ _ _ _ _ _ _
-      (senv_preserved cfg oracle program targetProgram translated_program) target_call
+      (senv_preserved complete cfg oracle program targetProgram translated_program) target_call
     refine ⟨_, plus_one _ _ _ _ _ _ _
       (LTL.step.exec_function_external _ _ _ _ _ _ _ _ _ rfl target_call' rfl), ?_⟩
     apply match_states_return _ _ _ _ _ _ (ef_sig external) stacks
@@ -9123,11 +9140,11 @@ private theorem sprint_external
     · exact external_call_well_typed providers external _ _ _ _ _ _ called
 
 private theorem sprint_resume {result : reg} {value : val}
-    (matched : match_states cfg oracle providers targetProgram
+    (matched : match_states complete cfg oracle providers targetProgram
       (RTL.Returnstate (RTL.Stackframe result sourceFunction pointer counter registers :: sourceStack)
         value memory) targetBefore) :
     ∃ targetAfter, plus (LTL.step cfg providers) (Genv.globalenv targetProgram)
-      targetBefore E0 targetAfter ∧ match_states cfg oracle providers targetProgram
+      targetBefore E0 targetAfter ∧ match_states complete cfg oracle providers targetProgram
       (RTL.State sourceStack sourceFunction pointer counter (Regmap.set result value registers) memory)
       targetAfter := by
   cases matched with
@@ -9144,7 +9161,7 @@ private theorem sprint_resume {result : reg} {value : val}
         satisfies extended typed_function (wt_regset_assign _ _ _ _ typed_registers returned_typed)
 
 theorem step_simulation : step_simulationStatement := by
-  intro cfg oracle providers program targetProgram translated_program before events after
+  intro complete cfg oracle providers program targetProgram translated_program before events after
     transition typed targetBefore matched
   cases transition with
   | exec_Inop _ _ _ _ _ _ _ code => exact sprint_nop code matched
@@ -9181,21 +9198,21 @@ open CompCert4Lean.Common.Smallstep
 
 theorem transf_program_correct :
     transf_program_correctStatement := by
-  intro cfg oracle providers program targetProgram translated_program
-  have typed_program := wt_prog cfg oracle program targetProgram translated_program
+  intro complete cfg oracle providers program targetProgram translated_program
+  have typed_program := wt_prog complete cfg oracle program targetProgram translated_program
   refine forward_simulation_plus (RTL.semantics providers program)
     (LTL.semantics cfg providers targetProgram) ?_
     (fun source target => wt_state cfg source ∧
-      match_states cfg oracle providers targetProgram source target) ?_ ?_ ?_
-  · exact (senv_preserved cfg oracle program targetProgram translated_program).2.1
+      match_states complete cfg oracle providers targetProgram source target) ?_ ?_ ?_
+  · exact (senv_preserved complete cfg oracle program targetProgram translated_program).2.1
   · intro source initial
     obtain ⟨target, target_initial, matched⟩ := initial_states_simulation
-      cfg oracle providers program targetProgram translated_program source initial
+      complete cfg oracle providers program targetProgram translated_program source initial
     exact ⟨target, target_initial, wt_initial_state cfg program typed_program source initial, matched⟩
   · intro source target result matched final
-    exact final_states_simulation cfg oracle providers targetProgram source target result matched.2 final
+    exact final_states_simulation complete cfg oracle providers targetProgram source target result matched.2 final
   · intro source events after transition target matched
-    obtain ⟨targetAfter, target_steps, after_matched⟩ := step_simulation cfg oracle providers
+    obtain ⟨targetAfter, target_steps, after_matched⟩ := step_simulation complete cfg oracle providers
       program targetProgram translated_program source events after transition matched.1 target matched.2
     exact ⟨targetAfter, target_steps,
       subject_reduction cfg providers program typed_program source events after transition matched.1,

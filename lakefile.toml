@@ -21,6 +21,10 @@ name = "allocatorTests"
 root = "tests.allocator.Main"
 
 [[lean_exe]]
+name = "allocatorTestsComplete"
+root = "tests.allocator.Complete"
+
+[[lean_exe]]
 name = "coreDiagnostics"
 root = "tests.prototype.CSEReproducer"
 
@@ -34,6 +38,14 @@ rev = "884c64bce08c07278ab7a9678bde1fc59ddc76dc"
 [[lean_exe]]
 name = "leanFrontend"
 root = "LeanFrontend"
+
+[[lean_exe]]
+name = "keysProbe"
+root = "tests.allocator.keys.KeysProbe"
+
+[[lean_exe]]
+name = "keyTypesProbe"
+root = "tests.allocator.keytypes.KeyTypesProbe"
 
 [[lean_exe]]
 name = "floatDiff"

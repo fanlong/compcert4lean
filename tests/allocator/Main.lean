@@ -119,7 +119,7 @@ def validate (name : String) (source : RTL.function) (context : AllocationContex
   let types ← match RTLtyping.type_function Prototype.cfg source with
     | .OK types => pure types
     | .Error errors => throw (name ++ ": typing: " ++ Prototype.errorText errors)
-  match Allocation.check_function Prototype.cfg source target types with
+  match Allocation.check_function false Prototype.cfg source target types with
   | .OK () => return (target, stats)
   | .Error errors => throw (name ++ ": validator: " ++ Prototype.errorText errors)
 
@@ -197,7 +197,7 @@ def testBasic : Except String Unit := do
     (first.locations.toList.zip second.locations.toList).all (fun (left, right) => locEqual left right))
     "allocation is not deterministic"
   let corrupted := { target with fn_stacksize := number 513 }
-  require (match Allocation.check_function Prototype.cfg source corrupted types with | .Error _ => true | _ => false)
+  require (match Allocation.check_function false Prototype.cfg source corrupted types with | .Error _ => true | _ => false)
     "validator accepted corrupted allocation"
   let disconnected := linear (sign []) []
     [integer 1 1, annotation [1], integer 2 1, annotation [1], ret 1]

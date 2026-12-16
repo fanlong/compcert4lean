@@ -2140,13 +2140,18 @@ theorem fixpoint_entry : fixpoint_entryStatement := by
           simp only [hval]
           exact hgw
 
-theorem fixpoint_allnodes_solution : fixpoint_allnodes_solutionStatement := by
-  intro A LAT NS LATlaws NSlaws code successors transf res n instr s hfix hcode hsucc
-  unfold fixpoint_allnodes at hfix
-  have hchar := fixpoint_from_charact (LAT := LAT) (NS := NS)
-    LATlaws NSlaws code successors transf
-    (start_state_allnodes NS code) res hfix
-  rcases hchar with ⟨st, hsteps, hpick, hres⟩
+/-- A final state reached from `start_state_allnodes` with an empty worklist
+is a solution of the dataflow inequations. -/
+theorem allnodes_final_solution {A : Type} {LAT : SemiLattice} {NS : NodeSetOps}
+    (LATlaws : SemiLatticeLaws LAT) (NSlaws : NodeSetLaws NS)
+    (code : PTreeT A) (successors : A → List Foundation.Numbers.Rocq.Coq.positive)
+    (transf : Foundation.Numbers.Rocq.Coq.positive → LAT.t → LAT.t) (st : state LAT NS)
+    (hsteps : steps code successors transf (start_state_allnodes NS code) st)
+    (hpick : NS.pick st.worklist = none)
+    (n : Foundation.Numbers.Rocq.Coq.positive) (instr : A) (s : Foundation.Numbers.Rocq.Coq.positive)
+    (hcode : PTree.get n code = some instr) (hsucc : s ∈ successors instr) :
+    LAT.ge (PMap.get s ((LAT.bot, st.aval) : PMapT LAT.t))
+      (transf n (PMap.get n ((LAT.bot, st.aval) : PMapT LAT.t))) := by
   have hgood := steps_state_good (LAT := LAT) (NS := NS)
     LATlaws NSlaws code successors transf
     (start_state_allnodes NS code) st hsteps
@@ -2155,25 +2160,23 @@ theorem fixpoint_allnodes_solution : fixpoint_allnodes_solutionStatement := by
   have hincr := steps_incr (LAT := LAT) (NS := NS)
     LATlaws NSlaws code successors transf n
     (start_state_allnodes NS code) st hsteps
-  rcases hincr with ⟨hinc, hvis⟩
+  rcases hincr with ⟨_, hvis⟩
   have hnvis : st.visited n := by
     apply hvis
     exact ⟨instr, hcode⟩
-  rcases hgood with ⟨hstable, hdefined⟩
+  rcases hgood with ⟨hstable, _⟩
   rcases hstable n hnvis with hwork | hstable'
   · exact False.elim ((NSlaws.pick_none st.worklist n hpick) hwork)
   · have hs := hstable' instr s hcode hsucc
-    rw [hres]
     unfold PMap.get
     dsimp
     unfold abstr_value at hs
     cases hN : PTree.get n st.aval with
     | none =>
         rw [hN] at hs
-        simp only [hN]
         cases hS : PTree.get s st.aval with
         | none =>
-            simp only [hS] at hs ⊢
+            simp only [hS] at hs
             cases hs
         | some w =>
             simp only [hS] at hs ⊢
@@ -2181,15 +2184,24 @@ theorem fixpoint_allnodes_solution : fixpoint_allnodes_solutionStatement := by
             | optge_some h => exact h
     | some v =>
         rw [hN] at hs
-        simp only [hN]
         cases hS : PTree.get s st.aval with
         | none =>
-            simp only [hS] at hs ⊢
+            simp only [hS] at hs
             cases hs
         | some w =>
             simp only [hS] at hs ⊢
             cases hs with
             | optge_some h => exact h
+
+theorem fixpoint_allnodes_solution : fixpoint_allnodes_solutionStatement := by
+  intro A LAT NS LATlaws NSlaws code successors transf res n instr s hfix hcode hsucc
+  unfold fixpoint_allnodes at hfix
+  rcases fixpoint_from_charact (LAT := LAT) (NS := NS)
+      LATlaws NSlaws code successors transf
+      (start_state_allnodes NS code) res hfix with ⟨st, hsteps, hpick, hres⟩
+  rw [hres]
+  exact allnodes_final_solution LATlaws NSlaws code successors transf st
+    hsteps hpick n instr s hcode hsucc
 
 theorem fixpoint_nodeset_solution : fixpoint_nodeset_solutionStatement := by
   intro A LAT NS LATlaws NSlaws code successors transf enodes res e n instr s hfix henodes hreach hcode hsucc

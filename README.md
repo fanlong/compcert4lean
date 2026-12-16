@@ -77,7 +77,8 @@ Compiling C and running the integration suites additionally require:
 - Linux x86-64, Python **3.10+**, GCC/binutils, Git, and opam.
 - An opam switch named **`compcert-3.17`**, using **OCaml 4.14.2**, with
   `ocamlfind`, `zarith`, `menhirLib`, and **`yojson.2.2.2`** installed.
-- A prepared CompCert checkout at `../CompCert`, pinned to
+- A prepared CompCert checkout at `../CompCert` (or wherever
+  `COMPCERT4LEAN_COMPCERT_ROOT` points), pinned to
   **`7b1f02b09954b9b916eb2a91d283c9b5355bf172`**. It must already be built for
   Linux x86-64, including `ccomp`, the native OCaml objects, `.depend.extr`,
   `tools/modorder`, `compcert.ini`, runtime headers, and `runtime/libcompcert.a`.
