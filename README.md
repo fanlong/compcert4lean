@@ -168,6 +168,74 @@ python3 scripts/compile_c.py --frontend=ocaml --printer=ocaml hello.c -o hello
 export COMPCERT4LEAN_FRONTEND=ocaml COMPCERT4LEAN_PRINTER=ocaml
 ```
 
+## Changes when switching to the Lean frontend and printer
+
+The driver's defaults are now `--frontend=lean --printer=lean`. On the
+small-test corpus the Lean frontend gives the same Csyntax as CompCert's for
+204 of 206 compared units, and the Lean printer gives byte-identical objects
+for every program it accepts. What users can notice:
+
+- **Requirements.** No OCaml, opam or CompCert build is needed to compile: only
+  a Git checkout of CompCert v3.17, for its `runtime/include` headers and its
+  `runtime/x86_64` sources (see [prerequisites](#prerequisites-and-build)).
+- **Programs the Lean frontend rejects that CompCert accepts:**
+  - CompCert-only syntax: `struct __packed__(N)` and `struct _Alignas(N) tag`,
+    which GCC rejects too;
+  - `long double` without `-flongdouble` wherever it is written outside the
+    system headers, where CompCert rejects it only where C2C meets the type;
+  - the pragmas `pack`, `scalar_storage_order`, `weak`, `redefine_extname`,
+    `GCC visibility`, a non-default `FENV_ROUND`, and a misplaced or malformed
+    `STDC FENV_ACCESS`, which CompCert ignores with a warning;
+  - `asm` constraint letters outside the frontend's subset, such as `g` in
+    `"rg"`;
+  - `mode` attributes that change a declaration's type, which CompCert ignores;
+  - a reference whose alignment depends on which block-scope declaration is in
+    scope, when the candidates' alignments differ;
+  - an attribute after a parameter's declarator (`int p __attribute__((unused))`);
+  - `sizeof`, `_Alignof`, `typeof`, `__auto_type` or `_Generic` of a bit-field
+    value whose GCC type is not its declared type.
+- **Programs the Lean frontend accepts, as GCC does, that CompCert rejects:**
+  pragmas where CompCert's parser has none (before a sub-statement, after a
+  label, among members, inside a declaration), `__FUNCTION__` and
+  `__PRETTY_FUNCTION__`, out-of-range escapes, and `__builtin_bswap*`, `clz*`,
+  `ctz*` and `popcount*` of a constant where an integer constant expression is
+  required.
+- **Programs both reject, with the frontend's diagnostic instead of
+  CompCert's:** `asm` labels, explicit register variables, casts to a
+  structure or union, and calls of libc or checking builtins.
+- **Programs compiled differently:**
+  - `aligned` on structure members does not enter the member's type and cannot
+    lower its alignment, as in GCC;
+  - a multi-byte UTF-8 character constant takes its bytes, as in GCC, not its
+    code point;
+  - the `<math.h>` classification macros are the frontend's own `_Generic`
+    selections, and the `long double` macros (`__SIZEOF_LONG_DOUBLE__`,
+    `__LDBL_*__`) describe binary64;
+  - CompCert's warnings are not printed.
+- **Programs the Lean printer refuses**, because lean-verified-asm checks every
+  instruction, relocation and symbol before printing:
+  - under non-PIC, taking the address of a function that a shared library may
+    define (`preemptibleDirect`), which the compiler does with a lone
+    `leaq f(%rip)`: a non-PIE link would give `f` a non-canonical PLT entry, so
+    `&f` would differ between the executable and the libraries. `-fpic` avoids
+    it, and a compiler fix that removes these refusals is in preparation;
+  - inline-assembly templates that are not x86 instructions it knows, and the
+    other unsupported forms listed in [tests/inline-asm](tests/inline-asm/).
+
+The small tests' expected failures under the defaults, with their reasons, are
+listed in [tests/small-tests/SUITE.md](tests/small-tests/SUITE.md#expected-failures).
+
+**To get the old behaviour back,** pass `--frontend=ocaml --printer=ocaml` to
+`compile_c.py`, `compile_batch.py` jobs, `small_tests.py` or `smoke_test.py`, or
+set `COMPCERT4LEAN_FRONTEND=ocaml COMPCERT4LEAN_PRINTER=ocaml`. These run CompCert's
+OCaml frontend and printer through the OCaml bridge exactly as before, and need
+the opam switch and the built CompCert. Either option can also be given alone.
+
+**The OCaml bridge will be removed in a later release,** together with
+`--frontend=ocaml`, `--printer=ocaml`, the interchange codecs and the OCaml build
+requirements. A CompCert checkout will then be needed only for its runtime
+sources and headers, and for the test suites that compare with `ccomp`.
+
 ## Run tests
 
 The test runners compare the Lean compiler with CompCert's own `ccomp`, so
