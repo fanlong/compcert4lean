@@ -24,9 +24,12 @@ explicit alignment (`Types.declAlignas`). -/
 structure AlignDecl where
   /-- The offset of the declarator's identifier (`DeclLoc.loc`). -/
   offset : Nat
-  /-- The offset of the function definition a block-scope declaration is
-  in; none at file scope. -/
-  fn : Option Nat
+  /-- Whether it is a block-scope declaration. -/
+  block : Bool
+  /-- For a block-scope declaration, the offsets after which its scope
+  begins and at which it ends (`DeclLoc.scopeStart`, `DeclLoc.scopeEnd`,
+  lean-c-frontend #117; C11 6.2.1p4, p7). -/
+  scope : Option (Nat × Nat)
   /-- The `_Alignas` attribute (a log2) of the declaration's type in
   CompCert's Elab, which combines it with the earlier declarations'
   (`Cutil.combine_types` adds the attributes, `Cutil.alignas_attribute`
@@ -85,8 +88,6 @@ structure St where
   /-- The declarations, in source order, of the globals that one of them
   gives an explicit alignment, by symbol (`Types.useAlignas`). -/
   globalAlignas : Std.HashMap String (Array AlignDecl) := {}
-  /-- The offsets of the function definitions, in source order. -/
-  functionOffsets : Array Nat := #[]
   /-- CompCert's member names, per composite of the frontend's table. -/
   memberNames : Std.HashMap Nat (Array String) := {}
   /-- The struct-return temporaries of the current function: call offset ↦
