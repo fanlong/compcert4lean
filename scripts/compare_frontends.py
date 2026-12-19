@@ -80,18 +80,18 @@ Known differences that the corpus does not show, or shows only as above
   as `__func__` and CompCert does not declare.
 - CompCert puts an `aligned` attribute of a declaration into its type, so
   that a `sizeof` operand of that type has the attribute too; for the Lean
-  C frontend, as for GCC, it belongs to the declaration
-  (regression/aligned.c). CompCert lets `aligned(1)` lower a member's
-  alignment; GCC and the frontend do not, so such a structure's layout
-  differs (regression/aligned.c, `struct t2`).
+  C frontend, as for GCC, it belongs to the declaration, and the AST keeps
+  only the operand's type (regression/aligned.c). A member's own
+  `_Alignas` and `aligned` (lean-c-frontend #117) are its type's
+  attributes, as in Elab (`tests/alignment/cases.c`). CompCert lets
+  `aligned(1)` lower a member's alignment, GCC and the frontend do not, so
+  such a structure's layout would differ: the translator rejects the
+  member (regression/aligned.c, `struct t2`).
 - A reference to a global object has the alignment of the declaration in
   scope, combined with the earlier ones (Elab), and its definition that of
   the declaration C2C keeps; the translator reads both from the frontend's
-  per-declaration alignments (lean-c-frontend #111). The AST does not record
-  where a block-scope declaration's scope ends, so a reference whose
-  alignment that would decide (an aligned block-scope `extern`, then a
-  reference where the file-scope declaration may be the one in scope) is
-  rejected (`tests/alignment/cases.c`).
+  per-declaration alignments (lean-c-frontend #111) and scopes (#117),
+  `tests/alignment/cases.c`.
 - Elab's `nullconst` replaces only the literal `0` (`Cutil.is_literal_0`);
   the translator replaces any null pointer constant of type `int` that the
   frontend folded to `0` and did not cast, e.g. an enumeration constant
@@ -137,13 +137,32 @@ Known differences that the corpus does not show, or shows only as above
   Should a header's labels make several names share one symbol
   (`Program.sharedGlobals`, `sharedFunctions`, lean-c-frontend #184), the
   translator rejects the program (`tests/source-facts/cases.c`).
-- A block-scope `extern` declaration of a file-scope object that a local
-  hides (`int x; int f() { int x; { extern int x; return x; } }`,
-  regression/extern1.c), which is the file-scope object (C11 6.2.2p2, p4):
-  since lean-c-frontend #184 the frontend makes it another name of the
-  symbol `x`, and its own checker then refuses the program as ill-typed
-  (`internal.check`). A frontend bug: the Lean frontend rejects it, and
-  CompCert accepts it.
+- A block-scope `extern` declaration of an identifier whose file-scope
+  declaration is `static` and hidden by a local (`static int x; int f() {
+  int x; { extern int x; } }`) has external linkage (C11 6.2.2p4), which
+  the `static` one's internal linkage contradicts (6.2.2p7, undefined): the
+  frontend rejects the unit (`decl.linkage-conflict`), as GCC does, and
+  CompCert binds it to the `static` object. Where the hidden declaration
+  has external linkage (regression/extern1.c), both read the file-scope
+  object (lean-c-frontend #363), and `static int x; extern int x;` in one
+  block is rejected by both (`tests/source-facts/cases.c`).
+- GNU C that the frontend accepts, as GCC does, and CompCert rejects, which
+  the AST does not show (`tests/source-facts/cases.c`): `return` of a void
+  expression in a function returning `void` (lean-c-frontend #231);
+  empty braces as an initialiser; `__builtin_types_compatible_p`; designator
+  ranges `[a ... b]`; a tag declared in an earlier array dimension of the
+  same type name (`char [sizeof (enum { N = 2 })][N]`, C11 6.2.1p7, #347),
+  which CompCert does not see; and, in static initialisers, the truth of an
+  address and comparisons of addresses (#332), and integers computed from
+  addresses (`(long)&x + 3`, `(unsigned long)&a[3] - (unsigned long)a`),
+  which the frontend folds, as GCC does, and CompCert's `constval` finds
+  undefined in the empty memory. A conditional on an address in a static
+  initialiser is kept (#367), and the translator rejects it, with
+  CompCert's "condition is undefined".
+- GNU C that both reject: labels as values (`&&label`, `goto *e`,
+  lean-c-frontend #229), a syntax error for CompCert, and the static
+  initialisation of a flexible array member (#214), which Elab refuses; the
+  translator rejects both, in every function and initialiser.
 - StructPassing temporaries for structure-returning calls inside the
   initialisers of compound literals are allocated in the translator's
   traversal order, which may number them differently from CompCert.
