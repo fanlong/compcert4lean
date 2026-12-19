@@ -7,6 +7,7 @@ entry, and the executable's `&f` would then differ from libc's (`&ungetc`, as in
 a copy relocation resolves to the one address that the libraries also use.
 """
 
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,6 +39,11 @@ int main(void)
 }
 """
 
+# A RIP-relative `lea` of a symbol, as either printer writes it: the OCaml
+# printer's `leaq\tf(%rip)` or the Lean printer's `lea f(%rip)`.
+def direct_lea(symbol):
+    return re.compile(r"\blea[q]?\s+" + re.escape(symbol) + r"\(%rip\)")
+
 
 class ExternAddressTests(unittest.TestCase):
     @classmethod
@@ -61,9 +67,9 @@ class ExternAddressTests(unittest.TestCase):
                 self.compile(folder, flags, folder / "address.s", "-S")
                 assembly = (folder / "address.s").read_text()
                 self.assertIn("ungetc@GOTPCREL(%rip)", assembly)
-                self.assertNotIn("leaq\tungetc(%rip)", assembly)
+                self.assertNotRegex(assembly, direct_lea("ungetc"))
                 if "-fpic" not in flags:
-                    self.assertIn("leaq\tenviron(%rip)", assembly)
+                    self.assertRegex(assembly, direct_lea("environ"))
                 self.compile(folder, flags, folder / "program")
                 execute([folder / "program"], timeout=10, log=folder / "execute")
 

@@ -14,6 +14,10 @@ import prototype
 from compile_c import parse_args
 from prototype import BUILD, LEAN, lean_prefix, CompileError, LeanSession, compile_source, execute, prepare
 
+# These checks exercise the OCaml bridge, so they select `--frontend=ocaml
+# --printer=ocaml` as the defaults of this process.
+prototype.select_ocaml_bridge()
+
 
 class BatchTests(unittest.TestCase):
     def test_preparation_reuses_version_process_and_cleans_up_failures(self):

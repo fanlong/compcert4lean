@@ -20,6 +20,83 @@ SWITCH = "compcert-3.17"
 ALLOCATOR = "irc"
 BUILD = REPO / ".lake" / "prototype"
 LEAN = REPO / ".lake" / "build" / "bin" / "leanCompiler"
+LEAN_FRONTEND = REPO / ".lake" / "build" / "bin" / "leanFrontend"
+LEAN_PRINTER = REPO / ".lake" / "build" / "bin" / "leanPrinter"
+FRONTENDS = ("ocaml", "lean")
+PRINTERS = ("ocaml", "lean")
+# The C frontend and the assembly printer when no option selects one: the Lean
+# C frontend (`leanFrontend`) and the Lean printer (`leanPrinter`), which run no
+# OCaml. `--frontend=ocaml` and `--printer=ocaml` (or COMPCERT4LEAN_FRONTEND and
+# COMPCERT4LEAN_PRINTER) select CompCert's OCaml frontend and printer through the
+# bridge; they are kept for one release and then removed with the bridge.
+DEFAULT_FRONTEND = "lean"
+DEFAULT_PRINTER = "lean"
+_SYSTEM_INCLUDE_DIRS = {}
+
+
+def system_include_dirs(root):
+    """The `#include <...>` search list of the preprocessor CompCert runs
+    (`prepro` and `prepro_options` of its `compcert.ini`), for the Lean
+    frontend's explicit environment (`leanFrontend -isystem`)."""
+    root = Path(root)
+    if root not in _SYSTEM_INCLUDE_DIRS:
+        config = {}
+        ini = root / "compcert.ini"
+        if ini.exists():
+            for line in ini.read_text().splitlines():
+                key, sep, value = line.partition("=")
+                if sep:
+                    config[key.strip()] = value.strip()
+        prepro = config.get("prepro", "gcc")
+        options = [o for o in config.get("prepro_options", "-m64").split() if o.startswith("-m")]
+        result = subprocess.run([prepro, *options, "-xc", "-E", "-v", os.devnull],
+                                capture_output=True, text=True, check=True)
+        lines = result.stderr.splitlines()
+        start = lines.index("#include <...> search starts here:") + 1
+        end = lines.index("End of search list.")
+        _SYSTEM_INCLUDE_DIRS[root] = [line.strip() for line in lines[start:end]]
+    return _SYSTEM_INCLUDE_DIRS[root]
+
+
+def default_frontend():
+    """The frontend when no option selects one: COMPCERT4LEAN_FRONTEND, or Lean."""
+    value = os.environ.get("COMPCERT4LEAN_FRONTEND") or DEFAULT_FRONTEND
+    if value not in FRONTENDS:
+        raise ValueError(f"COMPCERT4LEAN_FRONTEND must be one of {', '.join(FRONTENDS)}")
+    return value
+
+
+def default_printer():
+    """The printer when no option selects one: COMPCERT4LEAN_PRINTER, or Lean."""
+    value = os.environ.get("COMPCERT4LEAN_PRINTER") or DEFAULT_PRINTER
+    if value not in PRINTERS:
+        raise ValueError(f"COMPCERT4LEAN_PRINTER must be one of {', '.join(PRINTERS)}")
+    return value
+
+
+def select_ocaml_bridge():
+    """Make CompCert's OCaml frontend and printer the defaults of this process,
+    for the suites that test the bridge itself."""
+    os.environ["COMPCERT4LEAN_FRONTEND"] = "ocaml"
+    os.environ["COMPCERT4LEAN_PRINTER"] = "ocaml"
+
+
+def options_frontend(options):
+    return getattr(options, "frontend", None) or default_frontend()
+
+
+def options_printer(options):
+    return getattr(options, "printer", None) or default_printer()
+
+
+def lean_frontend_includes(root):
+    """The include options of `leanFrontend` for the CompCert checkout `root`."""
+    options = ["-stdlib", str(Path(root) / "runtime")]
+    for d in system_include_dirs(root):
+        options += ["-isystem", d]
+    return options
+
+
 # The Lean compiler's pipeline: "default", or "complete" for the pipeline whose
 # register allocation is proved to succeed (`leanCompiler --allocator=complete`).
 # Set with COMPCERT4LEAN_ALLOCATOR or the drivers' --allocator option.
@@ -107,31 +184,112 @@ def tool_environment(root):
     return {**os.environ, "COMPCERT_CONFIG": str(root / "compcert.ini")}
 
 
-def prepare(root, *, lean_session=None):
+# Set to make every attempt to start the OCaml bridge fail (the evidence that
+# `--frontend=lean --printer=lean` never uses it).
+NO_BRIDGE = "COMPCERT4LEAN_NO_BRIDGE"
+
+
+def uses_ocaml(frontend, printer):
+    """Whether a configuration runs CompCert's OCaml code: the bridge serves the
+    OCaml frontend, the OCaml printer and (`print_named`) the OCaml printer
+    behind the Lean frontend. Only `--frontend=lean --printer=lean` does not."""
+    return frontend != "lean" or printer != "lean"
+
+
+def check_bridge_allowed():
+    if os.environ.get(NO_BRIDGE):
+        raise CompileError(f"the OCaml bridge is disabled ({NO_BRIDGE} is set)")
+
+
+def runtime_library(root, frontend, printer):
+    """The `libcompcert.a` linked into executables: CompCert's prebuilt one when
+    the configuration uses the bridge (as before), otherwise the copy `prepare`
+    assembles from the pinned checkout's sources."""
+    return Path(root) / "runtime/libcompcert.a" if uses_ocaml(frontend, printer) else RUNTIME / "libcompcert.a"
+
+
+# CompCert's x86-64 runtime library (`runtime/Makefile`, `ARCH=x86_64`): four
+# assembly files, assembled with CompCert's `CASMRUNTIME` (`gcc -m64 -c`) and the
+# configuration's macros. No OCaml or CompCert build is involved.
+RUNTIME = BUILD / "runtime"
+RUNTIME_OBJECTS = ("i64_dtou", "i64_utod", "i64_utof", "vararg")
+RUNTIME_MACROS = ("-DMODEL_64", "-DABI_standard", "-DENDIANNESS_little", "-DSYS_linux")
+
+
+def build_runtime(root):
+    sources = [root / "runtime/x86_64" / (name + ".S") for name in RUNTIME_OBJECTS]
+    digest = hashlib.sha256(" ".join(RUNTIME_MACROS).encode())
+    for path in [*sources, root / "runtime/x86_64/sysdeps.h"]:
+        digest.update(path.name.encode() + b"\0" + path.read_bytes())
+    stamp = RUNTIME / "fingerprint"
+    library = RUNTIME / "libcompcert.a"
+    if library.exists() and stamp.exists() and stamp.read_text() == digest.hexdigest():
+        return
+    RUNTIME.mkdir(parents=True, exist_ok=True)
+    # Built aside and renamed into place, so concurrent drivers never link a
+    # partial archive.
+    work = Path(tempfile.mkdtemp(prefix="build-", dir=RUNTIME))
+    try:
+        objects = []
+        for name, source in zip(RUNTIME_OBJECTS, sources):
+            objects.append(work / (name + ".o"))
+            execute(["gcc", "-m64", "-c", *RUNTIME_MACROS, "-o", objects[-1], source], log=work / ("build-" + name))
+        execute(["ar", "rcsD", work / library.name, *objects], log=work / "build-archive")
+        (work / stamp.name).write_text(digest.hexdigest())
+        os.replace(work / library.name, library)
+        os.replace(work / stamp.name, stamp)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def prepare(root, *, lean_session=None, frontend=None, printer=None, configurations=None):
+    """Build and check the toolchain for `configurations`, the (frontend,
+    printer) pairs to be compiled with (by default only `(frontend, printer)`,
+    each defaulting to `default_frontend()` and `default_printer()`)."""
+    configurations = list(configurations or [(frontend or default_frontend(), printer or default_printer())])
+    for frontend, printer in configurations:
+        if frontend not in FRONTENDS:
+            raise CompileError(f"unknown frontend: {frontend}")
+        if printer not in PRINTERS:
+            raise CompileError(f"unknown printer: {printer}")
     if lean_session is not None:
         lean_session.close()
     try:
-        return prepare_toolchain(root, lean_session)
+        return prepare_toolchain(root, lean_session, configurations)
     except BaseException:
         if lean_session is not None:
             lean_session.close()
         raise
 
 
-def prepare_toolchain(root, lean_session):
+def prepare_toolchain(root, lean_session, configurations):
     root = Path(root).resolve()
     if revision(root) != PIN:
         raise CompileError(f"CompCert must be pinned at {PIN}")
     BUILD.mkdir(parents=True, exist_ok=True)
+    # The all-Lean configuration (the default) neither builds nor runs any
+    # OCaml program (the bridge, `ccomp`, `modorder`, opam), and needs no
+    # CompCert build: it reads the pinned checkout's `runtime/include` headers
+    # (`-stdlib`) and assembles `runtime/x86_64` into its own `libcompcert.a`.
+    # `compcert.ini`, if present, gives the preprocessor for the system headers.
+    ocaml = any(uses_ocaml(*configuration) for configuration in configurations)
+    if not all(uses_ocaml(*configuration) for configuration in configurations):
+        build_runtime(root)
+    frontends = {frontend for frontend, _ in configurations}
+    printers = {printer for _, printer in configurations}
     version_commands = {
-        "ocaml_tools": ["opam", "exec", "--switch=" + SWITCH, "--", "sh", "-c",
-                        "ocamlopt -version && ocamlfind query -format '%v' yojson"],
+        **({"ocaml_tools": ["opam", "exec", "--switch=" + SWITCH, "--", "sh", "-c",
+                            "ocamlopt -version && ocamlfind query -format '%v' yojson"]} if ocaml else {}),
         "gcc": ["gcc", "--version"],
-        "compcert": [root / "ccomp", "-version"],
+        **({"compcert": [root / "ccomp", "-version"]} if ocaml else {}),
     }
     with ThreadPoolExecutor(max_workers=len(version_commands) + 1) as executor:
-        lean_build = executor.submit(execute, ["lake", "build", "leanCompiler"],
-                                     cwd=REPO, log=BUILD / "lean-build")
+        # The Lean C frontend and the Lean printer (and their dependencies)
+        # are built only when used.
+        targets = ["leanCompiler", *(["leanFrontend"] if "lean" in frontends else []),
+                   *(["leanPrinter"] if "lean" in printers else [])]
+        lean_build = executor.submit(execute, ["lake", "build", *targets],
+                                     cwd=REPO, log=BUILD / "-".join(["lean-build", *targets[1:]]))
         outputs = executor.map(
             lambda command: execute(command, cwd=REPO, env=tool_environment(root)).decode().strip(),
             version_commands.values())
@@ -139,13 +297,20 @@ def prepare_toolchain(root, lean_session):
         lean_build.result()
         versions["lean"] = (execute([*lean_prefix(), "--version"], cwd=REPO).decode().strip() if lean_session is None
                             else lean_session.version(deadline=time.monotonic() + 300))
+        lean_version = (REPO / "lean-toolchain").read_text().strip().rsplit(":v", 1)[-1]
+        if lean_version not in versions["lean"]:
+            raise CompileError(f"expected Lean {lean_version}: " + repr(versions))
+        if not ocaml:
+            versions["configurations"] = [list(configuration) for configuration in configurations]
+            versions.update({"compcert_revision": PIN, "lean_revision": revision(REPO), "allocator": ALLOCATOR})
+            versions["prototype_sha256"] = prototype_digests()
+            (BUILD / "versions.json").write_text(json.dumps(versions, indent=2) + "\n")
+            return versions
         ocaml_tools = versions.pop("ocaml_tools").splitlines()
         if len(ocaml_tools) != 2:
             raise CompileError("invalid OCaml tool version output: " + repr(ocaml_tools))
         versions["ocaml"], versions["yojson"] = ocaml_tools
-        lean_version = (REPO / "lean-toolchain").read_text().strip().rsplit(":v", 1)[-1]
-        if (lean_version not in versions["lean"] or not versions["ocaml"].startswith("4.14.")
-                or versions["yojson"].split(".")[0] not in ("2", "3")):
+        if not versions["ocaml"].startswith("4.14.") or versions["yojson"].split(".")[0] not in ("2", "3"):
             raise CompileError(f"expected Lean {lean_version}, OCaml 4.14 and yojson 2 or 3: " + repr(versions))
     bridge_dir = BUILD / "bridge"
     bridge_dir.mkdir(exist_ok=True)
@@ -170,17 +335,24 @@ def prepare_toolchain(root, lean_session):
         execute(command, cwd=bridge_dir, log=BUILD / "bridge-build")
         stamp.write_text(digest.hexdigest())
     versions.update({"compcert_revision": PIN, "lean_revision": revision(REPO), "allocator": ALLOCATOR})
-    versions["prototype_sha256"] = {str(path.relative_to(REPO)): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in sorted([REPO / "lakefile.toml", *REPO.glob("CompCert4Lean/Prototype/*.lean"),
-                            *REPO.glob("CompCert4Lean/Allocator/*.lean"),
-                            *REPO.glob("CompCert4Lean/Allocator/Complete/*.lean"),
-                            *REPO.glob("bridge/*.ml"), *REPO.glob("scripts/*.py")])}
+    versions["prototype_sha256"] = prototype_digests()
     (BUILD / "versions.json").write_text(json.dumps(versions, indent=2) + "\n")
     return versions
 
 
+def prototype_digests():
+    return {str(path.relative_to(REPO)): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted([REPO / "lakefile.toml", *REPO.glob("CompCert4Lean/Prototype/*.lean"),
+                            *REPO.glob("CompCert4Lean/Allocator/*.lean"),
+                            *REPO.glob("CompCert4Lean/Allocator/Complete/*.lean"),
+                            *REPO.glob("CompCert4Lean/Import/*.lean"),
+                            *REPO.glob("CompCert4LeanAsm/*.lean"),
+                            *REPO.glob("bridge/*.ml"), *REPO.glob("scripts/*.py")])}
+
+
 class Bridge:
     def __init__(self, root, folder, deadline):
+        check_bridge_allowed()
         self.deadline = deadline
         self.buffer = b""
         self.stderr_path = folder / "bridge.stderr"
@@ -226,6 +398,23 @@ class Bridge:
         self.transcript.close()
 
 
+class LazyBridge:
+    """A `Bridge` started at the first request."""
+
+    def __init__(self, root, folder, deadline):
+        self.arguments = (root, folder, deadline)
+        self.bridge = None
+
+    def request(self, data, *, deadline=None):
+        if self.bridge is None:
+            self.bridge = Bridge(*self.arguments)
+        return self.bridge.request(data, deadline=deadline)
+
+    def close(self):
+        if self.bridge is not None:
+            self.bridge.close()
+
+
 class BridgeServer:
     def __init__(self, root, folder):
         self.root = Path(root).resolve()
@@ -246,6 +435,7 @@ class BridgeServer:
             self.reset()
         if self.process is not None:
             return
+        check_bridge_allowed()
         environment = {**tool_environment(self.root), "COMPCERT4LEAN_BRIDGE_SERVER": "1"}
         self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=self.stderr, env=environment, cwd=cwd, start_new_session=True)
@@ -427,6 +617,12 @@ def publish_output(source, output):
 def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, lean_session=None,
                    bridge_session=None):
     root = options.compcert_root.resolve()
+    printer = options_printer(options)
+    frontend = options_frontend(options)
+    if frontend not in FRONTENDS:
+        raise CompileError(f"unknown frontend: {frontend}")
+    if printer not in PRINTERS:
+        raise CompileError(f"unknown printer: {printer}")
     inputs, outputs = validate_inputs(options)
     BUILD.mkdir(parents=True, exist_ok=True)
     folder = Path(artifact_dir) if artifact_dir else Path(tempfile.mkdtemp(prefix="compile-", dir=BUILD))
@@ -437,7 +633,7 @@ def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, 
         lean_session = LeanSession(folder)
     try:
         if not prepared:
-            prepare(root, lean_session=lean_session)
+            prepare(root, lean_session=lean_session, frontend=frontend, printer=printer)
         timeout = options.compile_timeout if timeout is None else timeout
         if timeout <= 0:
             raise CompileError("compilation timeout must be positive")
@@ -447,8 +643,9 @@ def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, 
                     "allocator_pipeline": allocator_pipeline(), "timeout_seconds": timeout,
                     "configuration": {"pic": options.pic, "pie": False, "common": options.common,
                                       "optimization": options.optimization},
-                    "standard": options.std,
+                    "standard": options.std, "printer": printer,
                     "language": options.language, "preprocessor": options.preprocessor, "stages": [],
+                    "frontend": frontend,
                     "versions": versions, "success": False}
     except BaseException:
         if owns_session:
@@ -480,22 +677,49 @@ def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, 
             generated = source
             if source.suffix == ".c":
                 deadline = time.monotonic() + timeout
-                bridge = bridge_session or Bridge(root, unit, deadline)
+                lean_frontend = frontend == "lean"
+                # The bridge process starts at its first request: the all-Lean
+                # configuration makes none.
+                bridge = bridge_session or LazyBridge(root, unit, deadline)
                 try:
-                    record("frontend", lambda: bridge.request({"root": str(root), "source": str(source),
-                           "preprocessor": options.preprocessor, "language": options.language,
-                           "standard": options.std,
-                           "configuration": metadata["configuration"],
-                           "preprocessed": str(unit / "input.i"), "csyntax": str(unit / "csyntax.json")},
-                           deadline=deadline))
+                    if lean_frontend:
+                        # The Lean C frontend and CompCert4Lean.Import write
+                        # the Csyntax interchange file; the bridge prints the
+                        # assembly from its names and declaration facts.
+                        record("frontend", lambda: execute([LEAN_FRONTEND, source, unit / "csyntax.json",
+                               *lean_frontend_includes(root), *options.preprocessor, *options.language,
+                               "-std=" + options.std, "-" + options.optimization,
+                               "-fpic" if options.pic else "-fno-pic",
+                               "-fcommon" if options.common else "-fno-common"],
+                               timeout=max(0.001, deadline - time.monotonic()), log=unit / "lean-frontend"))
+                    else:
+                        record("frontend", lambda: bridge.request({"root": str(root), "source": str(source),
+                               "preprocessor": options.preprocessor, "language": options.language,
+                               "standard": options.std,
+                               "configuration": metadata["configuration"],
+                               "preprocessed": str(unit / "input.i"), "csyntax": str(unit / "csyntax.json")},
+                               deadline=deadline))
                     if lean_session is None:
                         record("lean", lambda: execute([*lean_prefix(), unit / "csyntax.json", unit / "asm.json"], cwd=REPO,
                                timeout=max(0.001, deadline - time.monotonic()), log=unit / "lean"))
                     else:
                         record("lean", lambda: lean_session.compile(unit / "csyntax.json", unit / "asm.json",
                                deadline=deadline, log=unit / "lean"))
-                    record("assembly_print", lambda: bridge.request({"operation": "print", "input": str(unit / "asm.json"),
-                           "output": str(unit / "output.s")}, deadline=deadline))
+                    if printer == "lean":
+                        record("assembly_print", lambda: execute([LEAN_PRINTER, unit / "csyntax.json", unit / "asm.json",
+                               unit / "output.s"], cwd=REPO, timeout=max(0.001, deadline - time.monotonic()),
+                               log=unit / "printer"))
+                    elif lean_frontend:
+                        csyntax = json.loads((unit / "csyntax.json").read_text())
+                        record("assembly_print", lambda: bridge.request({"operation": "print_named",
+                               "root": str(root), "standard": options.std,
+                               "configuration": metadata["configuration"],
+                               "names": csyntax["names"], "declarations": csyntax["declarations"],
+                               "input": str(unit / "asm.json"), "output": str(unit / "output.s")},
+                               deadline=deadline))
+                    else:
+                        record("assembly_print", lambda: bridge.request({"operation": "print", "input": str(unit / "asm.json"),
+                               "output": str(unit / "output.s")}, deadline=deadline))
                     generated = unit / "output.s"
                 except BaseException:
                     if bridge_session is not None:
@@ -517,7 +741,7 @@ def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, 
             arguments = [str(next(compiled)) if kind == "input" else value for kind, value in options.inputs]
             generated = folder / "output"
             mode = "-shared" if options.shared else "-r" if options.relocatable else "-no-pie"
-            runtime = [] if options.relocatable else [root / "runtime/libcompcert.a"]
+            runtime = [] if options.relocatable else [runtime_library(root, frontend, printer)]
             record("link", lambda: execute(["gcc", "-m64", mode, *arguments, *runtime, "-o", generated],
                    timeout=options.link_timeout, log=folder / "link"))
             publications = [(generated, outputs[0])]

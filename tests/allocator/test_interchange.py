@@ -11,6 +11,11 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from compile_c import parse_args
 from prototype import BUILD, COMPCERT_ROOT, LEAN, lean_prefix, REPO, Bridge, CompileError, compile_source, execute, prepare, tool_environment
+import prototype
+
+# These checks exercise the OCaml bridge, so they select `--frontend=ocaml
+# --printer=ocaml` as the defaults of this process.
+prototype.select_ocaml_bridge()
 
 
 class AllocatorInterchangeTests(unittest.TestCase):

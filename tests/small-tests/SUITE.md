@@ -28,9 +28,20 @@ Run from the repository root with the prerequisites in `PROTOTYPE.md`:
 ```sh
 python3 scripts/small_tests.py --list
 python3 scripts/small_tests.py
+python3 scripts/small_tests.py --frontend=ocaml --printer=ocaml
 python3 scripts/small_tests.py --suite abi --suite pic
 python3 scripts/small_tests.py --test 'regression/volatile*'
+python3 scripts/small_tests.py --reference=none --exclude 'abi/*' --exclude regression/NaNs
 ```
+
+The Lean pipeline uses the driver's default configuration, the Lean C frontend
+and the Lean printer, unless `--frontend` or `--printer` selects CompCert's
+OCaml one. The reference pipeline is always the pinned `ccomp`, so a run needs
+the built CompCert checkout and, for the ABI fixtures, the opam switch's
+`ocamlopt`. `--reference=none` runs only the Lean pipeline against the upstream
+expected outputs, with no OCaml at all: the ABI cases (whose fixtures the OCaml
+generators write) and `regression/NaNs` (whose oracle is `ccomp -interp`) are
+then unavailable, so leave them out with `--exclude`, as CI does.
 
 The target is Linux System V x86-64, O0, with the iterated register coalescing allocator and all
 existing Lean compiler validators. Defaults are one case at a time and 300
@@ -38,7 +49,8 @@ seconds per source compilation, assembly/link, and execution. Use `--jobs`
 (1–32), `--compile-timeout`, `--link-timeout`, and `--run-timeout` to override.
 `--artifacts` selects a fresh output directory. `--compcert-root` selects
 the prepared CompCert 3.17 checkout at the compiler pin documented in
-`PROTOTYPE.md`. The executable and bridge are prepared once per suite.
+`PROTOTYPE.md`. The executables, and the bridge for an OCaml configuration, are prepared once
+per suite.
 
 The existing `scripts/smoke_test.py` command retains its three programs,
 integration checks, 120-second compile limit and 10-second run limit.
@@ -71,12 +83,39 @@ Compilation, assembly, linking, execution and comparison records are distinct.
 The Lean compiler's records further distinguish frontend, Lean and assembly
 printer rejection. Failures retain the interchange, assembly and diagnostics.
 
-Test verdicts are pass, fail, timeout or unavailable; justified exclusions are
-listed separately. Frontend/Lean rejection, assembly/link errors, failed
+Test verdicts are pass, expected_fail, unexpected_pass, fail, timeout or
+unavailable; justified exclusions are listed separately. Frontend/Lean rejection, assembly/link errors, failed
 execution and wrong output remain failures. Missing reference/harness results
 are unavailable, and never provide a fallback implementation. Any selected
-applicable failure, timeout or unavailable result returns nonzero. A failure
-baseline can guide subsequent compiler repair.
+applicable failure, timeout, unavailable result or unexpected pass returns
+nonzero. A failure baseline can guide subsequent compiler repair.
+
+## Expected failures
+
+`expected-failures.json` is the one list of the cases the Lean pipeline is
+expected to fail. Each entry names the configurations it applies to (the
+frontend, the printer, and whether `--flag=-fpic` is given), the category the
+Lean failure must have and the reason, and may name in `until` the issue whose
+fix removes it. A listed case whose Lean pipeline fails with that category,
+while the reference passes, is `expected_fail` and does not fail the run. Any
+other failure of a listed case stays a failure, and a pass is
+`unexpected_pass`, which fails the run until the entry is removed.
+`report.md` lists the applicable entries with their reasons.
+
+With the default Lean frontend and printer, without `-fpic`, the list gives
+132 of 139 passes at O0 and at O2. The seven expected failures are:
+
+| Case | Configurations | Category | Reason |
+| --- | --- | --- | --- |
+| `regression/packedstruct1`, `regression/packedstruct2` | Lean frontend | frontend rejection | `struct __packed__(N)` is CompCert-only syntax, which GCC rejects too. |
+| `regression/alignas` | Lean frontend | frontend rejection | `struct _Alignas(N) tag` is CompCert-only syntax, which GCC rejects too. |
+| `regression/aligned` | Lean frontend | incorrect output | CompCert puts a member's `aligned` into its type and lets `aligned(1)` lower a member's alignment; GCC and the Lean frontend do neither. |
+| `supplemental/charlit` | Lean frontend | incorrect output | For multi-byte UTF-8 in a character constant, CompCert takes the code point, GCC and the Lean frontend the bytes. |
+| `regression/extasm` | Lean printer; Lean frontend with the OCaml printer | assembly failure | The inline-assembly templates are placeholders (`"TEST0 out:%0 in:%1"`), which the Lean printer refuses; the bridge's named printer prints no inline assembly. |
+| `regression/extern1` | Lean frontend | frontend rejection | A block-scope `extern int x;` where a local `x` hides the file-scope one denotes the file-scope object; the Lean frontend fails its own `internal.check` on it, until [kim-em/lean-c-frontend#363](https://github.com/kim-em/lean-c-frontend/issues/363) is fixed. |
+
+`--frontend=ocaml --printer=ocaml` has no expected failures and passes 139 of
+139.
 
 Historical run reports and archived failure investigations live in the separate
 `compcert-lean-meta` repository under `investigations/compiler-validation/`.
