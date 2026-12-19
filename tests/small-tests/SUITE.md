@@ -95,14 +95,15 @@ nonzero. A failure baseline can guide subsequent compiler repair.
 `expected-failures.json` is the one list of the cases the Lean pipeline is
 expected to fail. Each entry names the configurations it applies to (the
 frontend, the printer, and whether `--flag=-fpic` is given), the category the
-Lean failure must have, and the reason. A listed case whose Lean pipeline
-fails with that category, while the reference passes, is `expected_fail` and
-does not fail the run. Any other failure of a listed case stays a failure, and
-a pass is `unexpected_pass`, which fails the run until the entry is removed.
+Lean failure must have and the reason, and may name in `until` the issue whose
+fix removes it. A listed case whose Lean pipeline fails with that category,
+while the reference passes, is `expected_fail` and does not fail the run. Any
+other failure of a listed case stays a failure, and a pass is
+`unexpected_pass`, which fails the run until the entry is removed.
 `report.md` lists the applicable entries with their reasons.
 
 With the default Lean frontend and printer, without `-fpic`, the list gives
-133 of 139 passes at O0 and at O2. The six expected failures are:
+132 of 139 passes at O0 and at O2. The seven expected failures are:
 
 | Case | Configurations | Category | Reason |
 | --- | --- | --- | --- |
@@ -111,6 +112,7 @@ With the default Lean frontend and printer, without `-fpic`, the list gives
 | `regression/aligned` | Lean frontend | incorrect output | CompCert puts a member's `aligned` into its type and lets `aligned(1)` lower a member's alignment; GCC and the Lean frontend do neither. |
 | `supplemental/charlit` | Lean frontend | incorrect output | For multi-byte UTF-8 in a character constant, CompCert takes the code point, GCC and the Lean frontend the bytes. |
 | `regression/extasm` | Lean printer; Lean frontend with the OCaml printer | assembly failure | The inline-assembly templates are placeholders (`"TEST0 out:%0 in:%1"`), which the Lean printer refuses; the bridge's named printer prints no inline assembly. |
+| `regression/extern1` | Lean frontend | frontend rejection | A block-scope `extern int x;` where a local `x` hides the file-scope one denotes the file-scope object; the Lean frontend fails its own `internal.check` on it, until [kim-em/lean-c-frontend#363](https://github.com/kim-em/lean-c-frontend/issues/363) is fixed. |
 
 `--frontend=ocaml --printer=ocaml` has no expected failures and passes 139 of
 139.

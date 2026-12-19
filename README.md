@@ -193,7 +193,11 @@ for every program it accepts. What users can notice:
     scope, when the candidates' alignments differ;
   - an attribute after a parameter's declarator (`int p __attribute__((unused))`);
   - `sizeof`, `_Alignof`, `typeof`, `__auto_type` or `_Generic` of a bit-field
-    value whose GCC type is not its declared type.
+    value whose GCC type is not its declared type;
+  - until [kim-em/lean-c-frontend#363](https://github.com/kim-em/lean-c-frontend/issues/363)
+    is fixed, a block-scope `extern` declaration of a file-scope object that a
+    local hides (`int x; int f() { int x; { extern int x; return x; } }`),
+    which fails the frontend's own consistency check (`internal.check`).
 - **Programs the Lean frontend accepts, as GCC does, that CompCert rejects:**
   pragmas where CompCert's parser has none (before a sub-statement, after a
   label, among members, inside a declaration), `__FUNCTION__` and
