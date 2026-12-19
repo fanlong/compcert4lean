@@ -47,7 +47,7 @@ root = "tests.floats.Main"
 [[require]]
 name = "lean-verified-asm"
 git = "https://github.com/kim-em/lean-verified-asm.git"
-rev = "a078328eba55f38194d7739e0de4e98e3d431fce"
+rev = "d905d0e3c61994d2a693204e69b1d17f2bb3a4be"
 
 # The Lean assembly expansion and printer (`--printer=lean`). Not a default
 # target: build it with `lake build leanPrinter`.
