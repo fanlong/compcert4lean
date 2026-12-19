@@ -172,7 +172,7 @@ export COMPCERT4LEAN_FRONTEND=ocaml COMPCERT4LEAN_PRINTER=ocaml
 
 The driver's defaults are now `--frontend=lean --printer=lean`. On the
 small-test corpus the Lean frontend gives the same Csyntax as CompCert's for
-204 of 206 compared units, and the Lean printer gives byte-identical objects
+203 of 205 compared units, and the Lean printer gives byte-identical objects
 for every program it accepts. What users can notice:
 
 - **Requirements.** No OCaml, opam or CompCert build is needed to compile: only
