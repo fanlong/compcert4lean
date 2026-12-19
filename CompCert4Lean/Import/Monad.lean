@@ -40,7 +40,7 @@ structure StringLit where
   /-- The CompCert name, `__stringlit_N`. -/
   name : String
   /-- The element kind and the code units, including the terminating null. -/
-  elem : CFrontend.IntKind
+  elem : LeanCFrontend.IntKind
   units : Array Nat
   deriving Inhabited
 
@@ -103,15 +103,15 @@ structure St where
   (`StringData.func`). -/
   funcGlobals : Std.HashMap String (String × type) := {}
   /-- The body of the function being translated. -/
-  currentBody : Option CFrontend.Ast.FunctionBody := none
+  currentBody : Option LeanCFrontend.Ast.FunctionBody := none
   /-- The frontend program. -/
-  program : CFrontend.Ast.Program := default
+  program : LeanCFrontend.Ast.Program := default
   /-- The function definitions, by symbol: the offset of the definition
   and its type with the parameters of the definition. -/
-  definedTypes : Std.HashMap String (Nat × CFrontend.Ast.QualType) := {}
+  definedTypes : Std.HashMap String (Nat × LeanCFrontend.Ast.QualType) := {}
   /-- The compound literals met since the innermost `Unblock.expand_expr`
   boundary: offset, local and initialiser. -/
-  compoundPending : Array (Nat × String × Array CFrontend.Ast.InitStep) := #[]
+  compoundPending : Array (Nat × String × Array LeanCFrontend.Ast.InitStep) := #[]
   /-- The labels SwitchNorm has generated (`SwitchNorm.new_label`). -/
   switchLabels : Nat := 0
 

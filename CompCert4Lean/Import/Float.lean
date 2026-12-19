@@ -1,7 +1,7 @@
 import CompCert4Lean.Common.Values
 import CompCert4Lean.Cfrontend.Ctypes
-import CFrontend.Ast.Types
-import CFrontend.Target
+import LeanCFrontend.Ast.Types
+import LeanCFrontend.Target
 
 /-!
 # Floating constants from the C frontend
@@ -17,12 +17,12 @@ representation.
 
 namespace CompCert4Lean.Import
 
-open CFrontend.Ast (FloatBits)
+open LeanCFrontend.Ast (FloatBits)
 
 /-- The format of a floating type's values on the frontend's target,
 `x86_64-linux-ldbl64`: binary64 for `long double` too. -/
-def floatFormatOf (fk : CFrontend.FloatKind) : CFrontend.FloatFormat :=
-  CFrontend.Target.x86_64_linux_ldbl64.floatFormat fk
+def floatFormatOf (fk : LeanCFrontend.FloatKind) : LeanCFrontend.FloatFormat :=
+  LeanCFrontend.Target.x86_64_linux_ldbl64.floatFormat fk
 
 /-- The CompCert size of a bit pattern's format. The x87 and binary128
 formats are those of `long double` on other targets, never on

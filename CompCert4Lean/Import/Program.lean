@@ -24,7 +24,7 @@ namespace CompCert4Lean.Import
 
 open Foundation.Numbers.Rocq.Coq
 open Cfrontend.Ctypes Cfrontend.Csyntax
-open CFrontend.Ast (QualType CType StaticInit GlobalVar FunctionDecl Linkage DefStatus FunctionDef DeclLoc
+open LeanCFrontend.Ast (QualType CType StaticInit GlobalVar FunctionDecl Linkage DefStatus FunctionDef DeclLoc
   DeclStorage)
 
 /-- `C2C.atom_info`. -/
@@ -61,7 +61,7 @@ partial def exprRefs (acc : Array String × Array QualType) (e : AExpr) : Array 
     | _ => acc
   (exprChildren e).foldl exprRefs acc
 
-partial def stmtExprs : CFrontend.Ast.Stmt → List AExpr
+partial def stmtExprs : LeanCFrontend.Ast.Stmt → List AExpr
   | .expr e | .vlaBound _ e | .vlaAlloc _ e _ => [e]
   | .init _ steps => steps.toList.filterMap fun
       | .store _ v => some v
@@ -75,6 +75,7 @@ partial def stmtExprs : CFrontend.Ast.Stmt → List AExpr
   | .ret e => e.toList
   | .vlaExit _ s => stmtExprs s
   | .asm _ outs ins => outs.toList ++ ins.toList
+  | .computedGoto e => [e]
   | _ => []
 
 partial def staticInitExprs : StaticInit → List AExpr
@@ -95,11 +96,38 @@ neither in C2C's `builtins_generic` nor in x86's `CBuiltins`. Elab reports
 it while elaborating, before Cleanup removes what is not used, so every
 function body and every static initialiser is checked, not only what the
 translator keeps. -/
-def checkUnknownBuiltins (p : CFrontend.Ast.Program) : M Unit := do
+def checkUnknownBuiltins (p : LeanCFrontend.Ast.Program) : M Unit := do
   let bodies := p.functions.toList.filterMap (·.body) |>.flatMap (stmtExprs ·.body)
   let inits := p.globals.toList.filterMap (·.init) |>.flatMap (staticInitExprs ·.typed)
   if let some name := (bodies ++ inits).findSome? unknownBuiltinIn then
     fail s!"use of unknown builtin '{name}'"
+
+/-- Whether a statement has a computed `goto` (GNU `goto *e`). -/
+partial def hasComputedGoto : LeanCFrontend.Ast.Stmt → Bool
+  | .computedGoto _ => true
+  | .block _ b => b.any hasComputedGoto
+  | .ite _ t e => hasComputedGoto t || hasComputedGoto e
+  | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => hasComputedGoto b
+  | .case _ _ s | .default s | .label _ s | .vlaExit _ s => hasComputedGoto s
+  | _ => false
+
+/-- GNU C that the frontend accepts, that no profile class rejects, and
+that CompCert does not have. Each rejects the whole unit, as CompCert's
+parser or Elab does, not only what Cleanup keeps.
+- Labels as values (`&&label`, `goto *e`, lean-c-frontend #229): a syntax
+  error for CompCert's parser.
+- The static initialisation of a flexible array member (GCC's extension,
+  lean-c-frontend #214, `GlobalInit.flexCount`): Elab refuses it
+  (`initializer element is not a compile-time constant`). -/
+def checkGnuExtensions (p : LeanCFrontend.Ast.Program) : M Unit := do
+  let anyLabel : String → String → Bool := fun _ _ => true
+  let bodies := p.functions.toList.filterMap (·.body)
+  if bodies.any (fun b => LeanCFrontend.Ast.Stmt.takesLabel anyLabel b.body || hasComputedGoto b.body)
+      || p.globals.any (fun g => g.labelOwner.isSome ||
+        (g.init.any fun i => !(LeanCFrontend.Ast.StaticInit.labelFunctions #[] i.typed).isEmpty)) then
+    labelsAsValues
+  if let some g := p.globals.find? (fun g => g.init.any (·.flexCount != 0)) then
+    unsupported s!"static initialization of the flexible array member of '{g.name}' (a GNU extension)"
 
 /-- The composites a type refers to (`Cleanup.add_typ`). -/
 partial def typeComposites (acc : Array Nat) (q : QualType) : Array Nat :=
@@ -125,7 +153,7 @@ partial def typedefNames (acc : Array String) (q : QualType) : Array String :=
 
 /-- The value of the type's top-level (or, for an array, element)
 qualifiers (`Cutil.attributes_of_type`). -/
-partial def topQuals (q : QualType) : CFrontend.Ast.Quals :=
+partial def topQuals (q : QualType) : LeanCFrontend.Ast.Quals :=
   match q.ty with
   | .array e _ => (topQuals e).union q.quals
   | _ => q.quals
@@ -212,7 +240,7 @@ def atFileScope (d : DeclLoc) : Bool := d.scope == .file && !d.implicit
 
 /-- The file-scope declarations of the program's objects and functions, in
 source order (`declLocs`). -/
-def topDecls (p : CFrontend.Ast.Program) : Array TopDecl :=
+def topDecls (p : LeanCFrontend.Ast.Program) : Array TopDecl :=
   let ds := p.globals.foldl (fun a g => a ++ (g.declLocs.filter atFileScope).map (topDeclOf g.name)) #[] ++
     p.functions.foldl (fun a f => a ++ (f.declLocs.filter atFileScope).map (topDeclOf f.name)) #[]
   ds.qsort (fun a b => a.offset < b.offset)
@@ -294,7 +322,7 @@ on a declaration, and the profile's `asm-label` class rejects them outside
 the system headers (`Api.profileFor`), so only a header can give one. Each
 name would be a separate entity of one symbol, which a Csyntax program
 cannot express, so the program is rejected rather than merged. -/
-def checkSharedNames (p : CFrontend.Ast.Program) : M Unit := do
+def checkSharedNames (p : LeanCFrontend.Ast.Program) : M Unit := do
   let shared := (p.sharedGlobals.map fun g => (g.name, g.symbol)) ++
     p.sharedFunctions.map fun f => (f.name, f.symbol)
   if let some (name, sym) := shared[0]? then
@@ -306,7 +334,7 @@ lean-c-frontend #189). Elab adjusts `T a[n]` and `T a[static n]` to
 `T *a` and drops the bound, which C2C never sees, so a constant bound is
 ignored. A variable one is a variable length array, which the profile
 excludes, as Elab does (`size of array is not a compile-time constant`). -/
-def checkParams (p : CFrontend.Ast.Program) : M Unit := do
+def checkParams (p : LeanCFrontend.Ast.Program) : M Unit := do
   for f in p.functions do
     if let some b := f.body then
       for q in b.params do
@@ -314,13 +342,14 @@ def checkParams (p : CFrontend.Ast.Program) : M Unit := do
           excluded "variable length arrays"
 
 /-- Translate a program. -/
-def translate (p : CFrontend.Ast.Program) (flags : Flags) : M Output := do
+def translate (p : LeanCFrontend.Ast.Program) (flags : Flags) : M Output := do
   checkSharedNames p
   let p := { p with functions := p.functions.map fun f =>
     { f with body := f.body.map fun b =>
       let (body, gone) := (undoInitTemps (dropDeclarationPoints b.body)).run #[]
       { b with body, locals := b.locals.filter (!gone.contains ·.name) } } }
   checkParams p
+  checkGnuExtensions p
   checkUnknownBuiltins p
   let tops := topDecls p
   modify fun s => { s with program := p, flags }
@@ -427,7 +456,7 @@ def translate (p : CFrontend.Ast.Program) (flags : Flags) : M Output := do
   -- holding the function's name. Elab defines a function's `__func__` for
   -- every function, and Cleanup removes it when nothing kept refers to it
   -- (a `sizeof` operand, which the frontend folds, does not).
-  let funcStringOf (f : FunctionDecl) : Option CFrontend.Ast.StringData :=
+  let funcStringOf (f : FunctionDecl) : Option LeanCFrontend.Ast.StringData :=
     if f.body.isNone then none else
     p.strings.find? fun sd => sd.func && sd.units == (f.name.toUTF8.toList.map (·.toNat)).toArray.push 0
   for f in p.functions do
