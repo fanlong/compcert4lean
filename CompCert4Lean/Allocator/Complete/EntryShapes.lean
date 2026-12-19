@@ -265,7 +265,7 @@ theorem keeps_live (fn : XFunction) {x : Nat} :
       cases ins with
       | move s d | reload s d | spill s d =>
           simp only [Keeps] at hins
-          unfold liveBefore
+          simp only [liveBefore]
           split
           · exact mem_insert'.2 (.inr (mem_erase'.2 ⟨hins, ih⟩))
           · exact ih
