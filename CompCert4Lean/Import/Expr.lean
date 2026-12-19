@@ -101,6 +101,7 @@ def constInt (v : Int) (t : type) : M expr := do
 def constFloat (v : CFrontend.Ast.FloatBits) (t : type) : M expr := do
   match t with
   | .Tfloat sz _ =>
+      if let some why := unrepresentable? v then fail why
       unless floatSizeOf v == some sz do fail "internal error: floating constant of another format than its type"
       let some r := floatVal v | fail "internal error: floating constant of another format than its type"
       return .Eval r (.Tfloat sz noattr)
@@ -149,7 +150,7 @@ partial def stripImplicit (e : AExpr) : AExpr :=
 def calleeName? (fn : AExpr) : Option String :=
   match fn.node with
   | .conv .functionDecay f _ _ => match f.node with
-      | .var (.global sym) => some sym
+      | .var (.global sym _) => some sym
       | _ => none
   | _ => none
 
@@ -253,6 +254,25 @@ partial def defaultAssigns (var : String) (path : Array SubobjectStep) (t : Qual
         (initMembers c).flatMapM fun i => defaultAssigns var (path.push (.member id i)) c.members[i]!.type
   | _ => return [.init var path (← defaultValue t)]
 
+/-- A code unit of a string initialiser that a later designator expanded
+into one store per element (lean-c-frontend #187): an integer constant at
+a character type, or at `unsigned short` for a `char16_t` string, which no
+constant of the source has (they are `int` or wider). The frontend gives
+the unit converted to the element type (`-1` for `"\xff"` in a `char`),
+and Elab's `init_char_array_string` and `init_int_array_wstring` the raw
+unit as an `int` constant (`255`), which the assignment converts; this is
+that unit. A unit of a wider wide string is an `int` or `unsigned int`
+constant already, which the translator gives as CompCert does. -/
+def stringUnit? (v : AExpr) : Option Nat :=
+  match v.node, v.ty.ty with
+  | .intConst n, .int k =>
+      let bits? : Option Nat := match k with
+        | .char | .schar | .uchar => some 8
+        | .short | .ushort => some 16
+        | _ => none
+      bits?.map fun b => (n % (2 ^ b : Int)).toNat
+  | _, _ => none
+
 structure InitIndex where
   byKey : Std.HashMap String InitStep
   prefixes : Std.HashSet String
@@ -279,7 +299,10 @@ partial def initGo (ix : InitIndex) (var : String) (path : Array SubobjectStep) 
     | _ => fail "internal error: initialiser path through a scalar"
   else
     match ix.byKey.get? k with
-    | some (.store _ v) => return [.init var path (.expr v)]
+    | some (.store _ v) =>
+        match stringUnit? v with
+        | some c => return [.init var path (.char c)]
+        | none => return [.init var path (.expr v)]
     | some (.string _ units count) =>
         match t.ty with
         | .array _ len =>
@@ -322,6 +345,8 @@ partial def exprChildren (e : AExpr) : List AExpr :=
   | .intPtrAddAssign a b _ _
   | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ => [a, b]
   | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .cond a b c | .atomicCompareExchange a b c .. => [a, b, c]
+  | .vmPtrCompoundAssign a b c _ => [a, b, c]
+  | .vmPtrIncDec _ _ a b | .vlaBoundExpr _ a b => [a, b]
   | .call f args _ => f :: args.toList
   | .builtin _ args _ _ => args.toList
   | .vlaSizeof _ size => [size]
@@ -402,7 +427,8 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
       let r2 ← convRV .val b
       let r1 ← convRV .val a
       ebinop .Osub r1 r2
-  | .vmPtrAdd .. | .vmPtrDiff .. => excluded "variable length arrays"
+  | .vmPtrAdd .. | .vmPtrDiff .. | .vmPtrCompoundAssign .. | .vmPtrIncDec .. | .vlaBoundExpr .. =>
+      excluded "variable length arrays"
   | .logAnd a b =>
       let r2 ← convTop .val b
       let r1 ← convRV .val a
@@ -470,7 +496,7 @@ partial def convLV (e : AExpr) : M expr := do
       let some info := (← get).locals.get? n | fail s!"internal error: local {n}"
       let t ← convType e.ty
       return .Evar (← intern info.name) (match info.alignas with | some l => setAlignas l t | none => t)
-  | .var (.global sym) =>
+  | .var (.global sym _) =>
       -- After an unprototyped definition (`int f() {...}`, or K&R), Elab
       -- gives the function the prototype of its parameters
       -- (`Elab.elab_fundef`).

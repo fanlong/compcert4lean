@@ -32,6 +32,17 @@ def floatSizeOf : FloatBits → Option Cfrontend.Ctypes.floatsize
   | .binary64 _ => some .F64
   | .x87Extended _ | .binary128 _ => none
 
+/-- Why CompCert cannot represent a bit pattern: an x87 extended or a
+binary128 `long double` value (lean-c-frontend #134 computes x87 values on
+`x86_64-linux`). CompCert has only binary32 and binary64, and its `long
+double` under `-flongdouble` is `double`, as on `x86_64-linux-ldbl64`. -/
+def unrepresentable? : FloatBits → Option String
+  | .x87Extended _ => some "an x87 extended-precision 'long double' value, which CompCert cannot represent \
+      (its 'long double' is 'double', with -flongdouble)"
+  | .binary128 _ => some "a binary128 'long double' value, which CompCert cannot represent \
+      (its 'long double' is 'double', with -flongdouble)"
+  | _ => none
+
 /-- A floating constant as a CompCert value (as `floatSizeOf`). -/
 def floatVal : FloatBits → Option Common.Values.val
   | .binary32 b => some (.Vsingle ⟨b⟩)
