@@ -24,6 +24,13 @@ python3 scripts/small_tests.py --optimization O0
 python3 scripts/small_tests.py --optimization O2
 python3 scripts/small_tests.py --optimization O0 --allocator complete
 python3 scripts/small_tests.py --optimization O2 --allocator complete
+python3 tests/inline-asm/frontends.py
+python3 tests/long-double/run.py
+python3 tests/permissive/run.py
+python3 tests/source-facts/run.py
+python3 tests/reject-classes/run.py
+python3 tests/gcc-extensions/run.py
+python3 tests/alignment/run.py
 python3 scripts/benchmarks.py
 ```
 

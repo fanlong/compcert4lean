@@ -101,6 +101,7 @@ class Stages:
                 artifacts = self.folder / f"compile-{len(self.records):03d}"
                 arguments = [str(source), "-" + self.options.optimization, "-S" if assembly else "-c", *flags,
                              "-o", str(target), "--compcert-root", str(self.root),
+                             "--frontend", self.options.frontend,
                              "--link-timeout", str(self.options.link_timeout)]
                 try:
                     self.call("compile", "lean_rejection", lambda: compile_source(compiler_options(arguments),
@@ -176,7 +177,7 @@ def run_pipeline(case, pipeline, folder, root, options, fixtures):
         shutil.copytree(source_tree / group, work)
         shutil.copy2(CORPUS / "endian.h", folder / "endian.h")
         sources = [work / Path(name).name for name in case["sources"]]
-        flags = case["flags"]
+        flags = case["flags"] + options.case_flag
         check = case["check"]
         kind = check["kind"]
         if group == "pic":
@@ -304,9 +305,14 @@ def parse_args(argv=None):
     parser.add_argument("--run-timeout", type=float, default=300)
     parser.add_argument("--seed", type=int, default=20260922)
     parser.add_argument("--compcert-root", type=Path, default=COMPCERT_ROOT)
+    parser.add_argument("--frontend", choices=["ocaml", "lean"], default="ocaml",
+                        help="C frontend of the Lean pipeline")
     parser.add_argument("--artifacts", type=Path)
     parser.add_argument("--allocator", choices=ALLOCATOR_PIPELINES,
                         help="Lean pipeline (default: COMPCERT4LEAN_ALLOCATOR or default)")
+    parser.add_argument("--case-flag", action="append", default=[],
+                        help="flag added to every case's flags, for every pipeline and the reference "
+                             "(repeatable), e.g. --case-flag=-flongdouble")
     options = parser.parse_args(argv)
     if not 1 <= options.jobs <= 32 or min(options.compile_timeout, options.link_timeout, options.run_timeout) <= 0:
         parser.error("jobs must be 1..32 and timeouts positive")
@@ -345,7 +351,7 @@ def main(argv=None):
     fixtures = folder / "fixtures"
     try:
         summary["provenance"] = verify_corpus()
-        summary["versions"] = prepare(root)
+        summary["versions"] = prepare(root, frontend=options.frontend)
     except (CompileError, OSError) as error:
         setup_error = str(error)
         summary["setup_error"] = setup_error
