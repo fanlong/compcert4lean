@@ -950,7 +950,7 @@ theorem transf_instr_typed {cfg : Cfg} {g : function} {env : regenv} {dm : defma
   | wt_Inop s h1 => exact wt_Inop s h1
   | wt_Iopmove r1 r s hty h1 => exact wt_Iopmove r1 r s hty h1
   | wt_Iop op args res s hop ha hr h1 =>
-      unfold transf_instr
+      simp only [transf_instr]
       split
       · exact wt_Iop op args res s hop ha hr h1
       · cases hv : valnum_regs n args with
@@ -966,7 +966,7 @@ theorem transf_instr_typed {cfg : Cfg} {g : function} {env : regenv} {dm : defma
                 (Or.inr ⟨hop, by rw [hvl, ha], hr.symm⟩) (Or.inr ⟨hop, ha, hr.symm⟩)
               exact opty_wt hq h1
   | wt_Iload chunk addr args dst s ha hd h1 =>
-      unfold transf_instr
+      simp only [transf_instr]
       cases hv : valnum_regs n args with
       | mk n1 vl =>
           obtain ⟨tv1, ht1, hvl, _, _, _⟩ := valnum_regs_typed args htn hv
@@ -980,7 +980,7 @@ theorem transf_instr_typed {cfg : Cfg} {g : function} {env : regenv} {dm : defma
               (by rw [hvl, ha]) ha
             exact wt_Iload _ _ _ dst s hq hd h1
   | wt_Istore chunk addr args src s ha hs h1 =>
-      unfold transf_instr
+      simp only [transf_instr]
       cases hv : valnum_regs n args with
       | mk n1 vl =>
           obtain ⟨tv1, ht1, hvl, _, _, _⟩ := valnum_regs_typed args htn hv
@@ -990,7 +990,7 @@ theorem transf_instr_typed {cfg : Cfg} {g : function} {env : regenv} {dm : defma
             (by rw [hvl, ha]) ha
           exact wt_Istore _ _ _ src s hq hs h1
   | wt_Icall sg ros args res s hros ha hres h1 =>
-      unfold transf_instr
+      simp only [transf_instr]
       split
       · exact wt_Icall sg ros args res s hros ha hres h1
       · rename_i bf hk
@@ -1011,7 +1011,7 @@ theorem transf_instr_typed {cfg : Cfg} {g : function} {env : regenv} {dm : defma
       case EF_builtin name sg =>
         cases res
         case BR rd =>
-          unfold transf_instr
+          simp only [transf_instr]
           split
           · rename_i bf hl
             cases hv : valnum_builtin_args n args with
@@ -1030,7 +1030,7 @@ theorem transf_instr_typed {cfg : Cfg} {g : function} {env : regenv} {dm : defma
         all_goals exact wt_Ibuiltin _ args _ s ha hres h1
       all_goals exact wt_Ibuiltin _ args res s ha hres h1
   | wt_Icond cond args s1 s2 ha h1 h2 =>
-      unfold transf_instr
+      simp only [transf_instr]
       cases hv : valnum_regs n args with
       | mk n1 vl =>
           obtain ⟨tv1, ht1, hvl, _, _, _⟩ := valnum_regs_typed args htn hv

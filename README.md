@@ -65,8 +65,8 @@ For a complete example including the C source, see
 Commands below run from the `compcert4lean` repository root using Bash.
 
 To build the Lean library and the native executables, install Lean/Lake
-through [elan](https://github.com/leanprover/elan); the checked-in
-[lean-toolchain](lean-toolchain) selects the Lean version:
+through [elan](https://github.com/leanprover/elan) and use the checked-in
+[lean-toolchain](lean-toolchain), which pins **Lean 4.38.0-rc1**:
 
 ```bash
 lake build

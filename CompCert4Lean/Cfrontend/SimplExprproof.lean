@@ -1908,15 +1908,18 @@ theorem sem_cast_deterministic :
     cases v <;>
     simp [hclass] at h1 h2
   all_goals
+    -- Existential hypotheses are destructured before the projections are tried: on
+    -- `h1 : ∃ a, _ ∧ _`, `h1.2.2` elaborates through `Exists.rec` into `Type`, which the
+    -- kernel rejects even when the elaborator accepts it.
     first
     | exact h1.symm.trans h2
-    | exact h1.2.symm.trans h2.2
-    | exact h1.2.2.symm.trans h2.2.2
     | rcases h1 with ⟨a, ha, h1⟩
       rcases h2 with ⟨b, hb, h2⟩
       have hab : a = b := Option.some.inj (ha.symm.trans hb)
       subst b
       exact h1.symm.trans h2
+    | exact h1.2.symm.trans h2.2
+    | exact h1.2.2.symm.trans h2.2.2
 
 end CompCert4Lean.Cfrontend.SimplExprproof
 
