@@ -96,13 +96,36 @@ private def symbolIsExternal (common : Bool) : Option SymbolLinkageFacts -> Bool
         | .storageDefault, some _ => common
         | _, _ => true
 
+/--
+A symbol with no linkage facts is a function that this unit declares but does
+not define: the frontend records every variable and every function definition
+(`C2C.decl_atom`), and only function declarations are missing.
+-/
+private def symbolIsUndefinedFunction : Option SymbolLinkageFacts -> Bool
+  | none => true
+  | some _ => false
+
+/--
+Whether the address of `id` is loaded from the GOT (`Oindirectsymbol`) rather
+than formed with `Aglobal`. PIC and PIE follow CompCert's
+`C2C.atom_needs_GOT_access`.
+
+In the non-PIC, non-PIE model CompCert always answers `false`; this port
+answers `true` for a function only declared here. Such a function may be
+defined by a shared library, and a lone `leaq f(%rip)` then makes `ld` give
+`f` an ordinary PLT entry, not a canonical one, so the executable's `&f`
+differs from the address the shared libraries see. Loading the address from
+the GOT is correct whoever defines `f`. Undefined objects keep `Aglobal`,
+since copy relocations give them one address in the executable and the
+libraries.
+-/
 def symbol_is_relocatable (ctx : RelocationContext) (id : ident) : Bool :=
   if ctx.pic then
     !(symbolIsStatic (ctx.facts id))
   else if ctx.pie then
     symbolIsExternal ctx.common (ctx.facts id)
   else
-    false
+    symbolIsUndefinedFunction (ctx.facts id)
 
 def Olea_ptr (a : addressing) : operation :=
   if CompCert4Lean.X86_64.Archi.ptr64 then Oleal a else Olea a

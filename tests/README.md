@@ -13,6 +13,7 @@ python3 tests/allocator/test_interchange.py
 python3 tests/prototype/test_framework.py
 python3 tests/prototype/test_batch.py
 python3 tests/prototype/test_c_standard.py
+python3 tests/prototype/test_extern_address.py
 python3 tests/prototype/test_print_named.py
 python3 tests/prototype/test_optimization.py
 python3 tests/prototype/test_frontend_premises.py

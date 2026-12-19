@@ -1142,7 +1142,7 @@ theorem movesOK_elim (F : XFunction) {x : XInstruction} (A : IndexSet) (hx : Mov
     {y : XInstruction} (hy : y ∈ eliminateInstruction F x A) : MovesOK origin X y := by
   cases x with
   | move a b =>
-      unfold eliminateInstruction at hy
+      simp only [eliminateInstruction] at hy
       split at hy
       · simp only [List.mem_singleton] at hy; subst hy; exact hx
       · cases hy
