@@ -346,8 +346,7 @@ def translate (p : LeanCFrontend.Ast.Program) (flags : Flags) : M Output := do
   checkSharedNames p
   let p := { p with functions := p.functions.map fun f =>
     { f with body := f.body.map fun b =>
-      let (body, gone) := (undoInitTemps (dropDeclarationPoints b.body)).run #[]
-      { b with body, locals := b.locals.filter (!gone.contains ·.name) } } }
+      { b with body := dropDeclarationPoints b.body } } }
   checkParams p
   checkGnuExtensions p
   checkUnknownBuiltins p
