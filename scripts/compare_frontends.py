@@ -71,9 +71,6 @@ Known differences that the corpus does not show, or shows only as above
   `__builtin_popcount`, `__builtin_memcpy`, the overflow, object-size and
   `va_arg_pack` builtins) is Elab's `use of unknown builtin` for both,
   wherever it is, also in a function that Cleanup would remove.
-- A GNU attribute after a parameter's declarator (`int p
-  __attribute__((unused))`), which GCC and CompCert accept, is a syntax
-  error for the frontend (`tests/gcc-extensions/cases.c`).
 - A pragma where CompCert's parser does not accept one, only as a block
   item or an external declaration: before a sub-statement (`if (c)
   #pragma ...`), after a label, among the members of a structure, or inside
@@ -137,6 +134,16 @@ Known differences that the corpus does not show, or shows only as above
   CompCert (`tests/inline-asm/rejected.c`, `tests/reject-classes/cases.c`).
   The profile does not reject the labels of declarations in system
   headers; glibc's are behind `__GNUC__`, which the driver undefines.
+  Should a header's labels make several names share one symbol
+  (`Program.sharedGlobals`, `sharedFunctions`, lean-c-frontend #184), the
+  translator rejects the program (`tests/source-facts/cases.c`).
+- A block-scope `extern` declaration of a file-scope object that a local
+  hides (`int x; int f() { int x; { extern int x; return x; } }`,
+  regression/extern1.c), which is the file-scope object (C11 6.2.2p2, p4):
+  since lean-c-frontend #184 the frontend makes it another name of the
+  symbol `x`, and its own checker then refuses the program as ill-typed
+  (`internal.check`). A frontend bug: the Lean frontend rejects it, and
+  CompCert accepts it.
 - StructPassing temporaries for structure-returning calls inside the
   initialisers of compound literals are allocated in the translator's
   traversal order, which may number them differently from CompCert.

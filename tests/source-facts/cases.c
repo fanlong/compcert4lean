@@ -49,7 +49,21 @@
    and integer-valued pointers, 0 and 1, also as array elements, members and a block-scope
    static; (40) an address, an undefined cast for CompCert, (41) a string literal and an array,
    likewise, (42) an address in a `_Bool` bit-field, likewise, (43) an address in the dead arm
-   of a constant conditional, which the frontend drops. */
+   of a constant conditional, which the frontend drops.
+
+   Initialisers of automatic objects in initialiser-list order (lean-c-frontend #166), which
+   Elab gives in layout order, each value evaluated at its own assignment
+   (`Unblock.local_initializer`): (44) designators out of layout order, with values that name
+   the object after the first step, which the frontend evaluates first into `__initv.N`
+   temporaries and the translator puts back, (45) such an initialiser in a `for` clause, (46)
+   a volatile array initialised out of layout order. (47) String initialisers that a later
+   designator expands (lean-c-frontend #187): Elab's elements are the raw code units as `int`
+   constants, `255` for `"\xff"` in a `char`, where the frontend gives `-1`.
+
+   (48) A name that shares a symbol with another through an `__asm__` label in a system header
+   (`Program.sharedFunctions`, lean-c-frontend #184), which CompCert's parser rejects, and the
+   translator too (`Program.checkSharedNames`). (49) Array parameters with constant bounds and
+   `static` (`Param.outerBound`, lean-c-frontend #189), which Elab adjusts to pointers. */
 
 int g1;
 int g2 = 2;
@@ -264,4 +278,43 @@ struct s { _Bool f : 1; int g; } s = { &a[1], 1 };
 #elif CASE == 43
 int a[2];
 _Bool b = 1 ? (int *)0 : &a[0];
+#elif CASE == 44
+int f(int);
+int g(void)
+{
+  int a[2] = { [1] = (a[0] = 9, 2), [0] = 1 };
+  int b[3] = { [1] = 1, [0] = (b[1] = 9, 2), [2] = f(b[0]) };
+  struct { int x, y; } s = { .y = f(1), .x = (s.y, f(2)) };
+  return a[0] + b[1] + s.x;
+}
+#elif CASE == 45
+int g(void)
+{
+  int r = 0;
+  for (int c[2] = { [1] = 3, [0] = c[1] }, i = 0; i < 2; i++) r += c[i];
+  return r;
+}
+#elif CASE == 46
+int g(void) { volatile int v[3] = { [2] = 1, [0] = 2 }; return v[0] + v[2]; }
+#elif CASE == 47
+struct S { char a[4]; };
+struct T { signed char a[3]; };
+struct U { unsigned char a[4]; };
+struct W { int a[3]; };
+int g(void)
+{
+  struct S s = { .a = "\xff" "BC", .a[2] = 'x' };
+  struct T t = { .a = "\x80\x7f", .a[1] = 1 };
+  struct U u = { .a = "\x80\xfe", .a[2] = 1 };
+  struct W w = { .a = L"\xffffffff" L"A", .a[1] = L'B' };
+  return s.a[0] + t.a[0] + u.a[0] + w.a[0];
+}
+#elif CASE == 48
+# 1 "/usr/include/source-facts-48.h" 1 3 4
+extern int h(void) __asm__("f");
+# 1000 "cases.c" 2
+int f(void) { return 1; }
+int g(void) { return h(); }
+#elif CASE == 49
+int g(int a[static 3], const int b[4], int n, int c[const 2][3]) { return a[0] + b[1] + c[1][2] + n; }
 #endif

@@ -93,7 +93,7 @@ partial def staticValue (e : AExpr) : M SVal := do
 /-- The address of a static lvalue. -/
 partial def staticAddress (e : AExpr) : M SVal := do
   match e.node with
-  | .var (.global sym) => return .addr (← globalName sym) 0
+  | .var (.global sym _) => return .addr (← globalName sym) 0
   | .stringLit _ =>
       let .Evar x _ ← convLV e | fail "internal error: string literal"
       return .addr ((← get).atomNames[(PArith.BinPos.Pos.to_nat x) - 1]!) 0
@@ -246,7 +246,10 @@ def initSingle (t : type) (v : SVal) : M Datum := do
   | .int n, .Tint .I16 _ _ => return .i16 n
   | .int n, .Tint .I32 _ _ => return .i32 n
   | .int n, .Tlong .. | .int n, .Tpointer .. => return .i64 n
-  | .float v, .Tfloat sz _ => if floatSizeOf v == some sz then return .float v else initErr "type mismatch in initializer"
+  | .float v, _ => if let some why := unrepresentable? v then initErr why else
+      match t with
+      | .Tfloat sz _ => if floatSizeOf v == some sz then return .float v else initErr "type mismatch in initializer"
+      | _ => initErr "type mismatch in initializer"
   | .addr s o, .Tlong .. | .addr s o, .Tpointer .. => return .addr s o
   | _, _ => initErr "type mismatch in initializer"
 

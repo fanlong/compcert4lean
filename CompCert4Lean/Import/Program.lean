@@ -55,7 +55,7 @@ structure Output where
 partial def exprRefs (acc : Array String × Array QualType) (e : AExpr) : Array String × Array QualType :=
   let acc := (acc.1, acc.2.push e.ty)
   let acc := match e.node with
-    | .var (.global s) => (acc.1.push s, acc.2)
+    | .var (.global s _) => (acc.1.push s, acc.2)
     | .stringLit s => (acc.1.push s, acc.2)
     | .sizeofType t _ | .alignofType t _ => (acc.1, acc.2.push t)
     | _ => acc
@@ -287,10 +287,40 @@ def extFunction (name : String) (t : type) : M (fundef function) := do
 def initKindOf (data : List Common.AST.init_data) : String :=
   if data.any (fun d => match d with | .Init_addrof .. => true | _ => false) then "init_reloc" else "init"
 
+/-- The other names of a symbol (`Program.sharedGlobals`,
+`Program.sharedFunctions`, lean-c-frontend #184): C identifiers that
+`__asm__` labels make share a symbol. CompCert's parser has no `asm` label
+on a declaration, and the profile's `asm-label` class rejects them outside
+the system headers (`Api.profileFor`), so only a header can give one. Each
+name would be a separate entity of one symbol, which a Csyntax program
+cannot express, so the program is rejected rather than merged. -/
+def checkSharedNames (p : CFrontend.Ast.Program) : M Unit := do
+  let shared := (p.sharedGlobals.map fun g => (g.name, g.symbol)) ++
+    p.sharedFunctions.map fun f => (f.name, f.symbol)
+  if let some (name, sym) := shared[0]? then
+    fail s!"'{name}' is another name of the symbol '{sym}' through an '__asm__' label, \
+      which CompCert does not support"
+
+/-- The outermost array bounds of parameters (`Param.outerBound`,
+lean-c-frontend #189). Elab adjusts `T a[n]` and `T a[static n]` to
+`T *a` and drops the bound, which C2C never sees, so a constant bound is
+ignored. A variable one is a variable length array, which the profile
+excludes, as Elab does (`size of array is not a compile-time constant`). -/
+def checkParams (p : CFrontend.Ast.Program) : M Unit := do
+  for f in p.functions do
+    if let some b := f.body then
+      for q in b.params do
+        if let some { len := .variable _, .. } := q.outerBound then
+          excluded "variable length arrays"
+
 /-- Translate a program. -/
 def translate (p : CFrontend.Ast.Program) (flags : Flags) : M Output := do
+  checkSharedNames p
   let p := { p with functions := p.functions.map fun f =>
-    { f with body := f.body.map fun b => { b with body := dropDeclarationPoints b.body } } }
+    { f with body := f.body.map fun b =>
+      let (body, gone) := (undoInitTemps (dropDeclarationPoints b.body)).run #[]
+      { b with body, locals := b.locals.filter (!gone.contains ·.name) } } }
+  checkParams p
   checkUnknownBuiltins p
   let tops := topDecls p
   modify fun s => { s with program := p, flags }

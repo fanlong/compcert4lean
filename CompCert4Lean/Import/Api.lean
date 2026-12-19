@@ -99,7 +99,9 @@ The four classes of lean-c-frontend #102 are GNU C that CompCert rejects
 - `asm-label`: CompCert's parser has no `asm` label on a declaration. The
   class does not reject the labels of declarations in system headers;
   glibc's are behind `__GNUC__`, which the driver undefines
-  (`Main.compcertMacros`), as CompCert's preprocessor does.
+  (`Main.compcertMacros`), as CompCert's preprocessor does. Should a
+  header's labels make several names share a symbol, the translator
+  rejects the program (`Program.checkSharedNames`, lean-c-frontend #184).
 - `register-variable`: an explicit register variable has an `asm` label, a
   syntax error for CompCert too.
 - `nonscalar-cast`: Elab casts only to `void` or a scalar type; GCC's cast
