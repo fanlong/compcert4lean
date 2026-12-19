@@ -24,7 +24,7 @@
    member, (17) on a parameter, (18) on a K&R parameter, (20) a vector mode, `V4SF`.
 
    (23) An attribute after a parameter's declarator (`int p __attribute__((unused))`), which GCC
-   and CompCert accept and the frontend's parser does not (`parse.expected`).
+   and CompCert accept, and the frontend too since lean-c-frontend #136: the Csyntax is equal.
 
    GCC's builtins for overflow and fortification (lean-c-frontend #100, #104, #110), none of
    which C2C's or x86's builtin tables declare, so that Elab rejects every call (`use of unknown

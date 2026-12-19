@@ -34,8 +34,8 @@ EXPECTED[6] = (E, ["-fcommon"])
 EXPECTED.update({n: (L, []) for n in (9, 10, 11, 12, 15, 16, 17, 18, 20)})
 # `__has_builtin` of a libc builtin: 1 for GCC's preprocessor, 0 with `--reject=libc-builtin`.
 EXPECTED[22] = (O, [])
-# An attribute after a parameter's declarator: outside the frontend's parser.
-EXPECTED[23] = (L, [])
+# An attribute after a parameter's declarator, which the frontend parses since lean-c-frontend #136.
+EXPECTED[23] = (E, [])
 # GCC's overflow, object-size and va_arg_pack builtins, unknown to CompCert, and a checking
 # builtin, which `libc-builtin` rejects.
 EXPECTED.update({n: (B, []) for n in (24, 25, 26, 27, 28, 29)})
@@ -45,7 +45,7 @@ EXPECTED[33] = (E, ["-D_FORTIFY_SOURCE=2", "-D__OPTIMIZE__"])
 # The diagnostic of each Lean rejection.
 DIAGNOSTIC = {**{n: "profile.libc-builtin" for n in (1, 2, 3, 28)},
               **{n: "profile.mode" for n in (10, 11, 12, 15, 16, 17, 18, 20)},
-              9: "attr.mode-type", 23: "parse.expected"}
+              9: "attr.mode-type"}
 # The translator's rejections, with Elab's message.
 MESSAGE = {n: "use of unknown builtin" for n in (24, 25, 26, 27, 29)}
 
