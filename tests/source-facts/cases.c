@@ -54,8 +54,9 @@
    Initialisers of automatic objects in initialiser-list order (lean-c-frontend #166), which
    Elab gives in layout order, each value evaluated at its own assignment
    (`Unblock.local_initializer`): (44) designators out of layout order, with values that name
-   the object after the first step, which the frontend evaluates first into `__initv.N`
-   temporaries and the translator puts back, (45) such an initialiser in a `for` clause, (46)
+   the object after the first step, which the frontend evaluates at their own steps
+   (lean-c-frontend #233; before, into `__initv.N` temporaries that the translator put back),
+   (45) such an initialiser in a `for` clause, (46)
    a volatile array initialised out of layout order. (47) String initialisers that a later
    designator expands (lean-c-frontend #187): Elab's elements are the raw code units as `int`
    constants, `255` for `"\xff"` in a `char`, where the frontend gives `-1`.
@@ -63,7 +64,21 @@
    (48) A name that shares a symbol with another through an `__asm__` label in a system header
    (`Program.sharedFunctions`, lean-c-frontend #184), which CompCert's parser rejects, and the
    translator too (`Program.checkSharedNames`). (49) Array parameters with constant bounds and
-   `static` (`Param.outerBound`, lean-c-frontend #189), which Elab adjusts to pointers. */
+   `static` (`Param.outerBound`, lean-c-frontend #189), which Elab adjusts to pointers.
+
+   The AST changes of lean-c-frontend f225a94: (50, 51) labels as values (#229) and (52) the
+   static initialisation of a flexible array member (#214), which the translator rejects, and
+   (53) empty braces for it; (54, 55, 75) static conditionals, whose condition the frontend
+   keeps (#367); (56, 57) the truth and comparisons of addresses in static initialisers
+   (#332) and (78 to 80) integers computed from addresses, which the frontend folds; (58 to
+   60, 81) the `<math.h>` builtins with nodes (#230); (61 to 64) block-scope `extern`
+   declarations of hidden identifiers and their linkage (#363); (65, 66) the types of
+   references in a block-scope declaration's scope (#369); (67) `return` of a void expression
+   (#231); (68) an `aligned` that lowers an object's alignment (#350); (69, 76) declarations
+   in generic selections (#344) and (77) compound literals in `sizeof`, which are not
+   evaluated; (70) a tag in an earlier array dimension (#347); (71) null pointer constants
+   (#327); (72) `__builtin_types_compatible_p`; (73) a designator range; (74) initialiser
+   values that read the object (#233); (82) empty braces. */
 
 int g1;
 int g2 = 2;
@@ -317,4 +332,93 @@ int f(void) { return 1; }
 int g(void) { return h(); }
 #elif CASE == 49
 int g(int a[static 3], const int b[4], int n, int c[const 2][3]) { return a[0] + b[1] + c[1][2] + n; }
+#elif CASE == 50
+int f(int i) { static void *t[] = { &&a, &&b }; goto *t[i]; a: return 1; b: return 2; }
+#elif CASE == 51
+void *g(void) { l: return &&l; }
+#elif CASE == 52
+struct s { int n; int a[]; };
+struct s x = { 2, { 1, 2 } };
+int g(void) { return x.a[1]; }
+#elif CASE == 53
+struct s { int n; int a[]; };
+struct s x = { 2, {} };
+int g(void) { return x.n; }
+#elif CASE == 54
+int x, y;
+int *p = &x ? &y : 0;
+#elif CASE == 55
+int y;
+int *p = 1 ? &y : 0, *q = 0 ? &y : 0;
+#elif CASE == 56
+int a;
+int x = (&a == 0), z = (&a != 0);
+#elif CASE == 57
+int a[2];
+int b = !a, c = a && 1, d = (_Bool)a + 1;
+#elif CASE == 58
+float g(float x) { return __builtin_fabsf(x); }
+#elif CASE == 59
+double g(double x) { return __builtin_floor(x) + __builtin_ceil(x); }
+#elif CASE == 60
+double g(double x, double y) { return __builtin_copysign(x, y); }
+#elif CASE == 61
+int x = 5;
+int f(void) { int x = 3; { extern int x; return x; } }
+#elif CASE == 62
+static int x = 5;
+int f(void) { int x = 3; { extern int x; return x; } }
+#elif CASE == 63
+int f(void) { static int x; extern int x; return x; }
+#elif CASE == 64
+static int x = 1;
+extern int x;
+int f(void) { return x; }
+#elif CASE == 65
+int g();
+int f(void) { { extern int g(int); g(1); } return g(2); }
+int g(int a) { return a; }
+#elif CASE == 66
+extern int a[];
+int f(void) { { extern int a[4]; return sizeof a; } }
+int a[4];
+#elif CASE == 67
+void g(void);
+void f(void) { return g(); }
+#elif CASE == 68
+long a __attribute__((aligned(4)));
+long *f(void) { return &a; }
+#elif CASE == 69
+enum { N = 1 };
+int f(void) { (void)_Generic(0, int: 0, default: sizeof(enum { N = 2 })); return N; }
+#elif CASE == 70
+int f(void) { return sizeof(char[sizeof(enum { N = 2 })][N]); }
+#elif CASE == 71
+int f(int (*p)(void), int c) { int (*q)(void) = c ? p : 0; return ((void *)0 == p) + (p == 0) + (q != (void *)0); }
+#elif CASE == 72
+int f(void) { return __builtin_types_compatible_p(const int[3], int[3]); }
+#elif CASE == 73
+int f(int x) { int a[4] = { [0 ... 3] = x }; return a[2]; }
+#elif CASE == 74
+int f(void) { int a[2] = { 1, a[0] }; int b[3] = { [0] = 1, [2] = (b[1] = 9, 2) }; return a[1] + b[1]; }
+#elif CASE == 75
+int f(void);
+int (*p)(void) = &f ? f : 0;
+#elif CASE == 76
+int f(void) { return _Generic(0, int: 1, default: ((int[2]){1, 2})[0]); }
+#elif CASE == 77
+int f(void) { return sizeof((int[3]){1, 2, 3}); }
+#elif CASE == 78
+int x;
+long a = (long)&x + 3;
+#elif CASE == 79
+int a[4];
+long d = (unsigned long)&a[3] - (unsigned long)a;
+#elif CASE == 80
+int x;
+int *p = (int *)((unsigned long)&x + 4);
+#elif CASE == 81
+float g(float x) { return __builtin_fabsf(x) + __builtin_fabs(x); }
+#elif CASE == 82
+int a[2] = {};
 #endif

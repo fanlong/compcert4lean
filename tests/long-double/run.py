@@ -31,6 +31,8 @@ EXPECTED = {
     16: (E, E), 17: (B, E), 18: (B, E),
     # __SIZEOF_LONG_DOUBLE__: 16 from CompCert's preprocessor, 8 on x86_64-linux-ldbl64.
     19: (D, D),
+    # `__builtin_fabsl`: Elab has no such builtin (lean-c-frontend #230 gives the frontend one).
+    20: (B, B),
 }
 
 

@@ -3,8 +3,10 @@
 frontends (lean-c-frontend #111).
 
 Each CASE of cases.c is compared (`compare_frontends.compare_unit`), and the verdict must be the
-expected one: `equal`, or `lean rejected` with the translator's diagnostic where the scope of a
-block-scope declaration would decide a reference's alignment.
+expected one: `equal`, or `lean rejected` with the translator's diagnostic where CompCert's
+`aligned` would lower a member's alignment. A reference has the alignment of the declaration in
+scope, which the frontend's scopes decide (lean-c-frontend #117; cases 26 to 31), and a member's
+own alignment specifiers are its type's, as in Elab (32 to 35).
 
 Usage: python3 tests/alignment/run.py [--jobs N] [--artifacts DIR]
 """
@@ -22,9 +24,11 @@ from compare_frontends import REPO, SCRATCH, compare_unit  # noqa: E402
 
 E, L = "equal", "lean rejected"
 
-EXPECTED = {n: E for n in range(1, 30)}
-EXPECTED.update({n: L for n in (26, 28, 29)})
-DIAGNOSTIC = "depends on which of its block-scope declarations is in scope"
+EXPECTED = {n: E for n in range(1, 36)}
+# `aligned(1)` on a member of natural alignment 8: CompCert lowers its alignment, GCC and the
+# frontend do not, so the translator rejects it.
+EXPECTED[34] = L
+DIAGNOSTIC = "below its natural alignment"
 
 
 def main():
