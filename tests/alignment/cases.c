@@ -3,10 +3,12 @@
    combines a declaration's type with the earlier declarations', so that a reference has the
    alignment of the declaration in scope, and C2C gives the definition the type of the
    declaration it keeps (`cleanupGlobals`). The translator reads both from the frontend's
-   declarations (lean-c-frontend #111, `DeclLoc.alignas`, `DeclLoc.gnuAligned`). The AST does
-   not record where a block-scope declaration's scope ends: where it would decide the
-   alignment of a reference, the translator rejects the reference (26, 28, 29).
-   `run.py` checks the expected verdicts.
+   declarations (lean-c-frontend #111, `DeclLoc.alignas`, `DeclLoc.gnuAligned`) and their
+   scopes (#117, `DeclLoc.scopeStart`, `DeclLoc.scopeEnd`): the declaration in scope is the
+   innermost block-scope one whose scope contains the reference, else the last file-scope one,
+   and its alignment the largest that it or an earlier declaration, at any scope, gives.
+   A member's own specifiers (#117, `Member.alignas`, `Member.gnuAligned`) are likewise
+   attributes of its type in Elab. `run.py` checks the expected verdicts.
 
    (1) a use before the declaration that gives the alignment, and one after; (2) `_Alignas` on
    an `extern` declaration, then the definition without; (3) `aligned` on an `extern`
@@ -30,7 +32,12 @@
    then an aligned block-scope `extern` and a use in its block; (27) a `static` object, then
    an aligned `extern` declaration, which is static; (28) a definition, an aligned block-scope
    `extern` in one function, a plain one in the next; (29) a definition, then an aligned
-   block-scope `extern` in an inner block and a use after that block. */
+   block-scope `extern` in an inner block and a use after that block; (30) an aligned
+   block-scope `extern`, then a plain file-scope redeclaration and a use; (31) uses in and
+   after the branches and blocks of aligned and plain block-scope `extern`s, and a local that
+   hides one. (32) `aligned(4)` on an `int` member, its natural alignment; (33) `_Alignas(8)`
+   on a member; (34) `aligned(1)` on a `double` member, which CompCert lowers and GCC does
+   not: rejected; (35) `aligned(16)` on a `char` member, and two `aligned` on one member. */
 #if CASE == 1
 extern int x;
 int *g(void) { return &x; }
@@ -153,4 +160,22 @@ int g(void) { extern int q; return q; }
 #elif CASE == 29
 int q;
 int f(void) { { extern _Alignas(16) int q; q = 1; } return q; }
+#elif CASE == 30
+int q;
+int f(void) { extern _Alignas(16) int q; return q; }
+int q;
+int g(void) { return q; }
+#elif CASE == 31
+int q;
+int f(void) { if (q) { extern _Alignas(16) int q; return q; } else return q; }
+int g(void) { int r = 0; { extern int q; r = q; } { int q = 2; r += q; } return r + q; }
+#elif CASE == 32
+struct s { char c; int x __attribute__((aligned(4))); } s;
+#elif CASE == 33
+struct s { char c; _Alignas(8) int x; } s;
+#elif CASE == 34
+struct s { char c; double d __attribute__((aligned(1))); } s;
+#elif CASE == 35
+struct s { char c; char d __attribute__((aligned(16))); int e __attribute__((aligned(2), aligned(8))); } s;
+int f(void) { return sizeof(struct s) + _Alignof(struct s); }
 #endif
