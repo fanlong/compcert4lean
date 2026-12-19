@@ -275,9 +275,6 @@ def topStorage (decls : Array TopDecl) (name : String) (declLocs : Array DeclLoc
     else if sto == "extern" then "extern"
     else old
 
-/-- The frontend's objects for compound literals outside functions. -/
-def isCompoundLiteral (name : String) : Bool := name.startsWith "__compound_literal."
-
 /-- A sort key: position, then rank among the objects emitted at that
 position (an enclosing function's `__func__` and block-scope statics come
 before it), then source offset. -/

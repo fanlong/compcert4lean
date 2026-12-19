@@ -447,6 +447,10 @@ partial def compoundGroups : AStmt → List (Option String × List String)
   | .ret (some e) => [(none, compoundsOf e)]
   | _ => []
 
+/-- The frontend's objects for compound literals: globals outside
+functions, locals inside them. -/
+def isCompoundLiteral (name : String) : Bool := name.startsWith "__compound_literal."
+
 /-- The locals of a body in the order of `Unblock.unblock_fundef`'s list:
 the frontend's order, declaration order, with each statement's compound
 literals in Unblock's order and before a local they initialise. -/
@@ -464,6 +468,12 @@ def unblockLocals (body : LeanCFrontend.Ast.FunctionBody) : Array LocalVar := Id
   let mut emitted : Std.HashSet String := {}
   let mut out : Array LocalVar := #[]
   for v in body.locals do
+    -- A compound literal that is never evaluated (in the operand of
+    -- `sizeof`, or in an association of a generic selection that is not
+    -- selected, lean-c-frontend #344) is in the frontend's locals, but
+    -- not in the body; Unblock makes a local of a literal only where it
+    -- converts it.
+    if isCompoundLiteral v.name && !groupOf.contains v.name then continue
     let g? := (groupOf.get? v.name).orElse fun _ => anchorOf.get? v.name
     if let some g := g? then
       if !done.contains g then
