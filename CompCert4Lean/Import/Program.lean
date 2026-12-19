@@ -401,13 +401,9 @@ def translate (p : LeanCFrontend.Ast.Program) (flags : Flags) : M Output := do
   checkLayouts
   -- The globals' explicit alignments, which their references carry, as
   -- the declaration in scope gives them (`Types.useAlignas`).
-  let functionOffsets := (p.functions.filterMap fun f =>
-    if f.body.isNone then none
-    else (f.declLocs.find? (·.status == .definition)).map (·.loc.offset)).qsort (· < ·)
-  modify fun s => { s with functionOffsets }
   for g in p.globals do
     if kept.contains g.symbol then
-      if let some ds := alignDecls functionOffsets g.declLocs then
+      if let some ds := alignDecls g.declLocs then
         -- Every declaration's alignment is among them (lean-c-frontend #111).
         unless (ds.back?.bind (·.alignas)) == g.explicitAlign.map log2 do
           fail s!"internal error: the alignments of the declarations of '{g.name}'"
@@ -541,7 +537,7 @@ def translate (p : LeanCFrontend.Ast.Program) (flags : Flags) : M Output := do
         let x ← intern name
         -- The alignment of the declaration C2C keeps (`Types.keptDecl`).
         let ty0 ← convType g.type
-        let ty := match definitionAlignas functionOffsets g.declLocs with
+        let ty := match definitionAlignas g.declLocs with
           | some l => setAlignas l ty0
           | none => ty0
         let size ← sizeofT ty
