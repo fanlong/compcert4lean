@@ -21,6 +21,8 @@ ALLOCATOR = "irc"
 BUILD = REPO / ".lake" / "prototype"
 LEAN = REPO / ".lake" / "build" / "bin" / "leanCompiler"
 LEAN_FRONTEND = REPO / ".lake" / "build" / "bin" / "leanFrontend"
+LEAN_PRINTER = REPO / ".lake" / "build" / "bin" / "leanPrinter"
+PRINTERS = ("ocaml", "lean")
 _SYSTEM_INCLUDE_DIRS = {}
 
 
@@ -143,18 +145,20 @@ def tool_environment(root):
     return {**os.environ, "COMPCERT_CONFIG": str(root / "compcert.ini")}
 
 
-def prepare(root, *, lean_session=None, frontend="ocaml"):
+def prepare(root, *, lean_session=None, frontend="ocaml", printer="ocaml"):
+    if printer not in PRINTERS:
+        raise CompileError(f"unknown printer: {printer}")
     if lean_session is not None:
         lean_session.close()
     try:
-        return prepare_toolchain(root, lean_session, frontend)
+        return prepare_toolchain(root, lean_session, frontend, printer)
     except BaseException:
         if lean_session is not None:
             lean_session.close()
         raise
 
 
-def prepare_toolchain(root, lean_session, frontend="ocaml"):
+def prepare_toolchain(root, lean_session, frontend="ocaml", printer="ocaml"):
     root = Path(root).resolve()
     if revision(root) != PIN:
         raise CompileError(f"CompCert must be pinned at {PIN}")
@@ -166,10 +170,12 @@ def prepare_toolchain(root, lean_session, frontend="ocaml"):
         "compcert": [root / "ccomp", "-version"],
     }
     with ThreadPoolExecutor(max_workers=len(version_commands) + 1) as executor:
-        # The Lean C frontend (and its dependency) is built only when used.
-        targets = ["leanCompiler"] + (["leanFrontend"] if frontend == "lean" else [])
+        # The Lean C frontend and the Lean printer (and their dependencies)
+        # are built only when used.
+        targets = ["leanCompiler", *(["leanFrontend"] if frontend == "lean" else []),
+                   *(["leanPrinter"] if printer == "lean" else [])]
         lean_build = executor.submit(execute, ["lake", "build", *targets],
-                                     cwd=REPO, log=BUILD / "lean-build")
+                                     cwd=REPO, log=BUILD / ("lean-build" if printer == "ocaml" else "lean-printer-build"))
         outputs = executor.map(
             lambda command: execute(command, cwd=REPO, env=tool_environment(root)).decode().strip(),
             version_commands.values())
@@ -211,6 +217,7 @@ def prepare_toolchain(root, lean_session, frontend="ocaml"):
     versions["prototype_sha256"] = {str(path.relative_to(REPO)): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in sorted([REPO / "lakefile.toml", *REPO.glob("CompCert4Lean/Prototype/*.lean"),
                             *REPO.glob("CompCert4Lean/Allocator/*.lean"),
+                            *REPO.glob("CompCert4LeanAsm/*.lean"),
                             *REPO.glob("CompCert4Lean/Allocator/Complete/*.lean"),
                             *REPO.glob("bridge/*.ml"), *REPO.glob("scripts/*.py")])}
     (BUILD / "versions.json").write_text(json.dumps(versions, indent=2) + "\n")
@@ -465,6 +472,9 @@ def publish_output(source, output):
 def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, lean_session=None,
                    bridge_session=None):
     root = options.compcert_root.resolve()
+    printer = getattr(options, "printer", "ocaml")
+    if printer not in PRINTERS:
+        raise CompileError(f"unknown printer: {printer}")
     inputs, outputs = validate_inputs(options)
     BUILD.mkdir(parents=True, exist_ok=True)
     folder = Path(artifact_dir) if artifact_dir else Path(tempfile.mkdtemp(prefix="compile-", dir=BUILD))
@@ -475,7 +485,7 @@ def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, 
         lean_session = LeanSession(folder)
     try:
         if not prepared:
-            prepare(root, lean_session=lean_session, frontend=getattr(options, "frontend", "ocaml"))
+            prepare(root, lean_session=lean_session, frontend=getattr(options, "frontend", "ocaml"), printer=printer)
         timeout = options.compile_timeout if timeout is None else timeout
         if timeout <= 0:
             raise CompileError("compilation timeout must be positive")
@@ -485,7 +495,7 @@ def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, 
                     "allocator_pipeline": allocator_pipeline(), "timeout_seconds": timeout,
                     "configuration": {"pic": options.pic, "pie": False, "common": options.common,
                                       "optimization": options.optimization},
-                    "standard": options.std,
+                    "standard": options.std, "printer": printer,
                     "language": options.language, "preprocessor": options.preprocessor, "stages": [],
                     "frontend": getattr(options, "frontend", "ocaml"),
                     "versions": versions, "success": False}
@@ -545,7 +555,11 @@ def compile_source(options, *, prepared=False, artifact_dir=None, timeout=None, 
                     else:
                         record("lean", lambda: lean_session.compile(unit / "csyntax.json", unit / "asm.json",
                                deadline=deadline, log=unit / "lean"))
-                    if lean_frontend:
+                    if printer == "lean":
+                        record("assembly_print", lambda: execute([LEAN_PRINTER, unit / "csyntax.json", unit / "asm.json",
+                               unit / "output.s"], cwd=REPO, timeout=max(0.001, deadline - time.monotonic()),
+                               log=unit / "printer"))
+                    elif lean_frontend:
                         csyntax = json.loads((unit / "csyntax.json").read_text())
                         record("assembly_print", lambda: bridge.request({"operation": "print_named",
                                "root": str(root), "standard": options.std,

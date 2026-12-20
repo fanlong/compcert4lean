@@ -22,6 +22,7 @@ python3 tests/prototype/test_benchmarks.py
 python3 scripts/smoke_test.py
 python3 scripts/small_tests.py --optimization O0
 python3 scripts/small_tests.py --optimization O2
+python3 tests/inline-asm/run.py
 python3 scripts/small_tests.py --optimization O0 --allocator complete
 python3 scripts/small_tests.py --optimization O2 --allocator complete
 python3 tests/inline-asm/frontends.py

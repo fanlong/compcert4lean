@@ -167,6 +167,28 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   builtin patterns adapted in bridge/bridge.ml. The linked upstream frontend,
   printer and runtime retain their respective licenses.
 
+* The opt-in Lean assembly back end (CompCert4LeanAsm/, a sibling of
+  CompCert4Lean/, used only by `--printer=lean`). Expand.lean adapts
+  x86/Asmexpand.ml and backend/Asmexpandaux.ml, together with the builtin checks
+  of bridge/bridge.ml. Emit.lean adapts x86/TargetPrinter.ml, backend/PrintAsm.ml
+  and backend/PrintAsmaux.ml. Both carry the INRIA terms. Library.lean, which
+  holds the imports of the assembly library, and Main.lean, the leanPrinter
+  driver, are MIT.
+
+* Lean dependencies of the Lean assembly back end. These are fetched by Lake at
+  the commits pinned in lake-manifest.json and are not included here. A
+  leanPrinter binary links them, so it is subject to their terms as well.
+  - lean-verified-asm (https://github.com/kim-em/lean-verified-asm), Apache-2.0
+    (LICENSES/Apache-2.0.txt). Its NOTICE file, which states that the library
+    is original work, is reproduced in LICENSES/lean-verified-asm-NOTICE.txt
+    and must accompany any distribution that includes it.
+  - Kraken (https://github.com/kim-em/kraken, a fork of AeneasVerif/kraken),
+    a dependency of lean-verified-asm, MIT, "Copyright (c) 2026 AeneasVerif"
+    (its LICENSE).
+  - lean-hardware-float, which Kraken also uses (see the Lake dependency below).
+  The leanCompiler and the CompCert4Lean library import neither
+  lean-verified-asm nor Kraken.
+
 * Tests. Imported files under tests/small-tests/ are identified, by path and
   hash, in tests/small-tests/provenance.json. Their default is GPL-2.0-or-later,
   subject to individual notices, including those in spass/. See the corpus

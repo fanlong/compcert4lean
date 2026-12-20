@@ -50,3 +50,21 @@ root = "tests.allocator.keytypes.KeyTypesProbe"
 [[lean_exe]]
 name = "floatDiff"
 root = "tests.floats.Main"
+
+# The assembly library behind the opt-in `--printer=lean` path. Only the
+# `CompCert4LeanAsm` library and the `leanPrinter` executable import it; the
+# compiler library and `leanCompiler` do not, so the default targets never
+# build it.
+[[require]]
+name = "lean-verified-asm"
+git = "https://github.com/kim-em/lean-verified-asm.git"
+rev = "d905d0e3c61994d2a693204e69b1d17f2bb3a4be"
+
+# The Lean assembly expansion and printer (`--printer=lean`). Not a default
+# target: build it with `lake build leanPrinter`.
+[[lean_lib]]
+name = "CompCert4LeanAsm"
+
+[[lean_exe]]
+name = "leanPrinter"
+root = "CompCert4LeanAsm.Main"
