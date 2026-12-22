@@ -104,3 +104,13 @@ jobs:
           set -o pipefail
           lake env lean tests/prototype/Trust.lean 2>&1 | tee trust.log
           python3 tests/prototype/check_trust.py trust.log tests/prototype/Trust.lean
+
+      - name: Lean assembly printer (opt-in --printer=lean)
+        shell: bash
+        run: |
+          set -o pipefail
+          lake build leanPrinter
+          lake env lean --run tests/prototype/NoSorry.lean \
+            CompCert4LeanAsm.Library CompCert4LeanAsm.Expand CompCert4LeanAsm.Emit CompCert4LeanAsm.Main
+          lake env lean tests/prototype/PrinterTrust.lean 2>&1 | tee printer-trust.log
+          python3 tests/prototype/check_trust.py printer-trust.log tests/prototype/PrinterTrust.lean
