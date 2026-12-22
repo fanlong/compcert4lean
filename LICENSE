@@ -202,12 +202,12 @@ File guide (Lean paths below are relative to CompCert4Lean/)
   tests/allocator/Complete.lean and tests/optimization/).
 
 * Lean C frontend (opt-in --frontend=lean). The leanFrontend executable
-  (Import/) links the Lake dependency CFrontend
+  (Import/) links the Lake dependency LeanCFrontend
   (https://github.com/kim-em/lean-c-frontend, pinned in lake-manifest.json),
   copyright 2026 Lean FRO, LLC, under the Apache License 2.0. Its LICENSE and
-  NOTICE files ship with the dependency's sources (.lake/packages/CFrontend/)
+  NOTICE files ship with the dependency's sources (.lake/packages/LeanCFrontend/)
   and must accompany any distribution of leanFrontend; copies are in
-  LICENSES/Apache-2.0.txt and LICENSES/CFrontend-NOTICE.txt. The compiler library
+  LICENSES/Apache-2.0.txt and LICENSES/LeanCFrontend-NOTICE.txt. The compiler library
   does not import it. Import/{Api,Emit,Float}.lean are MIT. The modules
   of Import/ that mirror CompCert's C2C and cparser passes carry the
   dual-licensed terms above, and Import/{Data,Main,Asm}.lean, which follow

@@ -95,6 +95,8 @@ double f(const char *s) { return strtold(s, 0); }
 double f(void) { return LDBL_MAX + LDBL_MANT_DIG; }
 #elif CASE == 19
 int n = __SIZEOF_LONG_DOUBLE__;
+#elif CASE == 20
+long double g(long double x) { return __builtin_fabsl(x); }
 #endif
 
 int main(void) { return 0; }

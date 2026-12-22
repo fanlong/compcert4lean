@@ -21,7 +21,7 @@ namespace CompCert4Lean.Import
 
 open Foundation.Numbers.Rocq.Coq
 open Cfrontend.Ctypes
-open CFrontend.Ast (QualType CType FunType)
+open LeanCFrontend.Ast (QualType CType FunType)
 
 def attrOf (volatile : Bool) (alignas : Option Nat := none) : attr :=
   { attr_volatile := volatile,
@@ -37,7 +37,7 @@ def addVolatile (t : type) : type :=
 def setAlignas (log : Nat) (t : type) : type :=
   change_attributes (fun a => { a with attr_alignas := (attrOf false (some log)).attr_alignas }) t
 
-def intType (k : CFrontend.IntKind) (a : attr) : M type :=
+def intType (k : LeanCFrontend.IntKind) (a : attr) : M type :=
   match k with
   | .bool => return .Tint .IBool .Unsigned a
   | .char | .schar => return .Tint .I8 .Signed a
@@ -115,6 +115,11 @@ partial def convCType (t : CType) (a : attr) : M type := do
 union result is returned through a pointer passed first, and the type
 records it (`cc_structret`). Without the option, C2C rejects such types. -/
 partial def convFunType (f : FunType) : M type := do
+  -- `T f(...)`, which the frontend accepts in the GNU dialects before C23
+  -- (lean-c-frontend #389), as GCC does, is a syntax error for CompCert's
+  -- parser, which wants a named parameter before the `...`.
+  if f.prototyped && f.variadic && f.params.isEmpty then
+    fail "a variadic function type without a named parameter ('(...)'), which CompCert's parser rejects"
   let ret ← convType f.ret
   let ps ← if f.prototyped then f.params.mapM convType else pure []
   let composite (t : type) := match t with | .Tstruct .. | .Tunion .. => true | _ => false
@@ -149,21 +154,15 @@ def objectType (q : QualType) (explicitAlign : Option Nat) : M (type × Option N
 /-- The alignment one declaration specifies (lean-c-frontend #111): the
 largest of its `_Alignas` and its `aligned` attribute, which Elab both
 makes `_Alignas` attributes of the declared type. -/
-def ownAlign (d : CFrontend.Ast.DeclLoc) : Option Nat :=
+def ownAlign (d : LeanCFrontend.Ast.DeclLoc) : Option Nat :=
   match d.alignas, d.gnuAligned with
   | some a, some b => some (max a b)
   | a, b => a <|> b
 
-/-- The function definition containing `offset`: the last one starting
-before it. -/
-def functionAt (offsets : Array Nat) (offset : Nat) : Option Nat :=
-  offsets.foldl (fun acc o => if o ≤ offset then some o else acc) none
-
 /-- The declarations of a global object, in source order, with the
 `_Alignas` attribute each has in Elab's environment (`AlignDecl`); none
 when no declaration specifies an alignment. -/
-def alignDecls (functionOffsets : Array Nat) (ds : Array CFrontend.Ast.DeclLoc) :
-    Option (Array AlignDecl) := Id.run do
+def alignDecls (ds : Array LeanCFrontend.Ast.DeclLoc) : Option (Array AlignDecl) := Id.run do
   if ds.all (ownAlign · |>.isNone) then return none
   let sorted := ds.qsort (·.loc.offset < ·.loc.offset)
   let mut out : Array AlignDecl := #[]
@@ -172,8 +171,10 @@ def alignDecls (functionOffsets : Array Nat) (ds : Array CFrontend.Ast.DeclLoc) 
     acc := match acc, ownAlign d with
       | some a, some b => some (max a b)
       | a, b => a <|> b
-    out := out.push { offset := d.loc.offset, alignas := acc.map log2,
-                      fn := if d.scope == .block then functionAt functionOffsets d.loc.offset else none }
+    let scope := match d.scopeStart, d.scopeEnd with
+      | some s, some e => some (s.offset, e.offset)
+      | _, _ => none
+    out := out.push { offset := d.loc.offset, alignas := acc.map log2, block := d.scope == .block, scope }
   return some out
 
 /-- The declaration of a global object whose type C2C gives its definition
@@ -181,7 +182,7 @@ def alignDecls (functionOffsets : Array Nat) (ds : Array CFrontend.Ast.DeclLoc) 
 object): the last with an initialiser; otherwise the last without one and
 without `extern`, or `extern` after a `static` one, whose storage it keeps
 (`Elab.combine_toplevel_definitions`); otherwise the last. -/
-def keptDecl (ds : Array CFrontend.Ast.DeclLoc) : Option CFrontend.Ast.DeclLoc := Id.run do
+def keptDecl (ds : Array LeanCFrontend.Ast.DeclLoc) : Option LeanCFrontend.Ast.DeclLoc := Id.run do
   let sorted := ds.qsort (·.loc.offset < ·.loc.offset)
   let mut strong := none
   let mut weak := none
@@ -195,34 +196,31 @@ def keptDecl (ds : Array CFrontend.Ast.DeclLoc) : Option CFrontend.Ast.DeclLoc :
 /-- The `_Alignas` attribute (a log2) of the type of a global object's
 definition (`keptDecl`): the largest alignment that it or an earlier
 declaration specifies. -/
-def definitionAlignas (functionOffsets : Array Nat) (ds : Array CFrontend.Ast.DeclLoc) :
-    Option Nat := do
+def definitionAlignas (ds : Array LeanCFrontend.Ast.DeclLoc) : Option Nat := do
   let k ← keptDecl ds
-  let decls ← alignDecls functionOffsets ds
+  let decls ← alignDecls ds
   (decls.filter (·.offset ≤ k.loc.offset)).back? >>= (·.alignas)
 
 /-- The `_Alignas` attribute (a log2) of the type of a reference at
 `offset` to the global object `sym`, `name` in CompCert: that of the
 declaration in scope there, in Elab's environment (`alignDecls`). That is
-the last file-scope declaration before the reference, unless a block-scope
-one before it, in the same function, is still in scope. The AST does not
-record where a block-scope declaration's scope ends (C11 6.2.1p4); as the
-declarations' alignments only grow in source order, the candidates agree
-when the first and the last do, and otherwise the reference is rejected. -/
+the innermost block-scope declaration whose scope contains the reference
+(`DeclLoc.scopeStart`, `DeclLoc.scopeEnd`, lean-c-frontend #117), and
+otherwise the last file-scope declaration before it. Elab gives each
+declaration the largest alignment it or an earlier one, at any scope,
+specifies (`tests/alignment` 26 to 31). -/
 def useAlignas (sym name : String) (offset : Nat) : M (Option Nat) := do
   let st ← get
   let some ds := st.globalAlignas.get? sym | return none
-  let before := ds.filter (·.offset < offset)
-  if before.isEmpty then fail s!"internal error: a reference to '{name}' before its declarations"
-  let fn := functionAt st.functionOffsets offset
-  let file := (before.filter (·.fn.isNone)).back?
-  let blocks := before.filter fun d => d.fn.isSome && d.fn == fn
-  let some last := blocks.back? | return file.bind (·.alignas)
-  let first := match file with
-    | some f => f.alignas
-    | none => blocks[0]!.alignas
-  if first == last.alignas then return last.alignas
-  fail s!"unsupported feature: a reference to '{name}' whose alignment depends on which of its block-scope declarations is in scope"
+  if ds.any (fun d => d.block && d.scope.isNone) then
+    fail s!"internal error: a block-scope declaration of '{name}' without its scope"
+  let inScope := ds.filter fun d => match d.scope with
+    | some (s, e) => s < offset && offset ≤ e
+    | none => false
+  if let some d := inScope.back? then return d.alignas
+  let some d := (ds.filter fun d => !d.block && d.offset < offset).back?
+    | fail s!"internal error: a reference to '{name}' outside the scope of its declarations"
+  return d.alignas
 
 /-- The integer kind and signedness of a bit-field's declared type, as C2C
 gives them (`convertTyp ~bitwidth`): an enumerated bit-field is unsigned
@@ -275,7 +273,7 @@ partial def containedComposites (t : CType) : List Nat :=
   | _ => []
 
 /-- The member list of a composite, with C2C's names for anonymous members. -/
-def convMembers (j : Nat) (c : CFrontend.Ast.Composite) : M (List member) := do
+def convMembers (j : Nat) (c : LeanCFrontend.Ast.Composite) : M (List member) := do
   let mut out := #[]
   let mut names := #[]
   let mut anon := 0
@@ -294,8 +292,22 @@ def convMembers (j : Nat) (c : CFrontend.Ast.Composite) : M (List member) := do
         names := names.push name
         let mut t ← convType m.type
         let natural ← pure (intOfZ (alignof (← get).compEnv t))
+        -- The member's own alignment specifiers (lean-c-frontend #117):
+        -- Elab makes them attributes of the member's type, the largest
+        -- giving its `_Alignas` attribute, also when it is the natural
+        -- alignment.
+        let own := match m.alignas, m.gnuAligned with
+          | some a, some b => some (max a b)
+          | a, b => a <|> b
         if c.packed then
           t := setAlignas (log2 (min m.align (Int.toNat natural))) t
+        else if let some n := own then
+          -- CompCert lets `aligned` lower a member's alignment; GCC and
+          -- the frontend do not, outside a packed composite, so the
+          -- layouts would differ.
+          if (n : Int) < natural then
+            fail s!"unsupported feature: 'aligned({n})' on member '{name}' of a structure or union, below its natural alignment {natural} (CompCert lowers the member's alignment, GCC does not)"
+          t := setAlignas (log2 n) t
         else if (m.align : Int) > natural then
           t := setAlignas (log2 m.align) t
         out := out.push (.Member_plain (← intern name) t)
@@ -305,7 +317,7 @@ def convMembers (j : Nat) (c : CFrontend.Ast.Composite) : M (List member) := do
 /-- The complete composites in the order in which CompCert's Elab
 completes their definitions: that of their closing braces
 (`Composite.defRange`). Composites without a definition follow. -/
-def compositeOrder (p : CFrontend.Ast.Program) : Array Nat := Id.run do
+def compositeOrder (p : LeanCFrontend.Ast.Program) : Array Nat := Id.run do
   let mut ranked : Array (Nat × Nat) := #[]
   let mut rest : Array Nat := #[]
   for h : j in [0:p.composites.size] do

@@ -24,9 +24,12 @@ explicit alignment (`Types.declAlignas`). -/
 structure AlignDecl where
   /-- The offset of the declarator's identifier (`DeclLoc.loc`). -/
   offset : Nat
-  /-- The offset of the function definition a block-scope declaration is
-  in; none at file scope. -/
-  fn : Option Nat
+  /-- Whether it is a block-scope declaration. -/
+  block : Bool
+  /-- For a block-scope declaration, the offsets after which its scope
+  begins and at which it ends (`DeclLoc.scopeStart`, `DeclLoc.scopeEnd`,
+  lean-c-frontend #117; C11 6.2.1p4, p7). -/
+  scope : Option (Nat × Nat)
   /-- The `_Alignas` attribute (a log2) of the declaration's type in
   CompCert's Elab, which combines it with the earlier declarations'
   (`Cutil.combine_types` adds the attributes, `Cutil.alignas_attribute`
@@ -40,7 +43,7 @@ structure StringLit where
   /-- The CompCert name, `__stringlit_N`. -/
   name : String
   /-- The element kind and the code units, including the terminating null. -/
-  elem : CFrontend.IntKind
+  elem : LeanCFrontend.IntKind
   units : Array Nat
   deriving Inhabited
 
@@ -85,8 +88,6 @@ structure St where
   /-- The declarations, in source order, of the globals that one of them
   gives an explicit alignment, by symbol (`Types.useAlignas`). -/
   globalAlignas : Std.HashMap String (Array AlignDecl) := {}
-  /-- The offsets of the function definitions, in source order. -/
-  functionOffsets : Array Nat := #[]
   /-- CompCert's member names, per composite of the frontend's table. -/
   memberNames : Std.HashMap Nat (Array String) := {}
   /-- The struct-return temporaries of the current function: call offset ↦
@@ -103,15 +104,15 @@ structure St where
   (`StringData.func`). -/
   funcGlobals : Std.HashMap String (String × type) := {}
   /-- The body of the function being translated. -/
-  currentBody : Option CFrontend.Ast.FunctionBody := none
+  currentBody : Option LeanCFrontend.Ast.FunctionBody := none
   /-- The frontend program. -/
-  program : CFrontend.Ast.Program := default
+  program : LeanCFrontend.Ast.Program := default
   /-- The function definitions, by symbol: the offset of the definition
   and its type with the parameters of the definition. -/
-  definedTypes : Std.HashMap String (Nat × CFrontend.Ast.QualType) := {}
+  definedTypes : Std.HashMap String (Nat × LeanCFrontend.Ast.QualType) := {}
   /-- The compound literals met since the innermost `Unblock.expand_expr`
   boundary: offset, local and initialiser. -/
-  compoundPending : Array (Nat × String × Array CFrontend.Ast.InitStep) := #[]
+  compoundPending : Array (Nat × String × Array LeanCFrontend.Ast.InitStep) := #[]
   /-- The labels SwitchNorm has generated (`SwitchNorm.new_label`). -/
   switchLabels : Nat := 0
 

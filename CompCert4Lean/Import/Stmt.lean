@@ -27,9 +27,9 @@ namespace CompCert4Lean.Import
 
 open Foundation.Numbers.Rocq.Coq
 open Cfrontend.Ctypes Cfrontend.Cop Cfrontend.Csyntax
-open CFrontend.Ast (QualType CType SubobjectStep InitStep LocalVar)
+open LeanCFrontend.Ast (QualType CType SubobjectStep InitStep LocalVar)
 
-abbrev AStmt := CFrontend.Ast.Stmt
+abbrev AStmt := LeanCFrontend.Ast.Stmt
 
 inductive ILabel where
   | case (v : Int)
@@ -54,7 +54,7 @@ inductive IStmt where
   | goto (n : String)
   | ret (e : Option AExpr)
   /-- An `asm` statement, with its output lvalues and input expressions. -/
-  | asm (info : CFrontend.Ast.AsmInfo) (outputs inputs : Array AExpr)
+  | asm (info : LeanCFrontend.Ast.AsmInfo) (outputs inputs : Array AExpr)
   deriving Inhabited
 
 /-- `Cutil.sseq`: a sequence without `skip`s. -/
@@ -90,88 +90,6 @@ partial def dropDeclarationPoints : AStmt → AStmt
   | .label n s => .label n (dropDeclarationPoints s)
   | .vlaExit ns j => .vlaExit ns (dropDeclarationPoints j)
   | s => s
-
-/-! ## Initialiser temporaries -/
-
-/-- Whether a local is one of the frontend's initialiser temporaries
-(`__initv.N`, lean-c-frontend #166). -/
-def isInitTemp (name : String) : Bool := name.startsWith "__initv."
-
-/-- The steps of an initialiser with each read of a pending temporary
-replaced by the value the temporary was initialised with, and the
-temporaries so replaced. -/
-def substInitTemps (pending : Array (String × AExpr)) (steps : Array InitStep) :
-    Array InitStep × Array String := Id.run do
-  let mut used : Array String := #[]
-  let mut out : Array InitStep := #[]
-  for st in steps do
-    match st with
-    | .store p v =>
-        let read? : Option String := match v.node with
-          | .conv .lvalue x false _ => match x.node with
-              | .var (.local n) => some n
-              | _ => none
-          | _ => none
-        match read? >>= fun n => (pending.find? (·.1 == n)).map (n, ·.2) with
-        | some (n, e) =>
-            used := used.push n
-            out := out.push (.store p e)
-        | none => out := out.push st
-    | _ => out := out.push st
-  return (out, used)
-
-mutual
-/-- The body with the frontend's initialiser temporaries put back
-(lean-c-frontend #166). The frontend evaluates a value of an automatic
-object's initialiser that names the object, after the first step, into a
-temporary `__initv.N` initialised just before the object's `init`, whose
-step then reads it. Elab has no such temporary: the initialiser keeps the
-value, and `Unblock.local_initializer` evaluates each value at its own
-assignment, in layout order (`initAssigns`). So each temporary's value goes
-back into the step that reads it, and its `init` and the local disappear;
-the names returned are those removed. A temporary whose `init` is not
-followed by an initialiser that reads it stays as it is. -/
-partial def undoInitTemps : AStmt → StateM (Array String) AStmt
-  | .block ls body => do
-      let body ← undoInitTempsIn body
-      let gone ← get
-      return .block (ls.filter (!gone.contains ·)) body
-  | .ite c t e => do return .ite c (← undoInitTemps t) (← undoInitTemps e)
-  | .while c b => do return .while c (← undoInitTemps b)
-  | .doWhile b c => do return .doWhile (← undoInitTemps b) c
-  | .for c st b i => do return .for c st (← undoInitTemps b) i
-  | .switch e b => do return .switch e (← undoInitTemps b)
-  | .case lo hi s => do return .case lo hi (← undoInitTemps s)
-  | .default s => do return .default (← undoInitTemps s)
-  | .label n s => do return .label n (← undoInitTemps s)
-  | .vlaExit ns j => do return .vlaExit ns (← undoInitTemps j)
-  | s => return s
-
-/-- `undoInitTemps` on the statements of a block. -/
-partial def undoInitTempsIn (body : Array AStmt) : StateM (Array String) (Array AStmt) := do
-  let mut out : Array AStmt := #[]
-  -- The temporaries' `init`s since the last other statement.
-  let mut pending : Array (String × AExpr × AStmt) := #[]
-  for s in body do
-    match s with
-    | .init x steps =>
-        if isInitTemp x then
-          if let #[.store #[] v] := steps then
-            pending := pending.push (x, v, s)
-            continue
-        let (steps', used) := substInitTemps (pending.map fun (n, v, _) => (n, v)) steps
-        for (n, _, st) in pending do
-          if !used.contains n then out := out.push st
-        modify (· ++ used)
-        pending := #[]
-        out := out.push (.init x steps')
-    | _ =>
-        for (_, _, st) in pending do out := out.push st
-        pending := #[]
-        out := out.push (← undoInitTemps s)
-  for (_, _, st) in pending do out := out.push st
-  return out
-end
 
 /-! ## SwitchNorm -/
 
@@ -267,6 +185,7 @@ partial def unblockStmt (s : AStmt) : M IStmt := do
   | .default s => return .labeled .default (← unblockStmt s)
   | .label n s => return .label n (← unblockStmt s)
   | .goto n => return .goto n
+  | .computedGoto _ => labelsAsValues
   | .break => return .brk
   | .continue => return .cont
   | .ret e => return .ret e
@@ -318,9 +237,9 @@ partial def spExpr (e : AExpr) : StateM (Array (Nat × QualType)) Unit := do
   | .assign l r =>
       let r' := stripImplicit r
       match r'.node with
-      | .call fn args _ => go l; spCall r' fn args
+      | .call fn args _ _ => go l; spCall r' fn args
       | _ => go r; go l
-  | .call fn args _ => spCall e fn args
+  | .call fn args _ _ => spCall e fn args
   | .builtin .embedder args "__builtin_annot" _ | .builtin .embedder args "__builtin_ais_annot" _ =>
       for a in args do go a
   | .builtin _ args _ _ => for a in args.toList.reverse do go a
@@ -343,7 +262,7 @@ def spInit : InitVal → StateM (Array (Nat × QualType)) Unit
   | .expr v =>
       let v' := stripImplicit v
       match v'.node with
-      | .call fn args _ => spExpr.spCall v' fn args
+      | .call fn args _ _ => spExpr.spCall v' fn args
       | _ => spExpr v
   | _ => pure ()
 
@@ -394,7 +313,7 @@ def caseValue (is64 : Bool) (v : Int) : Z :=
 
 /-- `C2C.convertAsm`: the `EF_inline_asm` builtin of an `asm` statement, assigned to its
 register output if it has one. -/
-def convAsm (info : CFrontend.Ast.AsmInfo) (outs ins : Array AExpr) : M expr := do
+def convAsm (info : LeanCFrontend.Ast.AsmInfo) (outs ins : Array AExpr) : M expr := do
   unless (← get).flags.inlineAsm do
     unsupported "inline 'asm' statement (consider adding option [-finline-asm])"
   let (txt, output, inputs) ← asmTransf info outs ins
@@ -486,7 +405,7 @@ partial def convStmt : IStmt → M statement
 /-- The Lean C frontend puts `main`'s implicit `return 0` (C11 5.1.2.2.3)
 at the end of the body's block, at the position of the definition;
 CompCert's Elab sequences it after the block. -/
-def unblockBody (f : CFrontend.Ast.FunctionDecl) (body : CFrontend.Ast.FunctionBody) : M IStmt := do
+def unblockBody (f : LeanCFrontend.Ast.FunctionDecl) (body : LeanCFrontend.Ast.FunctionBody) : M IStmt := do
   if let .block ls stmts := body.body then
     if let some (.ret (some e)) := stmts.back? then
       if f.name == "main" && e.loc.offset ≤ f.loc.offset then
@@ -504,7 +423,7 @@ the reverse order. A literal comes before those of its initialiser. -/
 partial def compoundsOf (e : AExpr) : List String :=
   match e.node with
   | .compoundLit n _ => n :: (exprChildren e).reverse.flatMap compoundsOf
-  | .call f args _ => compoundsOf f ++ args.toList.reverse.flatMap compoundsOf
+  | .call f args _ _ => compoundsOf f ++ args.toList.reverse.flatMap compoundsOf
   | .cond a b c => compoundsOf a ++ compoundsOf b ++ compoundsOf c
   | _ => (exprChildren e).reverse.flatMap compoundsOf
 
@@ -528,10 +447,14 @@ partial def compoundGroups : AStmt → List (Option String × List String)
   | .ret (some e) => [(none, compoundsOf e)]
   | _ => []
 
+/-- The frontend's objects for compound literals: globals outside
+functions, locals inside them. -/
+def isCompoundLiteral (name : String) : Bool := name.startsWith "__compound_literal."
+
 /-- The locals of a body in the order of `Unblock.unblock_fundef`'s list:
 the frontend's order, declaration order, with each statement's compound
 literals in Unblock's order and before a local they initialise. -/
-def unblockLocals (body : CFrontend.Ast.FunctionBody) : Array LocalVar := Id.run do
+def unblockLocals (body : LeanCFrontend.Ast.FunctionBody) : Array LocalVar := Id.run do
   let groups := (compoundGroups body.body).toArray
   let mut groupOf : Std.HashMap String Nat := {}
   let mut anchorOf : Std.HashMap String Nat := {}
@@ -545,6 +468,12 @@ def unblockLocals (body : CFrontend.Ast.FunctionBody) : Array LocalVar := Id.run
   let mut emitted : Std.HashSet String := {}
   let mut out : Array LocalVar := #[]
   for v in body.locals do
+    -- A compound literal that is never evaluated (in the operand of
+    -- `sizeof`, or in an association of a generic selection that is not
+    -- selected, lean-c-frontend #344) is in the frontend's locals, but
+    -- not in the body; Unblock makes a local of a literal only where it
+    -- converts it.
+    if isCompoundLiteral v.name && !groupOf.contains v.name then continue
     let g? := (groupOf.get? v.name).orElse fun _ => anchorOf.get? v.name
     if let some g := g? then
       if !done.contains g then
@@ -565,7 +494,7 @@ def incomingName (param : String) : String := s!"<incoming {param}>"
 
 /-- A function definition (`C2C.convertFundef`). `used` are the names
 Rename has given before it. -/
-def convFunction (f : CFrontend.Ast.FunctionDecl) (body : CFrontend.Ast.FunctionBody)
+def convFunction (f : LeanCFrontend.Ast.FunctionDecl) (body : LeanCFrontend.Ast.FunctionBody)
     (used : Std.HashSet String) : M function := do
   let flags := (← get).flags
   if f.type.variadic && !flags.varargCalls then
