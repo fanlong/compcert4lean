@@ -488,8 +488,15 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
       if generated then excluded "atomic operations"
       convCall ctx none fn args e
   | .builtin b args name _ => convBuiltin b args name e
-  | .sizeofType t _ => return esizeof (← convType t)
-  | .alignofType t _ => return ealignof (← convType t)
+  | .sizeofType t _ erasedVM =>
+      -- `erasedVM`: the operand had a variable length array's size
+      -- expression that the AST dropped (lean-c-frontend #386); the profile
+      -- rejects variable length arrays, as CompCert does.
+      if erasedVM then excluded "variable length arrays"
+      return esizeof (← convType t)
+  | .alignofType t _ erasedVM =>
+      if erasedVM then excluded "variable length arrays"
+      return ealignof (← convType t)
   | .vlaSizeof .. => excluded "variable length arrays"
   | .vaArg ap => do
       let ty ← convType e.ty
@@ -739,6 +746,22 @@ partial def convBuiltin (b : Builtin) (args : Array AExpr) (name : String) (call
   | .unreachable => builtinCall "__builtin_unreachable" args call
   | .trap | .popcount _ | .memcpy | .overflow _ | .overflowP .. | .objectSize .. | .vaArgPack
   | .vaArgPackLen | .toIntegral _ | .copysign | .elementwise _ => fail s!"use of unknown builtin '{name}'"
+  | .alloca none none =>
+      -- In the GNU dialects the frontend reads a call of an `alloca` declared
+      -- with the builtin's type as `__builtin_alloca` (lean-c-frontend #365).
+      -- CompCert has no such builtin, and its preprocessor undefines
+      -- `__GNUC__`, so glibc's `<alloca.h>` does not map `alloca` to it
+      -- either: Elab's call is an ordinary call of the external function
+      -- `alloca`, which the translator rebuilds from the declaration.
+      -- `Program.exprRefs` keeps that declaration.
+      if name != "alloca" then fail s!"use of unknown builtin '{name}'"
+      let some fd := (← get).program.functions.find? (·.name == "alloca")
+        | fail "internal error: alloca"
+      let fnTy : QualType := .ofType (.function fd.type)
+      let v : AExpr := .mk (.var (.global fd.symbol)) fnTy .lvalue call.loc
+      let fn : AExpr := .mk (.conv .functionDecay v false false) (.ofType (.pointer fnTy)) .rvalue call.loc
+      convCall .val none fn args call
+  | .alloca .. => fail s!"use of unknown builtin '{name}'"
   | .complex => excluded "complex types"
   | .embedder =>
       match name, args.toList with

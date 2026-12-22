@@ -115,6 +115,11 @@ partial def convCType (t : CType) (a : attr) : M type := do
 union result is returned through a pointer passed first, and the type
 records it (`cc_structret`). Without the option, C2C rejects such types. -/
 partial def convFunType (f : FunType) : M type := do
+  -- `T f(...)`, which the frontend accepts in the GNU dialects before C23
+  -- (lean-c-frontend #389), as GCC does, is a syntax error for CompCert's
+  -- parser, which wants a named parameter before the `...`.
+  if f.prototyped && f.variadic && f.params.isEmpty then
+    fail "a variadic function type without a named parameter ('(...)'), which CompCert's parser rejects"
   let ret ← convType f.ret
   let ps ← if f.prototyped then f.params.mapM convType else pure []
   let composite (t : type) := match t with | .Tstruct .. | .Tunion .. => true | _ => false

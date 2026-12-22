@@ -57,7 +57,10 @@ partial def exprRefs (acc : Array String × Array QualType) (e : AExpr) : Array 
   let acc := match e.node with
     | .var (.global s _) => (acc.1.push s, acc.2)
     | .stringLit s => (acc.1.push s, acc.2)
-    | .sizeofType t _ | .alignofType t _ => (acc.1, acc.2.push t)
+    | .sizeofType t _ _ | .alignofType t _ _ => (acc.1, acc.2.push t)
+    -- A call of `alloca` that the frontend reads as `__builtin_alloca`, which
+    -- the translator makes an ordinary call (`Expr.convBuiltin`).
+    | .builtin (.alloca none none) _ "alloca" _ => (acc.1.push "alloca", acc.2)
     | _ => acc
   (exprChildren e).foldl exprRefs acc
 
@@ -338,9 +341,68 @@ def checkParams (p : LeanCFrontend.Ast.Program) : M Unit := do
         if let some { len := .variable _, .. } := q.outerBound then
           excluded "variable length arrays"
 
+/-- Whether the token at `a` precedes the token at `b` in the unit, by their
+offsets in the preprocessed text where both have one. -/
+def SrcPos.before (a b : LeanCFrontend.SrcPos) : Bool :=
+  if a.offset != 0 && b.offset != 0 then a.offset < b.offset
+  else a.line < b.line || (a.line == b.line && a.col < b.col)
+
+/-- Functions whose declarations the frontend reads as GCC 14 does where
+Elab gives them other types, which no node of the AST shows:
+
+- A qualified function type (`const FT f;` for a typedef `FT` of a
+  function type, C17 6.7.3p9: undefined; lean-c-frontend #384). Elab keeps
+  the qualifiers, so that a declaration of the function with an
+  unqualified type, a definition among them, is its `redefinition of 'f'
+  with a different type`; the frontend merges the qualifiers over the
+  declarations (`FunctionDecl.typeQuals`) and drops them from the type.
+  Every declaration of such a function after the first, and a definition,
+  is rejected, since the AST does not say which declarations had them; a
+  function declared once, so, is equal to Elab's.
+- An implicit declaration of a function (`-fpermissive`) after a
+  declaration of it whose block has ended (`{ extern int h(char *); }
+  h(1)`, #398). The frontend's call has the implicit declaration's type
+  `int ()`; Elab's has the type of the earlier declaration, which stays in
+  its environment, so that its arguments are converted to the prototype's
+  parameter types. When the function has a prototype, so, the two calls
+  differ.
+- An old-style definition of one of GCC's built-in library functions
+  (`int abs() { ... }`) followed by another declaration of it (#389).
+  The frontend warns (`decl.builtin-mismatch`) and lets the later
+  declaration have a prototype (`int abs(int);`), as GCC 14 does; Elab
+  gives the definition the type `int (void)`, which such a prototype
+  contradicts (`redefinition of 'abs' with a different type`), and the
+  translated call would not match the function's type. -/
+def checkFunctionDecls (p : LeanCFrontend.Ast.Program) (warnings : Array LeanCFrontend.Diagnostic) :
+    M Unit := do
+  let mismatched := warnings.filterMap fun d =>
+    if d.id == "decl.builtin-mismatch" then d.range.map (·.start) else none
+  for f in p.functions do
+    let explicitDecls := f.declLocs.filter (!·.implicit)
+    let q := f.typeQuals
+    if (q.const || q.volatile) && (f.body.isSome || f.declLocs.size > 1) then
+      fail s!"'{f.name}' is declared with a qualified function type and redeclared \
+        (C17 6.7.3p9), which CompCert rejects unless every declaration has the same \
+        qualifiers"
+    if f.type.prototyped then
+      for d in f.declLocs do
+        if d.implicit && explicitDecls.any (SrcPos.before ·.loc d.loc) then
+          fail s!"implicit declaration of function '{f.name}' after a declaration of it \
+            whose scope has ended: CompCert gives the call that declaration's type"
+    if f.body.isSome then
+      for d in explicitDecls do
+        if d.status == .definition && mismatched.any (fun m => m.line == d.loc.line &&
+            m.col == d.loc.col && m.file == d.loc.file) &&
+            explicitDecls.any (SrcPos.before d.loc ·.loc) then
+          fail s!"the old-style definition of the built-in function '{f.name}' is \
+            redeclared after it: CompCert gives the definition the type of a function \
+            without parameters, which a later prototype contradicts"
+
 /-- Translate a program. -/
-def translate (p : LeanCFrontend.Ast.Program) (flags : Flags) : M Output := do
+def translate (p : LeanCFrontend.Ast.Program) (flags : Flags)
+    (warnings : Array LeanCFrontend.Diagnostic := #[]) : M Output := do
   checkSharedNames p
+  checkFunctionDecls p warnings
   let p := { p with functions := p.functions.map fun f =>
     { f with body := f.body.map fun b =>
       { b with body := dropDeclarationPoints b.body } } }
