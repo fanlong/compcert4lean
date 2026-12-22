@@ -23,13 +23,13 @@ namespace CompCert4Lean.Import
 
 open Foundation.Numbers.Rocq.Coq
 open Cfrontend.Ctypes
-open CFrontend.Ast (QualType CType StaticInit)
+open LeanCFrontend.Ast (QualType CType StaticInit)
 
 /-- A scalar value of an initialiser. -/
 inductive SVal where
   | int (n : Int)
   /-- A floating constant, in the format of its type. -/
-  | float (v : CFrontend.Ast.FloatBits)
+  | float (v : LeanCFrontend.Ast.FloatBits)
   /-- The address of a symbol (CompCert's name) plus an offset. -/
   | addr (sym : String) (ofs : Int)
 
@@ -43,7 +43,7 @@ inductive SInit where
 /-- An initialisation datum, before it is a CompCert `init_data`. -/
 inductive Datum where
   | i8 (n : Int) | i16 (n : Int) | i32 (n : Int) | i64 (n : Int)
-  | float (v : CFrontend.Ast.FloatBits)
+  | float (v : LeanCFrontend.Ast.FloatBits)
   | space (n : Int)
   | addr (sym : String) (ofs : Int)
 
@@ -84,10 +84,18 @@ partial def staticValue (e : AExpr) : M SVal := do
       | .int m => return .int (if sub then m - d else m + d)
       | _ => fail "initializer element is not a compile-time constant"
   | .cond c a b =>
+      -- The frontend keeps the condition of a folded conditional
+      -- (lean-c-frontend #367): an arithmetic one is its value, a pointer
+      -- one the pointer constant. `Initializers.constval` takes its
+      -- `bool_val` in the empty memory: an integer-valued pointer is true
+      -- or false, and an address is not a weakly valid pointer there, so
+      -- the condition is undefined.
       match ← staticValue c with
       | .int 0 => staticValue b
       | .int _ => staticValue a
-      | _ => fail "initializer element is not a compile-time constant"
+      | .addr .. => fail "initializer element is not a compile-time constant (condition is undefined)"
+      | .float _ => fail "internal error: a floating condition in a static initialiser"
+  | .labelAddr .. => labelsAsValues
   | _ => fail "initializer element is not a compile-time constant"
 
 /-- The address of a static lvalue. -/
@@ -110,7 +118,7 @@ end
 
 /-! ## The initialiser in C2C's shape -/
 
-def isUnnamedBitfield (m : CFrontend.Ast.Member) : Bool := m.name.isNone && m.bitField.isSome
+def isUnnamedBitfield (m : LeanCFrontend.Ast.Member) : Bool := m.name.isNone && m.bitField.isSome
 
 /-- `Cutil.default_init`. -/
 partial def defaultInit (t : QualType) : M SInit := do

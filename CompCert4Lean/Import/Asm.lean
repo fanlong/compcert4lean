@@ -17,7 +17,7 @@ CompCert's partial emulation of GCC's extended `asm` (`cparser/ExtendedAsm.ml`),
 
 A kind is the constraint as written: `AsmOutput.written`/`AsmInput.written` where the
 frontend resolved or dropped a place (`"=ri"` is `"=r"`), and otherwise the rendering of the
-places, which the frontend keeps in order (`CFrontend.AsmConstraint.renderOutput`/
+places, which the frontend keeps in order (`LeanCFrontend.AsmConstraint.renderOutput`/
 `renderInput`); CompCert's tests apply to that text, so `"Nr"` and `"rd"` are registers and
 `"N"`, `"Nd"` and `"q"` are rejected, as for CompCert (`tests/inline-asm/rejected.c`). A clobber's spelling is `AsmInfo.clobbers` with the `%` that
 `AsmInfo.percentClobbers` records put back, so `"%rax"`, which GCC accepts, is rejected as
@@ -26,7 +26,7 @@ CompCert rejects it.
 
 namespace CompCert4Lean.Import
 
-open CFrontend.Ast (AsmInfo AsmOutput AsmInput)
+open LeanCFrontend.Ast (AsmInfo AsmOutput AsmInput)
 
 /-- An operand of the builtin: an expression (in a register), or the address of an lvalue (a
 memory operand). -/
@@ -62,7 +62,7 @@ def asmTransfOutputs (info : AsmInfo) (outs : Array AExpr) :
   match info.outputs.toList, outs.toList with
   | [], _ => return (none, [], [], 0)
   | [o], [e] =>
-      let cstr := o.written.getD (CFrontend.AsmConstraint.renderOutput o.mode o.constraint)
+      let cstr := o.written.getD (LeanCFrontend.AsmConstraint.renderOutput o.mode o.constraint)
       let valid := cstr.startsWith "=" && asmLetters (cstr.drop 1).toString
       if valid && cstr.contains 'r' then
         return (some e, [], [(asmLabelName "" o.name 0, "%0")], 1)

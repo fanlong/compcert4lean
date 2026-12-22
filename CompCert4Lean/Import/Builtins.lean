@@ -10,8 +10,8 @@ to every program (`Env.initial_declarations`), whether it is used or not,
 and so does the translator.
 
 The C frontend knows some of these names itself (the `va_*` builtins,
-`__builtin_bswap16/32/64`, `clz`, `ctz`, `fabs`, `sqrt`, `unreachable`,
-`expect`). `__builtin_sel` and the variadic `__builtin_annot` and
+`__builtin_bswap16/32/64`, `clz`, `ctz`, `fabs` and `fabsf` (lean-c-frontend
+#230), `sqrt`, `unreachable`, `expect`). `__builtin_sel` and the variadic `__builtin_annot` and
 `__builtin_ais_annot` are declared to it as embedder builtins
 (`embedderBuiltins`). The others are declared to it by a prelude,
 `preludeText`, so that a call of one of them is an ordinary call that the
@@ -60,8 +60,7 @@ def compcertBuiltins : List BuiltinSig := [
   { name := "__builtin_ctzl", res := tInt, args := [tULong] },
   { name := "__builtin_ctzll", res := tInt, args := [tULong] },
   { name := "__builtin_fabs", res := tDouble, args := [tDouble] },
-  { name := "__builtin_fabsf", res := tFloat, args := [tFloat],
-    prelude := "float __builtin_fabsf(float);" },
+  { name := "__builtin_fabsf", res := tFloat, args := [tFloat] },
   { name := "__builtin_fsqrt", res := tDouble, args := [tDouble],
     prelude := "double __builtin_fsqrt(double);" },
   { name := "__builtin_sqrt", res := tDouble, args := [tDouble] },
@@ -117,8 +116,8 @@ def findBuiltin (name : String) : Option BuiltinSig :=
 __builtin_annot(const char *, ...)` and `void __builtin_ais_annot(const
 char *, ...)`, whose further arguments get the default argument
 promotions, as for C2C's prototype of them. -/
-def embedderBuiltins : Array CFrontend.Ast.BuiltinDecl :=
-  let annot (name : String) : CFrontend.Ast.BuiltinDecl :=
+def embedderBuiltins : Array LeanCFrontend.Ast.BuiltinDecl :=
+  let annot (name : String) : LeanCFrontend.Ast.BuiltinDecl :=
     { name, params := #[.typed (.pointer (.int .char) { const := true })], result := .typed .void,
       variadic := true }
   #[{ name := "__builtin_sel", params := #[.scalar, .common, .common], result := .common },

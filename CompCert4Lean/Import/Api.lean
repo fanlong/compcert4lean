@@ -1,24 +1,21 @@
-import CFrontend
+import LeanCFrontend
 
 /-!
 # The C frontend's API, in one place
 
-Every call into lean-c-frontend (`CFrontend`) is in this file: building the
+Every call into lean-c-frontend (`LeanCFrontend`) is in this file: building the
 preprocessing environment, preprocessing, parsing, elaborating and checking.
-The rest of `CompCert4Lean.Import` sees only `CFrontend.Ast` and
-`CFrontend.Syntax` values.
+The rest of `CompCert4Lean.Import` sees only `LeanCFrontend.Ast` and
+`LeanCFrontend.Syntax` values.
 
-The environment is explicit (`CFrontend.Env`, lean-c-frontend #38): the
+The environment is explicit (`LeanCFrontend.Env`, lean-c-frontend #38): the
 x86-64 glibc target, the search list the driver gives (CompCert's `-stdlib`
 and `-I` directories, then the frontend's own headers, then the system
 directories of the C compiler CompCert preprocesses with), the dialect, the
 profile and the macros. Nothing probes a host compiler. Headers are read
-from the disk as the preprocessor asks for them (`InternalCpp.runEnvIO`, as
-`elaborateIO` does).
-
-The preprocessed text then goes through the frontend's own
-`elaboratePreprocessed` (lexer, parser, elaborator, checker), once. The
-translator reads everything from the elaborated AST.
+from the disk as the preprocessor asks for them (`elaborateBytesIO`), which
+then lexes, parses, elaborates and checks the unit, once. The translator
+reads everything from the elaborated AST.
 
 The profile rejects every feature class that CompCert does not support
 (lean-c-frontend #40, #102), so the translator never sees them.
@@ -29,19 +26,18 @@ JSON encoding, so the AST's version 1 stability (lean-c-frontend #39,
 the frontend announces every change to its public Lean types in
 `STATUS.md`, *Notes for consumers*, before it lands (`docs/INTERFACE.md`,
 *Versioning*), and the pin moves only after reading them. Besides the
-documented `Env` (`Env.forTarget`, the fields, `Profile`), this file calls
-three functions that `docs/INTERFACE.md`, *The Lean API*, does not list:
-`InternalCpp.runEnvIO`, `InternalCpp.dateAndTime` and
-`elaboratePreprocessed` (with `Env.toOptions` and `displayName`). They are
-exactly the body of the documented `elaborateIO`, which takes the main file
-as a `String`: several sources of the corpus (`spass`) are not UTF-8, and
-CompCert reads them as bytes, so the bytes are given to the preprocessor
-directly.
+documented `Env` (`Env.forTarget`, the fields, `Profile`) and
+`elaborateBytesIO` (lean-c-frontend #191: the main file as bytes, as
+CompCert reads it, since several sources of the corpus, `spass`, are not
+UTF-8), this file calls one function that `docs/INTERFACE.md`, *The Lean
+API*, does not list: `InternalCpp.dateAndTime`, for `__DATE__` and
+`__TIME__` (the environment's `date` and `time`), which CompCert's
+preprocessor takes from the clock.
 -/
 
 namespace CompCert4Lean.Import
 
-open CFrontend
+open LeanCFrontend
 
 /-- What the driver asks the frontend for. -/
 structure FrontendRequest where
@@ -125,7 +121,12 @@ Two classes of lean-c-frontend #114 likewise (`tests/gcc-extensions/cases.c`):
   too. `__has_builtin` is then 0 for them, where CompCert's preprocessor,
   GCC's, says 1.
 
-The third, `machine-constraint`, is not used: CompCert's `ExtendedAsm`
+`nested-tag-body` (lean-c-frontend #347): the positions where the frontend
+does not yet declare a tag body in source order. Atomics are rejected
+anyway, so it rejects a tag body in the operands of `__builtin_va_start`
+after the first, whose scope the frontend would get wrong.
+
+The third class of #114, `machine-constraint`, is not used: CompCert's `ExtendedAsm`
 reads a constraint by the letters `r`, `m`, `i` and `n` alone, and rejects
 one with none of them (`"N"`, `"d"`), while the class rejects every
 constraint with a machine letter, `"Nr"` and `"rd"` among them, which
@@ -137,7 +138,7 @@ def profileFor (req : FrontendRequest) : Profile :=
     [.stmtExpr, .vla, .atomics, .threadLocal, .complex, .int128] ++
     (if req.longDouble then [] else [.longDouble]) ++ [.bitInt, .memcpyNonConstant] ++
     [.asmLabel, .registerVariable, .nonscalarCast, .bitFieldType] ++
-    [.modeAttr, .libcBuiltin])
+    [.modeAttr, .libcBuiltin, .nestedTagBody])
 
 def macroOption : String × String → Option MacroOption
   | ("D", arg) => some (.define arg)
@@ -196,11 +197,7 @@ def elaborate (req : FrontendRequest) : IO (Except String Elaborated) := do
   let body ← IO.FS.readBinFile req.file
   let source := if req.prelude.isEmpty then body else
     (req.prelude ++ s!"#line 1 \"{req.file}\"\n").toUTF8 ++ body
-  let r ← InternalCpp.runEnvIO env req.file (some source) (track := true)
-  if !r.ok then return .error (renderDiagnostics r.diagnostics)
-  let options := env.toOptions
-  let name := displayName req.file
-  match elaboratePreprocessed options name r.text r.provenance r.diagnostics with
+  match (← elaborateBytesIO env source req.file).1 with
   | .error ds => return .error (renderDiagnostics ds)
   | .ok e => return .ok { program := e.program, warnings := e.diagnostics }
 

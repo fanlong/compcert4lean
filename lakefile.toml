@@ -31,9 +31,9 @@ root = "tests.prototype.CSEReproducer"
 # The Lean C frontend (Apache-2.0), used only by the opt-in `--frontend=lean`
 # driver path. The compiler library does not import it.
 [[require]]
-name = "CFrontend"
+name = "LeanCFrontend"
 git = "https://github.com/kim-em/lean-c-frontend"
-rev = "f1980cb6d6bd3dd99a7aa40c8fbd512d01cfca88"
+rev = "3399233ebeb4784ea6246f9ea60f13572233c76a"
 
 [[lean_exe]]
 name = "leanFrontend"

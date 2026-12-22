@@ -27,10 +27,10 @@ namespace CompCert4Lean.Import
 
 open Foundation.Numbers.Rocq.Coq
 open Cfrontend.Ctypes Cfrontend.Cop Cfrontend.Csyntax
-open CFrontend.Ast (ConvKind ExprNode VarRef QualType CType Builtin ArithOp CmpOp UnaryArith
+open LeanCFrontend.Ast (ConvKind ExprNode VarRef QualType CType Builtin ArithOp CmpOp UnaryArith
   SubobjectStep InitStep)
 
-abbrev AExpr := CFrontend.Ast.Expr
+abbrev AExpr := LeanCFrontend.Ast.Expr
 
 /-- Whether a value is used (`Val`) or only evaluated for its effects. -/
 inductive Ctx where
@@ -44,6 +44,12 @@ def globalName (sym : String) : M String := do
   return (← get).globalNames.getD sym sym
 
 def unsupported {α : Type} (what : String) : M α := fail s!"unsupported feature: {what}"
+
+/-- GNU labels as values (`&&label` and `goto *e`, lean-c-frontend #229),
+which CompCert's parser does not have (a syntax error for it) and no
+profile class rejects. `Program.checkGnuExtensions` rejects every unit that
+has them, before translation; this is the translator's own guard. -/
+def labelsAsValues {α : Type} : M α := unsupported "labels as values (GNU '&&label' and 'goto *')"
 
 /-! ## Members -/
 
@@ -68,7 +74,7 @@ def efield (r : expr) (f : Ident) : M expr := do
 
 /-! ## String literals -/
 
-def stringElemType (k : CFrontend.IntKind) : M type := do
+def stringElemType (k : LeanCFrontend.IntKind) : M type := do
   match k with
   | .char | .schar => return .Tint .I8 .Signed noattr
   | .uchar => return .Tint .I8 .Unsigned noattr
@@ -98,7 +104,7 @@ def constInt (v : Int) (t : type) : M expr := do
   | .Tlong sg _ => return econstLong v sg
   | _ => fail "internal error: integer constant of non-integer type"
 
-def constFloat (v : CFrontend.Ast.FloatBits) (t : type) : M expr := do
+def constFloat (v : LeanCFrontend.Ast.FloatBits) (t : type) : M expr := do
   match t with
   | .Tfloat sz _ =>
       if let some why := unrepresentable? v then fail why
@@ -158,7 +164,7 @@ def calleeName? (fn : AExpr) : Option String :=
 an assignment. -/
 def structCall? (r : AExpr) : Option (AExpr × Array AExpr) :=
   match r.node with
-  | .call fn args _ => match r.ty.ty with
+  | .call fn args _ _ => match r.ty.ty with
       | .composite _ => some (fn, args)
       | _ => none
   | _ => none
@@ -219,12 +225,12 @@ def pathKey (p : Array SubobjectStep) : String :=
 def stepPath : InitStep → Array SubobjectStep
   | .store p _ | .zero p | .string p _ _ => p
 
-def composite (id : Nat) : M CFrontend.Ast.Composite := do
+def composite (id : Nat) : M LeanCFrontend.Ast.Composite := do
   let some c := (← get).program.composites[id]? | fail s!"internal error: composite {id}"
   return c
 
 /-- The members an initialiser covers: all but unnamed bit-fields. -/
-def initMembers (c : CFrontend.Ast.Composite) : List Nat :=
+def initMembers (c : LeanCFrontend.Ast.Composite) : List Nat :=
   (List.range c.members.size).filter fun i =>
     let m := c.members[i]!
     !(m.name.isNone && m.bitField.isSome)
@@ -339,15 +345,15 @@ def isStructCall (e : AExpr) : Bool :=
 partial def exprChildren (e : AExpr) : List AExpr :=
   match e.node with
   | .conv _ x _ _ | .unary _ _ x | .logNot x | .deref x _ | .addrOf x | .member x .. | .bitField x ..
-  | .complexPart _ x | .incDec _ _ x _ _ _ | .ptrIncDec _ _ x _ | .vaArg x | .atomicLoad x _ => [x]
+  | .complexPart _ x | .incDec _ _ x _ _ _ | .ptrIncDec _ _ x _ | .vaArg x | .atomicLoad x _ _ => [x]
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
   | .intPtrAddAssign a b _ _
-  | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ => [a, b]
+  | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _ => [a, b]
   | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .cond a b c | .atomicCompareExchange a b c .. => [a, b, c]
   | .vmPtrCompoundAssign a b c _ => [a, b, c]
   | .vmPtrIncDec _ _ a b | .vlaBoundExpr _ a b => [a, b]
-  | .call f args _ => f :: args.toList
+  | .call f args _ _ => f :: args.toList
   | .builtin _ args _ _ => args.toList
   | .vlaSizeof _ size => [size]
   | .compoundLit _ steps => steps.toList.filterMap fun
@@ -365,9 +371,9 @@ not, and the `_p` forms), `__builtin_object_size` and
 builtins (`__builtin___memcpy_chk`, ...) are calls of glibc's functions in
 the AST, and the profile's `libc-builtin` class rejects them
 (`Api.profileFor`). -/
-def unknownBuiltin : CFrontend.Ast.Builtin → Bool
+def unknownBuiltin : LeanCFrontend.Ast.Builtin → Bool
   | .trap | .popcount _ | .memcpy | .overflow _ | .overflowP .. | .objectSize .. | .vaArgPack
-  | .vaArgPackLen => true
+  | .vaArgPackLen | .toIntegral _ | .copysign | .elementwise _ => true
   | _ => false
 
 /-- Elab's `nullconst`, `(void *) 0`, which replaces a literal `0`
@@ -475,7 +481,12 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
       let l' ← convLV l
       let id : incr_or_decr := if inc then .Incr else .Decr
       if pre then epreincr id l' else epostincr id l'
-  | .call fn args _ => convCall ctx none fn args e
+  | .call fn args _ generated =>
+      -- A call the frontend's lowering of an atomic operation makes
+      -- (lean-c-frontend #228); the profile rejects atomics, so none
+      -- reaches here.
+      if generated then excluded "atomic operations"
+      convCall ctx none fn args e
   | .builtin b args name _ => convBuiltin b args name e
   | .sizeofType t _ => return esizeof (← convType t)
   | .alignofType t _ => return ealignof (← convType t)
@@ -485,6 +496,7 @@ partial def convRV (ctx : Ctx) (e : AExpr) : M expr := do
       vaArg ty (← convRV .val ap)
   | .compoundLit .. => evalof (← convLV e)
   | .stmtExpr .. => excluded "statement expressions"
+  | .labelAddr .. => labelsAsValues
   | .atomicLoad .. | .atomicStore .. | .atomicExchange .. | .atomicRMW ..
   | .atomicCompareExchange .. | .atomicFence _ | .atomicSignalFence _ =>
       excluded "atomic operations"
@@ -550,7 +562,7 @@ partial def convInit (var : String) (path : Array SubobjectStep) (v : InitVal) :
   | .expr e =>
       let e' := stripImplicit e
       match e'.node with
-      | .call fn args _ =>
+      | .call fn args _ _ =>
           if isStructCall e' then return ← convCall .effects (some lhs) fn args e'
           eassign lhs (← convTop .val e)
       | _ => eassign lhs (← convTop .val e)
@@ -708,8 +720,16 @@ partial def convBuiltin (b : Builtin) (args : Array AExpr) (name : String) (call
       return .Ebuiltin (.EF_memcpy (zOfNat 24) (zOfNat 4)) [.Tpointer .Tvoid noattr, .Tpointer .Tvoid noattr]
         (exprList rs) .Tvoid
   | .fabs =>
-      let some x := args[0]? | fail "internal error: fabs"
-      eunop .Oabsfloat (← convRV .val x)
+      -- The frontend's `fabs` is of every real floating type (lean-c-frontend
+      -- #230). C2C makes `__builtin_fabs` an `Oabsfloat`; `__builtin_fabsf` is
+      -- a builtin of `builtins_generic`, called as any other; there is no
+      -- `__builtin_fabsl`.
+      match name with
+      | "__builtin_fabs" =>
+          let some x := args[0]? | fail "internal error: fabs"
+          eunop .Oabsfloat (← convRV .val x)
+      | "__builtin_fabsf" => builtinCall "__builtin_fabsf" args call
+      | _ => fail s!"use of unknown builtin '{name}'"
   | .bswap w => builtinCall (match w with | 16 => "__builtin_bswap16" | 32 => "__builtin_bswap32" | _ => "__builtin_bswap64") args call
   | .clz w =>
       builtinCall (if w == 32 then "__builtin_clz" else suffixed "__builtin_clzl" "__builtin_clzll" name) args call
@@ -718,7 +738,7 @@ partial def convBuiltin (b : Builtin) (args : Array AExpr) (name : String) (call
   | .sqrt => builtinCall "__builtin_sqrt" args call
   | .unreachable => builtinCall "__builtin_unreachable" args call
   | .trap | .popcount _ | .memcpy | .overflow _ | .overflowP .. | .objectSize .. | .vaArgPack
-  | .vaArgPackLen => fail s!"use of unknown builtin '{name}'"
+  | .vaArgPackLen | .toIntegral _ | .copysign | .elementwise _ => fail s!"use of unknown builtin '{name}'"
   | .complex => excluded "complex types"
   | .embedder =>
       match name, args.toList with

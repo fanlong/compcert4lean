@@ -27,9 +27,9 @@ namespace CompCert4Lean.Import
 
 open Foundation.Numbers.Rocq.Coq
 open Cfrontend.Ctypes Cfrontend.Cop Cfrontend.Csyntax
-open CFrontend.Ast (QualType CType SubobjectStep InitStep LocalVar)
+open LeanCFrontend.Ast (QualType CType SubobjectStep InitStep LocalVar)
 
-abbrev AStmt := CFrontend.Ast.Stmt
+abbrev AStmt := LeanCFrontend.Ast.Stmt
 
 inductive ILabel where
   | case (v : Int)
@@ -54,7 +54,7 @@ inductive IStmt where
   | goto (n : String)
   | ret (e : Option AExpr)
   /-- An `asm` statement, with its output lvalues and input expressions. -/
-  | asm (info : CFrontend.Ast.AsmInfo) (outputs inputs : Array AExpr)
+  | asm (info : LeanCFrontend.Ast.AsmInfo) (outputs inputs : Array AExpr)
   deriving Inhabited
 
 /-- `Cutil.sseq`: a sequence without `skip`s. -/
@@ -267,6 +267,7 @@ partial def unblockStmt (s : AStmt) : M IStmt := do
   | .default s => return .labeled .default (← unblockStmt s)
   | .label n s => return .label n (← unblockStmt s)
   | .goto n => return .goto n
+  | .computedGoto _ => labelsAsValues
   | .break => return .brk
   | .continue => return .cont
   | .ret e => return .ret e
@@ -318,9 +319,9 @@ partial def spExpr (e : AExpr) : StateM (Array (Nat × QualType)) Unit := do
   | .assign l r =>
       let r' := stripImplicit r
       match r'.node with
-      | .call fn args _ => go l; spCall r' fn args
+      | .call fn args _ _ => go l; spCall r' fn args
       | _ => go r; go l
-  | .call fn args _ => spCall e fn args
+  | .call fn args _ _ => spCall e fn args
   | .builtin .embedder args "__builtin_annot" _ | .builtin .embedder args "__builtin_ais_annot" _ =>
       for a in args do go a
   | .builtin _ args _ _ => for a in args.toList.reverse do go a
@@ -343,7 +344,7 @@ def spInit : InitVal → StateM (Array (Nat × QualType)) Unit
   | .expr v =>
       let v' := stripImplicit v
       match v'.node with
-      | .call fn args _ => spExpr.spCall v' fn args
+      | .call fn args _ _ => spExpr.spCall v' fn args
       | _ => spExpr v
   | _ => pure ()
 
@@ -394,7 +395,7 @@ def caseValue (is64 : Bool) (v : Int) : Z :=
 
 /-- `C2C.convertAsm`: the `EF_inline_asm` builtin of an `asm` statement, assigned to its
 register output if it has one. -/
-def convAsm (info : CFrontend.Ast.AsmInfo) (outs ins : Array AExpr) : M expr := do
+def convAsm (info : LeanCFrontend.Ast.AsmInfo) (outs ins : Array AExpr) : M expr := do
   unless (← get).flags.inlineAsm do
     unsupported "inline 'asm' statement (consider adding option [-finline-asm])"
   let (txt, output, inputs) ← asmTransf info outs ins
@@ -486,7 +487,7 @@ partial def convStmt : IStmt → M statement
 /-- The Lean C frontend puts `main`'s implicit `return 0` (C11 5.1.2.2.3)
 at the end of the body's block, at the position of the definition;
 CompCert's Elab sequences it after the block. -/
-def unblockBody (f : CFrontend.Ast.FunctionDecl) (body : CFrontend.Ast.FunctionBody) : M IStmt := do
+def unblockBody (f : LeanCFrontend.Ast.FunctionDecl) (body : LeanCFrontend.Ast.FunctionBody) : M IStmt := do
   if let .block ls stmts := body.body then
     if let some (.ret (some e)) := stmts.back? then
       if f.name == "main" && e.loc.offset ≤ f.loc.offset then
@@ -504,7 +505,7 @@ the reverse order. A literal comes before those of its initialiser. -/
 partial def compoundsOf (e : AExpr) : List String :=
   match e.node with
   | .compoundLit n _ => n :: (exprChildren e).reverse.flatMap compoundsOf
-  | .call f args _ => compoundsOf f ++ args.toList.reverse.flatMap compoundsOf
+  | .call f args _ _ => compoundsOf f ++ args.toList.reverse.flatMap compoundsOf
   | .cond a b c => compoundsOf a ++ compoundsOf b ++ compoundsOf c
   | _ => (exprChildren e).reverse.flatMap compoundsOf
 
@@ -531,7 +532,7 @@ partial def compoundGroups : AStmt → List (Option String × List String)
 /-- The locals of a body in the order of `Unblock.unblock_fundef`'s list:
 the frontend's order, declaration order, with each statement's compound
 literals in Unblock's order and before a local they initialise. -/
-def unblockLocals (body : CFrontend.Ast.FunctionBody) : Array LocalVar := Id.run do
+def unblockLocals (body : LeanCFrontend.Ast.FunctionBody) : Array LocalVar := Id.run do
   let groups := (compoundGroups body.body).toArray
   let mut groupOf : Std.HashMap String Nat := {}
   let mut anchorOf : Std.HashMap String Nat := {}
@@ -565,7 +566,7 @@ def incomingName (param : String) : String := s!"<incoming {param}>"
 
 /-- A function definition (`C2C.convertFundef`). `used` are the names
 Rename has given before it. -/
-def convFunction (f : CFrontend.Ast.FunctionDecl) (body : CFrontend.Ast.FunctionBody)
+def convFunction (f : LeanCFrontend.Ast.FunctionDecl) (body : LeanCFrontend.Ast.FunctionBody)
     (used : Std.HashSet String) : M function := do
   let flags := (← get).flags
   if f.type.variadic && !flags.varargCalls then

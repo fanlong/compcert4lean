@@ -21,7 +21,7 @@ namespace CompCert4Lean.Import
 
 open Foundation.Numbers.Rocq.Coq
 open Cfrontend.Ctypes
-open CFrontend.Ast (QualType CType FunType)
+open LeanCFrontend.Ast (QualType CType FunType)
 
 def attrOf (volatile : Bool) (alignas : Option Nat := none) : attr :=
   { attr_volatile := volatile,
@@ -37,7 +37,7 @@ def addVolatile (t : type) : type :=
 def setAlignas (log : Nat) (t : type) : type :=
   change_attributes (fun a => { a with attr_alignas := (attrOf false (some log)).attr_alignas }) t
 
-def intType (k : CFrontend.IntKind) (a : attr) : M type :=
+def intType (k : LeanCFrontend.IntKind) (a : attr) : M type :=
   match k with
   | .bool => return .Tint .IBool .Unsigned a
   | .char | .schar => return .Tint .I8 .Signed a
@@ -149,7 +149,7 @@ def objectType (q : QualType) (explicitAlign : Option Nat) : M (type × Option N
 /-- The alignment one declaration specifies (lean-c-frontend #111): the
 largest of its `_Alignas` and its `aligned` attribute, which Elab both
 makes `_Alignas` attributes of the declared type. -/
-def ownAlign (d : CFrontend.Ast.DeclLoc) : Option Nat :=
+def ownAlign (d : LeanCFrontend.Ast.DeclLoc) : Option Nat :=
   match d.alignas, d.gnuAligned with
   | some a, some b => some (max a b)
   | a, b => a <|> b
@@ -162,7 +162,7 @@ def functionAt (offsets : Array Nat) (offset : Nat) : Option Nat :=
 /-- The declarations of a global object, in source order, with the
 `_Alignas` attribute each has in Elab's environment (`AlignDecl`); none
 when no declaration specifies an alignment. -/
-def alignDecls (functionOffsets : Array Nat) (ds : Array CFrontend.Ast.DeclLoc) :
+def alignDecls (functionOffsets : Array Nat) (ds : Array LeanCFrontend.Ast.DeclLoc) :
     Option (Array AlignDecl) := Id.run do
   if ds.all (ownAlign · |>.isNone) then return none
   let sorted := ds.qsort (·.loc.offset < ·.loc.offset)
@@ -181,7 +181,7 @@ def alignDecls (functionOffsets : Array Nat) (ds : Array CFrontend.Ast.DeclLoc) 
 object): the last with an initialiser; otherwise the last without one and
 without `extern`, or `extern` after a `static` one, whose storage it keeps
 (`Elab.combine_toplevel_definitions`); otherwise the last. -/
-def keptDecl (ds : Array CFrontend.Ast.DeclLoc) : Option CFrontend.Ast.DeclLoc := Id.run do
+def keptDecl (ds : Array LeanCFrontend.Ast.DeclLoc) : Option LeanCFrontend.Ast.DeclLoc := Id.run do
   let sorted := ds.qsort (·.loc.offset < ·.loc.offset)
   let mut strong := none
   let mut weak := none
@@ -195,7 +195,7 @@ def keptDecl (ds : Array CFrontend.Ast.DeclLoc) : Option CFrontend.Ast.DeclLoc :
 /-- The `_Alignas` attribute (a log2) of the type of a global object's
 definition (`keptDecl`): the largest alignment that it or an earlier
 declaration specifies. -/
-def definitionAlignas (functionOffsets : Array Nat) (ds : Array CFrontend.Ast.DeclLoc) :
+def definitionAlignas (functionOffsets : Array Nat) (ds : Array LeanCFrontend.Ast.DeclLoc) :
     Option Nat := do
   let k ← keptDecl ds
   let decls ← alignDecls functionOffsets ds
@@ -275,7 +275,7 @@ partial def containedComposites (t : CType) : List Nat :=
   | _ => []
 
 /-- The member list of a composite, with C2C's names for anonymous members. -/
-def convMembers (j : Nat) (c : CFrontend.Ast.Composite) : M (List member) := do
+def convMembers (j : Nat) (c : LeanCFrontend.Ast.Composite) : M (List member) := do
   let mut out := #[]
   let mut names := #[]
   let mut anon := 0
@@ -305,7 +305,7 @@ def convMembers (j : Nat) (c : CFrontend.Ast.Composite) : M (List member) := do
 /-- The complete composites in the order in which CompCert's Elab
 completes their definitions: that of their closing braces
 (`Composite.defRange`). Composites without a definition follow. -/
-def compositeOrder (p : CFrontend.Ast.Program) : Array Nat := Id.run do
+def compositeOrder (p : LeanCFrontend.Ast.Program) : Array Nat := Id.run do
   let mut ranked : Array (Nat × Nat) := #[]
   let mut rest : Array Nat := #[]
   for h : j in [0:p.composites.size] do
