@@ -60,7 +60,7 @@ root = "tests.floats.Main"
 [[require]]
 name = "lean-verified-asm"
 git = "https://github.com/kim-em/lean-verified-asm.git"
-rev = "d905d0e3c61994d2a693204e69b1d17f2bb3a4be"
+rev = "39ae2b660ec38ecd2985dd1b98040ac1eaff9275"
 
 # The Lean assembly expansion and printer (`--printer=lean`, the default).
 [[lean_lib]]
