@@ -2,7 +2,8 @@
 SPDX-License-Identifier: MIT
 
 Differential test: CompCert4Lean's `Lib/Floats` against lean-hardware-float's
-`X86Float.F64` / `X86Float.F32`, compared on raw bits.
+`X86Float.F64` / `X86Float.F32` (on the value types `IEEEFloat.F64` / `F32`),
+compared on raw bits.
 
 `Lib/Floats` defines its operations as the library's, so this checks the
 wiring: operand order, the comparison and integer-conversion mappings, and the
@@ -438,6 +439,63 @@ def ccBuiltin (b : X86.Builtins1.platform_builtin) (x y : BitVec 64) : Option (B
   | some (Common.Values.val.Vfloat r) => some r.bits
   | _ => none
 
+/-! lean-hardware-float's x86 operations on raw bit patterns: the library's
+value types `IEEEFloat.F64`/`F32`, crossed at `ofBits`/`toBits`. -/
+namespace HWB
+namespace F64
+private abbrev v (x : BitVec 64) : IEEEFloat.F64 := IEEEFloat.F64.ofBits x
+def add (x y : BitVec 64) : BitVec 64 := (X86Float.F64.add (v x) (v y)).toBits
+def sub (x y : BitVec 64) : BitVec 64 := (X86Float.F64.sub (v x) (v y)).toBits
+def mul (x y : BitVec 64) : BitVec 64 := (X86Float.F64.mul (v x) (v y)).toBits
+def div (x y : BitVec 64) : BitVec 64 := (X86Float.F64.div (v x) (v y)).toBits
+def min (x y : BitVec 64) : BitVec 64 := (X86Float.F64.min (v x) (v y)).toBits
+def max (x y : BitVec 64) : BitVec 64 := (X86Float.F64.max (v x) (v y)).toBits
+def sqrt (x : BitVec 64) : BitVec 64 := (X86Float.F64.sqrt (v x)).toBits
+def neg (x : BitVec 64) : BitVec 64 := (v x).neg.toBits
+def abs (x : BitVec 64) : BitVec 64 := (v x).abs.toBits
+def cmp (x y : BitVec 64) : IEEEFloat.Spec.Cmp := X86Float.F64.cmp (v x) (v y)
+def eq (x y : BitVec 64) : Bool := X86Float.F64.eq (v x) (v y)
+def lt (x y : BitVec 64) : Bool := X86Float.F64.lt (v x) (v y)
+def le (x y : BitVec 64) : Bool := X86Float.F64.le (v x) (v y)
+def unordered (x y : BitVec 64) : Bool := X86Float.F64.unordered (v x) (v y)
+def toF32 (x : BitVec 64) : BitVec 32 := (X86Float.F64.toF32 (v x)).toBits
+def ofInt32 (k : BitVec 32) : BitVec 64 := (X86Float.F64.ofInt32 (Int32.ofBitVec k)).toBits
+def ofUInt32 (k : BitVec 32) : BitVec 64 := (X86Float.F64.ofUInt32 (UInt32.ofBitVec k)).toBits
+def ofInt64 (k : BitVec 64) : BitVec 64 := (X86Float.F64.ofInt64 (Int64.ofBitVec k)).toBits
+def ofUInt64 (k : BitVec 64) : BitVec 64 := (X86Float.F64.ofUInt64 (UInt64.ofBitVec k)).toBits
+def toInt32? (x : BitVec 64) : Option Int32 := X86Float.F64.toInt32? (v x)
+def toUInt32? (x : BitVec 64) : Option UInt32 := X86Float.F64.toUInt32? (v x)
+def toInt64? (x : BitVec 64) : Option Int64 := X86Float.F64.toInt64? (v x)
+def toUInt64? (x : BitVec 64) : Option UInt64 := X86Float.F64.toUInt64? (v x)
+end F64
+namespace F32
+private abbrev v (x : BitVec 32) : IEEEFloat.F32 := IEEEFloat.F32.ofBits x
+def add (x y : BitVec 32) : BitVec 32 := (X86Float.F32.add (v x) (v y)).toBits
+def sub (x y : BitVec 32) : BitVec 32 := (X86Float.F32.sub (v x) (v y)).toBits
+def mul (x y : BitVec 32) : BitVec 32 := (X86Float.F32.mul (v x) (v y)).toBits
+def div (x y : BitVec 32) : BitVec 32 := (X86Float.F32.div (v x) (v y)).toBits
+def min (x y : BitVec 32) : BitVec 32 := (X86Float.F32.min (v x) (v y)).toBits
+def max (x y : BitVec 32) : BitVec 32 := (X86Float.F32.max (v x) (v y)).toBits
+def sqrt (x : BitVec 32) : BitVec 32 := (X86Float.F32.sqrt (v x)).toBits
+def neg (x : BitVec 32) : BitVec 32 := (v x).neg.toBits
+def abs (x : BitVec 32) : BitVec 32 := (v x).abs.toBits
+def cmp (x y : BitVec 32) : IEEEFloat.Spec.Cmp := X86Float.F32.cmp (v x) (v y)
+def eq (x y : BitVec 32) : Bool := X86Float.F32.eq (v x) (v y)
+def lt (x y : BitVec 32) : Bool := X86Float.F32.lt (v x) (v y)
+def le (x y : BitVec 32) : Bool := X86Float.F32.le (v x) (v y)
+def unordered (x y : BitVec 32) : Bool := X86Float.F32.unordered (v x) (v y)
+def toF64 (x : BitVec 32) : BitVec 64 := (X86Float.F32.toF64 (v x)).toBits
+def ofInt32 (k : BitVec 32) : BitVec 32 := (X86Float.F32.ofInt32 (Int32.ofBitVec k)).toBits
+def ofUInt32 (k : BitVec 32) : BitVec 32 := (X86Float.F32.ofUInt32 (UInt32.ofBitVec k)).toBits
+def ofInt64 (k : BitVec 64) : BitVec 32 := (X86Float.F32.ofInt64 (Int64.ofBitVec k)).toBits
+def ofUInt64 (k : BitVec 64) : BitVec 32 := (X86Float.F32.ofUInt64 (UInt64.ofBitVec k)).toBits
+def toInt32? (x : BitVec 32) : Option Int32 := X86Float.F32.toInt32? (v x)
+def toUInt32? (x : BitVec 32) : Option UInt32 := X86Float.F32.toUInt32? (v x)
+def toInt64? (x : BitVec 32) : Option Int64 := X86Float.F32.toInt64? (v x)
+def toUInt64? (x : BitVec 32) : Option UInt64 := X86Float.F32.toUInt64? (v x)
+end F32
+end HWB
+
 /-! ## The suite -/
 
 
@@ -461,102 +519,102 @@ def suite (scale : Nat) : List (List (IO OpStats)) :=
   let runInt (name : String) (n : Nat) (check : BitVec 64 → Check) :=
     runUn name ie randInt n 77 check
   [ -- binary64 arithmetic
-    runBin "f64.add" edges64 rand64 near64 nBin 1 (bin64 CompCert4Lean.Lib.Floats.Float.add X86Float.F64.add),
-    runBin "f64.sub" edges64 rand64 near64 nBin 2 (bin64 CompCert4Lean.Lib.Floats.Float.sub X86Float.F64.sub),
-    runBin "f64.mul" edges64 rand64 near64 nBin 3 (bin64 CompCert4Lean.Lib.Floats.Float.mul X86Float.F64.mul),
-    runBin "f64.div" edges64 rand64 near64 nBin 4 (bin64 CompCert4Lean.Lib.Floats.Float.div X86Float.F64.div),
-    runUn "f64.sqrt" edges64 rand64 nUn 5 (un64 CompCert4Lean.Lib.Floats.Float.sqrt X86Float.F64.sqrt),
-    runUn "f64.neg" edges64 rand64 nUn 6 (un64 CompCert4Lean.Lib.Floats.Float.neg X86Float.F64.neg),
-    runUn "f64.abs" edges64 rand64 nUn 7 (un64 CompCert4Lean.Lib.Floats.Float.abs X86Float.F64.abs),
+    runBin "f64.add" edges64 rand64 near64 nBin 1 (bin64 CompCert4Lean.Lib.Floats.Float.add HWB.F64.add),
+    runBin "f64.sub" edges64 rand64 near64 nBin 2 (bin64 CompCert4Lean.Lib.Floats.Float.sub HWB.F64.sub),
+    runBin "f64.mul" edges64 rand64 near64 nBin 3 (bin64 CompCert4Lean.Lib.Floats.Float.mul HWB.F64.mul),
+    runBin "f64.div" edges64 rand64 near64 nBin 4 (bin64 CompCert4Lean.Lib.Floats.Float.div HWB.F64.div),
+    runUn "f64.sqrt" edges64 rand64 nUn 5 (un64 CompCert4Lean.Lib.Floats.Float.sqrt HWB.F64.sqrt),
+    runUn "f64.neg" edges64 rand64 nUn 6 (un64 CompCert4Lean.Lib.Floats.Float.neg HWB.F64.neg),
+    runUn "f64.abs" edges64 rand64 nUn 7 (un64 CompCert4Lean.Lib.Floats.Float.abs HWB.F64.abs),
     runBin "f64.fmin (builtin)" edges64 rand64 near64 nCmp 8 fun x y =>
       let r := ccBuiltin .BI_fmin x y
-      let l := X86Float.F64.min x y
+      let l := HWB.F64.min x y
       (r == some l, fun _ => s!"{cls64 x},{cls64 y}",
         fun _ => s!"x={hex64 x} y={hex64 y}: CompCert {(r.map hex64)}, library {hex64 l}"),
     runBin "f64.fmax (builtin)" edges64 rand64 near64 nCmp 9 fun x y =>
       let r := ccBuiltin .BI_fmax x y
-      let l := X86Float.F64.max x y
+      let l := HWB.F64.max x y
       (r == some l, fun _ => s!"{cls64 x},{cls64 y}",
         fun _ => s!"x={hex64 x} y={hex64 y}: CompCert {(r.map hex64)}, library {hex64 l}"),
     runBin "f64.compare" edges64 rand64 near64 nCmp 10 fun x y =>
-      compareCheck cls64 hex64 (CompCert4Lean.Lib.Floats.Float.compare ⟨x⟩ ⟨y⟩) (X86Float.F64.cmp x y) x y,
+      compareCheck cls64 hex64 (CompCert4Lean.Lib.Floats.Float.compare ⟨x⟩ ⟨y⟩) (HWB.F64.cmp x y) x y,
     runBin "f64.ordered" edges64 rand64 near64 nCmp 11 fun x y =>
-      boolCheck cls64 hex64 (CompCert4Lean.Lib.Floats.Float.ordered ⟨x⟩ ⟨y⟩) (!X86Float.F64.unordered x y) x y ] ++
+      boolCheck cls64 hex64 (CompCert4Lean.Lib.Floats.Float.ordered ⟨x⟩ ⟨y⟩) (!HWB.F64.unordered x y) x y ] ++
   ([comparison.Ceq, .Cne, .Clt, .Cle, .Cgt, .Cge].map fun c =>
     runBin s!"f64.cmp {cmpName c}" edges64 rand64 near64 nCmp 12 fun x y =>
       boolCheck cls64 hex64 (CompCert4Lean.Lib.Floats.Float.cmp c ⟨x⟩ ⟨y⟩)
-        (libCmp X86Float.F64.eq X86Float.F64.lt X86Float.F64.le c x y) x y) ++
+        (libCmp HWB.F64.eq HWB.F64.lt HWB.F64.le c x y) x y) ++
   [ -- single ↔ double
     runUn "of_single" edges32 rand32 nConv 13 fun x =>
       let r := (CompCert4Lean.Lib.Floats.Float.of_single ⟨x⟩).bits
-      let l := X86Float.F32.toF64 x
+      let l := HWB.F32.toF64 x
       (r == l, fun _ => s!"{cls32 x} -> cc {cls64 r} / lib {cls64 l}",
         fun _ => s!"x={hex32 x}: CompCert {hex64 r}, library {hex64 l}"),
     runUn "to_single" edges64 rand64 nConv 14 fun x =>
       let r := (CompCert4Lean.Lib.Floats.Float.to_single ⟨x⟩).bits
-      let l := X86Float.F64.toF32 x
+      let l := HWB.F64.toF32 x
       (r == l, fun _ => s!"{cls64 x} -> cc {cls32 r} / lib {cls32 l}",
         fun _ => s!"x={hex64 x}: CompCert {hex32 r}, library {hex32 l}"),
     -- integer → binary64
     runInt "f64.of_int" nConv fun n =>
-      intToF cls64 hex64 8 (CompCert4Lean.Lib.Floats.Float.of_int (i32 n)).bits (X86Float.F64.ofInt32 (n.truncate 32)) (n.toNat % 2^32),
+      intToF cls64 hex64 8 (CompCert4Lean.Lib.Floats.Float.of_int (i32 n)).bits (HWB.F64.ofInt32 (n.truncate 32)) (n.toNat % 2^32),
     runInt "f64.of_intu" nConv fun n =>
-      intToF cls64 hex64 8 (CompCert4Lean.Lib.Floats.Float.of_intu (i32 n)).bits (X86Float.F64.ofUInt32 (n.truncate 32)) (n.toNat % 2^32),
+      intToF cls64 hex64 8 (CompCert4Lean.Lib.Floats.Float.of_intu (i32 n)).bits (HWB.F64.ofUInt32 (n.truncate 32)) (n.toNat % 2^32),
     runInt "f64.of_long" nConv fun n =>
-      intToF cls64 hex64 16 (CompCert4Lean.Lib.Floats.Float.of_long (i64 n)).bits (X86Float.F64.ofInt64 n) n.toNat,
+      intToF cls64 hex64 16 (CompCert4Lean.Lib.Floats.Float.of_long (i64 n)).bits (HWB.F64.ofInt64 n) n.toNat,
     runInt "f64.of_longu" nConv fun n =>
-      intToF cls64 hex64 16 (CompCert4Lean.Lib.Floats.Float.of_longu (i64 n)).bits (X86Float.F64.ofUInt64 n) n.toNat,
+      intToF cls64 hex64 16 (CompCert4Lean.Lib.Floats.Float.of_longu (i64 n)).bits (HWB.F64.ofUInt64 n) n.toNat,
     -- binary64 → integer
     runUn "f64.to_int" edges64 rand64 nToInt64 15 fun x =>
       fToInt cls64 hex64 8 (ccOpt32 (CompCert4Lean.Lib.Floats.Float.to_int ⟨x⟩))
-        ((X86Float.F64.toInt32? x).map (·.toBitVec.toNat)) x,
+        ((HWB.F64.toInt32? x).map (·.toBitVec.toNat)) x,
     runUn "f64.to_intu" edges64 rand64 nToInt64 16 fun x =>
       fToInt cls64 hex64 8 (ccOpt32 (CompCert4Lean.Lib.Floats.Float.to_intu ⟨x⟩))
-        ((X86Float.F64.toUInt32? x).map (·.toNat)) x,
+        ((HWB.F64.toUInt32? x).map (·.toNat)) x,
     runUn "f64.to_long" edges64 rand64 nToInt64 17 fun x =>
       fToInt cls64 hex64 16 (ccOpt64 (CompCert4Lean.Lib.Floats.Float.to_long ⟨x⟩))
-        ((X86Float.F64.toInt64? x).map (·.toBitVec.toNat)) x,
+        ((HWB.F64.toInt64? x).map (·.toBitVec.toNat)) x,
     runUn "f64.to_longu" edges64 rand64 nToInt64 18 fun x =>
       fToInt cls64 hex64 16 (ccOpt64 (CompCert4Lean.Lib.Floats.Float.to_longu ⟨x⟩))
-        ((X86Float.F64.toUInt64? x).map (·.toNat)) x,
+        ((HWB.F64.toUInt64? x).map (·.toNat)) x,
     -- binary32 arithmetic
-    runBin "f32.add" edges32 rand32 near32 nBin 21 (bin32 CompCert4Lean.Lib.Floats.Float32.add X86Float.F32.add),
-    runBin "f32.sub" edges32 rand32 near32 nBin 22 (bin32 CompCert4Lean.Lib.Floats.Float32.sub X86Float.F32.sub),
-    runBin "f32.mul" edges32 rand32 near32 nBin 23 (bin32 CompCert4Lean.Lib.Floats.Float32.mul X86Float.F32.mul),
-    runBin "f32.div" edges32 rand32 near32 nBin 24 (bin32 CompCert4Lean.Lib.Floats.Float32.div X86Float.F32.div),
-    runUn "f32.sqrt" edges32 rand32 nUn 25 (un32 CompCert4Lean.Lib.Floats.Float32.sqrt X86Float.F32.sqrt),
-    runUn "f32.neg" edges32 rand32 nUn 26 (un32 CompCert4Lean.Lib.Floats.Float32.neg X86Float.F32.neg),
-    runUn "f32.abs" edges32 rand32 nUn 27 (un32 CompCert4Lean.Lib.Floats.Float32.abs X86Float.F32.abs),
+    runBin "f32.add" edges32 rand32 near32 nBin 21 (bin32 CompCert4Lean.Lib.Floats.Float32.add HWB.F32.add),
+    runBin "f32.sub" edges32 rand32 near32 nBin 22 (bin32 CompCert4Lean.Lib.Floats.Float32.sub HWB.F32.sub),
+    runBin "f32.mul" edges32 rand32 near32 nBin 23 (bin32 CompCert4Lean.Lib.Floats.Float32.mul HWB.F32.mul),
+    runBin "f32.div" edges32 rand32 near32 nBin 24 (bin32 CompCert4Lean.Lib.Floats.Float32.div HWB.F32.div),
+    runUn "f32.sqrt" edges32 rand32 nUn 25 (un32 CompCert4Lean.Lib.Floats.Float32.sqrt HWB.F32.sqrt),
+    runUn "f32.neg" edges32 rand32 nUn 26 (un32 CompCert4Lean.Lib.Floats.Float32.neg HWB.F32.neg),
+    runUn "f32.abs" edges32 rand32 nUn 27 (un32 CompCert4Lean.Lib.Floats.Float32.abs HWB.F32.abs),
     runBin "f32.compare" edges32 rand32 near32 nCmp 30 fun x y =>
-      compareCheck cls32 hex32 (CompCert4Lean.Lib.Floats.Float32.compare ⟨x⟩ ⟨y⟩) (X86Float.F32.cmp x y) x y,
+      compareCheck cls32 hex32 (CompCert4Lean.Lib.Floats.Float32.compare ⟨x⟩ ⟨y⟩) (HWB.F32.cmp x y) x y,
     runBin "f32.ordered" edges32 rand32 near32 nCmp 31 fun x y =>
-      boolCheck cls32 hex32 (CompCert4Lean.Lib.Floats.Float32.ordered ⟨x⟩ ⟨y⟩) (!X86Float.F32.unordered x y) x y ] ++
+      boolCheck cls32 hex32 (CompCert4Lean.Lib.Floats.Float32.ordered ⟨x⟩ ⟨y⟩) (!HWB.F32.unordered x y) x y ] ++
   ([comparison.Ceq, .Cne, .Clt, .Cle, .Cgt, .Cge].map fun c =>
     runBin s!"f32.cmp {cmpName c}" edges32 rand32 near32 nCmp 32 fun x y =>
       boolCheck cls32 hex32 (CompCert4Lean.Lib.Floats.Float32.cmp c ⟨x⟩ ⟨y⟩)
-        (libCmp X86Float.F32.eq X86Float.F32.lt X86Float.F32.le c x y) x y) ++
+        (libCmp HWB.F32.eq HWB.F32.lt HWB.F32.le c x y) x y) ++
   [ -- integer → binary32
     runInt "f32.of_int" nConv fun n =>
-      intToF cls32 hex32 8 (CompCert4Lean.Lib.Floats.Float32.of_int (i32 n)).bits (X86Float.F32.ofInt32 (n.truncate 32)) (n.toNat % 2^32),
+      intToF cls32 hex32 8 (CompCert4Lean.Lib.Floats.Float32.of_int (i32 n)).bits (HWB.F32.ofInt32 (n.truncate 32)) (n.toNat % 2^32),
     runInt "f32.of_intu" nConv fun n =>
-      intToF cls32 hex32 8 (CompCert4Lean.Lib.Floats.Float32.of_intu (i32 n)).bits (X86Float.F32.ofUInt32 (n.truncate 32)) (n.toNat % 2^32),
+      intToF cls32 hex32 8 (CompCert4Lean.Lib.Floats.Float32.of_intu (i32 n)).bits (HWB.F32.ofUInt32 (n.truncate 32)) (n.toNat % 2^32),
     runInt "f32.of_long" nConv fun n =>
-      intToF cls32 hex32 16 (CompCert4Lean.Lib.Floats.Float32.of_long (i64 n)).bits (X86Float.F32.ofInt64 n) n.toNat,
+      intToF cls32 hex32 16 (CompCert4Lean.Lib.Floats.Float32.of_long (i64 n)).bits (HWB.F32.ofInt64 n) n.toNat,
     runInt "f32.of_longu" nConv fun n =>
-      intToF cls32 hex32 16 (CompCert4Lean.Lib.Floats.Float32.of_longu (i64 n)).bits (X86Float.F32.ofUInt64 n) n.toNat,
+      intToF cls32 hex32 16 (CompCert4Lean.Lib.Floats.Float32.of_longu (i64 n)).bits (HWB.F32.ofUInt64 n) n.toNat,
     -- binary32 → integer
     runUn "f32.to_int" edges32 rand32 nConv 35 fun x =>
       fToInt cls32 hex32 8 (ccOpt32 (CompCert4Lean.Lib.Floats.Float32.to_int ⟨x⟩))
-        ((X86Float.F32.toInt32? x).map (·.toBitVec.toNat)) x,
+        ((HWB.F32.toInt32? x).map (·.toBitVec.toNat)) x,
     runUn "f32.to_intu" edges32 rand32 nConv 36 fun x =>
       fToInt cls32 hex32 8 (ccOpt32 (CompCert4Lean.Lib.Floats.Float32.to_intu ⟨x⟩))
-        ((X86Float.F32.toUInt32? x).map (·.toNat)) x,
+        ((HWB.F32.toUInt32? x).map (·.toNat)) x,
     runUn "f32.to_long" edges32 rand32 nConv 37 fun x =>
       fToInt cls32 hex32 16 (ccOpt64 (CompCert4Lean.Lib.Floats.Float32.to_long ⟨x⟩))
-        ((X86Float.F32.toInt64? x).map (·.toBitVec.toNat)) x,
+        ((HWB.F32.toInt64? x).map (·.toBitVec.toNat)) x,
     runUn "f32.to_longu" edges32 rand32 nConv 38 fun x =>
       fToInt cls32 hex32 16 (ccOpt64 (CompCert4Lean.Lib.Floats.Float32.to_longu ⟨x⟩))
-        ((X86Float.F32.toUInt64? x).map (·.toNat)) x ]
+        ((HWB.F32.toUInt64? x).map (·.toNat)) x ]
 
 def padR (s : String) (n : Nat) : String := s ++ String.ofList (List.replicate (n - s.length) ' ')
 def padL (s : String) (n : Nat) : String := String.ofList (List.replicate (n - s.length) ' ') ++ s
@@ -569,7 +627,7 @@ def main (args : List String) : IO UInt32 := do
   let t0 ← IO.monoMsNow
   -- Harness self-check: pairing `add` with the library's `sub` must be caught.
   let probe := (runBin "probe" edges64 rand64 near64 0 0
-    (bin64 CompCert4Lean.Lib.Floats.Float.add X86Float.F64.sub)).head!
+    (bin64 CompCert4Lean.Lib.Floats.Float.add HWB.F64.sub)).head!
   if (← probe).mismatches == 0 then
     IO.eprintln "harness self-check failed: add vs sub reported no mismatch"
     return 2
