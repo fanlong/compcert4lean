@@ -5,7 +5,8 @@ import argparse
 from pathlib import Path
 import sys
 
-from prototype import ALLOCATOR_PIPELINES, COMPCERT_ROOT, CompileError, REPO, compile_source, select_allocator
+from prototype import ALLOCATOR_PIPELINES, COMPCERT_ROOT, CompileError, FRONTENDS, PRINTERS, REPO, compile_source
+from prototype import default_frontend, default_printer, select_allocator
 
 
 class PreprocessorOption(argparse.Action):
@@ -52,6 +53,12 @@ def parse_args(argv=None):
                    *("no-" + name for name in LANGUAGE_OPTIONS)]:
         parser.add_argument("-f" + option, dest="language", action="append_const", const="-f" + option)
     parser.add_argument("--compcert-root", type=Path, default=COMPCERT_ROOT)
+    parser.add_argument("--frontend", choices=FRONTENDS, default=default_frontend(),
+                        help="C frontend: the Lean C frontend (leanFrontend; the default, or "
+                             "COMPCERT4LEAN_FRONTEND), or CompCert's OCaml frontend through the bridge")
+    parser.add_argument("--printer", choices=PRINTERS, default=default_printer(),
+                        help="assembly expansion and printing: the Lean printer (leanPrinter; the default, or "
+                             "COMPCERT4LEAN_PRINTER), or CompCert's OCaml printer through the bridge")
     parser.add_argument("--keep-temps", action="store_true")
     parser.add_argument("--allocator", choices=ALLOCATOR_PIPELINES,
                         help="Lean pipeline (default: COMPCERT4LEAN_ALLOCATOR or default)")
@@ -68,8 +75,8 @@ def parse_args(argv=None):
             normalized.append("--link-arg=" + argument)
         elif argument.startswith("-"):
             normalized.append(argument)
-            if argument in {"-o", "-I", "-D", "-U", "-L", "-l", "-std", "--compcert-root",
-                            "--compile-timeout", "--link-timeout", "--allocator"}:
+            if argument in {"-o", "-I", "-D", "-U", "-L", "-l", "-std", "--compcert-root", "--frontend",
+                            "--compile-timeout", "--link-timeout", "--printer", "--allocator"}:
                 value = next(arguments, None)
                 if value is None:
                     parser.error(f"{argument} requires a value")

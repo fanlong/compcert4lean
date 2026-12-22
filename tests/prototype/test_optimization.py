@@ -105,7 +105,7 @@ class OptimizationTests(unittest.TestCase):
             executable = self.folder / ("mismatch-" + flag[1:] + ".exe")
             compile_source(parse_args([str(source), flag, "-o", str(executable)]), prepared=True, artifact_dir=folder)
             execute([executable], timeout=10)
-            self.assertRegex((folder / "output.s").read_text(), r"(call|jmp)\tg\b")
+            self.assertRegex((folder / "output.s").read_text(), r"(call|jmp)[\t ]g\b")
 
     def test_cse_select_condition_swapped(self):
         # Upstream CompCert a3606608 (AbsInt/CompCert#619): CSE may combine an
@@ -147,7 +147,7 @@ class OptimizationTests(unittest.TestCase):
             compile_source(parse_args([str(source), flag, "-fstruct-passing", "-o", str(executable)]),
                            prepared=True, artifact_dir=folder)
             self.assertEqual(execute([executable], timeout=10), expected)
-            self.assertNotRegex((folder / "output.s").read_text(), r"jmp\tg\b")
+            self.assertNotRegex((folder / "output.s").read_text(), r"jmp[\t ]g\b")
 
     def test_bool_result_normalized(self):
         # Upstream CompCert 2685140b (AbsInt/CompCert#612): a _Bool returned by a

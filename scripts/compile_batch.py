@@ -11,7 +11,7 @@ import sys
 import time
 
 from compile_c import parse_args
-from prototype import BridgeServer, CompileError, LeanSession, compile_source, prepare
+from prototype import BridgeServer, CompileError, LeanSession, compile_source, options_frontend, options_printer, prepare
 
 
 @contextlib.contextmanager
@@ -49,7 +49,9 @@ def compile_batch(jobs, output):
     lean_session = LeanSession(output)
     bridge_session = BridgeServer(next(iter(roots)), output)
     try:
-        prepare(next(iter(roots)), lean_session=lean_session)
+        prepare(next(iter(roots)), lean_session=lean_session,
+                configurations={(options_frontend(options), options_printer(options))
+                                for _, _, options in parsed})
         result["preparation_seconds"] = time.monotonic() - started
         for index, (job, cwd, options) in enumerate(parsed):
             folder = output / str(index)
