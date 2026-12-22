@@ -172,7 +172,7 @@ export COMPCERT4LEAN_FRONTEND=ocaml COMPCERT4LEAN_PRINTER=ocaml
 
 The driver's defaults are now `--frontend=lean --printer=lean`. On the
 small-test corpus the Lean frontend gives the same Csyntax as CompCert's for
-203 of 205 compared units, and the Lean printer gives byte-identical objects
+204 of 205 compared units, and the Lean printer gives byte-identical objects
 for every program it accepts. What users can notice:
 
 - **Requirements.** No OCaml, opam or CompCert build is needed to compile: only
@@ -189,29 +189,34 @@ for every program it accepts. What users can notice:
   - `asm` constraint letters outside the frontend's subset, such as `g` in
     `"rg"`;
   - `mode` attributes that change a declaration's type, which CompCert ignores;
-  - a reference whose alignment depends on which block-scope declaration is in
-    scope, when the candidates' alignments differ;
-  - an attribute after a parameter's declarator (`int p __attribute__((unused))`);
   - `sizeof`, `_Alignof`, `typeof`, `__auto_type` or `_Generic` of a bit-field
     value whose GCC type is not its declared type;
-  - until [kim-em/lean-c-frontend#363](https://github.com/kim-em/lean-c-frontend/issues/363)
-    is fixed, a block-scope `extern` declaration of a file-scope object that a
-    local hides (`int x; int f() { int x; { extern int x; return x; } }`),
-    which fails the frontend's own consistency check (`internal.check`).
+  - an `aligned` on a structure or union member below the member's natural
+    alignment, such as `aligned(1)` on a `double`, which CompCert obeys and
+    GCC ignores;
+  - declarations that GCC 14 also rejects: a block-scope `extern` hidden by a
+    block-scope `static`, a call `(g)(1)` of an undeclared `g`, the address of
+    `alloca`, and attributes with the wrong number of arguments;
+  - two identical qualified declarations of a function, and an implicit
+    declaration after a prototype in an ended block, which the translator
+    cannot tell apart from invalid programs.
 - **Programs the Lean frontend accepts, as GCC does, that CompCert rejects:**
   pragmas where CompCert's parser has none (before a sub-statement, after a
   label, among members, inside a declaration), `__FUNCTION__` and
   `__PRETTY_FUNCTION__`, out-of-range escapes, and `__builtin_bswap*`, `clz*`,
   `ctz*` and `popcount*` of a constant where an integer constant expression is
-  required.
+  required, and more GNU extensions, such as designator ranges, empty braces,
+  `__builtin_types_compatible_p` and `sizeof` of `void`.
 - **Programs both reject, with the frontend's diagnostic instead of
   CompCert's:** `asm` labels, explicit register variables, casts to a
   structure or union, and calls of libc or checking builtins.
 - **Programs compiled differently:**
-  - `aligned` on structure members does not enter the member's type and cannot
-    lower its alignment, as in GCC;
+  - an `aligned` attribute on a declaration belongs to the declaration, as in
+    GCC, and does not enter its type, so a `sizeof` operand that names the
+    object has the plain type;
   - a multi-byte UTF-8 character constant takes its bytes, as in GCC, not its
     code point;
+  - `__builtin_constant_p(&f)` is 0, as in GCC, not 1;
   - the `<math.h>` classification macros are the frontend's own `_Generic`
     selections, and the `long double` macros (`__SIZEOF_LONG_DOUBLE__`,
     `__LDBL_*__`) describe binary64;

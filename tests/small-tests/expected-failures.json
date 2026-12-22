@@ -23,8 +23,8 @@
     {
       "id": "regression/aligned",
       "configurations": [{"frontend": "lean"}],
-      "category": "incorrect_output",
-      "reason": "`aligned` on structure members: CompCert puts a member's `aligned` into its type, so a `sizeof` of that type carries it, and lets `aligned(1)` lower a member's alignment; GCC and the Lean C frontend do neither, so the printed sizes differ from CompCert's expected output (#33, Remaining differences: different Csyntax)."
+      "category": "frontend_rejection",
+      "reason": "`aligned(1)` on a member of alignment 8 (`struct t2`'s `d`, a `struct t1 { double d; }`): CompCert lowers the member's alignment, GCC and the Lean C frontend do not, so the structure's layout would differ; the translator rejects the member (\"'aligned(1)' on member 'd' ... below its natural alignment 8\") (#33, Remaining differences: rejected by the Lean frontend)."
     },
     {
       "id": "supplemental/charlit",
@@ -37,13 +37,6 @@
       "configurations": [{"printer": "lean"}, {"frontend": "lean", "printer": "ocaml"}],
       "category": "assembly_failure",
       "reason": "Its inline-assembly templates are placeholders such as \"TEST0 out:%0 in:%1\", not x86 instructions. The Lean printer refuses them, as the unknown instruction `test0` (#30, Documented refusals); the bridge's named printer, behind the Lean frontend with the OCaml printer, does not print inline assembly."
-    },
-    {
-      "id": "regression/extern1",
-      "configurations": [{"frontend": "lean"}],
-      "category": "frontend_rejection",
-      "reason": "A block-scope `extern int x;` inside a block where a local `x` hides the file-scope `x` denotes the file-scope object (C11 6.2.2p2, p4); the Lean C frontend fails its own consistency check on it (`internal.check`, \"this is a bug in lean-cfront\") (a regression since kim-em/lean-c-frontend#184).",
-      "until": "kim-em/lean-c-frontend#363"
     }
   ]
 }

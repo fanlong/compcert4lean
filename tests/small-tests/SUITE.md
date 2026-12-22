@@ -103,16 +103,15 @@ other failure of a listed case stays a failure, and a pass is
 `report.md` lists the applicable entries with their reasons.
 
 With the default Lean frontend and printer, without `-fpic`, the list gives
-132 of 139 passes at O0 and at O2. The seven expected failures are:
+133 of 139 passes at O0 and at O2. The six expected failures are:
 
 | Case | Configurations | Category | Reason |
 | --- | --- | --- | --- |
 | `regression/packedstruct1`, `regression/packedstruct2` | Lean frontend | frontend rejection | `struct __packed__(N)` is CompCert-only syntax, which GCC rejects too. |
 | `regression/alignas` | Lean frontend | frontend rejection | `struct _Alignas(N) tag` is CompCert-only syntax, which GCC rejects too. |
-| `regression/aligned` | Lean frontend | incorrect output | CompCert puts a member's `aligned` into its type and lets `aligned(1)` lower a member's alignment; GCC and the Lean frontend do neither. |
+| `regression/aligned` | Lean frontend | frontend rejection | `aligned(1)` on a member of alignment 8: CompCert lowers the member's alignment, GCC and the Lean frontend do not, so the translator rejects the member. |
 | `supplemental/charlit` | Lean frontend | incorrect output | For multi-byte UTF-8 in a character constant, CompCert takes the code point, GCC and the Lean frontend the bytes. |
 | `regression/extasm` | Lean printer; Lean frontend with the OCaml printer | assembly failure | The inline-assembly templates are placeholders (`"TEST0 out:%0 in:%1"`), which the Lean printer refuses; the bridge's named printer prints no inline assembly. |
-| `regression/extern1` | Lean frontend | frontend rejection | A block-scope `extern int x;` where a local `x` hides the file-scope one denotes the file-scope object; the Lean frontend fails its own `internal.check` on it, until [kim-em/lean-c-frontend#363](https://github.com/kim-em/lean-c-frontend/issues/363) is fixed. |
 
 `--frontend=ocaml --printer=ocaml` has no expected failures and passes 139 of
 139.
