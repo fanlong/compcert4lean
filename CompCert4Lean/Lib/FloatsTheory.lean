@@ -65,21 +65,21 @@ theorem recipPow2?_spec (hf : f.WF) {a z : Bits f} (h : recipPow2? a = some z) :
   · cases h
 
 /-- For `uint32`: `float` of a `uint32` is `float` of its exact `double`. -/
-theorem f32_ofUInt32_via_f64 (n : BitVec 32) :
-    F32.ofUInt32 n = F64.toF32 (F64.ofUInt32 n) := by
-  refine (Spec.convert_ofInt (f := F32.fmt) (g := F64.fmt) Format.binary64_wf (by decide)
+theorem f32_ofUInt32_via_f64 (n : UInt32) :
+    (F32.ofUInt32 n).toBits = (F64.toF32 (F64.ofUInt32 n)).toBits := by
+  refine (X86Float.SSE.convert_ofInt (f := F32.fmt) (g := F64.fmt) Format.binary64_wf (by decide)
     .nearestEven .nearestEven (n := (n.toNat : Int)) ?_).symm
-  have := n.isLt
+  have : n.toNat < 2 ^ 32 := n.toBitVec.isLt
   rw [Int.natAbs_natCast]
   exact Nat.le_of_lt (Nat.lt_of_lt_of_le this (Nat.pow_le_pow_right (by decide) (by decide)))
 
 /-- Doubling is multiplication by an encoding of two. -/
 theorem add_self_eq_mul_two {p : Bits f} (hp : (decode p).toRat? = some ((2 : Rat) ^ (1 : Int)))
-    (a : Bits f) : (Spec.add f rm a a).1 = (Spec.mul f rm a p).1 := by
-  rw [Spec.add_self]
+    (a : Bits f) : (Spec.add x86Policy f rm a a).1 = (Spec.mul x86Policy f rm a p).1 := by
+  rw [X86Float.SSE.add_self]
   cases ha : a.isNaN
-  · rw [Spec.mul_pow2 _ hp ha]
-  · rw [Spec.mul_pow2_nan hp ha]
+  · rw [X86Float.SSE.mul_pow2 _ hp ha]
+  · rw [X86Float.SSE.mul_pow2_nan hp ha]
 
 end CompCert4Lean.Lib.Floats.HW
 
@@ -179,7 +179,7 @@ private theorem map_int32 {f : IEEEFloat.Format} (a : IEEEFloat.Bits f) {W : Typ
   cases h : IEEEFloat.Spec.toInt? f (-(2 ^ 31)) (2 ^ 31 - 1) a with
   | none => rfl
   | some t =>
-    obtain ⟨-, -, hlo, hhi⟩ := (X86Float.Spec.toInt?_eq_some_iff _ _ a t).1 h
+    obtain ⟨-, -, hlo, hhi⟩ := (X86Float.SSE.toInt?_eq_some_iff _ _ a t).1 h
     simp only [Option.map_some, Function.comp_apply, Option.some.injEq]
     exact congrArg g (Int32.toInt_ofInt_of_le (by omega) (by omega))
 
@@ -191,7 +191,7 @@ private theorem map_int64 {f : IEEEFloat.Format} (a : IEEEFloat.Bits f) {W : Typ
   cases h : IEEEFloat.Spec.toInt? f (-(2 ^ 63)) (2 ^ 63 - 1) a with
   | none => rfl
   | some t =>
-    obtain ⟨-, -, hlo, hhi⟩ := (X86Float.Spec.toInt?_eq_some_iff _ _ a t).1 h
+    obtain ⟨-, -, hlo, hhi⟩ := (X86Float.SSE.toInt?_eq_some_iff _ _ a t).1 h
     simp only [Option.map_some, Function.comp_apply, Option.some.injEq]
     exact congrArg g (Int64.toInt_ofInt_of_le (by omega) (by omega))
 
@@ -204,7 +204,7 @@ private theorem map_uint32 {f : IEEEFloat.Format} (a : IEEEFloat.Bits f) {W : Ty
   cases h : IEEEFloat.Spec.toInt? f 0 (2 ^ 32 - 1) a with
   | none => rfl
   | some t =>
-    obtain ⟨-, -, hlo, hhi⟩ := (X86Float.Spec.toInt?_eq_some_iff _ _ a t).1 h
+    obtain ⟨-, -, hlo, hhi⟩ := (X86Float.SSE.toInt?_eq_some_iff _ _ a t).1 h
     simp only [Option.map_some, Function.comp_apply, Option.some.injEq]
     congr 1
     rw [UInt32.toNat_ofNat_of_lt' (by simp [UInt32.size]; omega)]
@@ -219,14 +219,15 @@ private theorem map_uint64 {f : IEEEFloat.Format} (a : IEEEFloat.Bits f) {W : Ty
   cases h : IEEEFloat.Spec.toInt? f 0 (2 ^ 64 - 1) a with
   | none => rfl
   | some t =>
-    obtain ⟨-, -, hlo, hhi⟩ := (X86Float.Spec.toInt?_eq_some_iff _ _ a t).1 h
+    obtain ⟨-, -, hlo, hhi⟩ := (X86Float.SSE.toInt?_eq_some_iff _ _ a t).1 h
     simp only [Option.map_some, Function.comp_apply, Option.some.injEq]
     congr 1
     rw [UInt64.toNat_ofNat_of_lt' (by simp [UInt64.size]; omega)]
     omega
 
-private theorem isNaN64_eq (x : float) : isNaN64 x = X86Float.F64.isNaN x.bits := by
-  unfold isNaN64 X86Float.F64.isNaN IEEEFloat.Bits.isNaN
+private theorem isNaN64_eq (x : float) :
+    isNaN64 x = IEEEFloat.Bits.isNaN (f := X86Float.F64.fmt) x.bits := by
+  unfold isNaN64 IEEEFloat.Bits.isNaN
   rw [IEEEFloat.decode_eq_decodeFields]; unfold IEEEFloat.decodeFields
   show _ = (if x.bits.toNat / 2 ^ 52 % 2 ^ 11 = 2 ^ 11 - 1 then
     (if x.bits.toNat % 2 ^ 52 = 0 then IEEEFloat.Value.inf _ else IEEEFloat.Value.nan _ _)
@@ -234,8 +235,9 @@ private theorem isNaN64_eq (x : float) : isNaN64 x = X86Float.F64.isNaN x.bits :
   by_cases h1 : x.bits.toNat / 2 ^ 52 % 2 ^ 11 = 2 ^ 11 - 1 <;>
   by_cases h2 : x.bits.toNat % 2 ^ 52 = 0 <;> simp [h1, h2, IEEEFloat.Value.isNaN]
 
-private theorem isNaN32_eq (x : float32) : isNaN32 x = X86Float.F32.isNaN x.bits := by
-  unfold isNaN32 X86Float.F32.isNaN IEEEFloat.Bits.isNaN
+private theorem isNaN32_eq (x : float32) :
+    isNaN32 x = IEEEFloat.Bits.isNaN (f := X86Float.F32.fmt) x.bits := by
+  unfold isNaN32 IEEEFloat.Bits.isNaN
   rw [IEEEFloat.decode_eq_decodeFields]; unfold IEEEFloat.decodeFields
   show _ = (if x.bits.toNat / 2 ^ 23 % 2 ^ 8 = 2 ^ 8 - 1 then
     (if x.bits.toNat % 2 ^ 23 = 0 then IEEEFloat.Value.inf _ else IEEEFloat.Value.nan _ _)
@@ -276,19 +278,21 @@ theorem to_longu_spec (f : float) :
 theorem mul_commut : mul_commutStatement := by
   intro x y h
   rw [isNaN64_eq, isNaN64_eq] at h
-  exact congrArg (fun p => float.mk p.1) (X86Float.Spec.mul_comm h)
+  exact congrArg (fun p => float.mk p.1) (X86Float.SSE.mul_comm h)
 
 theorem mul2_add :
     mul2_addStatement := by
   intro f
   have h2 : (of_int (Integers.Int.repr (ZArith.BinInt.Z.of_nat 2))).bits = 0x4000000000000000#64 := by
-    show X86Float.F64.ofInt32 (BitVec.ofFin (Integers.Int.toFin
-      (Integers.Int.repr (ZArith.BinInt.Z.of_nat 2)))) = _
+    show (X86Float.F64.ofInt32 (Int32.ofBitVec (BitVec.ofFin (Integers.Int.toFin
+      (Integers.Int.repr (ZArith.BinInt.Z.of_nat 2)))))).toBits = _
     decide +kernel
   have hp : (IEEEFloat.decode (f := X86Float.F64.fmt) 0x4000000000000000#64).toRat? =
       some ((2 : Rat) ^ (1 : _root_.Int)) := by decide +kernel
   apply float.ext
-  show X86Float.F64.add f.bits f.bits = X86Float.F64.mul f.bits _
+  show (IEEEFloat.Spec.add X86Float.x86Policy X86Float.F64.fmt .nearestEven f.bits f.bits).1 =
+    (IEEEFloat.Spec.mul X86Float.x86Policy X86Float.F64.fmt .nearestEven f.bits
+      (of_int (Integers.Int.repr (ZArith.BinInt.Z.of_nat 2))).bits).1
   rw [h2]
   exact HW.add_self_eq_mul_two (f := X86Float.F64.fmt) hp f.bits
 
@@ -300,7 +304,7 @@ theorem div_mul_inverse :
   | none => rw [hr] at h; cases h
   | some w =>
     rw [hr] at h; cases h
-    exact congrArg float.mk (X86Float.Spec.div_eq_mul_of_mul_eq_one
+    exact congrArg float.mk (X86Float.SSE.div_eq_mul_of_mul_eq_one
       (f := X86Float.F64.fmt) (a := x.bits) (HW.recipPow2?_spec (by decide) hr))
 
 theorem cmp_swap : cmp_swapStatement := by
@@ -308,9 +312,11 @@ theorem cmp_swap : cmp_swapStatement := by
   unfold cmp compare
   rw [cmp_of_comparison_swap]
   congr 1
-  have hs : X86Float.F64.cmp y.bits x.bits = (X86Float.F64.cmp x.bits y.bits).swap :=
+  have hs : IEEEFloat.Spec.cmp X86Float.F64.fmt y.bits x.bits =
+      (IEEEFloat.Spec.cmp X86Float.F64.fmt x.bits y.bits).swap :=
     IEEEFloat.Spec.cmp_swap (f := X86Float.F64.fmt) x.bits y.bits
-  show _ = comparison_of_cmp (X86Float.F64.cmp y.bits x.bits)
+  show (comparison_of_cmp (IEEEFloat.Spec.cmp X86Float.F64.fmt x.bits y.bits)).map CompOpp =
+    comparison_of_cmp (IEEEFloat.Spec.cmp X86Float.F64.fmt y.bits x.bits)
   rw [hs, comparison_of_cmp_swap]
 
 theorem cmp_ne_eq : cmp_ne_eqStatement := by
@@ -352,8 +358,8 @@ theorem to_intu_to_long : to_intu_to_longStatement := by
   | none => rw [ht] at h; cases h
   | some t =>
     rw [ht] at h; cases h
-    obtain ⟨hfin, htr, hlo, hhi⟩ := (X86Float.Spec.toInt?_eq_some_iff _ _ _ _).1 ht
-    rw [(X86Float.Spec.toInt?_eq_some_iff _ _ _ _).2 ⟨hfin, htr, by omega, by omega⟩]
+    obtain ⟨hfin, htr, hlo, hhi⟩ := (X86Float.SSE.toInt?_eq_some_iff _ _ _ _).1 ht
+    rw [(X86Float.SSE.toInt?_eq_some_iff _ _ _ _).2 ⟨hfin, htr, by omega, by omega⟩]
     simp only [Option.map_some]
     rw [Integers.Int.unsigned_repr_proof_api _ (zrange32 t hlo hhi)]
 
@@ -361,11 +367,10 @@ theorem of_intu_of_long :
     of_intu_of_longStatement := by
   intro n
   apply float.ext
-  show X86Float.F64.ofUInt32 (BitVec.ofFin (Integers.Int.toFin n)) =
-    X86Float.F64.ofInt64 (BitVec.ofFin (Integers.Int64.toFin
-      (Integers.Int64.repr (Integers.Int.unsigned n))))
-  unfold X86Float.F64.ofUInt32 X86Float.F64.ofInt64 X86Float.F64.ofUInt32With
-    X86Float.F64.ofInt64With
+  show (IEEEFloat.Spec.ofInt X86Float.x86Policy X86Float.F64.fmt .nearestEven
+      ((BitVec.ofFin (Integers.Int.toFin n)).toNat : _root_.Int)).1 =
+    (IEEEFloat.Spec.ofInt X86Float.x86Policy X86Float.F64.fmt .nearestEven
+      (BitVec.ofFin (Integers.Int64.toFin (Integers.Int64.repr (Integers.Int.unsigned n)))).toInt).1
   have hlt : n.val < 2 ^ 32 := word_val_lt n
   have hv : (BitVec.ofFin (Integers.Int64.toFin
       (Integers.Int64.repr (Integers.Int.unsigned n)))).toNat = n.val := by
@@ -375,7 +380,7 @@ theorem of_intu_of_long :
   have hbt := bv_toInt_of_lt (BitVec.ofFin (Integers.Int64.toFin
     (Integers.Int64.repr (Integers.Int.unsigned n)))) (by rw [hv]; show 2 * n.val < 2 ^ 64; omega)
   rw [hv] at hbt
-  exact congrArg (fun z => (X86Float.Spec.ofInt X86Float.F64.fmt .nearestEven z).1) hbt.symm
+  exact congrArg (fun z => (IEEEFloat.Spec.ofInt X86Float.x86Policy X86Float.F64.fmt .nearestEven z).1) hbt.symm
 
 theorem of_intu_of_int_1 :
     of_intu_of_int_1Statement := by
@@ -387,12 +392,12 @@ theorem of_intu_of_int_1 :
   change intOfZ (Integers.Int.unsigned x) < intOfZ Integers.Int.half_modulus at hlt
   rw [intOfZ_unsigned, hh] at hlt
   apply float.ext
-  show X86Float.F64.ofUInt32 (BitVec.ofFin (Integers.Int.toFin x)) =
-    X86Float.F64.ofInt32 (BitVec.ofFin (Integers.Int.toFin x))
-  unfold X86Float.F64.ofUInt32 X86Float.F64.ofInt32 X86Float.F64.ofUInt32With
-    X86Float.F64.ofInt32With
+  show (IEEEFloat.Spec.ofInt X86Float.x86Policy X86Float.F64.fmt .nearestEven
+      ((BitVec.ofFin (Integers.Int.toFin x)).toNat : _root_.Int)).1 =
+    (IEEEFloat.Spec.ofInt X86Float.x86Policy X86Float.F64.fmt .nearestEven
+      (BitVec.ofFin (Integers.Int.toFin x)).toInt).1
   have hbt := bv_toInt_of_lt (BitVec.ofFin (Integers.Int.toFin x)) (by change 2 * x.val < 2 ^ 32; omega)
-  exact congrArg (fun z => (X86Float.Spec.ofInt X86Float.F64.fmt .nearestEven z).1) hbt.symm
+  exact congrArg (fun z => (IEEEFloat.Spec.ofInt X86Float.x86Policy X86Float.F64.fmt .nearestEven z).1) hbt.symm
 
 theorem to_intu_to_int_1 :
     to_intu_to_int_1Statement := by
@@ -400,22 +405,24 @@ theorem to_intu_to_int_1 :
   rw [to_intu_spec] at h
   rw [to_int_spec]
   have hcb : (of_intu ox8000_0000).bits = 0x41E0000000000000#64 := by
-    show X86Float.F64.ofUInt32 (BitVec.ofFin (Integers.Int.toFin ox8000_0000)) = _
+    show (X86Float.F64.ofUInt32 (UInt32.ofBitVec (BitVec.ofFin (Integers.Int.toFin ox8000_0000)))).toBits = _
     decide +kernel
   have hcf : IEEEFloat.Bits.isFinite (f := X86Float.F64.fmt) 0x41E0000000000000#64 = true := by
     decide +kernel
   have hcr : (IEEEFloat.decode (f := X86Float.F64.fmt) 0x41E0000000000000#64).rat =
       (2 ^ 31 : _root_.Int) := by decide +kernel
-  have hlt : X86Float.F64.cmp x.bits 0x41E0000000000000#64 = .lt := by
+  have hlt : IEEEFloat.Spec.cmp X86Float.F64.fmt x.bits 0x41E0000000000000#64 = .lt := by
     unfold cmp compare at hc
+    change cmp_of_comparison .Clt (comparison_of_cmp
+      (IEEEFloat.Spec.cmp X86Float.F64.fmt x.bits (of_intu ox8000_0000).bits)) = true at hc
     rw [hcb] at hc
     revert hc
-    cases X86Float.F64.cmp x.bits 0x41E0000000000000#64 <;> decide
+    cases IEEEFloat.Spec.cmp X86Float.F64.fmt x.bits 0x41E0000000000000#64 <;> decide
   cases ht : IEEEFloat.Spec.toInt? X86Float.F64.fmt 0 (2 ^ 32 - 1) x.bits with
   | none => rw [ht] at h; cases h
   | some t =>
     rw [ht] at h; cases h
-    obtain ⟨hfin, htr, hlo, hhi⟩ := (X86Float.Spec.toInt?_eq_some_iff _ _ _ _).1 ht
+    obtain ⟨hfin, htr, hlo, hhi⟩ := (X86Float.SSE.toInt?_eq_some_iff _ _ _ _).1 ht
     have hr := (IEEEFloat.Spec.cmp_lt_iff_of_finite (f := X86Float.F64.fmt) hfin hcf).1 hlt
     rw [hcr] at hr
     have ht31 : t ≤ 2 ^ 31 - 1 := by
@@ -424,7 +431,7 @@ theorem to_intu_to_int_1 :
         have := Rat.intCast_lt_intCast.1 this
         omega
       · omega
-    rw [(X86Float.Spec.toInt?_eq_some_iff _ _ _ _).2 ⟨hfin, htr, by omega, ht31⟩]
+    rw [(X86Float.SSE.toInt?_eq_some_iff _ _ _ _).2 ⟨hfin, htr, by omega, ht31⟩]
     rfl
 
 end Float
@@ -458,19 +465,21 @@ theorem to_longu_spec (f : float32) :
 theorem mul_commut : mul_commutStatement := by
   intro x y h
   rw [isNaN32_eq, isNaN32_eq] at h
-  exact congrArg (fun p => float32.mk p.1) (X86Float.Spec.mul_comm h)
+  exact congrArg (fun p => float32.mk p.1) (X86Float.SSE.mul_comm h)
 
 theorem mul2_add :
     mul2_addStatement := by
   intro f
   have h2 : (of_int (Integers.Int.repr (ZArith.BinInt.Z.of_nat 2))).bits = 0x40000000#32 := by
-    show X86Float.F32.ofInt32 (BitVec.ofFin (Integers.Int.toFin
-      (Integers.Int.repr (ZArith.BinInt.Z.of_nat 2)))) = _
+    show (X86Float.F32.ofInt32 (Int32.ofBitVec (BitVec.ofFin (Integers.Int.toFin
+      (Integers.Int.repr (ZArith.BinInt.Z.of_nat 2)))))).toBits = _
     decide +kernel
   have hp : (IEEEFloat.decode (f := X86Float.F32.fmt) 0x40000000#32).toRat? =
       some ((2 : Rat) ^ (1 : _root_.Int)) := by decide +kernel
   apply float32.ext
-  show X86Float.F32.add f.bits f.bits = X86Float.F32.mul f.bits _
+  show (IEEEFloat.Spec.add X86Float.x86Policy X86Float.F32.fmt .nearestEven f.bits f.bits).1 =
+    (IEEEFloat.Spec.mul X86Float.x86Policy X86Float.F32.fmt .nearestEven f.bits
+      (of_int (Integers.Int.repr (ZArith.BinInt.Z.of_nat 2))).bits).1
   rw [h2]
   exact HW.add_self_eq_mul_two (f := X86Float.F32.fmt) hp f.bits
 
@@ -482,7 +491,7 @@ theorem div_mul_inverse :
   | none => rw [hr] at h; cases h
   | some w =>
     rw [hr] at h; cases h
-    exact congrArg float32.mk (X86Float.Spec.div_eq_mul_of_mul_eq_one
+    exact congrArg float32.mk (X86Float.SSE.div_eq_mul_of_mul_eq_one
       (f := X86Float.F32.fmt) (a := x.bits) (HW.recipPow2?_spec (by decide) hr))
 
 theorem cmp_swap : cmp_swapStatement := by
@@ -490,9 +499,11 @@ theorem cmp_swap : cmp_swapStatement := by
   unfold cmp compare
   rw [cmp_of_comparison_swap]
   congr 1
-  have hs : X86Float.F32.cmp y.bits x.bits = (X86Float.F32.cmp x.bits y.bits).swap :=
+  have hs : IEEEFloat.Spec.cmp X86Float.F32.fmt y.bits x.bits =
+      (IEEEFloat.Spec.cmp X86Float.F32.fmt x.bits y.bits).swap :=
     IEEEFloat.Spec.cmp_swap (f := X86Float.F32.fmt) x.bits y.bits
-  show _ = comparison_of_cmp (X86Float.F32.cmp y.bits x.bits)
+  show (comparison_of_cmp (IEEEFloat.Spec.cmp X86Float.F32.fmt x.bits y.bits)).map CompOpp =
+    comparison_of_cmp (IEEEFloat.Spec.cmp X86Float.F32.fmt y.bits x.bits)
   rw [hs, comparison_of_cmp_swap]
 
 theorem cmp_ne_eq : cmp_ne_eqStatement := by
@@ -516,7 +527,7 @@ theorem of_intu_double :
 private theorem toInt?_toF64 (lo hi : _root_.Int) (f : float32) :
     IEEEFloat.Spec.toInt? X86Float.F64.fmt lo hi (to_double f).bits =
       IEEEFloat.Spec.toInt? X86Float.F32.fmt lo hi f.bits :=
-  X86Float.Spec.toInt?_convert (f := X86Float.F32.fmt) (g := X86Float.F64.fmt) (by decide) (by decide)
+  X86Float.SSE.toInt?_convert (f := X86Float.F32.fmt) (g := X86Float.F64.fmt) (by decide) (by decide)
     (by decide) (by decide) .nearestEven lo hi f.bits
 
 theorem to_intu_double : to_intu_doubleStatement := by

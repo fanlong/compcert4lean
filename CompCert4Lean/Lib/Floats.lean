@@ -96,16 +96,16 @@ def eq_dec (f1 f2 : float) : Sumbool (f1 = f2) (f1 ≠ f2) := by
   · exact .left h
   · exact .right h
 
-def neg (x : float) : float := ⟨X86Float.F64.neg x.bits⟩
-def abs (x : float) : float := ⟨X86Float.F64.abs x.bits⟩
-def sqrt (x : float) : float := ⟨X86Float.F64.sqrt x.bits⟩
-def add (x y : float) : float := ⟨X86Float.F64.add x.bits y.bits⟩
-def sub (x y : float) : float := ⟨X86Float.F64.sub x.bits y.bits⟩
-def mul (x y : float) : float := ⟨X86Float.F64.mul x.bits y.bits⟩
-def div (x y : float) : float := ⟨X86Float.F64.div x.bits y.bits⟩
+def neg (x : float) : float := ⟨(IEEEFloat.F64.ofBits x.bits).neg.toBits⟩
+def abs (x : float) : float := ⟨(IEEEFloat.F64.ofBits x.bits).abs.toBits⟩
+def sqrt (x : float) : float := ⟨(X86Float.F64.sqrt (.ofBits x.bits)).toBits⟩
+def add (x y : float) : float := ⟨(X86Float.F64.add (.ofBits x.bits) (.ofBits y.bits)).toBits⟩
+def sub (x y : float) : float := ⟨(X86Float.F64.sub (.ofBits x.bits) (.ofBits y.bits)).toBits⟩
+def mul (x y : float) : float := ⟨(X86Float.F64.mul (.ofBits x.bits) (.ofBits y.bits)).toBits⟩
+def div (x y : float) : float := ⟨(X86Float.F64.div (.ofBits x.bits) (.ofBits y.bits)).toBits⟩
 
 def compare (f1 f2 : float) : Option RCmp :=
-  comparison_of_cmp (X86Float.F64.cmp f1.bits f2.bits)
+  comparison_of_cmp (X86Float.F64.cmp (.ofBits f1.bits) (.ofBits f2.bits))
 
 def cmp (c : Integers.comparison) (f1 f2 : float) : Bool :=
   cmp_of_comparison c (compare f1 f2)
@@ -114,34 +114,34 @@ def ordered (f1 f2 : float) : Bool :=
   ordered_of_comparison (compare f1 f2)
 
 /-- `cvtss2sd`. -/
-def of_single (f : float32) : float := ⟨X86Float.F32.toF64 f.bits⟩
+def of_single (f : float32) : float := ⟨(X86Float.F32.toF64 (.ofBits f.bits)).toBits⟩
 
 /-- `cvtsd2ss`. -/
-def to_single (f : float) : float32 := ⟨X86Float.F64.toF32 f.bits⟩
+def to_single (f : float) : float32 := ⟨(X86Float.F64.toF32 (.ofBits f.bits)).toBits⟩
 
 def to_int (f : float) : Option Integers.Int.int :=
-  (X86Float.F64.toInt32? f.bits).map fun i => Integers.Int.repr (zOfInt i.toInt)
+  (X86Float.F64.toInt32? (.ofBits f.bits)).map fun i => Integers.Int.repr (zOfInt i.toInt)
 
 def to_intu (f : float) : Option Integers.Int.int :=
-  (X86Float.F64.toUInt32? f.bits).map fun i => Integers.Int.repr (zOfInt i.toNat)
+  (X86Float.F64.toUInt32? (.ofBits f.bits)).map fun i => Integers.Int.repr (zOfInt i.toNat)
 
 def to_long (f : float) : Option Integers.Int64.int :=
-  (X86Float.F64.toInt64? f.bits).map fun i => Integers.Int64.repr (zOfInt i.toInt)
+  (X86Float.F64.toInt64? (.ofBits f.bits)).map fun i => Integers.Int64.repr (zOfInt i.toInt)
 
 def to_longu (f : float) : Option Integers.Int64.int :=
-  (X86Float.F64.toUInt64? f.bits).map fun i => Integers.Int64.repr (zOfInt i.toNat)
+  (X86Float.F64.toUInt64? (.ofBits f.bits)).map fun i => Integers.Int64.repr (zOfInt i.toNat)
 
 def of_int (n : Integers.Int.int) : float :=
-  ⟨X86Float.F64.ofInt32 (BitVec.ofFin (Integers.Int.toFin n))⟩
+  ⟨(X86Float.F64.ofInt32 (Int32.ofBitVec (BitVec.ofFin (Integers.Int.toFin n)))).toBits⟩
 
 def of_intu (n : Integers.Int.int) : float :=
-  ⟨X86Float.F64.ofUInt32 (BitVec.ofFin (Integers.Int.toFin n))⟩
+  ⟨(X86Float.F64.ofUInt32 (UInt32.ofBitVec (BitVec.ofFin (Integers.Int.toFin n)))).toBits⟩
 
 def of_long (n : Integers.Int64.int) : float :=
-  ⟨X86Float.F64.ofInt64 (BitVec.ofFin (Integers.Int64.toFin n))⟩
+  ⟨(X86Float.F64.ofInt64 (Int64.ofBitVec (BitVec.ofFin (Integers.Int64.toFin n)))).toBits⟩
 
 def of_longu (n : Integers.Int64.int) : float :=
-  ⟨X86Float.F64.ofUInt64 (BitVec.ofFin (Integers.Int64.toFin n))⟩
+  ⟨(X86Float.F64.ofUInt64 (UInt64.ofBitVec (BitVec.ofFin (Integers.Int64.toFin n)))).toBits⟩
 
 def to_bits (f : float) : Integers.Int64.int :=
   Integers.Int64.ofFin f.bits.toFin
@@ -206,16 +206,16 @@ def eq_dec (f1 f2 : float32) : Sumbool (f1 = f2) (f1 ≠ f2) := by
   · exact .left h
   · exact .right h
 
-def neg (x : float32) : float32 := ⟨X86Float.F32.neg x.bits⟩
-def abs (x : float32) : float32 := ⟨X86Float.F32.abs x.bits⟩
-def sqrt (x : float32) : float32 := ⟨X86Float.F32.sqrt x.bits⟩
-def add (x y : float32) : float32 := ⟨X86Float.F32.add x.bits y.bits⟩
-def sub (x y : float32) : float32 := ⟨X86Float.F32.sub x.bits y.bits⟩
-def mul (x y : float32) : float32 := ⟨X86Float.F32.mul x.bits y.bits⟩
-def div (x y : float32) : float32 := ⟨X86Float.F32.div x.bits y.bits⟩
+def neg (x : float32) : float32 := ⟨(IEEEFloat.F32.ofBits x.bits).neg.toBits⟩
+def abs (x : float32) : float32 := ⟨(IEEEFloat.F32.ofBits x.bits).abs.toBits⟩
+def sqrt (x : float32) : float32 := ⟨(X86Float.F32.sqrt (.ofBits x.bits)).toBits⟩
+def add (x y : float32) : float32 := ⟨(X86Float.F32.add (.ofBits x.bits) (.ofBits y.bits)).toBits⟩
+def sub (x y : float32) : float32 := ⟨(X86Float.F32.sub (.ofBits x.bits) (.ofBits y.bits)).toBits⟩
+def mul (x y : float32) : float32 := ⟨(X86Float.F32.mul (.ofBits x.bits) (.ofBits y.bits)).toBits⟩
+def div (x y : float32) : float32 := ⟨(X86Float.F32.div (.ofBits x.bits) (.ofBits y.bits)).toBits⟩
 
 def compare (f1 f2 : float32) : Option RCmp :=
-  comparison_of_cmp (X86Float.F32.cmp f1.bits f2.bits)
+  comparison_of_cmp (X86Float.F32.cmp (.ofBits f1.bits) (.ofBits f2.bits))
 
 def cmp (c : Integers.comparison) (f1 f2 : float32) : Bool :=
   cmp_of_comparison c (compare f1 f2)
@@ -230,28 +230,28 @@ def to_double : float32 → float :=
   Float.of_single
 
 def to_int (f : float32) : Option Integers.Int.int :=
-  (X86Float.F32.toInt32? f.bits).map fun i => Integers.Int.repr (zOfInt i.toInt)
+  (X86Float.F32.toInt32? (.ofBits f.bits)).map fun i => Integers.Int.repr (zOfInt i.toInt)
 
 def to_intu (f : float32) : Option Integers.Int.int :=
-  (X86Float.F32.toUInt32? f.bits).map fun i => Integers.Int.repr (zOfInt i.toNat)
+  (X86Float.F32.toUInt32? (.ofBits f.bits)).map fun i => Integers.Int.repr (zOfInt i.toNat)
 
 def to_long (f : float32) : Option Integers.Int64.int :=
-  (X86Float.F32.toInt64? f.bits).map fun i => Integers.Int64.repr (zOfInt i.toInt)
+  (X86Float.F32.toInt64? (.ofBits f.bits)).map fun i => Integers.Int64.repr (zOfInt i.toInt)
 
 def to_longu (f : float32) : Option Integers.Int64.int :=
-  (X86Float.F32.toUInt64? f.bits).map fun i => Integers.Int64.repr (zOfInt i.toNat)
+  (X86Float.F32.toUInt64? (.ofBits f.bits)).map fun i => Integers.Int64.repr (zOfInt i.toNat)
 
 def of_int (n : Integers.Int.int) : float32 :=
-  ⟨X86Float.F32.ofInt32 (BitVec.ofFin (Integers.Int.toFin n))⟩
+  ⟨(X86Float.F32.ofInt32 (Int32.ofBitVec (BitVec.ofFin (Integers.Int.toFin n)))).toBits⟩
 
 def of_intu (n : Integers.Int.int) : float32 :=
-  ⟨X86Float.F32.ofUInt32 (BitVec.ofFin (Integers.Int.toFin n))⟩
+  ⟨(X86Float.F32.ofUInt32 (UInt32.ofBitVec (BitVec.ofFin (Integers.Int.toFin n)))).toBits⟩
 
 def of_long (n : Integers.Int64.int) : float32 :=
-  ⟨X86Float.F32.ofInt64 (BitVec.ofFin (Integers.Int64.toFin n))⟩
+  ⟨(X86Float.F32.ofInt64 (Int64.ofBitVec (BitVec.ofFin (Integers.Int64.toFin n)))).toBits⟩
 
 def of_longu (n : Integers.Int64.int) : float32 :=
-  ⟨X86Float.F32.ofUInt64 (BitVec.ofFin (Integers.Int64.toFin n))⟩
+  ⟨(X86Float.F32.ofUInt64 (UInt64.ofBitVec (BitVec.ofFin (Integers.Int64.toFin n)))).toBits⟩
 
 def to_bits (f : float32) : Integers.Int.int :=
   Integers.Int.ofFin f.bits.toFin

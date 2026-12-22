@@ -2227,8 +2227,8 @@ open CompCert4Lean.Lib.Floats
 private theorem worker_float64_of_int_two_bits :
     Float.of_int (CompCert4Lean.Lib.Integers.Int.repr (zOfNat 2)) =
       ⟨BitVec.ofNat 64 4611686018427387904⟩ := by
-  show (⟨X86Float.F64.ofInt32 (BitVec.ofFin (CompCert4Lean.Lib.Integers.Int.toFin
-    (CompCert4Lean.Lib.Integers.Int.repr (zOfNat 2))))⟩ : float) = _
+  show (⟨(X86Float.F64.ofInt32 (Int32.ofBitVec (BitVec.ofFin (CompCert4Lean.Lib.Integers.Int.toFin
+    (CompCert4Lean.Lib.Integers.Int.repr (zOfNat 2)))))).toBits⟩ : float) = _
   decide +kernel
 
 private def worker_float64_isNaN (x : float) : Bool :=
@@ -4500,8 +4500,9 @@ theorem make_mulfsimm_correct_2 :
         have hbits : CompCert4Lean.Lib.Floats.Float32.of_int
             (CompCert4Lean.Lib.Integers.Int.repr (zOfNat 2)) =
               ⟨BitVec.ofNat 32 1073741824⟩ := by
-          show (⟨X86Float.F32.ofInt32 (BitVec.ofFin (CompCert4Lean.Lib.Integers.Int.toFin
-            (CompCert4Lean.Lib.Integers.Int.repr (zOfNat 2))))⟩ : CompCert4Lean.Lib.Floats.float32) = _
+          show (⟨(X86Float.F32.ofInt32 (Int32.ofBitVec (BitVec.ofFin (CompCert4Lean.Lib.Integers.Int.toFin
+            (CompCert4Lean.Lib.Integers.Int.repr (zOfNat 2)))))).toBits⟩ :
+              CompCert4Lean.Lib.Floats.float32) = _
           decide +kernel
         rw [CompCert4Lean.Lib.Floats.Float32.mul_commut _ operand (Or.inl (by
           rw [hbits]
