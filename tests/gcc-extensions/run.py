@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """GCC extensions the Lean C frontend supports since lean-c-frontend 348c8ca (the libc string
-builtins, `common` and `mode`) and 6708c53 (the overflow, object-size, va_arg_pack and checking
-builtins), through both frontends, with the profile's `libc-builtin` and `mode` classes
+builtins, `common` and `mode`), 6708c53 (the overflow, object-size, va_arg_pack and checking
+builtins) and 3399233e (`alloca`, qualified function types, GCC 14's declarations), through both
+frontends, with the profile's `libc-builtin` and `mode` classes
 (lean-c-frontend #114).
 
 Each CASE of cases.c is compared (`compare_frontends.compare_unit`), and the verdict must be the
@@ -26,7 +27,7 @@ from compare_frontends import REPO, SCRATCH, compare_unit  # noqa: E402
 E, B, L, O, D = "equal", "both rejected", "lean rejected", "ocaml rejected", "different"
 
 # Case: (expected verdict, extra flags).
-EXPECTED = {n: (E, []) for n in range(1, 34)}
+EXPECTED = {n: (E, []) for n in range(1, 53)}
 # CompCert's Elab has no libc builtins, nor the frontend with `--reject=libc-builtin`.
 EXPECTED.update({n: (B, []) for n in (1, 2, 3)})
 EXPECTED[6] = (E, ["-fcommon"])
@@ -42,12 +43,29 @@ EXPECTED.update({n: (B, []) for n in (24, 25, 26, 27, 28, 29)})
 # Bit builtins of a constant, which the frontend folds as integer constant expressions.
 EXPECTED.update({n: (O, []) for n in (30, 31, 32)})
 EXPECTED[33] = (E, ["-D_FORTIFY_SOURCE=2", "-D__OPTIMIZE__"])
+# lean-c-frontend 3399233e: `__builtin_alloca` and its variants, unknown to Elab; another use of
+# a builtin-typed `alloca` than a call, which the frontend rejects.
+EXPECTED.update({34: (B, []), 35: (B, []), 39: (L, [])})
+# Qualified function types redeclared, an implicit declaration after a prototype whose block has
+# ended, an old-style built-in definition then its prototype: rejected by the translator.
+EXPECTED.update({41: (B, []), 42: (L, []), 43: (L, []), 45: (B, [])})
+# A character-pointer signedness conversion, the cast's for the frontend (a known difference).
+EXPECTED[47] = (D, [])
+# GCC 14's readings of calls in ended scopes and of `__alignof__` of an expression; an attribute's
+# argument count.
+EXPECTED.update({48: (O, []), 49: (L, []), 50: (O, []), 51: (L, [])})
+# `void g(...)`: a syntax error for CompCert, rejected by the translator.
+EXPECTED[52] = (B, [])
 # The diagnostic of each Lean rejection.
 DIAGNOSTIC = {**{n: "profile.libc-builtin" for n in (1, 2, 3, 28)},
               **{n: "profile.mode" for n in (10, 11, 12, 15, 16, 17, 18, 20)},
-              9: "attr.mode-type"}
+              9: "attr.mode-type", 39: "unsupported.builtin", 49: "expr.undeclared",
+              51: "attr.bad-argument"}
 # The translator's rejections, with Elab's message.
-MESSAGE = {n: "use of unknown builtin" for n in (24, 25, 26, 27, 29)}
+MESSAGE = {**{n: "use of unknown builtin" for n in (24, 25, 26, 27, 29, 34, 35)},
+           41: "qualified function type", 42: "qualified function type",
+           43: "implicit declaration of function 'h'", 45: "old-style definition of the built-in function 'abs'",
+           52: "variadic function type without a named parameter"}
 
 
 def main():

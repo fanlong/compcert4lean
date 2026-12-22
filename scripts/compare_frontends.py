@@ -159,6 +159,37 @@ Known differences that the corpus does not show, or shows only as above
   undefined in the empty memory. A conditional on an address in a static
   initialiser is kept (#367), and the translator rejects it, with
   CompCert's "condition is undefined".
+- `__alignof__` of an expression (lean-c-frontend #356), a syntax error for
+  CompCert, and `sizeof` and `_Alignof` of `void` and of function types
+  (GNU: 1), which Elab rejects (`invalid application of 'sizeof' to an
+  incomplete type`): the frontend accepts them, as GCC does, with GCC 14's
+  values, and where it folds them the AST keeps only the value
+  (`tests/gcc-extensions/cases.c`).
+- `__builtin_constant_p` of an address constant (`&f`, `&x` for a static
+  `x`): Elab's value is 1 (`Ceval.is_constant_expr`), the frontend's 0, as
+  GCC's; the AST has only the value, so the translator cannot see it.
+- Declarations GCC 14 reads where Elab reads them otherwise (lean-c-frontend
+  #384, #389, #398), which the AST does not show: the translator rejects a
+  function with a qualified function type (`const FT g;`) that is redeclared
+  or defined, which Elab rejects unless every declaration has the
+  qualifiers (the AST merges them), an implicit declaration after a
+  prototype whose block has ended, to which Elab gives the prototype's type
+  and the frontend `int ()`, and an old-style definition of a GCC built-in
+  library function (`int abs() { ... }`) redeclared after it, whose type
+  Elab makes `int (void)`. The frontend calls an object declared in an
+  ended block through it (`{ extern int (*h)(int); } h(1)`), as GCC 14 does,
+  where Elab's implicit declaration conflicts with the object; it rejects
+  a parenthesised undeclared callee, `(g)(1)`, and a use of a builtin-typed
+  `alloca` other than a call, which Elab accepts; and the translator rejects
+  `void g(...)`, which the frontend accepts in the GNU dialects and
+  CompCert's parser does not (`tests/gcc-extensions/cases.c`).
+- A conversion as if by assignment between pointers to `char`, `signed
+  char` and `unsigned char` (lean-c-frontend #418) is the cast's for the
+  frontend (`fromCast`), so the Csyntax has an `Ecast` where Elab converts
+  implicitly; a pointer-to-pointer cast does not change the value.
+- GNU attributes with a wrong number of arguments (`unused(1)`,
+  lean-c-frontend #376), which Elab ignores, are the frontend's errors, as
+  GCC's.
 - GNU C that both reject: labels as values (`&&label`, `goto *e`,
   lean-c-frontend #229), a syntax error for CompCert, and the static
   initialisation of a flexible array member (#214), which Elab refuses; the

@@ -40,7 +40,47 @@
    `bswap`, `clz`, `ctz` and `popcount` of a constant, which the frontend folds where an integer
    constant expression is required and CompCert does not (a known difference,
    compare_frontends.py): (30) `__builtin_popcount` in an array bound, (31) `__builtin_bswap32`
-   in a `case` label, (32) `__builtin_clz` in a static initialiser. */
+   in a `case` label, (32) `__builtin_clz` in a static initialiser.
+
+   Since lean-c-frontend 3399233e. `__builtin_alloca` and its variants (#365), unknown builtins
+   for Elab and the translator: (34) `__builtin_alloca`, (35)
+   `__builtin_alloca_with_align_and_max`. A call of `alloca`, which the frontend reads as
+   `__builtin_alloca` in the GNU dialects and CompCert as an ordinary call of the external
+   function (its preprocessor undefines `__GNUC__`, so glibc's `<alloca.h>` has no macro):
+   the translator makes it that call, (36) with glibc's prototype, (37) through `<alloca.h>`,
+   (38) declared without a prototype; (39) another use of such an `alloca`, which the frontend
+   rejects (`unsupported.builtin`) and CompCert takes as the function's address.
+
+   Qualified function types (C17 6.7.3p9, undefined; #384), which Elab keeps and the frontend
+   merges over the declarations (`FunctionDecl.typeQuals`): (40) one declaration, equal; (41)
+   a definition after a `const` declaration, Elab's `redefinition of 'g' with a different
+   type`, and the translator's rejection; (42) two declarations with the same qualifiers,
+   which Elab accepts and the translator rejects, as the AST does not say which declarations
+   had them.
+
+   Implicit declarations (`-fpermissive`) after a declaration whose block has ended (#398):
+   (43) after a prototype, whose type Elab gives the call and the frontend does not (`int
+   ()`), rejected by the translator; (44) after another implicit declaration, equal; (48) a
+   call of an object declared in an ended block, which the frontend makes a call through it,
+   as GCC 14 does, and Elab an implicit declaration that conflicts with the object; (49) a
+   parenthesised undeclared callee, `expr.undeclared` for the frontend, as for GCC 14, and an
+   implicit declaration for Elab.
+
+   (45) An old-style definition of a GCC built-in library function, then its prototype
+   (#389): accepted by the frontend with `decl.builtin-mismatch`, as GCC 14 does; Elab types
+   the definition `int (void)`, which the prototype contradicts, and so does the translator.
+   (46) The definition alone, equal.
+
+   (47) A pointer to `char` assigned to a pointer to `unsigned char` (#418): the frontend's
+   conversion is that of the cast, so the Csyntax has an `Ecast` where Elab's assignment
+   converts implicitly, with the same value (a known difference, compare_frontends.py).
+
+   Accepted by the frontend, as by GCC 14, and rejected by CompCert, which the AST does not
+   show: (50) GNU `__alignof__` of an expression (#356), a syntax error for CompCert. Rejected
+   by the frontend, as by GCC 14 (#376), ignored by CompCert: (51) a GNU attribute with a wrong
+   number of arguments, `unused(1)`. (52) `void g(...)`, accepted by the frontend in the GNU
+   dialects before C23 (#389), as by GCC 14, a syntax error for CompCert, and rejected by the
+   translator. */
 #if CASE == 1
 char buf[16];
 unsigned long f(const char *s) { __builtin_memset(buf, 0, sizeof buf); return __builtin_strlen(s); }
@@ -144,4 +184,59 @@ int x = __builtin_clz(1);
 #include <string.h>
 char d[8];
 void f(const char *s) { memcpy(d, s, 4); strcpy(d, s); }
+#elif CASE == 34
+int f(int n) { char *p = __builtin_alloca(n); p[0] = 1; return p[0]; }
+#elif CASE == 35
+int f(int n) { char *p = __builtin_alloca_with_align_and_max(n, 64, 128); p[0] = 1; return p[0]; }
+#elif CASE == 36
+extern void *alloca(unsigned long);
+int f(int n) { char *p = alloca(n); p[0] = 1; return p[0]; }
+#elif CASE == 37
+#include <alloca.h>
+int f(int n) { char *p = alloca(n); p[0] = 1; return p[0]; }
+#elif CASE == 38
+extern void *alloca();
+int f(int n) { char *p = alloca(n); p[0] = 1; return p[0]; }
+#elif CASE == 39
+extern void *alloca(unsigned long);
+void *(*g)(unsigned long) = alloca;
+#elif CASE == 40
+typedef int FT(int);
+extern const FT g;
+int f(int x) { return g(x); }
+#elif CASE == 41
+typedef int FT(int);
+extern const FT g;
+int g(int x) { return x; }
+#elif CASE == 42
+typedef int FT(int);
+extern const FT g;
+extern const FT g;
+int f(int x) { return g(x); }
+#elif CASE == 43
+void k(void) { extern int h(char *); }
+int f(void) { return h(1); }
+#elif CASE == 44
+int f(void) { { h(1); } return h(2); }
+#elif CASE == 45
+int abs() { return 0; }
+int abs(int);
+int f(double d) { return abs(d); }
+#elif CASE == 46
+int abs() { return 0; }
+int f(void) { return abs(); }
+#elif CASE == 47
+unsigned char *f(char *c) { unsigned char *u = c; return u; }
+#elif CASE == 48
+int f(void) { { extern int (*h)(int); } return h(1); }
+#elif CASE == 49
+int f(void) { return (g)(1); }
+#elif CASE == 50
+extern long a __attribute__((aligned(4)));
+int f(void) { return __alignof__(*&a); }
+#elif CASE == 51
+int f(void) { __attribute__((unused(1))) int x = 1; return x; }
+#elif CASE == 52
+void g(...);
+void f(void) { g(1); }
 #endif
