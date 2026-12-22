@@ -86,6 +86,41 @@ jobs:
           lake env lean tests/typing/CSESignature.lean
           lake env lean tests/typing/ConstpropLea32.lean
 
+      # The opt-in Lean C frontend is not a default target; NoSorry below
+      # imports every tracked module, including CompCert4Lean/Import/.
+      - name: Lean C frontend
+        run: lake build leanFrontend
+
+      # The fixed program of the pipeline smoke test through --frontend=lean:
+      # its Csyntax must equal the fixture's, which the pinned CompCert
+      # frontend wrote, after compare_frontends.py's normalisation of
+      # identifier numbering. The program includes no header, so neither
+      # CompCert nor its -stdlib is needed on the runner. The Lean output then
+      # satisfies the frontend premises and compiles.
+      - name: Lean C frontend smoke test (no CompCert)
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/lean-frontend"
+          rm -rf "$out"; mkdir -p "$out"
+          for o in O0 O2; do
+            .lake/build/bin/leanFrontend tests/prototype/fixtures/pressure.c "$out/$o.csyntax.json" \
+              -std=c99 -$o -fno-pic -fno-common
+            python3 - "$o" "$out/$o.csyntax.json" <<'PY'
+          import sys
+          sys.path.insert(0, "scripts")
+          from compare_frontends import compare_files
+          o, lean = sys.argv[1:]
+          verdict, found = compare_files(f"tests/prototype/fixtures/pressure-{o}.csyntax.json", lean)
+          for d in found:
+              print(f"{o}: {d['path']}: ocaml {d['ocaml']}, lean {d['lean']}")
+          sys.exit(0 if verdict == "equal" else 1)
+          PY
+            .lake/build/bin/leanCompiler "$out/$o.csyntax.json" "$out/$o.asm.json"
+          done
+          lake env lean --run tests/prototype/FrontendPremises.lean "$out/O0.csyntax.json" "$out/O2.csyntax.json"
+          echo "Lean C frontend smoke test: PASS"
+
       - name: Reject admitted declarations in CompCert4Lean
         shell: bash
         run: |

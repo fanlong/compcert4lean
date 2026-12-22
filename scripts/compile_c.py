@@ -52,6 +52,8 @@ def parse_args(argv=None):
                    *("no-" + name for name in LANGUAGE_OPTIONS)]:
         parser.add_argument("-f" + option, dest="language", action="append_const", const="-f" + option)
     parser.add_argument("--compcert-root", type=Path, default=COMPCERT_ROOT)
+    parser.add_argument("--frontend", choices=["ocaml", "lean"], default="ocaml",
+                        help="C frontend: CompCert's (default) or the Lean C frontend (leanFrontend)")
     parser.add_argument("--keep-temps", action="store_true")
     parser.add_argument("--allocator", choices=ALLOCATOR_PIPELINES,
                         help="Lean pipeline (default: COMPCERT4LEAN_ALLOCATOR or default)")
@@ -68,7 +70,7 @@ def parse_args(argv=None):
             normalized.append("--link-arg=" + argument)
         elif argument.startswith("-"):
             normalized.append(argument)
-            if argument in {"-o", "-I", "-D", "-U", "-L", "-l", "-std", "--compcert-root",
+            if argument in {"-o", "-I", "-D", "-U", "-L", "-l", "-std", "--compcert-root", "--frontend",
                             "--compile-timeout", "--link-timeout", "--allocator"}:
                 value = next(arguments, None)
                 if value is None:
